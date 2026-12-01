@@ -208,7 +208,7 @@ std::string render_full(const toe::term::Model& m, const SnapshotOptions& opt) {
     std::string out;
     out.reserve(static_cast<std::size_t>(cols) * 4 * (static_cast<std::size_t>(rows) + 256));
 
-    out += "\x1b[?2026h\x1b[?1049l\x1b[0m\x1b[?7h";
+    out += "\x1b[?2026h\x1b[?1049l\x1b[r\x1b[0m\x1b[?7h";
     if (opt.clear_scrollback) {
         out += "\x1b[H\x1b[2J\x1b[3J";
     } else {
@@ -254,6 +254,28 @@ std::string render_viewport(const toe::term::Model& m, proto::Size size) {
     place_cursor(out, m.screen, size);
     if (m.screen.cursor_shown()) out += "\x1b[?25h";
     out += "\x1b[?2026l";
+    return out;
+}
+
+std::string paint_rows(const toe::term::Model& m, int first, int last) {
+    const Screen& s = m.screen;
+    first = std::max(first, 0);
+    last = std::min(last, s.size().rows - 1);
+    std::string out;
+    RowWriter w{out, s};
+    for (int r = first; r <= last; ++r) {
+        cup(out, r, 0);
+        const int printed = w.write(s.row(toe::Row{r}), s.size().cols, false);
+        w.plain();
+        if (printed < s.size().cols) out += "\x1b[K";
+    }
+    w.plain();
+    return out;
+}
+
+std::string sgr_for(const toe::term::Pen& p) {
+    std::string out;
+    sgr(out, p);
     return out;
 }
 

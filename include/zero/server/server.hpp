@@ -40,6 +40,7 @@ struct Spawned    { SessionId id; pid_t pid = -1; };
 struct SpawnFailed{ SessionId id; std::string why; };
 struct Foreground { SessionId id; std::string program; std::string cwd; };  // the pty's foreground job changed
 struct Tick       {};  // throttled repaint of mirror clients
+struct Push       {};  // throttled session-list update to attached clients
 
 // ── program → host ────────────────────────────────────────────────────────
 struct ToClient   { ClientId id; SessionId session; std::string frames; };  // already framed
@@ -93,10 +94,11 @@ struct Server {
         std::uint32_t next_session = 1;
         std::uint64_t clock = 0;
         bool shutting_down = false;
+        bool sessions_dirty = false;  // the session list changed: tell attached clients
     };
 
     using Msg = std::variant<Accepted, FromClient, ClientGone, PtyData, PtyClosed, Spawned, SpawnFailed,
-                             Foreground, Tick>;
+                             Foreground, Tick, Push>;
     // jaal wants the effect row sorted by name (one canonical type per set).
     using Cmd = jaal::Cmd<Msg, drop_client, hangup, size_pty, spawn, to_client, to_pty>;
     using Sub = jaal::Sub<Msg>;
@@ -110,12 +112,13 @@ struct Server {
     static Cmd update(Model&, SpawnFailed);
     static Cmd update(Model&, Foreground);
     static Cmd update(Model&, Tick);
+    static Cmd update(Model&, Push);
 
     static Sub subscribe(const Model&);
     static auto subs_key(const Model& m) {
         bool any = false;
         for (const auto& [_, c] : m.clients) any = any || c.dirty;
-        return any;
+        return std::pair{any, m.sessions_dirty};
     }
 
     // Host events become messages one-to-one; signals are left to jaal's

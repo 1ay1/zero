@@ -1,13 +1,15 @@
 #pragma once
 // The zero client as a jaal program.
 //
-// In LIVE mode it is a wire: keystrokes go to the server, output goes to the
-// terminal verbatim. That's the whole trick to native scrollback. It only
-// draws anything itself when you ask for an overlay (prefix + s, ?, ...), and
-// it draws those on the terminal's alternate screen, so the primary screen
-// and its scrollback come back untouched when the overlay closes.
+// The terminal's last row is zero's tab bar; the program gets the rows above
+// it and writes them directly (see client/outer.hpp), so its output lands in
+// the terminal's own scrollback and the mouse wheel and selection stay the
+// terminal's. zero draws only the bar, and -- when you ask, with the prefix
+// key or by clicking the bar's ⚡ -- an inline panel just above it, which
+// takes the mouse while it's open.
 
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <string>
 #include <variant>
@@ -15,7 +17,9 @@
 
 #include <jaal/jaal.hpp>
 
+#include "zero/client/outer.hpp"
 #include "zero/proto/protocol.hpp"
+#include "zero/ui/inline.hpp"
 
 namespace zero::client {
 
@@ -25,55 +29,47 @@ struct FromServer { proto::ServerMsg msg; std::int64_t now_ms = 0; };
 struct Winch      { proto::Size size; };
 struct ServerLost { std::string why; };
 struct EscTimeout {};
+struct Tick       { std::int64_t now_ms = 0; };
 
 // ── program → host ────────────────────────────────────────────────────────
 struct WriteTty { std::string bytes; };
 struct Send     { proto::ClientMsg msg; };
-struct Farewell { std::string text; bool reset_terminal = true; };
+struct Farewell { std::string text; };
 
 using write_tty = jaal::pure_fx<WriteTty, "write_tty">;
 using to_server = jaal::pure_fx<Send, "to_server">;
 using farewell  = jaal::pure_fx<Farewell, "farewell">;
 
-// ── overlay states: a closed sum, each with exactly the data it needs ─────
-struct Live {};
-// Asked the server for the session list; the overlay opens when it lands
-// (we need to know whether the session is on the alternate screen first).
-struct Waiting {
-    enum class Next : std::uint8_t { switcher, help, rename, kill } next = Next::switcher;
-};
-struct Switcher {
-    std::string query;
-    int selected = 0;
-    bool confirm_kill = false;
-    std::string notice;
-};
-struct Help {};
-struct Prompt {
-    enum class Kind : std::uint8_t { rename, kill } kind = Kind::rename;
-    std::string value;
-};
-using Overlay = std::variant<Live, Waiting, Switcher, Help, Prompt>;
-
 struct Client {
     struct Model {
-        Overlay overlay = Live{};
-        char prefix = 'b';
-        bool armed = false;            // the prefix was pressed; next key is a command
-        bool in_paste = false;         // between ESC[200~ and ESC[201~: no prefix detection
-        std::string key_rest;          // a half-received key sequence (overlay mode)
-        std::string held;              // server output held back while an overlay is up
-        bool held_overflow = false;
-        bool overlay_on_alt = false;   // we switched to the alt screen to draw the overlay
-        proto::Size size{};
-        std::string session;           // attached session's name
+        Outer outer;
         proto::Sessions sessions;
+        std::string session;          // attached session's name
+        char prefix = 'b';
+        bool armed = false;           // the prefix was pressed
+        bool in_paste = false;        // inside a bracketed paste: no prefix detection
+        std::string key_rest;         // a half-received key / mouse sequence (panel open)
         std::int64_t now_ms = 0;
-        std::string notify_style;      // "99" kitty, "777" foot, "9" others
+        std::string notify_style;     // OSC flavour for desktop notifications
+        std::map<std::string, std::int64_t> seen;  // session -> active_ms when last viewed
+
+        // the panel
+        bool open = false;
+        ui::PanelMode mode = ui::PanelMode::list;
+        int selected = 0, scroll = 0, target = -1;
+        std::string input;
+        ui::Target hover;
+        int panel_top = 0, panel_h = 0;  // rows the panel covers
+
+        // what's on screen, for hit testing
+        ui::Canvas bar_cv, panel_cv;
+        std::string toast;
+        // output that arrived while the panel covered the program's rows
+        std::string held_output;
     };
 
-    using Msg = std::variant<Stdin, FromServer, Winch, ServerLost, EscTimeout>;
-    // jaal wants the effect row sorted by name (one canonical type per set).
+    using Msg = std::variant<Stdin, FromServer, Winch, ServerLost, EscTimeout, Tick>;
+    // jaal wants the effect row sorted by name.
     using Cmd = jaal::Cmd<Msg, farewell, to_server, write_tty>;
 
     static Cmd update(Model&, Stdin);
@@ -81,6 +77,7 @@ struct Client {
     static Cmd update(Model&, Winch);
     static Cmd update(Model&, ServerLost);
     static Cmd update(Model&, EscTimeout);
+    static Cmd update(Model&, Tick);
 
     template <class E>
         requires std::constructible_from<Msg, E>

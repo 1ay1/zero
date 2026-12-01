@@ -1,0 +1,390 @@
+#include "zero/client/outer.hpp"
+
+#include <algorithm>
+#include <charconv>
+#include <cstdlib>
+#include <variant>
+#include <vector>
+
+#include <toe/term/update.hpp>
+
+#include "zero/term/snapshot.hpp"
+
+namespace zero::client {
+
+namespace {
+
+std::string cup(int row1, int col1) {
+    return "\x1b[" + std::to_string(row1) + ";" + std::to_string(col1) + "H";
+}
+
+int to_int(std::string_view s, int dflt = 0) {
+    int v = dflt;
+    if (!s.empty()) std::from_chars(s.data(), s.data() + s.size(), v);
+    return v;
+}
+
+std::vector<std::string_view> split(std::string_view s, char sep) {
+    std::vector<std::string_view> out;
+    std::size_t i = 0;
+    for (;;) {
+        const auto j = s.find(sep, i);
+        out.push_back(s.substr(i, j == s.npos ? s.npos : j - i));
+        if (j == s.npos) break;
+        i = j + 1;
+    }
+    return out;
+}
+
+/// Length of the escape sequence at s[0] == ESC; 0 if incomplete.
+std::size_t seq_len(std::string_view s) {
+    if (s.size() < 2) return 0;
+    const unsigned char k = static_cast<unsigned char>(s[1]);
+    if (k == '[') {
+        for (std::size_t i = 2; i < s.size(); ++i) {
+            const unsigned char c = static_cast<unsigned char>(s[i]);
+            if (c >= 0x40 && c <= 0x7e) return i + 1;
+            if (c < 0x20 || c > 0x7e) return i;  // malformed: hand it on as is
+        }
+        return 0;
+    }
+    if (k == ']' || k == 'P' || k == '_' || k == '^' || k == 'X') {
+        for (std::size_t i = 2; i < s.size(); ++i) {
+            if (k == ']' && s[i] == '\a') return i + 1;
+            if (s[i] == '\x1b') {
+                if (i + 1 >= s.size()) return 0;
+                return s[i + 1] == '\\' ? i + 2 : i;
+            }
+        }
+        return s.size() > (16u << 20) ? s.size() : 0;
+    }
+    if (k >= 0x20 && k <= 0x2f) {
+        for (std::size_t i = 2; i < s.size(); ++i) {
+            const unsigned char c = static_cast<unsigned char>(s[i]);
+            if (c >= 0x30 && c <= 0x7e) return i + 1;
+        }
+        return 0;
+    }
+    return 2;
+}
+
+/// Bytes at the end of `s` that start an incomplete UTF-8 sequence.
+std::size_t utf8_tail(std::string_view s) {
+    const std::size_t n = s.size();
+    for (std::size_t back = 1; back <= 3 && back <= n; ++back) {
+        const auto b = static_cast<unsigned char>(s[n - back]);
+        if ((b & 0xC0) == 0x80) continue;  // continuation
+        const std::size_t need = b >= 0xF0 ? 4 : b >= 0xE0 ? 3 : b >= 0xC0 ? 2 : 1;
+        return need > back ? back : 0;
+    }
+    return 0;
+}
+
+struct Csi {
+    char marker = 0;
+    std::string_view params, inter;
+    char final = 0;
+};
+
+Csi parse_csi(std::string_view seq) {
+    Csi c;
+    std::string_view b = seq.substr(2);
+    c.final = b.back();
+    b.remove_suffix(1);
+    if (!b.empty() && b[0] >= 0x3c && b[0] <= 0x3f) {
+        c.marker = b[0];
+        b.remove_prefix(1);
+    }
+    std::size_t pe = 0;
+    while (pe < b.size() && b[pe] >= 0x30 && b[pe] <= 0x3f) ++pe;
+    c.params = b.substr(0, pe);
+    c.inter = b.substr(pe);
+    return c;
+}
+
+/// The SGR parameters out of a DECRPSS reply ("\eP1$r0;1;31m\e\\").
+std::string_view dcs_body(std::string_view reply, std::string_view after) {
+    const auto at = reply.find(after);
+    if (at == reply.npos) return {};
+    auto body = reply.substr(at + after.size());
+    const auto end = body.find('\x1b');
+    return body.substr(0, end);
+}
+
+}  // namespace
+
+Outer::Outer() = default;
+Outer::~Outer() = default;
+Outer::Outer(Outer&&) noexcept = default;
+Outer& Outer::operator=(Outer&&) noexcept = default;
+
+const toe::term::Screen& Outer::screen() const { return m_->screen; }
+
+bool Outer::program_wants_mouse() const {
+    return m_ && m_->screen.mouse_mode() != toe::term::Screen::MouseMode::off;
+}
+
+void Outer::feed(std::string_view bytes) {
+    if (m_) (void)toe::term::feed_output(*m_, bytes);  // replies: none expected (queries are filtered upstream)
+}
+
+std::string Outer::query(std::string_view q) const {
+    std::string out;
+    if (!m_) return out;
+    for (auto& c : toe::term::feed_output(*m_, q))
+        if (auto* w = std::get_if<toe::WriteChild>(&c)) out += w->bytes;
+    return out;
+}
+
+std::string Outer::attach(proto::Size full, int cursor_row) {
+    full_ = full;
+    toe::term::Config cfg;
+    cfg.scrollback_lines = 0;          // the mirror needs the screen, not history
+    cfg.allow_resize_requests = false;
+    m_ = std::make_unique<toe::term::Model>(cfg, toe::Extent{full.cols, full.rows});
+    carry_.clear();
+
+    std::string out;
+    int r = std::clamp(cursor_row, 0, full.rows - 1);
+    // The shell left the cursor on the last row: scroll once (no region yet,
+    // so it lands in native scrollback) to free that row for the bar.
+    if (r >= full.rows - 1) {
+        out += "\r\n";
+        r = full.rows - 2;
+    }
+    const std::string setup = "\x1b[1;" + std::to_string(program_size().rows) + "r" + cup(r + 1, 1);
+    out += setup;
+    feed(setup);
+    bar_ver_ = ~0ull;  // draw the bar
+    return out;
+}
+
+std::string Outer::resize(proto::Size full) {
+    full_ = full;
+    if (!m_) return attach(full, full.rows - 1);
+    toe::term::resize(*m_, toe::Extent{full.cols, full.rows});
+    const std::string region = "\x1b[1;" + std::to_string(program_size().rows) + "r";
+    feed(region);
+    bar_ver_ = ~0ull;
+    return region;  // the server's repaint puts the cursor back
+}
+
+void Outer::reset_session() {
+    // The resync that follows repaints the program rows; keep modes the
+    // mirror tracked, and the region.
+    carry_.clear();
+    bar_ver_ = ~0ull;
+}
+
+std::string Outer::detach() {
+    std::string out = "\x1b[?2026l\x1b[r";  // drop the region (homes the cursor)
+    out += cup(full_.rows, 1);
+    out += "\x1b[0m\x1b[2K";
+    return out;
+}
+
+bool Outer::bar_damaged() const { return m_ && m_->screen.row_version(bar_row()) != bar_ver_; }
+void Outer::ack_bar() { bar_ver_ = m_ ? m_->screen.row_version(bar_row()) : 0; }
+
+std::string Outer::program(std::string_view bytes) {
+    std::string in;
+    if (!carry_.empty()) {
+        in = std::move(carry_);
+        carry_.clear();
+        in.append(bytes);
+        bytes = in;
+    }
+    const int pr = program_size().rows;
+    std::string out;
+    out.reserve(bytes.size() + 16);
+    std::size_t flushed = 0;  // bytes[flushed, i) are passed through but not yet fed
+    const auto flush = [&](std::size_t upto) {
+        if (upto > flushed) {
+            const auto chunk = bytes.substr(flushed, upto - flushed);
+            out.append(chunk);
+            feed(chunk);
+        }
+        flushed = upto;
+    };
+    const auto origin_on = [&] { return query("\x1b[?6$p").find("?6;1$y") != std::string::npos; };
+
+    std::size_t i = 0;
+    while (i < bytes.size()) {
+        const auto esc = bytes.find('\x1b', i);
+        if (esc == bytes.npos) {
+            i = bytes.size();
+            break;
+        }
+        const std::size_t len = seq_len(bytes.substr(esc));
+        if (len == 0) {  // incomplete: wait for the rest
+            flush(esc);
+            carry_.assign(bytes.substr(esc));
+            return out;
+        }
+        const std::string_view seq = bytes.substr(esc, len);
+        std::string replacement;
+        bool replace = false, after_reset = false;
+
+        if (seq[1] == '[') {
+            const Csi c = parse_csi(seq);
+            if (!c.marker && c.inter.empty()) {
+                const auto ps = split(c.params, ';');
+                if (c.final == 'r') {  // DECSTBM: never let the region include the bar row
+                    const int t = ps.size() > 0 ? to_int(ps[0], 1) : 1;
+                    int b = ps.size() > 1 ? to_int(ps[1], 0) : 0;
+                    if (b <= 0 || b > pr) {
+                        b = pr;
+                        replace = true;
+                        replacement = "\x1b[" + std::to_string(t <= 0 ? 1 : t) + ";" + std::to_string(b) + "r";
+                    }
+                } else if ((c.final == 'H' || c.final == 'f' || c.final == 'd') && !ps.empty() &&
+                           to_int(ps[0], 1) > pr) {
+                    flush(esc);
+                    if (!origin_on()) {  // absolute row past the program's last: clamp to it
+                        replace = true;
+                        replacement = "\x1b[" + std::to_string(pr);
+                        if (c.final != 'd' && ps.size() > 1) replacement += ";" + std::string(ps[1]);
+                        replacement += c.final;
+                    }
+                } else if (c.final == 'e') {  // VPR: relative, but bounded by the SCREEN
+                    flush(esc);
+                    const int n = std::max(1, ps.empty() ? 1 : to_int(ps[0], 1));
+                    if (m_->screen.cursor().row.get() + 1 + n > pr && !origin_on()) {
+                        replace = true;
+                        replacement = "\x1b[" + std::to_string(pr) + "d";
+                    }
+                }
+            } else if (c.inter == "!" && c.final == 'p') {
+                after_reset = true;  // DECSTR resets the margins
+            }
+        } else if (seq == "\x1b" "c") {
+            after_reset = true;  // RIS
+        }
+
+        if (replace) {
+            flush(esc);
+            out += replacement;
+            feed(replacement);
+            flushed = esc + len;
+        }
+        if (after_reset) {
+            flush(esc + len);
+            const std::string r = region_keeping_cursor();
+            out += r;
+            feed(r);
+        }
+        i = esc + len;
+    }
+    // Hold an incomplete UTF-8 character so zero's own drawing can never
+    // land in the middle of one.
+    const std::size_t tail = utf8_tail(bytes.substr(flushed));
+    flush(bytes.size() - tail);
+    if (tail) carry_.assign(bytes.substr(bytes.size() - tail));
+    return out;
+}
+
+std::string Outer::region_keeping_cursor() const {
+    // DECSTBM homes the cursor: put it (and everything else) back.
+    const std::string restore = ui_end();
+    return "\x1b[1;" + std::to_string(program_size().rows) + "r" + restore;
+}
+
+std::string Outer::ui_begin() const {
+    const auto& s = m_->screen;
+    std::string out;
+    out += "\x1b[?25l";
+    if (s.insert_mode()) out += "\x1b[4l";
+    if (query("\x1b[?69$p").find("?69;1$y") != std::string::npos) out += "\x1b[?69l";
+    if (query("\x1b[?6$p").find("?6;1$y") != std::string::npos) out += "\x1b[?6l";
+    out += "\x1b(B\x0f\x1b[0m";
+    return out;
+}
+
+std::string Outer::ui_end() const {
+    const auto& s = m_->screen;
+    // DECCIR: cursor position, wrap flag, origin, GL, designations.
+    const std::string cir = query("\x1b[1$w");
+    const auto f = split(dcs_body(cir, "1$u"), ';');
+    if (f.size() < 10) return "\x1b[0m\x1b[?25h";  // can't happen with toe; stay usable
+    const int row = to_int(f[0], 1), col = to_int(f[1], 1);
+    const int flags = f[5].empty() ? 0 : (static_cast<unsigned char>(f[5][0]) & 0x3f);
+    const bool wrap = flags & 8, origin = flags & 1;
+    const bool use_g1 = f[6] == "1";
+    const std::string_view desig = f[9];
+    const std::string sgr(dcs_body(query("\x1bP$qm\x1b\\"), "1$r"));  // "0;1;31m"
+    const bool autowrap = query("\x1b[?7$p").find("?7;1$y") != std::string::npos;
+    const bool lrmm = query("\x1b[?69$p").find("?69;1$y") != std::string::npos;
+
+    std::string out;
+    int top = 1, left = 1;
+    if (lrmm) {
+        const auto m = split(dcs_body(query("\x1bP$qs\x1b\\"), "1$r"), ';');
+        out += "\x1b[?69h";
+        if (m.size() == 2) {
+            left = to_int(m[0], 1);
+            out += "\x1b[" + std::string(m[0]) + ";" + std::to_string(to_int(m[1], 1)) + "s";
+        }
+    }
+    if (origin) {
+        const auto r = split(dcs_body(query("\x1bP$qr\x1b\\"), "1$r"), ';');
+        if (!r.empty()) top = to_int(r[0], 1);
+        out += "\x1b[?6h";  // homes the cursor; positioned next
+    }
+    const int rr = origin ? row - top + 1 : row;
+    const int cc = (origin && lrmm) ? col - left + 1 : col;
+    if (wrap && autowrap) {
+        // Re-create the pending wrap the way a terminal does: by writing the
+        // last column's glyph again (charset is ASCII, IRM is off here).
+        int pcol = col;
+        const auto cells = s.row(toe::Row{row - 1});
+        if (pcol >= 2 && static_cast<std::size_t>(pcol - 1) < cells.size() && cells[static_cast<std::size_t>(pcol - 1)].spacer())
+            --pcol;
+        out += cup(rr, cc - (col - pcol));
+        if (static_cast<std::size_t>(pcol - 1) < cells.size()) {
+            const auto& cell = cells[static_cast<std::size_t>(pcol - 1)];
+            out += term::sgr_for(cell.pen);
+            term::append_utf8(out, cell.cp < 0x20 ? U' ' : cell.cp);
+            for (char32_t mk : s.marks_of(cell)) term::append_utf8(out, mk);
+        }
+    } else {
+        out += cup(rr, cc);
+    }
+    out += "\x1b[" + (sgr.empty() ? std::string("0m") : sgr);
+    if (s.insert_mode()) out += "\x1b[4h";
+    out += "\x1b(";
+    out += (desig.size() > 0 && desig[0] == '0') ? '0' : 'B';
+    out += "\x1b)";
+    out += (desig.size() > 1 && desig[1] == '0') ? '0' : 'B';
+    out += use_g1 ? '\x0e' : '\x0f';
+    if (s.cursor_shown()) out += "\x1b[?25h";
+    return out;
+}
+
+std::string Outer::frame(std::string body) const {
+    if (body.empty()) return body;
+    std::string out = "\x1b[?2026h";
+    out += body;
+    if (!m_ || !m_->screen.sync_active()) out += "\x1b[?2026l";
+    return out;
+}
+
+std::string Outer::restore_rows(int top, int bottom) const {
+    return term::paint_rows(*m_, top, std::min(bottom, program_size().rows - 1));
+}
+
+std::string Outer::program_mouse() const {
+    using MM = toe::term::Screen::MouseMode;
+    const auto& s = m_->screen;
+    std::string out = "\x1b[?1003l\x1b[?1002l\x1b[?1000l\x1b[?9l\x1b[?1006l\x1b[?1005l\x1b[?1015l\x1b[?1016l";
+    switch (s.mouse_mode()) {
+        case MM::off: break;
+        case MM::x10: out += "\x1b[?9h"; break;
+        case MM::normal: out += "\x1b[?1000h"; break;
+        case MM::button: out += "\x1b[?1002h"; break;
+        case MM::any: out += "\x1b[?1003h"; break;
+    }
+    if (const int e = s.mouse_encoding()) out += "\x1b[?" + std::to_string(e) + "h";
+    return out;
+}
+
+}  // namespace zero::client

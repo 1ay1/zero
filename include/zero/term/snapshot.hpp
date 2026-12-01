@@ -18,6 +18,7 @@
 
 namespace toe::term {
 struct Model;
+struct Pen;
 }
 
 namespace zero::term {
@@ -49,6 +50,14 @@ struct SnapshotOptions {
 
 /// The last `n` non-blank lines of the screen as plain text, for previews.
 [[nodiscard]] std::vector<std::string> plain_tail(const toe::term::Model& m, int n, int max_cols);
+
+/// Repaint live rows [first, last] (0-based, inclusive) exactly as the model
+/// holds them, with absolute positioning (origin mode must be off). Leaves
+/// the pen at default. For putting back rows a UI was drawn over.
+[[nodiscard]] std::string paint_rows(const toe::term::Model& m, int first, int last);
+
+/// "\x1b[...m" that selects exactly this rendition.
+[[nodiscard]] std::string sgr_for(const toe::term::Pen& p);
 
 void append_utf8(std::string& out, char32_t cp);
 

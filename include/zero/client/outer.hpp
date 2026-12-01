@@ -1,0 +1,106 @@
+#pragma once
+// The OUTER terminal: the user's real terminal, as zero shares it with the
+// program running in the session.
+//
+// Layout. The terminal has R rows. The program gets the top R-1 (its pty is
+// one row shorter) and zero's tab bar owns row R. A scroll region 1..R-1
+// keeps the program's scrolling above the bar, and because that region is
+// anchored at the top row, every terminal (xterm, kitty, Alacritty, VTE,
+// Ghostty, WezTerm, foot) still saves the lines scrolled off it into its own
+// scrollback. Native scrollback, native wheel, native selection; the bar
+// never moves.
+//
+// The mirror. A toe model of the outer terminal, fed every byte the program
+// sends it but NOT zero's own drawing. So it always knows what the terminal
+// would show without zero's UI, which is what lets zero:
+//   - draw its UI and then restore the cursor, pen, charsets, origin and
+//     pending-wrap state exactly (asked of the mirror through the terminal
+//     report protocol: DECCIR, DECRQSS, DECRQM), without touching the
+//     program's DECSC slot;
+//   - put back any rows a panel covered, cell for cell;
+//   - notice when the program wrote over the bar (ED, DECALN, a rectangle
+//     op) and redraw it.
+//
+// The rewrite. A handful of program controls mean "the whole screen", which
+// on the outer terminal includes the bar row. They are narrowed to the
+// program's rows: DECSTBM resets and oversized bottoms, absolute row
+// addressing past the program's last row (CUP/HVP/VPA, VPR), and the region
+// is put back after DECSTR/RIS. Everything else passes through untouched.
+
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <string_view>
+
+#include "zero/proto/protocol.hpp"
+
+namespace toe::term {
+struct Model;
+class Screen;
+}  // namespace toe::term
+
+namespace zero::client {
+
+class Outer {
+public:
+    Outer();
+    ~Outer();
+    Outer(Outer&&) noexcept;
+    Outer& operator=(Outer&&) noexcept;
+
+    /// Fresh mirror for a terminal of `full` size. Returns the bytes that
+    /// take over the terminal: make room for the bar below `cursor_row`
+    /// (0-based row the shell left the cursor on), set the region, put the
+    /// cursor back.
+    [[nodiscard]] std::string attach(proto::Size full, int cursor_row);
+    /// The terminal was resized. Returns the bytes that re-establish the
+    /// layout (the server then repaints the program rows).
+    [[nodiscard]] std::string resize(proto::Size full);
+    /// A new session's resync is about to arrive: forget the old one.
+    void reset_session();
+    /// Give the terminal back: drop the region, clear the bar row, leave the
+    /// cursor where a shell prompt should go.
+    [[nodiscard]] std::string detach();
+
+    /// Program output -> the bytes to write to the terminal (rewritten
+    /// where needed). Feeds the mirror. Holds back an incomplete trailing
+    /// sequence until its next chunk.
+    [[nodiscard]] std::string program(std::string_view bytes);
+
+    /// Bracket zero's own drawing. `begin` hides the cursor and puts the
+    /// terminal in a known state (origin off, IRM off, ASCII, plain pen);
+    /// `end` restores exactly what the program had.
+    /// Wrap one frame of output in synchronized output, unless the program
+    /// is itself mid-frame (then its own end marker closes it).
+    [[nodiscard]] std::string frame(std::string body) const;
+    [[nodiscard]] std::string ui_begin() const;
+    [[nodiscard]] std::string ui_end() const;
+    /// Repaint program rows [top, bottom] (0-based) from the mirror.
+    [[nodiscard]] std::string restore_rows(int top, int bottom) const;
+    /// Mouse reporting as the program asked for it (to hand the mouse back).
+    [[nodiscard]] std::string program_mouse() const;
+
+    /// The program wrote over the bar row since the last ack_bar().
+    [[nodiscard]] bool bar_damaged() const;
+    void ack_bar();
+
+    [[nodiscard]] proto::Size full() const noexcept { return full_; }
+    [[nodiscard]] proto::Size program_size() const noexcept {
+        return {full_.cols, static_cast<std::uint16_t>(full_.rows > 1 ? full_.rows - 1 : 1)};
+    }
+    [[nodiscard]] int bar_row() const noexcept { return full_.rows - 1; }
+    [[nodiscard]] const toe::term::Screen& screen() const;
+    [[nodiscard]] bool program_wants_mouse() const;
+
+private:
+    [[nodiscard]] std::string query(std::string_view q) const;
+    void feed(std::string_view bytes);
+    [[nodiscard]] std::string region_keeping_cursor() const;
+
+    std::unique_ptr<toe::term::Model> m_;
+    proto::Size full_{80, 24};
+    std::string carry_;
+    std::uint64_t bar_ver_ = 0;
+};
+
+}  // namespace zero::client

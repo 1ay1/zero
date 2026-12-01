@@ -1,12 +1,15 @@
 // The client's host: the terminal (raw stdin, stdout) and the server socket.
 
+#include <algorithm>
 #include <cerrno>
+#include <charconv>
 #include <chrono>
 #include <climits>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -115,10 +118,15 @@ public:
     }
 
     void release() {
-        const std::string_view reset = term::reset_modes();
-        sys::write_all(1, reset.data(), reset.size());
+        // Give the terminal back on every path out (detach, server gone, a
+        // signal): drop zero's scroll region, clear the bar row, and leave
+        // the cursor on the last row where the shell's prompt goes.
+        const proto::Size sz = sys::tty_size(1);
+        std::string out = "\x1b[?2026l\x1b[r\x1b[" + std::to_string(sz.rows) + ";1H\x1b[0m\x1b[2K";
+        out += term::reset_modes();
+        sys::write_all(1, out.data(), out.size());
         raw_.restore();
-        if (!farewell_.empty()) std::fprintf(stderr, "\r\n\x1b[2m[zero]\x1b[0m %s\r\n", farewell_.c_str());
+        if (!farewell_.empty()) std::fprintf(stderr, "\x1b[2m[zero]\x1b[0m %s\r\n", farewell_.c_str());
     }
 
 private:
@@ -129,6 +137,31 @@ private:
     std::string farewell_;
     bool done_ = false;
 };
+
+namespace {
+/// Where the shell left the cursor: CPR from the terminal, waited for
+/// briefly (0-based row; the last row if the terminal doesn't answer).
+int cursor_row(proto::Size size) {
+    sys::write_all(1, "\x1b[6n", 4);
+    std::string got;
+    for (int i = 0; i < 20; ++i) {  // up to ~400 ms
+        pollfd p{0, POLLIN, 0};
+        if (::poll(&p, 1, 20) > 0) {
+            char buf[64];
+            const ssize_t n = ::read(0, buf, sizeof buf);
+            if (n > 0) got.append(buf, static_cast<std::size_t>(n));
+        }
+        const auto r = got.find("\x1b[");
+        const auto e = got.find('R', r == got.npos ? 0 : r);
+        if (r != got.npos && e != got.npos) {
+            int row = 0;
+            std::from_chars(got.data() + r + 2, got.data() + e, row);
+            return std::clamp(row - 1, 0, size.rows - 1);
+        }
+    }
+    return size.rows - 1;
+}
+}  // namespace
 
 int attach(const AttachOptions& opt) {
     if (!::isatty(0) || !::isatty(1)) {
@@ -156,18 +189,6 @@ int attach(const AttachOptions& opt) {
         }
     }
 
-    proto::Hello hello;
-    hello.mode = proto::HelloMode::attach;
-    hello.size = sys::tty_size(1);
-    hello.session = opt.session;
-    hello.create = opt.create;
-    hello.history = opt.history;
-    hello.command = opt.command;
-    if (char cwd[PATH_MAX]; ::getcwd(cwd, sizeof cwd)) hello.cwd = cwd;
-    if (const char* t = std::getenv("TERM")) hello.term = t;
-    if (const char* t = std::getenv("COLORTERM")) hello.colorterm = t;
-    send_frame(sock->get(), hello);
-
     sys::RawMode raw{0};
     if (!raw.active()) {
         std::fprintf(stderr, "zero: couldn't put the terminal in raw mode\n");
@@ -176,7 +197,28 @@ int attach(const AttachOptions& opt) {
 
     Client::Model model;
     model.prefix = opt.prefix;
-    model.size = hello.size;
+    proto::Size full = sys::tty_size(1);
+    if (full.rows < 4) full.rows = 24;
+    {
+        // Take the terminal: the last row becomes zero's bar, the program
+        // gets the rows above it.
+        const std::string setup = model.outer.attach(full, cursor_row(full));
+        sys::write_all(1, setup.data(), setup.size());
+    }
+
+    proto::Hello hello;
+    hello.mode = proto::HelloMode::attach;
+    hello.size = model.outer.program_size();
+    hello.session = opt.session;
+    hello.create = opt.create;
+    hello.history = opt.history;
+    hello.command = opt.command;
+    if (char cwd[PATH_MAX]; ::getcwd(cwd, sizeof cwd)) hello.cwd = cwd;
+    if (const char* t = std::getenv("TERM")) hello.term = t;
+    if (const char* t = std::getenv("COLORTERM")) hello.colorterm = t;
+    send_frame(sock->get(), hello);
+    send_frame(sock->get(), proto::List{});
+
     const std::string term = hello.term;
     model.notify_style = term == "xterm-kitty" ? "99" : term.starts_with("foot") ? "777" : "9";
 

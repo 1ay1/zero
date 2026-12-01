@@ -388,11 +388,16 @@ Cmd Server::update(Model& m, FromClient f) {
     Fx fx;
     if (!it->second.hello && !std::holds_alternative<proto::Hello>(f.msg)) return Cmd::none();
     std::visit(OnClient{m, it->second, fx, f.now_ms}, f.msg);
+    // Anything but typing, resizing and queries can change what the tab bar shows.
+    if (!std::holds_alternative<proto::Input>(f.msg) && !std::holds_alternative<proto::Resize>(f.msg) &&
+        !std::holds_alternative<proto::List>(f.msg) && !std::holds_alternative<proto::Redraw>(f.msg))
+        m.sessions_dirty = true;
     return fx.done();
 }
 
 Cmd Server::update(Model& m, ClientGone g) {
     m.clients.erase(g.id);
+    m.sessions_dirty = true;
     return Cmd::none();
 }
 
@@ -402,6 +407,7 @@ Cmd Server::update(Model& m, PtyData d) {
     Fx fx;
     s->active_ms = d.now_ms;
     toe::term::Model& t = *s->term;
+    const std::string title_before = t.title;
 
     const bool attached = clients_of(m, s->id) > 0;
     for (auto& cmd : toe::term::feed_output(t, d.bytes, d.now_ms)) {
@@ -409,10 +415,13 @@ Cmd Server::update(Model& m, PtyData d) {
             fx.cmds.emplace_back(ToPty{s->id, std::move(w->bytes)});
         } else if (std::holds_alternative<toe::RingBell>(cmd) && !attached && !s->bell) {
             s->bell = true;
+            m.sessions_dirty = true;
             for (auto& [_, c] : m.clients)
                 if (c.attach_mode) fx.notice(c, proto::Level::warning, s->name, "🔔 bell in " + s->name);
         }
     }
+    // Background activity and title changes show on every client's tab bar.
+    if (!attached || t.title != title_before) m.sessions_dirty = true;
 
     // A command finished while nobody was watching: say so, wherever they are.
     if (const auto* b = t.commands.last_completed(); b && b->id != s->seen_command) {
@@ -447,6 +456,7 @@ Cmd Server::update(Model& m, PtyData d) {
 
 Cmd Server::update(Model& m, PtyClosed p) {
     Fx fx;
+    m.sessions_dirty = true;
     return end_session(m, p.id, "exited", fx);
 }
 
@@ -463,6 +473,7 @@ Cmd Server::update(Model& m, SpawnFailed f) {
 
 Cmd Server::update(Model& m, Foreground f) {
     if (Session* s = find(m, f.id)) {
+        if (s->program != f.program) m.sessions_dirty = true;
         s->program = std::move(f.program);
         if (!f.cwd.empty()) s->cwd = std::move(f.cwd);
     }
@@ -479,10 +490,25 @@ Cmd Server::update(Model& m, Tick) {
     return fx.done();
 }
 
+Cmd Server::update(Model& m, Push) {
+    if (!m.sessions_dirty) return Cmd::none();
+    m.sessions_dirty = false;
+    Fx fx;
+    const proto::Sessions list = listing(m);
+    for (auto& [_, c] : m.clients)
+        if (c.attach_mode && c.hello) fx.send(c, list);
+    return fx.done();
+}
+
 Server::Sub Server::subscribe(const Model& m) {
     using namespace std::chrono_literals;
-    if (!subs_key(m)) return Sub::none();
-    return Sub::every(33ms, Tick{});
+    const auto [repaint, push] = subs_key(m);
+    std::vector<Sub> subs;
+    if (repaint) subs.push_back(Sub::every(33ms, Tick{}));
+    if (push) subs.push_back(Sub::every(200ms, Push{}));
+    if (subs.empty()) return Sub::none();
+    if (subs.size() == 1) return std::move(subs.front());
+    return Sub::batch(std::move(subs));
 }
 
 }  // namespace zero::server
