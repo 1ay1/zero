@@ -1,0 +1,158 @@
+#include <charconv>
+
+#include "zero/client/keys.hpp"
+
+namespace zero::keys {
+
+namespace {
+
+/// Decode one UTF-8 codepoint; returns its length (0 = incomplete).
+std::size_t utf8(std::string_view s, char32_t& cp) {
+    const auto b = static_cast<unsigned char>(s[0]);
+    std::size_t n = b < 0x80 ? 1 : (b >> 5) == 6 ? 2 : (b >> 4) == 14 ? 3 : (b >> 3) == 30 ? 4 : 1;
+    if (s.size() < n) return 0;
+    if (n == 1) {
+        cp = b;
+        return 1;
+    }
+    cp = b & (0x7f >> n);
+    for (std::size_t i = 1; i < n; ++i) cp = (cp << 6) | (static_cast<unsigned char>(s[i]) & 0x3f);
+    return n;
+}
+
+void mods(Key& k, int m) {
+    m = m > 0 ? m - 1 : 0;
+    k.shift = m & 1;
+    k.alt = m & 2;
+    k.ctrl = m & 4;
+}
+
+std::vector<int> params(std::string_view p) {
+    // "98:66;5:1" → {98, 5}: kitty sub-parameters (shifted key, event type)
+    // ride after ':' and are dropped.
+    std::vector<int> out;
+    int v = 0;
+    bool any = false, sub = false;
+    for (char ch : p) {
+        if (ch == ';') {
+            out.push_back(any ? v : 1);
+            v = 0;
+            any = sub = false;
+        } else if (ch == ':') {
+            sub = true;
+        } else if (!sub && ch >= '0' && ch <= '9') {
+            v = v * 10 + (ch - '0');
+            any = true;
+        }
+    }
+    out.push_back(any ? v : 1);
+    return out;
+}
+
+/// CSI sequence → key. `body` is between ESC [ and the final byte.
+std::optional<Key> csi_key(std::string_view body, char final) {
+    Key k;
+    const auto ps = params(body);
+    if (ps.size() > 1) mods(k, ps[1]);
+    switch (final) {
+        case 'A': k.special = Special::up; return k;
+        case 'B': k.special = Special::down; return k;
+        case 'C': k.special = Special::right; return k;
+        case 'D': k.special = Special::left; return k;
+        case 'H': k.special = Special::home; return k;
+        case 'F': k.special = Special::end; return k;
+        case 'Z': k.special = Special::backtab; return k;
+        case '~':
+            switch (ps[0]) {
+                case 1: case 7: k.special = Special::home; return k;
+                case 4: case 8: k.special = Special::end; return k;
+                case 3: k.special = Special::del; return k;
+                case 5: k.special = Special::page_up; return k;
+                case 6: k.special = Special::page_down; return k;
+                default: return std::nullopt;
+            }
+        case 'u': {
+            const int code = ps[0];
+            switch (code) {
+                case 13: k.special = Special::enter; return k;
+                case 9: k.special = Special::tab; return k;
+                case 27: k.special = Special::escape; return k;
+                case 127: k.special = Special::backspace; return k;
+                default: k.cp = static_cast<char32_t>(code); return k;
+            }
+        }
+        default: return std::nullopt;
+    }
+}
+
+}  // namespace
+
+std::vector<Key> decode(std::string_view in, std::string& rest, bool final_flush) {
+    std::vector<Key> out;
+    std::size_t i = 0;
+    while (i < in.size()) {
+        const auto b = static_cast<unsigned char>(in[i]);
+        if (b == 0x1b) {
+            if (i + 1 >= in.size()) {
+                if (!final_flush) break;
+                out.push_back({.special = Special::escape});
+                ++i;
+                continue;
+            }
+            const char k = in[i + 1];
+            if (k == '[' || k == 'O') {
+                std::size_t j = i + 2;
+                while (j < in.size() && (static_cast<unsigned char>(in[j]) < 0x40 || static_cast<unsigned char>(in[j]) > 0x7e)) ++j;
+                if (j >= in.size()) {
+                    if (!final_flush) break;
+                    i = in.size();
+                    continue;
+                }
+                if (auto key = csi_key(in.substr(i + 2, j - i - 2), in[j])) out.push_back(*key);
+                i = j + 1;
+                continue;
+            }
+            // ESC + char = Alt+char
+            char32_t cp = 0;
+            const std::size_t n = utf8(in.substr(i + 1), cp);
+            if (n == 0) break;
+            Key key{.cp = cp, .alt = true};
+            if (cp == 0x7f) key = {.special = Special::backspace, .alt = true};
+            out.push_back(key);
+            i += 1 + n;
+            continue;
+        }
+        if (b == '\r' || b == '\n') { out.push_back({.special = Special::enter}); ++i; continue; }
+        if (b == '\t') { out.push_back({.special = Special::tab}); ++i; continue; }
+        if (b == 0x7f || b == 0x08) { out.push_back({.special = Special::backspace}); ++i; continue; }
+        if (b < 0x20) {
+            out.push_back({.cp = static_cast<char32_t>(b == 0 ? ' ' : b + 0x60), .ctrl = true});
+            ++i;
+            continue;
+        }
+        char32_t cp = 0;
+        const std::size_t n = utf8(in.substr(i), cp);
+        if (n == 0) break;
+        out.push_back({.cp = cp});
+        i += n;
+    }
+    rest.assign(in.substr(i));
+    return out;
+}
+
+std::size_t match_prefix(std::string_view in, char letter) {
+    if (in.empty()) return 0;
+    if (static_cast<unsigned char>(in[0]) == static_cast<unsigned char>(letter & 0x1f)) return 1;
+    // kitty: ESC [ <code> ; <mods> u   (mods 5 = ctrl, possibly with :event)
+    if (in.size() >= 6 && in[0] == '\x1b' && in[1] == '[') {
+        const auto end = in.find('u', 2);
+        if (end == std::string_view::npos || end > 24) return 0;
+        const auto ps = params(in.substr(2, end - 2));
+        if (ps.size() >= 2 && ps[0] == static_cast<unsigned char>(letter) && ((ps[1] - 1) & 4) &&
+            !((ps[1] - 1) & ~(4 | 64 | 128)))  // ctrl, ignoring caps/num lock
+            return end + 1;
+    }
+    return 0;
+}
+
+}  // namespace zero::keys

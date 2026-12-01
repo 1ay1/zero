@@ -1,0 +1,77 @@
+#pragma once
+// Turning a toe screen back into terminal bytes.
+//
+// zero's whole trick: the outer terminal is NOT a canvas zero repaints (that
+// is what breaks scrollback in tmux/screen). Live output goes to it verbatim,
+// so lines scroll into the terminal's OWN scrollback. These functions are only
+// for re-synchronising a terminal with a session: attach, switch, a client
+// that fell behind. They stream history as ordinary lines (so it lands in
+// native scrollback, soft wraps intact so the terminal can reflow it), then
+// the live screen, then the modes the program had set.
+
+#include <cstdint>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "zero/proto/protocol.hpp"
+
+namespace toe::term {
+struct Model;
+}
+
+namespace zero::term {
+
+struct SnapshotOptions {
+    /// Wipe the terminal's screen AND scrollback first (a session switch:
+    /// the scrollback should be the new session's). Off for a first attach,
+    /// so whatever was in the terminal before stays above.
+    bool clear_scrollback = false;
+    /// History rows to replay; 0 = all of it.
+    std::uint32_t history = 0;
+    /// Prefix for the window title ("[name] "), empty for none.
+    std::string title_prefix;
+};
+
+/// Full resync: history + screen + modes + cursor. Wrapped in synchronized
+/// output so it lands as one frame.
+[[nodiscard]] std::string render_full(const toe::term::Model& m, const SnapshotOptions& opt);
+
+/// Repaint just the visible grid in place (absolute positioning, no
+/// scrolling), cropped/padded to `size`. Never touches scrollback: safe for a
+/// mirror client of another size, or after an overlay was drawn over a
+/// full-screen program.
+[[nodiscard]] std::string render_viewport(const toe::term::Model& m, proto::Size size);
+
+/// The modes a program can leave set in the outer terminal, switched off:
+/// what a detaching client writes so the shell it returns to is sane.
+[[nodiscard]] std::string_view reset_modes() noexcept;
+
+/// The last `n` non-blank lines of the screen as plain text, for previews.
+[[nodiscard]] std::vector<std::string> plain_tail(const toe::term::Model& m, int n, int max_cols);
+
+void append_utf8(std::string& out, char32_t cp);
+
+// ── passthrough filter ────────────────────────────────────────────────────
+
+/// Streams a program's output to the outer terminal unchanged EXCEPT:
+///   - queries (DA, DSR/CPR, DECRQM, XTVERSION, kitty-keyboard query, colour
+///     queries, DECRQSS, XTGETTCAP, window reports) are dropped: the server's
+///     emulator answers them, and N attached terminals answering too would
+///     put N replies in the program's input;
+///   - OSC 0/2 titles get the session prefix, so the window says where you are.
+/// Escape sequences split across reads are held until complete.
+class PassFilter {
+public:
+    void set_title_prefix(std::string p) { prefix_ = std::move(p); }
+    void feed(std::string_view in, std::string& out);
+    /// Drop any half-parsed sequence (after a resync).
+    void reset() noexcept { pending_.clear(); }
+
+private:
+    bool emit_sequence(std::string_view seq, std::string& out);  // false: incomplete
+    std::string prefix_;
+    std::string pending_;
+};
+
+}  // namespace zero::term

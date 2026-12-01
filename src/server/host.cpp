@@ -1,0 +1,368 @@
+// The server's host: every fd lives here. Listening socket, client sockets
+// (handshake, framing, buffered writes with backpressure) and pty masters.
+
+#include <cerrno>
+#include <chrono>
+#include <csignal>
+#include <cstdio>
+#include <cstring>
+#include <map>
+#include <sys/socket.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include "zero/server/server.hpp"
+
+namespace zero::server {
+
+namespace {
+
+using jaal::readiness;
+using Registration = jaal::platform::native_reactor::registration;
+
+constexpr std::uint64_t kListen = 1;
+constexpr std::uint64_t kClientBit = 1ull << 32;
+constexpr std::uint64_t kPtyBit = 2ull << 32;
+constexpr std::size_t kPauseAt = 1u << 20;    // pause a pty when a client lags by 1 MiB
+constexpr std::size_t kResumeAt = 256u << 10;  // ...and resume once it's under 256 KiB
+
+std::int64_t now_ms() {
+    using namespace std::chrono;
+    return duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
+}
+
+std::string handshake_bytes() {
+    std::string h(proto::kMagic, sizeof proto::kMagic);
+    const auto fp = wire::to_le(proto::kFingerprint);
+    h.append(reinterpret_cast<const char*>(&fp), sizeof fp);
+    return h;
+}
+
+}  // namespace
+
+class Host {
+public:
+    using event_type = std::variant<Accepted, FromClient, ClientGone, PtyData, PtyClosed, Foreground>;
+    using Cx = jaal::host_context<Host>;
+
+    explicit Host(Fd listen) : listen_{std::move(listen)} {}
+
+    void attach(Cx& cx) {
+        cx_ = &cx;
+        auto reg = cx.watch(listen_.get(), jaal::interest::read, kListen);
+        if (!reg) { cx.stop(70); return; }
+        listen_reg_.emplace(std::move(*reg));
+    }
+
+    void on_ready(Cx& cx, const readiness& r) {
+        if (r.token == kListen) return accept_all(cx);
+        const std::uint32_t id = static_cast<std::uint32_t>(r.token);
+        if (r.token & kPtyBit) return pty_ready(cx, SessionId{id}, r);
+        if (r.token & kClientBit) return client_ready(cx, ClientId{id}, r);
+    }
+
+    void on_signal(Cx&, jaal::sig s) {
+        if (s != jaal::sig::child) return;
+        int st = 0;
+        while (::waitpid(-1, &st, WNOHANG) > 0) {}  // reap; a session ends when its pty closes
+    }
+
+    // ── effects ─────────────────────────────────────────────────────────
+
+    void handle(ToClient t) {
+        auto it = conns_.find(t.id);
+        if (it == conns_.end()) return;
+        Conn& c = it->second;
+        c.session = t.session;
+        c.out.append(t.frames);
+        flush(c);
+        if (c.pending() > kPauseAt) set_paused(t.session, true);
+    }
+
+    void handle(DropClient d) {
+        auto it = conns_.find(d.id);
+        if (it == conns_.end()) return;
+        it->second.closing = true;
+        flush(it->second);
+        if (it->second.pending() == 0) conns_.erase(it);
+    }
+
+    void handle(ToPty t) {
+        auto it = ptys_.find(t.id);
+        if (it == ptys_.end()) return;
+        it->second.out.append(t.bytes);
+        flush_pty(it->first, it->second);
+    }
+
+    void handle(SizePty s) {
+        if (auto it = ptys_.find(s.id); it != ptys_.end()) sys::set_pty_size(it->second.master.get(), s.size);
+    }
+
+    Server::Msg handle(Spawn s) {
+        auto sp = sys::spawn_pty(s.spec);
+        if (!sp) return SpawnFailed{s.id, sp.error()};
+        Pty& p = ptys_[s.id];
+        p.master = std::move(sp->master);
+        p.pid = sp->pid;
+        watch_pty(s.id, p);
+        return Spawned{s.id, p.pid};
+    }
+
+    void handle(Hangup h) {
+        auto it = ptys_.find(h.id);
+        if (it == ptys_.end()) return;
+        const pid_t pid = it->second.pid;
+        ptys_.erase(it);  // closing the master hangs up the terminal
+        if (pid > 0) ::kill(-pid, SIGHUP);
+    }
+
+    void release() {
+        conns_.clear();
+        for (auto& [_, p] : ptys_)
+            if (p.pid > 0) ::kill(-p.pid, SIGHUP);
+        ptys_.clear();
+        listen_reg_.reset();
+        listen_.reset();
+        if (auto path = sys::socket_path()) ::unlink(path->c_str());
+    }
+
+private:
+    struct Conn {
+        Fd fd;
+        std::optional<Registration> reg;
+        std::string hs;       // the client's handshake bytes, until complete
+        bool hs_ok = false;
+        wire::FrameReader<proto::ClientMsg> frames;
+        std::string out;
+        std::size_t out_off = 0;
+        bool watching_write = false;
+        bool closing = false;
+        SessionId session{};
+        [[nodiscard]] std::size_t pending() const noexcept { return out.size() - out_off; }
+    };
+
+    struct Pty {
+        Fd master;
+        pid_t pid = -1;
+        pid_t fg = -1;
+        int cwd_age = 0;
+        std::string fg_name, fg_cwd;
+        std::optional<Registration> reg;
+        bool paused = false;
+        bool watching_write = false;
+        std::string out;
+    };
+
+    void accept_all(Cx& cx) {
+        for (;;) {
+            const int fd = ::accept4(listen_.get(), nullptr, nullptr, SOCK_NONBLOCK | SOCK_CLOEXEC);
+            if (fd < 0) {
+                if (errno == EINTR) continue;
+                return;  // EAGAIN, or out of fds: try again on the next wake
+            }
+            const ClientId id{next_client_++};
+            Conn& c = conns_[id];
+            c.fd.reset(fd);
+            auto reg = cx.watch(fd, jaal::interest::read, kClientBit | id.v);
+            if (!reg) { conns_.erase(id); continue; }
+            c.reg.emplace(std::move(*reg));
+            c.out = handshake_bytes();
+            flush(c);
+            cx.emit(Accepted{id, now_ms()});
+        }
+    }
+
+    void client_ready(Cx& cx, ClientId id, const readiness& r) {
+        auto it = conns_.find(id);
+        if (it == conns_.end()) return;
+        if (r.writable) {
+            flush(it->second);
+            if (it->second.closing && it->second.pending() == 0) return gone(cx, id);
+        }
+        if (r.readable && !read_client(cx, id)) return;
+        if ((r.hangup || r.error) && conns_.contains(id)) gone(cx, id);
+    }
+
+    /// false when the connection is gone
+    bool read_client(Cx& cx, ClientId id) {
+        char buf[64 * 1024];
+        for (;;) {
+            auto it = conns_.find(id);
+            if (it == conns_.end()) return false;
+            Conn& c = it->second;
+            const ssize_t n = ::read(c.fd.get(), buf, sizeof buf);
+            if (n == 0) { gone(cx, id); return false; }
+            if (n < 0) {
+                if (errno == EINTR) continue;
+                if (errno == EAGAIN || errno == EWOULDBLOCK) return true;
+                gone(cx, id);
+                return false;
+            }
+            std::string_view data{buf, static_cast<std::size_t>(n)};
+            if (!c.hs_ok) {
+                const std::size_t want = 16 - c.hs.size();
+                c.hs.append(data.substr(0, want));
+                data.remove_prefix(std::min(want, data.size()));
+                if (c.hs.size() < 16) continue;
+                if (c.hs != handshake_bytes()) { gone(cx, id); return false; }  // other version: refuse
+                c.hs_ok = true;
+            }
+            c.frames.feed(data);
+            for (;;) {
+                auto msg = c.frames.next();
+                if (!msg) {
+                    std::fprintf(stderr, "zero: client %u sent a bad frame (%.*s); dropping it\n", id.v,
+                                 static_cast<int>(wire::describe(msg.error()).size()), wire::describe(msg.error()).data());
+                    gone(cx, id);
+                    return false;
+                }
+                if (!*msg) break;
+                cx.emit(FromClient{id, std::move(**msg), now_ms()});
+                if (!conns_.contains(id)) return false;  // the program dropped it
+            }
+        }
+    }
+
+    void gone(Cx& cx, ClientId id) {
+        auto it = conns_.find(id);
+        if (it == conns_.end()) return;
+        const SessionId sid = it->second.session;
+        conns_.erase(it);
+        cx.emit(ClientGone{id});
+        maybe_resume(sid);
+    }
+
+    void flush(Conn& c) {
+        while (c.pending() > 0) {
+            const ssize_t n = ::send(c.fd.get(), c.out.data() + c.out_off, c.pending(), MSG_NOSIGNAL);
+            if (n > 0) { c.out_off += static_cast<std::size_t>(n); continue; }
+            if (n < 0 && errno == EINTR) continue;
+            break;  // EAGAIN, or a dead peer (its read side reports the hangup)
+        }
+        if (c.out_off == c.out.size()) {
+            c.out.clear();
+            c.out_off = 0;
+        } else if (c.out_off > (1u << 20)) {
+            c.out.erase(0, c.out_off);
+            c.out_off = 0;
+        }
+        const bool want = c.pending() > 0;
+        if (want != c.watching_write && c.reg &&
+            c.reg->modify(want ? jaal::interest::read_write : jaal::interest::read))
+            c.watching_write = want;
+        if (!want) maybe_resume(c.session);
+    }
+
+    // ── ptys ────────────────────────────────────────────────────────────
+
+    void watch_pty(SessionId id, Pty& p) {
+        if (!cx_ || p.paused) return;
+        const auto what = p.out.empty() ? jaal::interest::read : jaal::interest::read_write;
+        auto reg = cx_->watch(p.master.get(), what, kPtyBit | id.v);
+        if (reg) p.reg.emplace(std::move(*reg));
+        p.watching_write = !p.out.empty();
+    }
+
+    void set_paused(SessionId id, bool paused) {
+        auto it = ptys_.find(id);
+        if (it == ptys_.end() || it->second.paused == paused) return;
+        Pty& p = it->second;
+        p.paused = paused;
+        if (paused) {
+            p.reg.reset();
+        } else {
+            watch_pty(id, p);
+        }
+    }
+
+    void maybe_resume(SessionId sid) {
+        if (!sid) return;
+        auto it = ptys_.find(sid);
+        if (it == ptys_.end() || !it->second.paused) return;
+        for (const auto& [_, c] : conns_)
+            if (c.session == sid && c.pending() > kResumeAt) return;
+        set_paused(sid, false);
+    }
+
+    void pty_ready(Cx& cx, SessionId id, const readiness& r) {
+        auto it = ptys_.find(id);
+        if (it == ptys_.end()) return;
+        if (r.writable) flush_pty(id, it->second);
+        if (!r.readable && !r.hangup && !r.error) return;
+
+        // Drain up to 1 MiB per wake: one big fold beats many small ones, and
+        // the cap keeps a firehose from starving keystrokes.
+        std::string data;
+        bool closed = false;
+        char buf[128 * 1024];
+        while (data.size() < (1u << 20)) {
+            const ssize_t n = ::read(it->second.master.get(), buf, sizeof buf);
+            if (n > 0) { data.append(buf, static_cast<std::size_t>(n)); continue; }
+            if (n < 0 && errno == EINTR) continue;
+            if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) break;
+            closed = true;  // EIO: every slave fd is closed, the session is over
+            break;
+        }
+        // The foreground job (and where it is) changes when a command starts
+        // or ends: cheap to sample per read burst, no shell integration needed.
+        const pid_t fg = sys::foreground_pgrp(it->second.master.get());
+        if (fg != it->second.fg || it->second.cwd_age++ > 32) {
+            it->second.fg = fg;
+            it->second.cwd_age = 0;
+            std::string cwd = sys::foreground_cwd(it->second.master.get());
+            std::string name = sys::foreground_name(it->second.master.get());
+            if (name != it->second.fg_name || cwd != it->second.fg_cwd) {
+                it->second.fg_name = name;
+                it->second.fg_cwd = cwd;
+                cx.emit(Foreground{id, std::move(name), std::move(cwd)});
+            }
+        }
+        if (!data.empty()) cx.emit(PtyData{id, std::move(data), now_ms()});
+        if (closed && ptys_.contains(id)) {
+            ptys_.erase(id);
+            cx.emit(PtyClosed{id});
+        }
+    }
+
+    void flush_pty(SessionId id, Pty& p) {
+        while (!p.out.empty()) {
+            const ssize_t n = ::write(p.master.get(), p.out.data(), p.out.size());
+            if (n > 0) { p.out.erase(0, static_cast<std::size_t>(n)); continue; }
+            if (n < 0 && errno == EINTR) continue;
+            break;
+        }
+        const bool want = !p.out.empty();
+        if (want != p.watching_write && p.reg &&
+            p.reg->modify(want ? jaal::interest::read_write : jaal::interest::read))
+            p.watching_write = want;
+        (void)id;
+    }
+
+    Fd listen_;
+    std::optional<Registration> listen_reg_;
+    Cx* cx_ = nullptr;
+    std::map<ClientId, Conn> conns_;
+    std::map<SessionId, Pty> ptys_;
+    std::uint32_t next_client_ = 1;
+};
+
+int run_server(bool foreground) {
+    std::signal(SIGPIPE, SIG_IGN);
+    auto path = sys::socket_path();
+    if (!path) {
+        std::fprintf(stderr, "zero: %s\n", path.error().c_str());
+        return 1;
+    }
+    auto fd = sys::listen_unix(*path);
+    if (!fd) {
+        std::fprintf(stderr, "zero: %s\n", fd.error().c_str());
+        return 1;
+    }
+    if (!foreground) std::fprintf(stderr, "zero: server %d listening on %s\n", ::getpid(), path->c_str());
+    Host host{std::move(*fd)};
+    jaal::run_options opt;
+    opt.kernel.fold_budget_time = std::chrono::milliseconds(100);
+    return jaal::run<Server>(host, std::move(opt));
+}
+
+}  // namespace zero::server

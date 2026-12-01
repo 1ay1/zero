@@ -1,0 +1,153 @@
+// Snapshot fidelity, checked by toe itself: fold bytes into terminal A,
+// render A as a resync stream, fold THAT into a fresh terminal B, and demand
+// B's screen and history equal A's, cell for cell.
+
+#include <chrono>
+
+#include <toe/term/update.hpp>
+
+#include "zero/term/snapshot.hpp"
+#include "zt.hpp"
+
+using namespace zero;
+using toe::term::Model;
+
+namespace {
+Model make(int cols, int rows) {
+    toe::term::Config cfg;
+    cfg.scrollback_lines = 5000;
+    return Model{cfg, toe::Extent{cols, rows}};
+}
+
+void feed(Model& m, std::string_view s) { (void)toe::term::feed_output(m, s); }
+
+std::string row_text(const Model& m, std::int64_t abs) {
+    std::string out;
+    for (const auto& c : m.screen.abs_row_cells(abs)) {
+        if (c.spacer()) continue;
+        term::append_utf8(out, c.cp);
+    }
+    while (!out.empty() && out.back() == ' ') out.pop_back();
+    return out;
+}
+
+bool same_cells(const Model& a, std::int64_t ra, const Model& b, std::int64_t rb) {
+    auto x = a.screen.abs_row_cells(ra);
+    auto y = b.screen.abs_row_cells(rb);
+    const std::size_t n = std::max(x.size(), y.size());
+    for (std::size_t i = 0; i < n; ++i) {
+        const toe::term::Cell blank{};
+        const auto& cx = i < x.size() ? x[i] : blank;
+        const auto& cy = i < y.size() ? y[i] : blank;
+        if (cx.cp != cy.cp || !(cx.pen == cy.pen) || cx.width != cy.width) return false;
+    }
+    return true;
+}
+
+/// B ends with A's screen at its bottom and A's history directly above.
+void check_mirror(const Model& a, const Model& b) {
+    const auto ta = a.screen.viewport_to_abs(0);
+    const auto tb = b.screen.viewport_to_abs(0);
+    for (int r = 0; r < a.screen.size().rows; ++r) {
+        if (!same_cells(a, ta + r, b, tb + r)) {
+            ::zt::check(false, "screen row " + std::to_string(r) + ": '" + row_text(a, ta + r) + "' vs '" +
+                                   row_text(b, tb + r) + "'");
+        }
+    }
+    CHECK(a.screen.cursor() == b.screen.cursor());
+    for (std::int64_t k = 1; k <= ta; ++k) {
+        if (tb - k < 0) break;
+        if (row_text(a, ta - k) != row_text(b, tb - k)) {
+            ::zt::check(false, "history -" + std::to_string(k) + ": '" + row_text(a, ta - k) + "' vs '" +
+                                   row_text(b, tb - k) + "'");
+            break;
+        }
+        CHECK(a.screen.wrapped_abs(ta - k) == b.screen.wrapped_abs(tb - k));
+    }
+}
+}  // namespace
+
+TEST("snapshot: plain history + screen rebuilds exactly") {
+    Model a = make(40, 10);
+    for (int i = 0; i < 100; ++i) feed(a, "line " + std::to_string(i) + "\r\n");
+    feed(a, "$ prompt");
+    Model b = make(40, 10);
+    feed(b, term::render_full(a, {}));
+    check_mirror(a, b);
+    CHECK(b.screen.history_rows() >= 90);
+}
+
+TEST("snapshot: colours, attrs, wide chars, combining marks") {
+    Model a = make(30, 6);
+    feed(a, "\x1b[1;31mred\x1b[0m \x1b[38;2;10;20;30;48;5;200mtc\x1b[0m \x1b[3;4:3;58;2;1;2;3mcurly\x1b[0m\r\n");
+    feed(a, "wide: 你好世界 e\xcc\x81 🎉\r\n");
+    feed(a, "\x1b[7m reverse \x1b[0m\x1b[44m   \x1b[0m\r\n");
+    Model b = make(30, 6);
+    feed(b, term::render_full(a, {}));
+    check_mirror(a, b);
+}
+
+TEST("snapshot: soft wraps survive (terminal can reflow them)") {
+    Model a = make(20, 5);
+    feed(a, std::string(55, 'x') + "\r\nshort\r\n" + std::string(20, 'y') + "z\r\n");
+    for (int i = 0; i < 8; ++i) feed(a, "pad\r\n");
+    Model b = make(20, 5);
+    feed(b, term::render_full(a, {}));
+    check_mirror(a, b);
+}
+
+TEST("snapshot: switch clears, alt screen repaints, modes restored") {
+    Model a = make(30, 8);
+    feed(a, "hist\r\n\x1b[?1049h\x1b[2J\x1b[3;5Hvim-ish\x1b[?2004h\x1b[?1h\x1b[?1002h\x1b[?1006h\x1b[6 q");
+    Model b = make(30, 8);
+    feed(b, "junk that must vanish\r\n");
+    feed(b, term::render_full(a, {.clear_scrollback = true}));
+    CHECK(b.screen.on_alt_screen());
+    CHECK(b.screen.bracketed_paste());
+    CHECK(b.screen.app_cursor_keys());
+    CHECK(b.screen.mouse_mode() == toe::term::Screen::MouseMode::button);
+    CHECK(b.screen.mouse_sgr());
+    CHECK(b.screen.cursor_style().shape == toe::term::Screen::CursorShape::bar);
+    CHECK(row_text(b, b.screen.viewport_to_abs(2)) == "    vim-ish");
+    CHECK(a.screen.cursor() == b.screen.cursor());
+}
+
+TEST("snapshot: viewport repaint never scrolls") {
+    Model a = make(20, 4);
+    feed(a, "one\r\ntwo\r\nthree\r\nfour");
+    Model b = make(20, 4);
+    feed(b, "keep\r\n");
+    const auto hist0 = b.screen.history_rows();
+    feed(b, term::render_viewport(a, {20, 4}));
+    CHECK(b.screen.history_rows() == hist0);
+    CHECK(row_text(b, b.screen.viewport_to_abs(3)) == "four");
+}
+
+TEST("filter: queries dropped, titles prefixed, splits held") {
+    term::PassFilter f;
+    f.set_title_prefix("[w] ");
+    std::string out;
+    const std::string in = "a\x1b[c b\x1b[6n c\x1b[?2004h d\x1b]2;vim\x07 e\x1b]11;?\x1b\\ f\x1bP$qm\x1b\\ g\x1b[>q h\x1b[1;31mX";
+    for (char ch : in) f.feed(std::string_view(&ch, 1), out);  // worst-case splitting
+    CHECK(out == "a b c\x1b[?2004h d\x1b]2;[w] vim\x07 e f g h\x1b[1;31mX");
+}
+
+TEST("perf: filter + snapshot throughput") {
+    std::string blob;
+    for (int i = 0; i < 20000; ++i) blob += "\x1b[32mok\x1b[0m line " + std::to_string(i) + " lorem ipsum dolor sit amet\r\n";
+    term::PassFilter f;
+    std::string out;
+    const auto t0 = std::chrono::steady_clock::now();
+    f.feed(blob, out);
+    const auto t1 = std::chrono::steady_clock::now();
+    Model a = make(200, 50);
+    feed(a, blob);
+    const auto t2 = std::chrono::steady_clock::now();
+    const auto snap = term::render_full(a, {});
+    const auto t3 = std::chrono::steady_clock::now();
+    auto ms = [](auto d) { return std::chrono::duration<double, std::milli>(d).count(); };
+    std::printf("    filter %.1f MB/s, toe fold %.1f MB/s, snapshot of %zu rows: %.2f ms (%zu KB)\n",
+                blob.size() / 1e3 / ms(t1 - t0), blob.size() / 1e3 / ms(t2 - t1),
+                static_cast<std::size_t>(a.screen.history_rows()), ms(t3 - t2), snap.size() / 1024);
+    CHECK(out == blob);
+}

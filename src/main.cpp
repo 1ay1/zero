@@ -1,0 +1,85 @@
+#include <climits>
+#include <cstdio>
+#include <cstdlib>
+#include <unistd.h>
+
+#include "zero/client/client.hpp"
+#include "zero/commands.hpp"
+#include "zero/oneshot.hpp"
+#include "zero/server/server.hpp"
+
+#ifndef ZERO_VERSION
+#define ZERO_VERSION "0.1.0"
+#endif
+
+using namespace zero;
+namespace cmd = zero::commands;
+
+namespace {
+
+char prefix_from(const std::string& opt) {
+    std::string p = opt;
+    if (p.empty())
+        if (const char* e = std::getenv("ZERO_PREFIX")) p = e;
+    if (p.starts_with("C-") || p.starts_with("c-") || p.starts_with("^")) p = p.substr(p[0] == '^' ? 1 : 2);
+    if (p.size() == 1 && ((p[0] >= 'a' && p[0] <= 'z') || p[0] == '\\' || p[0] == ']' || p[0] == '^' || p[0] == '_'))
+        return p[0];
+    if (p.size() == 1 && p[0] >= 'A' && p[0] <= 'Z') return static_cast<char>(p[0] + 32);
+    if (!p.empty()) std::fprintf(stderr, "zero: prefix must be one letter (ctrl + it); using ctrl+b\n");
+    return 'b';
+}
+
+std::string cwd() {
+    char buf[PATH_MAX];
+    return ::getcwd(buf, sizeof buf) ? std::string(buf) : std::string();
+}
+
+int usage() {
+    std::printf("\x1b[1;35m⚡ zero\x1b[0m \x1b[2m%s\x1b[0m — sessions that survive, scrollback that's yours\n\n", ZERO_VERSION);
+    std::fputs(cli::help<cmd::Command>("zero").c_str(), stdout);
+    std::printf("\n  \x1b[2mzero <name>\x1b[0m is short for \x1b[2mzero attach <name>\x1b[0m. "
+                "Inside a session press \x1b[1mctrl+b ?\x1b[0m for keys.\n");
+    return 0;
+}
+
+struct Run {
+    int operator()(const cmd::attach& a) const {
+        return client::attach({.session = a.name,
+                               .create = !a.no_create,
+                               .prefix = prefix_from(a.prefix),
+                               .history = a.history,
+                               .command = {}});
+    }
+    int operator()(const cmd::new_& n) const {
+        if (n.detached) return oneshot::create_detached(n.name, n.command, cwd());
+        return client::attach({.session = n.name, .create = true, .prefix = prefix_from(n.prefix), .history = 0, .command = n.command});
+    }
+    int operator()(const cmd::list&) const { return oneshot::list(); }
+    int operator()(const cmd::kill& k) const { return oneshot::kill(k.name); }
+    int operator()(const cmd::rename& r) const { return oneshot::rename(r.from, r.to); }
+    int operator()(const cmd::ssh& s) const { return remote::ssh(s.host, s.name, s.prefix, !s.no_install); }
+    int operator()(const cmd::kill_server&) const { return oneshot::kill_server(); }
+    int operator()(const cmd::server& s) const { return server::run_server(s.foreground); }
+    int operator()(const cmd::version&) const {
+        std::printf("zero %s\n", ZERO_VERSION);
+        return 0;
+    }
+    int operator()(const cmd::help&) const { return usage(); }
+};
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    auto parsed = cli::parse<cmd::Command>(argc, argv);
+    if (!parsed) {
+        // `zero work` → attach to "work"
+        if (argc == 2 && argv[1][0] != '-' && parsed.error().starts_with("unknown command")) {
+            cmd::attach a;
+            a.name = argv[1];
+            return Run{}(a);
+        }
+        std::fprintf(stderr, "zero: %s\n", parsed.error().c_str());
+        return 2;
+    }
+    return std::visit(Run{}, *parsed);
+}

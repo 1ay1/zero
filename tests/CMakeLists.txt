@@ -1,0 +1,18 @@
+add_executable(zero_tests
+    test_main.cpp
+    wire_test.cpp
+    cli_test.cpp
+    snapshot_test.cpp
+)
+target_link_libraries(zero_tests PRIVATE zero_core)
+add_test(NAME zero_tests COMMAND zero_tests)
+set_tests_properties(zero_tests PROPERTIES TIMEOUT 60)
+
+if(TARGET zero)
+    add_executable(zero_e2e e2e.cpp)
+    target_link_libraries(zero_e2e PRIVATE zero_core)
+    target_compile_definitions(zero_e2e PRIVATE ZERO_BIN="$<TARGET_FILE:zero>")
+    add_dependencies(zero_e2e zero)
+    add_test(NAME zero_e2e COMMAND zero_e2e)
+    set_tests_properties(zero_e2e PROPERTIES TIMEOUT 60)
+endif()

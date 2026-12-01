@@ -1,0 +1,408 @@
+#include <algorithm>
+#include <charconv>
+#include <cstring>
+
+#include <toe/term/update.hpp>
+
+#include "zero/term/snapshot.hpp"
+
+namespace zero::term {
+
+using toe::term::Attr;
+using toe::term::Cell;
+using toe::term::Color;
+using toe::term::Pen;
+using toe::term::Screen;
+
+void append_utf8(std::string& out, char32_t cp) {
+    if (cp < 0x80) {
+        out.push_back(static_cast<char>(cp));
+    } else if (cp < 0x800) {
+        out.push_back(static_cast<char>(0xC0 | (cp >> 6)));
+        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+    } else if (cp < 0x10000) {
+        out.push_back(static_cast<char>(0xE0 | (cp >> 12)));
+        out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+    } else {
+        out.push_back(static_cast<char>(0xF0 | (cp >> 18)));
+        out.push_back(static_cast<char>(0x80 | ((cp >> 12) & 0x3F)));
+        out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+    }
+}
+
+namespace {
+
+void num(std::string& out, long v) {
+    char buf[24];
+    auto [p, ec] = std::to_chars(buf, buf + sizeof buf, v);
+    out.append(buf, p);
+}
+
+void cup(std::string& out, int row, int col) {  // 0-based in, 1-based out
+    out += "\x1b[";
+    num(out, row + 1);
+    out.push_back(';');
+    num(out, col + 1);
+    out.push_back('H');
+}
+
+// SGR for a colour: `base` 30 (fg) / 40 (bg); `ext` 38 / 48 / 58.
+void color(std::string& out, const Color& c, int base, int ext) {
+    if (auto ix = c.as<toe::term::IndexedColor>()) {
+        out.push_back(';');
+        if (base && ix->index < 8) {
+            num(out, base + ix->index);
+        } else if (base && ix->index < 16) {
+            num(out, base + 60 + (ix->index - 8));
+        } else {
+            num(out, ext);
+            out += ";5;";
+            num(out, ix->index);
+        }
+    } else if (auto tc = c.as<toe::term::TrueColor>()) {
+        out.push_back(';');
+        num(out, ext);
+        out += ";2;";
+        num(out, tc->rgb.r);
+        out.push_back(';');
+        num(out, tc->rgb.g);
+        out.push_back(';');
+        num(out, tc->rgb.b);
+    }
+}
+
+void sgr(std::string& out, const Pen& p) {
+    out += "\x1b[0";
+    const Attr a = p.attr;
+    using toe::term::has;
+    if (has(a, Attr::Bold)) out += ";1";
+    if (has(a, Attr::Faint)) out += ";2";
+    if (has(a, Attr::Italic)) out += ";3";
+    if (has(a, Attr::Underline)) {
+        const auto u = static_cast<int>(p.underline);
+        if (u <= 1) {
+            out += ";4";
+        } else {
+            out += ";4:";
+            num(out, u);
+        }
+    }
+    if (has(a, Attr::Blink)) out += ";5";
+    if (has(a, Attr::Reverse)) out += ";7";
+    if (has(a, Attr::Hidden)) out += ";8";
+    if (has(a, Attr::Strike)) out += ";9";
+    if (has(a, Attr::Overline)) out += ";53";
+    color(out, p.fg, 30, 38);
+    color(out, p.bg, 40, 48);
+    color(out, p.underline_color, 0, 58);
+    out.push_back('m');
+}
+
+/// A cell that prints nothing a blank wouldn't: safe to trim at line end.
+bool trimmable(const Cell& c) {
+    return c.cp == U' ' && c.marks == 0 && c.pen.bg.index() == 0 &&
+           !toe::term::has(c.pen.attr, Attr::Reverse | Attr::Underline | Attr::Strike | Attr::Overline);
+}
+
+class RowWriter {
+public:
+    RowWriter(std::string& out, const Screen& s) : out_{out}, s_{s} {}
+
+    /// Print cells [0, limit) (trailing trimmable blanks dropped unless
+    /// `keep_all`), never wider than `max_cols`. Returns columns printed.
+    int write(std::span<const Cell> cells, int max_cols, bool keep_all) {
+        std::size_t end = std::min<std::size_t>(cells.size(), static_cast<std::size_t>(max_cols));
+        if (!keep_all)
+            while (end > 0 && (trimmable(cells[end - 1]) || cells[end - 1].spacer())) --end;
+        int col = 0;
+        for (std::size_t i = 0; i < end; ++i) {
+            const Cell& c = cells[i];
+            if (c.spacer()) continue;
+            const int w = c.width == 2 ? 2 : 1;
+            if (col + w > max_cols) break;
+            if (!(c.pen == pen_)) {
+                sgr(out_, c.pen);
+                pen_ = c.pen;
+            }
+            const char32_t cp = c.cp < 0x20 || c.cp == 0x7f ? U' ' : c.cp;
+            append_utf8(out_, cp);
+            for (char32_t m : s_.marks_of(c)) append_utf8(out_, m);
+            col += w;
+        }
+        return col;
+    }
+
+    void plain() {
+        if (!pen_.is_default()) {
+            out_ += "\x1b[0m";
+            pen_ = Pen{};
+        }
+    }
+
+private:
+    std::string& out_;
+    const Screen& s_;
+    Pen pen_{};
+};
+
+void modes(std::string& out, const toe::term::Model& m, std::string_view title_prefix) {
+    const Screen& s = m.screen;
+    out += s.cursor_shown() ? "\x1b[?25h" : "\x1b[?25l";
+    const auto st = s.cursor_style();
+    using Shape = Screen::CursorShape;
+    if (st == Screen::CursorStyle{}) {
+        out += "\x1b[0 q";  // the user's own default shape
+    } else {
+        const int base = st.shape == Shape::block ? 1 : st.shape == Shape::underline ? 3 : 5;
+        out += "\x1b[";
+        num(out, base + (st.blink ? 0 : 1));
+        out += " q";
+    }
+    out += s.bracketed_paste() ? "\x1b[?2004h" : "\x1b[?2004l";
+    out += s.app_cursor_keys() ? "\x1b[?1h" : "\x1b[?1l";
+    out += s.app_keypad() ? "\x1b=" : "\x1b>";
+    out += "\x1b[?9l\x1b[?1000l\x1b[?1002l\x1b[?1003l";
+    switch (s.mouse_mode()) {
+        case Screen::MouseMode::off: break;
+        case Screen::MouseMode::x10: out += "\x1b[?9h"; break;
+        case Screen::MouseMode::normal: out += "\x1b[?1000h"; break;
+        case Screen::MouseMode::button: out += "\x1b[?1002h"; break;
+        case Screen::MouseMode::any: out += "\x1b[?1003h"; break;
+    }
+    out += s.mouse_sgr() ? "\x1b[?1006h" : "\x1b[?1006l";
+    out += s.report_focus(true).empty() ? "\x1b[?1004l" : "\x1b[?1004h";
+    out += "\x1b[=";
+    num(out, s.kitty_keyboard_flags());
+    out += ";1u";
+    out += "\x1b]2;";
+    out += title_prefix;
+    out += m.title;
+    out += "\x1b\\";
+}
+
+void paint_grid(std::string& out, const Screen& s, proto::Size size) {
+    RowWriter w{out, s};
+    const int rows = s.size().rows;
+    for (int r = 0; r < size.rows; ++r) {
+        cup(out, r, 0);
+        int printed = 0;
+        if (r < rows) printed = w.write(s.row(toe::Row{r}), size.cols, false);
+        w.plain();
+        if (printed < size.cols) out += "\x1b[K";
+    }
+}
+
+void place_cursor(std::string& out, const Screen& s, proto::Size size) {
+    const auto c = s.cursor();
+    cup(out, std::min<int>(c.row.v, size.rows - 1), std::min<int>(c.col.v, size.cols - 1));
+}
+
+}  // namespace
+
+std::string render_full(const toe::term::Model& m, const SnapshotOptions& opt) {
+    const Screen& s = m.screen;
+    const int cols = s.size().cols;
+    const int rows = s.size().rows;
+    std::string out;
+    out.reserve(static_cast<std::size_t>(cols) * 4 * (static_cast<std::size_t>(rows) + 256));
+
+    out += "\x1b[?2026h\x1b[?1049l\x1b[0m\x1b[?7h";
+    if (opt.clear_scrollback) {
+        out += "\x1b[H\x1b[2J\x1b[3J";
+    } else {
+        out += "\r\n";  // leave the line the user launched us from intact
+    }
+
+    if (!s.on_alt_screen()) {
+        // Stream history + screen as ordinary lines. Everything above the
+        // last `rows` lines scrolls into the terminal's own scrollback.
+        const std::int64_t live_top = s.viewport_to_abs(0);
+        std::int64_t first = 0;
+        if (opt.history && live_top > static_cast<std::int64_t>(opt.history)) first = live_top - opt.history;
+        const std::int64_t last = live_top + rows;  // exclusive
+        RowWriter w{out, s};
+        for (std::int64_t abs = first; abs < last; ++abs) {
+            const bool wrapped = abs + 1 < last && s.wrapped_abs(abs);
+            const int printed = w.write(s.abs_row_cells(abs), cols, wrapped);
+            if (printed < cols) {
+                w.plain();
+                out += "\x1b[K";
+            }
+            if (abs + 1 < last && !(wrapped && printed == cols)) out += "\r\n";
+        }
+        w.plain();
+    } else {
+        // A full-screen program: its primary screen (and history) is parked
+        // inside toe's swapped ring. Paint the alternate screen it shows.
+        out += "\x1b[?1049h";
+        paint_grid(out, s, {static_cast<std::uint16_t>(cols), static_cast<std::uint16_t>(rows)});
+    }
+
+    modes(out, m, opt.title_prefix);
+    place_cursor(out, s, {static_cast<std::uint16_t>(cols), static_cast<std::uint16_t>(rows)});
+    out += "\x1b[?2026l";
+    return out;
+}
+
+std::string render_viewport(const toe::term::Model& m, proto::Size size) {
+    std::string out;
+    out.reserve(static_cast<std::size_t>(size.cols) * size.rows * 2 + 256);
+    out += "\x1b[?2026h\x1b[?25l\x1b[0m";
+    paint_grid(out, m.screen, size);
+    place_cursor(out, m.screen, size);
+    if (m.screen.cursor_shown()) out += "\x1b[?25h";
+    out += "\x1b[?2026l";
+    return out;
+}
+
+std::string_view reset_modes() noexcept {
+    return "\x1b[?2026l\x1b[0m\x1b[?1049l\x1b[?25h\x1b[0 q\x1b[?2004l\x1b[?1l\x1b>"
+           "\x1b[?9l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1004l\x1b[<99u\x1b[=0;1u";
+}
+
+std::vector<std::string> plain_tail(const toe::term::Model& m, int n, int max_cols) {
+    const Screen& s = m.screen;
+    std::vector<std::string> lines;
+    for (int r = s.size().rows - 1; r >= 0 && static_cast<int>(lines.size()) < n; --r) {
+        std::string line;
+        int col = 0;
+        for (const Cell& c : s.row(toe::Row{r})) {
+            if (c.spacer()) continue;
+            if (col >= max_cols) break;
+            append_utf8(line, c.cp < 0x20 ? U' ' : c.cp);
+            col += c.width == 2 ? 2 : 1;
+        }
+        while (!line.empty() && line.back() == ' ') line.pop_back();
+        if (line.empty() && lines.empty()) continue;  // skip blank rows below the content
+        lines.push_back(std::move(line));
+    }
+    std::reverse(lines.begin(), lines.end());
+    return lines;
+}
+
+// ── PassFilter ────────────────────────────────────────────────────────────
+
+namespace {
+
+constexpr std::size_t kMaxSeq = 16u << 20;
+
+/// Length of the escape sequence at s[0] == ESC; 0 when it isn't complete yet.
+std::size_t seq_length(std::string_view s) {
+    if (s.size() < 2) return 0;
+    const unsigned char k = static_cast<unsigned char>(s[1]);
+    if (k == '[') {
+        for (std::size_t i = 2; i < s.size(); ++i) {
+            const unsigned char c = static_cast<unsigned char>(s[i]);
+            if (c >= 0x40 && c <= 0x7e) return i + 1;
+            if (c < 0x20 || c > 0x7e) return i;  // malformed: pass what we have
+            if (i > 512) return i;
+        }
+        return 0;
+    }
+    if (k == ']' || k == 'P' || k == '_' || k == '^' || k == 'X') {
+        for (std::size_t i = 2; i < s.size(); ++i) {
+            if (k == ']' && s[i] == '\a') return i + 1;
+            if (s[i] == '\x1b') {
+                if (i + 1 >= s.size()) return 0;
+                if (s[i + 1] == '\\') return i + 2;
+                return i;  // an ESC that isn't ST aborts the string
+            }
+        }
+        return s.size() > kMaxSeq ? s.size() : 0;
+    }
+    if (k >= 0x20 && k <= 0x2f) {  // ESC intermediates final: ESC ( B, ESC # 8
+        for (std::size_t i = 2; i < s.size(); ++i) {
+            const unsigned char c = static_cast<unsigned char>(s[i]);
+            if (c >= 0x30 && c <= 0x7e) return i + 1;
+            if (c < 0x20 || c > 0x7e) return i;
+        }
+        return 0;
+    }
+    return 2;
+}
+
+int first_param(std::string_view p) {
+    int v = 0;
+    std::from_chars(p.data(), p.data() + p.size(), v);
+    return v;
+}
+
+bool csi_is_query(std::string_view seq) {
+    std::string_view body = seq.substr(2);
+    const char f = body.back();
+    body.remove_suffix(1);
+    std::size_t pe = 0;
+    while (pe < body.size() && body[pe] >= 0x30 && body[pe] <= 0x3f) ++pe;
+    const std::string_view P = body.substr(0, pe);
+    const std::string_view I = body.substr(pe);
+    switch (f) {
+        case 'c': return I.empty();                                   // DA1/2/3
+        case 'n': return I.empty() && !P.starts_with('>');            // DSR / CPR
+        case 'p': return I == "$";                                    // DECRQM
+        case 'q': return I.empty() && P.starts_with('>');             // XTVERSION
+        case 'u': return I.empty() && P == "?";                       // kitty kbd query
+        case 't': return I.empty() && first_param(P) <= 21;           // window ops/reports
+        case 'm': return I.empty() && P.starts_with('?');             // XTQMODKEYS
+        case 'S': return I.empty() && P.starts_with('?');             // XTSMGRAPHICS
+        case 'x': return I.empty();                                   // DECREQTPARM
+        case 'y': return I == "*";                                    // DECRQCRA
+        default: return false;
+    }
+}
+
+}  // namespace
+
+bool PassFilter::emit_sequence(std::string_view seq, std::string& out) {
+    const char k = seq[1];
+    if (k == '[') {
+        if (seq.size() >= 3 && seq.back() >= 0x40 && seq.back() <= 0x7e && csi_is_query(seq)) return true;
+    } else if (k == ']') {
+        std::string_view body = seq.substr(2);
+        std::string_view term = body.ends_with('\a') ? body.substr(body.size() - 1) : body.substr(body.size() - 2);
+        body.remove_suffix(term.size());
+        const auto semi = body.find(';');
+        const int code = first_param(body.substr(0, semi));
+        if ((code == 4 || (code >= 10 && code <= 19) || code == 52) && body.find('?') != body.npos) return true;
+        if ((code == 0 || code == 2) && semi != body.npos && !prefix_.empty()) {
+            out.append(seq.substr(0, 2 + semi + 1));
+            out += prefix_;
+            out.append(body.substr(semi + 1));
+            out.append(term);
+            return true;
+        }
+    } else if (k == 'P') {
+        if (seq.starts_with("\x1bP$q") || seq.starts_with("\x1bP+q")) return true;  // DECRQSS, XTGETTCAP
+    }
+    out.append(seq);
+    return true;
+}
+
+void PassFilter::feed(std::string_view in, std::string& out) {
+    std::string joined;
+    std::string_view data = in;
+    if (!pending_.empty()) {
+        joined = std::move(pending_);
+        pending_.clear();
+        joined.append(in);
+        data = joined;
+    }
+    out.reserve(out.size() + data.size());
+    std::size_t i = 0;
+    while (i < data.size()) {
+        const void* hit = std::memchr(data.data() + i, 0x1b, data.size() - i);
+        const std::size_t j = hit ? static_cast<std::size_t>(static_cast<const char*>(hit) - data.data()) : data.size();
+        out.append(data.substr(i, j - i));
+        if (j == data.size()) break;
+        const std::size_t len = seq_length(data.substr(j));
+        if (len == 0) {
+            pending_.assign(data.substr(j));
+            return;
+        }
+        emit_sequence(data.substr(j, len), out);
+        i = j + len;
+    }
+}
+
+}  // namespace zero::term

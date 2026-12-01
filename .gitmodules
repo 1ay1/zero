@@ -1,0 +1,6 @@
+[submodule "external/toe"]
+	path = external/toe
+	url = https://github.com/1ay1/toe
+[submodule "external/maya"]
+	path = external/maya
+	url = https://github.com/1ay1/maya

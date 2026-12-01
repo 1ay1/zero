@@ -1,0 +1,55 @@
+cmake_minimum_required(VERSION 3.28)
+project(zero VERSION 0.1.0 LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 26)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "GNU" OR CMAKE_CXX_COMPILER_VERSION VERSION_LESS 16)
+    message(FATAL_ERROR "zero needs GCC >= 16 (C++26 static reflection, -freflection)")
+endif()
+
+find_program(ZERO_CCACHE ccache)
+if(ZERO_CCACHE)
+    set(CMAKE_CXX_COMPILER_LAUNCHER ${ZERO_CCACHE})
+endif()
+find_program(ZERO_MOLD mold)
+if(ZERO_MOLD)
+    add_link_options(-fuse-ld=mold)
+endif()
+
+option(ZERO_BUILD_TESTS "Build zero's tests" ${PROJECT_IS_TOP_LEVEL})
+option(ZERO_STATIC "Link a fully static binary (for copying to remote hosts)" OFF)
+
+# ── dependencies (vendored as submodules) ─────────────────────────────────
+set(TOE_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(TOE_INSTALL OFF CACHE BOOL "" FORCE)
+set(MAYA_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(MAYA_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(MAYA_INSTALL OFF CACHE BOOL "" FORCE)
+set(JAAL_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+add_subdirectory(external/toe EXCLUDE_FROM_ALL SYSTEM)
+add_subdirectory(external/maya EXCLUDE_FROM_ALL SYSTEM)
+
+# ── zero ──────────────────────────────────────────────────────────────────
+# Small translation units on purpose: the maya-heavy UI lives alone in
+# ui/*.cpp so editing the server or the protocol never recompiles it.
+add_library(zero_core STATIC
+    src/sys/fd.cpp
+    src/sys/pty.cpp
+    src/sys/paths.cpp
+    src/term/snapshot.cpp
+)
+target_include_directories(zero_core PUBLIC include)
+target_compile_options(zero_core PUBLIC -freflection -Wall -Wextra)
+target_link_libraries(zero_core PUBLIC toe::toe jaal::jaal)
+
+if(EXISTS ${PROJECT_SOURCE_DIR}/src/main.cpp)
+    include(cmake/zero_targets.cmake)
+endif()
+
+if(ZERO_BUILD_TESTS)
+    enable_testing()
+    add_subdirectory(tests)
+endif()

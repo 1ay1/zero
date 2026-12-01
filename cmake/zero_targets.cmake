@@ -1,0 +1,24 @@
+# zero's own targets, split so the expensive maya UI is one TU that rarely
+# changes, and server/client logic each recompile alone.
+
+add_library(zero_ui STATIC src/ui/overlay.cpp)
+target_link_libraries(zero_ui PUBLIC zero_core PRIVATE maya::maya)
+
+add_library(zero_server STATIC src/server/program.cpp src/server/host.cpp)
+target_link_libraries(zero_server PUBLIC zero_core)
+
+add_library(zero_client STATIC
+    src/client/keys.cpp
+    src/client/program.cpp
+    src/client/client.cpp
+    src/client/oneshot.cpp
+)
+target_link_libraries(zero_client PUBLIC zero_core zero_ui)
+
+add_executable(zero src/main.cpp src/remote.cpp)
+target_compile_definitions(zero PRIVATE ZERO_VERSION="${PROJECT_VERSION}")
+target_link_libraries(zero PRIVATE zero_server zero_client)
+if(ZERO_STATIC)
+    target_link_options(zero PRIVATE -static)
+endif()
+install(TARGETS zero RUNTIME DESTINATION bin)
