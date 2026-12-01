@@ -134,6 +134,9 @@ Session& create_session(Model& m, std::string name, proto::Size size, std::strin
     if (size.cols < 2 || size.rows < 2) size = {80, 24};
     toe::term::Config cfg;
     cfg.scrollback_lines = kScrollback;
+    // The session's size is the attached terminal's; a program can't resize
+    // the user's window from inside a multiplexer.
+    cfg.allow_resize_requests = false;
     Session s;
     s.id = id;
     s.name = unique_name(m, std::move(name), cwd);
