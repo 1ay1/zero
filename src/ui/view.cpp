@@ -345,9 +345,18 @@ constexpr int kSideBySide = 90;  // inner columns for list | preview
 constexpr int kListMin = 46, kListMax = 64;
 constexpr int kStackedPreviewMin = 6;  // rows a stacked preview needs to be worth it
 
-PanelLayout panel_layout(int width, int height, int items) {
+PanelLayout panel_layout(int width, int height, int items, bool zoom) {
     PanelLayout l;
     const int inner_w = width - 2, body_h = std::max(1, height - 3);  // borders + footer
+    if (zoom) {  // the preview takes the whole body
+        l.list_w = 0;
+        l.list_rows = 0;
+        l.pv_x = 2;
+        l.pv_y = 1;
+        l.pv_w = width - 4;
+        l.pv_h = body_h;
+        return l;
+    }
     l.list_w = inner_w;
     l.list_rows = body_h;
     if (inner_w >= kSideBySide) {
@@ -416,6 +425,7 @@ Element keys_view(const PanelView& v, int inner_w, int rows) {
     mouse_line("click", "a tab to switch · ＋ for a new tab · ⚡ for windows");
     mouse_line("hover a tab", "its ✕ closes it (asks first if something runs: ✦)");
     mouse_line("wheel", "scrolls your terminal's own scrollback (over the tabs: switch)");
+    mouse_line("the preview", "click (or space) to see it big; ↑↓ flips through every tab");
     mouse_line("drag · 2× · 3×", "select text, a word, a line: copied to the clipboard");
     mouse_line("shift + drag", "your terminal's own selection, as always");
     mouse_line("✦ Settings", "colours, prefix key, bar position, clock, mouse, notifications");
@@ -460,7 +470,7 @@ std::size_t next_cp(std::string_view s, std::size_t i, char32_t& cp) {
 }
 
 void paint_preview(Canvas& cv, const PanelLayout& L, const proto::Windows& ws, const std::vector<Item>& items, int show,
-                   std::int64_t now_ms) {
+                   std::int64_t now_ms, bool zoom) {
     const int n = static_cast<int>(items.size());
     const int x0 = L.pv_x, y0 = L.pv_y, pw = L.pv_w, ph = L.pv_h;
     const std::uint32_t screen_bg = c::mantle, screen_fg = c::text;
@@ -487,7 +497,17 @@ void paint_preview(Canvas& cv, const PanelLayout& L, const proto::Windows& ws, c
         const std::string dims = std::to_string(shot.cols ? shot.cols : t->size.cols) + "×" + std::to_string(t->size.rows);
         const std::string right = (live ? "● live  " : "") + dims;
         const int rw = text_width(right);
-        int x = cv.text(x0, y0, fit(w.name, pw / 3), Style{c::overlay1, c::base}, {}, x0 + pw);
+        int x = x0;
+        if (zoom) {  // where you are among the tabs: ‹ 2/5 ›
+            int k = 0, total = 0;
+            for (int i = 0; i < n; ++i)
+                if (items[static_cast<std::size_t>(i)].tab >= 0) {
+                    ++total;
+                    if (i <= show) k = total;
+                }
+            x = cv.text(x, y0, "‹ " + std::to_string(std::max(k, 1)) + "/" + std::to_string(total) + " › ", Style{acc, c::base, true});
+        }
+        x = cv.text(x, y0, fit(w.name, pw / 3), Style{c::overlay1, c::base}, {}, x0 + pw);
         x = cv.text(x, y0, " › ", Style{c::surface2, c::base}, {}, x0 + pw);
         x = cv.text(x, y0, fit(t->label, pw / 3), Style{c::lavender, c::base, true}, {}, x0 + pw);
         if (!t->title.empty() && t->title != t->label)
@@ -584,7 +604,8 @@ Canvas panel(const PanelView& v, int width, int height) {
     const int W = width, H = height;
     const int inner_w = W - 2;
     const int rows = std::max(1, H - 3);  // body rows (keys, settings)
-    const PanelLayout L = panel_layout(W, H, n);
+    const bool zoom = v.zoom && v.mode == PanelMode::list;
+    const PanelLayout L = panel_layout(W, H, n, zoom);
     const int list_w = L.list_w;
     // the row the preview shows: what's under the mouse, else the selection
     const int show = v.hover.hit == Hit::row || v.hover.hit == Hit::row_rename || v.hover.hit == Hit::row_close
@@ -639,6 +660,8 @@ Canvas panel(const PanelView& v, int width, int height) {
         if (static_cast<int>(lines.size()) < rows)
             lines.push_back(cell_box(inner_w, c::base, {span(" saved to " + std::string(v.settings_path), ink(c::surface2, c::base))}));
         body = vstack().grow(1).bg(col(c::base))(std::move(lines));
+    } else if (zoom) {
+        body = spacer(c::base);  // the preview is painted over it
     } else {
         const int name_w = std::clamp(list_w / 4, 8, 22), act_w = std::clamp(list_w / 7, 6, 12), age_w = 4;
 
@@ -770,7 +793,8 @@ Canvas panel(const PanelView& v, int width, int height) {
         foot.push_back(spacer(c::base));
         const std::string hint = v.mode == PanelMode::keys       ? "esc back "
                                  : v.mode == PanelMode::settings ? "↑↓ ←→ change  esc back "
-                                                                 : "↑↓ move  ↵ open  esc close ";
+                                 : zoom                          ? "↑↓ flip  ↵ open  space back "
+                                                                 : "↑↓ move  ␣ zoom  ↵ open  esc ";
         if (used + text_width(hint) + 2 < inner_w) foot.push_back(span(hint, ink(c::overlay0, c::base)));
     }
 
@@ -801,15 +825,18 @@ Canvas panel(const PanelView& v, int width, int height) {
     }
     if (v.mode != PanelMode::keys && v.mode != PanelMode::settings) {
         // scroll hints on the list's right edge
-        if (v.scroll > 0) cv.text(list_w - 1, 1, "▲", Style{c::overlay0, c::base});
-        if (v.scroll + L.list_rows < n + 1) cv.text(list_w - 1, L.list_rows, "▼", Style{c::overlay0, c::base});
+        if (!zoom) {
+            if (v.scroll > 0) cv.text(list_w - 1, 1, "▲", Style{c::overlay0, c::base});
+            if (v.scroll + L.list_rows < n + 1) cv.text(list_w - 1, L.list_rows, "▼", Style{c::overlay0, c::base});
+        }
         if (L.pv_w > 0) {
             // the separator, then the live screen of what's selected
             if (L.stacked)
                 for (int x = 1; x < W - 1; ++x) cv.text(x, L.pv_y - 1, "─", Style{c::surface0, c::base});
-            else
+            else if (!zoom)
                 for (int y = 1; y < H - 2; ++y) cv.text(1 + list_w, y, "│", Style{c::surface0, c::base});
-            paint_preview(cv, L, ws, items, show, v.now_ms);
+            paint_preview(cv, L, ws, items, show, v.now_ms, zoom);
+            cv.hit_rect(L.pv_x, L.pv_y + 1, L.pv_w, L.pv_h - 1, Target{Hit::preview, show});
         }
     }
     return cv;

@@ -28,7 +28,10 @@ once the screen is full. Everything works with the mouse:
 
 - click a tab to switch, hover it for ✕, click ＋ for a new tab
 - click the ⚡ window name (or ⌃B menu) for every window and tab, with live
-  previews, rename, close, new window, detach
+  previews of each tab's real screen in colour (beside the list, or under
+  it on a narrow terminal), rename, close, new window, detach
+- click a preview (or press space) to see it big; ↑↓ flips through every
+  tab of every window, ↵ goes there
 - the wheel scrolls your terminal's own scrollback; drag selects and copies
 - **✦ Settings** (in the menu): accent colour, prefix key, inline or bottom
   bar, clock, who owns the mouse, notifications, when closing a tab asks,

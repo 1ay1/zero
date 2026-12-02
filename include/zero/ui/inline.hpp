@@ -35,6 +35,7 @@ enum class Hit : std::uint8_t {
     btn_settings,   // ⚙ Settings
     setting,        // a settings row, index = row
     setting_choice, // one of its choices, index = row * 64 + choice
+    preview,        // the live preview: click to zoom it (and, zoomed, to open)
 };
 struct Target {
     Hit hit = Hit::none;
@@ -136,6 +137,7 @@ struct PanelView {
     std::uint32_t accent = 0xcba6f7, accent2 = 0xf5c2e7;
     const std::vector<SettingRow>* settings = nullptr;
     std::string_view settings_path;
+    bool zoom = false;             // the preview fills the panel
 };
 /// Where things go in a panel of `width` x `height`, at any width: wide,
 /// the list on the left and a live preview of the screen beside it; narrow,
@@ -145,7 +147,7 @@ struct PanelLayout {
     int pv_x = 0, pv_y = 0, pv_w = 0, pv_h = 0;  // the screen preview (0 x 0: none)
     bool stacked = false;            // preview under the list
 };
-[[nodiscard]] PanelLayout panel_layout(int width, int height, int items);
+[[nodiscard]] PanelLayout panel_layout(int width, int height, int items, bool zoom = false);
 /// Rows the panel wants for this many list items, given the space.
 [[nodiscard]] int panel_height(int items, int program_rows, int width);
 /// How many list rows a panel of `width` x `height` shows.

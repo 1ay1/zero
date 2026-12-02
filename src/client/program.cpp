@@ -211,9 +211,10 @@ void draw_panel(Model& m, Fx& fx) {
     const int bar = m.outer.bar_row();
     const int below = m.outer.full().rows - 1 - bar, above = bar;
     int want = ui::panel_height(item_count(m), pr, m.outer.full().cols);
-    if (m.mode == PanelMode::keys) want = std::min(std::max(want, 25), std::max(8, pr - 1));  // 6 mouse + 13 key lines + chrome
+    if (m.mode == PanelMode::keys) want = std::min(std::max(want, 26), std::max(8, pr - 1));  // 7 mouse + 13 key lines + chrome
     if (m.mode == PanelMode::settings)
         want = std::min(std::max(want, static_cast<int>(options().size()) + 6), std::max(8, pr - 1));
+    if (m.zoom && m.mode == PanelMode::list) want = std::max(8, pr - 1);  // zoomed: as big as the screen allows
     int top, h;
     if (below >= want) top = bar + 1, h = want;
     else if (above >= want || above >= below) h = std::min(want, above), top = bar - h;
@@ -237,6 +238,7 @@ void draw_panel(Model& m, Fx& fx) {
     v.input = m.input;
     v.prefix = m.prefix;
     v.now_ms = m.now_ms;
+    v.zoom = m.zoom;
     v.accent = m.settings.accent();
     v.accent2 = m.settings.accent2();
     const std::vector<ui::SettingRow> rows = setting_rows(m);
@@ -330,6 +332,7 @@ void close_panel(Model& m, Fx& fx) {
     m.target = -1;
     m.hover = {};
     m.anim = 0;
+    m.zoom = false;
     fx.out += m.outer.ui_begin();
     fx.out += m.outer.restore_rows(m.panel_top, m.panel_top + m.panel_h - 1);
     fx.out += m.outer.ui_end();
@@ -368,6 +371,20 @@ void open_item(Model& m, int item, Fx& fx) {
     close_panel(m, fx);
     if (r.window->id != m.window) fx.send(proto::Open{r.window->name});
     if (r.tab && r.tab->id != m.tab) fx.send(proto::SelectTab{r.tab->id});
+}
+
+/// Zoomed: move the selection to the next (dir +1) / previous tab row,
+/// of any window, skipping window rows (they'd show a tab twice).
+void step_tab(Model& m, int dir) {
+    const auto its = items(m);
+    const int n = static_cast<int>(its.size());
+    if (n == 0) return;
+    int i = std::clamp(m.selected, 0, n - 1);
+    for (int k = 0; k < n; ++k) {
+        i = (i + dir + n) % n;
+        if (its[static_cast<std::size_t>(i)].tab >= 0) break;
+    }
+    m.selected = i;
 }
 
 /// Close a panel row's tab or window (after the confirm).
@@ -495,6 +512,14 @@ void activate(Model& m, ui::Target t, Fx& fx) {
             change_setting(m, static_cast<Opt>(t.index / 64), t.index % 64, fx);
             break;
         case Hit::btn_close: close_panel(m, fx); break;
+        case Hit::preview:
+            if (!m.zoom) {
+                m.zoom = true;  // a click on the preview: see it big
+                draw(m, fx);
+            } else {
+                open_item(m, t.index, fx);  // and zoomed, a click goes there
+            }
+            break;
         default: break;
     }
 }
@@ -554,6 +579,16 @@ void panel_key(Model& m, const Key& k, Fx& fx) {
         if (k.cp == U'y' || k.special == Special::enter) return activate(m, {Hit::confirm_yes, m.target}, fx);
         return activate(m, {Hit::confirm_no, m.target}, fx);
     }
+    if (m.zoom && m.mode == PanelMode::list && (esc || k.cp == U' ')) {
+        m.zoom = false;  // back to the list
+        return draw(m, fx);
+    }
+    if (k.cp == U' ' && m.mode == PanelMode::list && !k.ctrl && !k.alt) {
+        m.zoom = true;
+        if (const auto its = items(m); m.selected >= static_cast<int>(its.size()) || its[static_cast<std::size_t>(m.selected)].tab < 0)
+            step_tab(m, 1);
+        return draw(m, fx);
+    }
     if (esc) {
         if (m.mode == PanelMode::keys) return activate(m, {Hit::btn_keys, -1}, fx);
         if (m.mode == PanelMode::settings) return activate(m, {Hit::btn_settings, -1}, fx);
@@ -575,8 +610,10 @@ void panel_key(Model& m, const Key& k, Fx& fx) {
     const int rows = ui::panel_list_rows(m.panel_h, m.outer.full().cols, item_count(m));
     m.hover = {};
     if (k.special == Special::up || k.special == Special::backtab || (k.ctrl && (k.cp == U'p' || k.cp == U'k')) || k.cp == U'k') {
+        if (m.zoom) return step_tab(m, -1), draw(m, fx);
         m.selected = (m.selected + n) % (n + 1);
     } else if (k.special == Special::down || k.special == Special::tab || (k.ctrl && (k.cp == U'n' || k.cp == U'j')) || k.cp == U'j') {
+        if (m.zoom) return step_tab(m, 1), draw(m, fx);
         m.selected = (m.selected + 1) % (n + 1);
     } else if (k.special == Special::left) {
         close_panel(m, fx);
@@ -659,7 +696,8 @@ void panel_mouse(Model& m, const Mouse& ev, Fx& fx) {
     if (ev.wheel()) {
         if (in_panel && m.mode == PanelMode::list) {
             const int n = item_count(m);
-            m.selected = std::clamp(m.selected + ((ev.b & 1) ? 1 : -1), 0, n);
+            if (m.zoom) step_tab(m, (ev.b & 1) ? 1 : -1);
+            else m.selected = std::clamp(m.selected + ((ev.b & 1) ? 1 : -1), 0, n);
             m.hover = {};
             draw(m, fx);
         }

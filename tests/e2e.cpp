@@ -572,6 +572,16 @@ int main() {
             const int pc = pr >= 0 ? n.column_of(pr, "RED-TEXT") : 0;
             EXPECT(pr > n.find_row("New window") && pc > 0, "the preview should sit under the list when narrow");
             EXPECT(pc > 0 && n.fg_at(pr, pc - 1) == 0xff0000, "the preview lost the colour (fg %06x)", pc > 0 ? n.fg_at(pr, pc - 1) : 0);
+            // ␣ zooms: the preview fills the panel, ↑↓ flips between tabs, ␣ goes back
+            n.type(" ");
+            EXPECT(n.until([&] { return n.screen_has("‹ ") && !n.screen_has("New window"); }),
+                   "space didn't zoom the preview");
+            if (std::getenv("ZERO_E2E_DEBUG")) n.dump();
+            const std::string first = n.screen_text();
+            n.type("\x1b[B");
+            EXPECT(n.until([&] { return n.screen_text() != first && n.screen_has("‹ "); }), "↓ didn't flip to another tab");
+            n.type(" ");
+            EXPECT(n.until([&] { return n.screen_has("New window"); }), "space didn't go back to the list");
             n.type("\x1b");
             EXPECT(n.until([&] { return !n.screen_has("New window"); }), "esc didn't close the panel");
             n.type(kPrefix);
