@@ -15,6 +15,23 @@ struct Known {
     std::string window;  // the window you asked for there, if any
 };
 
+/// A window on another machine, as its `zero ls --tsv` describes it.
+struct RemoteWindow {
+    std::string name;
+    int tabs = 0, clients = 0;
+    std::int64_t active_ms = 0;
+    std::vector<std::string> tabs_text;  // "label · ~/cwd", one per tab
+};
+/// What we know of a machine's windows: still asking, the answer, or no answer.
+struct RemoteState {
+    enum class Status : std::uint8_t { asking, ok, unreachable } status = Status::asking;
+    std::vector<RemoteWindow> windows;
+    std::int64_t asked_ms = 0;
+};
+[[nodiscard]] std::vector<RemoteWindow> parse_remote(std::string_view tsv);
+/// The ssh command that asks `host` for its windows, without ever prompting.
+[[nodiscard]] std::vector<std::string> probe_argv(const std::string& host);
+
 [[nodiscard]] std::vector<Known> load_hosts();
 void remember_host(const std::string& host, const std::string& window);
 void forget_host(const std::string& host);

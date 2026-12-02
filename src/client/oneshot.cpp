@@ -1,5 +1,6 @@
 // One-shot commands: talk to the server, print, exit. No raw mode, no loop.
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <poll.h>
@@ -119,8 +120,31 @@ void print_machines() {
                     k.window.empty() ? "" : " ", k.window.c_str());
 }
 
-int list() {
+namespace {
+std::string clean(std::string s) {
+    for (char& ch : s)
+        if (ch == '\t' || ch == '\n' || ch == '\r') ch = ' ';
+    return s;
+}
+}  // namespace
+
+int list(bool tsv) {
     auto c = Conn::open(false);
+    if (tsv) {
+        // W  name  tabs  terminals-showing-it  last-active-ms
+        // T  label program cwd (one per tab, under its window)
+        if (!c) return c.error() == "no server running" ? 0 : fail(c.error());
+        auto s = c->sync();
+        if (!s) return fail(s.error());
+        for (const auto& w : s->list) {
+            std::int64_t active = 0;
+            for (const auto& t : w.tabs) active = std::max(active, t.active_ms);
+            std::printf("W\t%s\t%zu\t%u\t%lld\n", clean(w.name).c_str(), w.tabs.size(), w.clients, static_cast<long long>(active));
+            for (const auto& t : w.tabs)
+                std::printf("T\t%s\t%s\t%s\n", clean(t.label).c_str(), clean(t.program).c_str(), clean(t.cwd).c_str());
+        }
+        return 0;
+    }
     if (!c) {
         if (c.error() == "no server running") {
             std::printf("\x1b[2mno windows\x1b[0m\n");

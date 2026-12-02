@@ -71,14 +71,29 @@ const proto::TabInfo* tab_at(const Model& m, int i) {
 }
 
 /// The panel's rows: each window, its tabs under it.
-std::vector<ui::Item> items(const Model& m) { return ui::panel_items(m.windows, static_cast<int>(m.machines.size())); }
-
-/// The menu's machines, as the view shows them.
+/// The menu's machines, as the view shows them: with what they answered.
 std::vector<ui::Machine> machine_rows(const Model& m) {
     std::vector<ui::Machine> out;
-    for (const auto& k : m.machines) out.push_back({k.host, k.window, ago_text(k.last_ms)});
+    for (const auto& k : m.machines) {
+        ui::Machine mc{k.host, k.window, ago_text(k.last_ms), "checking…", {}};
+        if (const auto it = m.remote.find(k.host); it != m.remote.end()) {
+            if (it->second.status == RemoteState::Status::unreachable) mc.status = "unreachable";
+            if (it->second.status == RemoteState::Status::ok) {
+                mc.status.clear();
+                for (const auto& w : it->second.windows) {
+                    std::string d = std::to_string(w.tabs) + (w.tabs == 1 ? " tab" : " tabs");
+                    d += w.clients ? " · open" : " · waiting";
+                    if (w.active_ms) d += " · " + ago_text(w.active_ms);
+                    mc.windows.push_back({w.name, d, w.tabs_text});
+                }
+            }
+        }
+        out.push_back(std::move(mc));
+    }
     return out;
 }
+
+std::vector<ui::Item> items(const Model& m) { return ui::panel_items(m.windows, machine_rows(m)); }
 int item_count(const Model& m) { return static_cast<int>(items(m).size()); }
 
 /// The panel row of this terminal's tab.
@@ -109,15 +124,22 @@ int item_of_tab(const Model& m, int i) {
 struct Resolved {
     const proto::WindowInfo* window = nullptr;
     const proto::TabInfo* tab = nullptr;  // null: the window's own row
-    const Known* machine = nullptr;       // a machine row
+    const Known* machine = nullptr;       // a machine row (or one of its windows)
+    std::string remote_window;            // ...that window's name
 };
 Resolved resolve(const Model& m, int item) {
     const auto its = items(m);
     if (item < 0 || item >= static_cast<int>(its.size())) return {};
     const auto& it = its[static_cast<std::size_t>(item)];
-    if (it.machine >= 0) return {nullptr, nullptr, &m.machines[static_cast<std::size_t>(it.machine)]};
+    if (it.machine >= 0) {
+        Resolved r{nullptr, nullptr, &m.machines[static_cast<std::size_t>(it.machine)], {}};
+        if (it.remote >= 0)
+            if (const auto st = m.remote.find(r.machine->host); st != m.remote.end() && it.remote < static_cast<int>(st->second.windows.size()))
+                r.remote_window = st->second.windows[static_cast<std::size_t>(it.remote)].name;
+        return r;
+    }
     const auto* w = &m.windows.list[static_cast<std::size_t>(it.window)];
-    return {w, it.tab >= 0 ? &w->tabs[static_cast<std::size_t>(it.tab)] : nullptr};
+    return {w, it.tab >= 0 ? &w->tabs[static_cast<std::size_t>(it.tab)] : nullptr, nullptr, {}};
 }
 
 std::string osc_notify(const Model& m, std::string_view title, std::string_view body) {
@@ -380,6 +402,14 @@ void open_panel(Model& m, Fx& fx, PanelMode mode) {
         fx.out += m.outer.ui_begin() + m.outer.place_bar() + m.outer.ui_end();  // settle the bar first
         fx.out += m.outer.set_capture(true);
         m.machines = load_hosts();     // where zero ssh has taken you, freshly
+        for (const auto& k : m.machines) {  // and what's there now (answers come in as they come)
+            auto& st = m.remote[k.host];
+            if (st.status == RemoteState::Status::asking && st.asked_ms) continue;
+            if (m.now_ms - st.asked_ms < 15'000 && st.asked_ms) continue;  // asked a moment ago
+            st.asked_ms = m.now_ms ? m.now_ms : 1;
+            if (st.status != RemoteState::Status::ok) st.status = RemoteState::Status::asking;
+            fx.cmds.emplace_back(Probe{k.host});
+        }
         fx.send(proto::Watch{true});  // live screen previews while the panel is open
         fx.send(proto::List{});
     }
@@ -429,11 +459,11 @@ void select_tab(Model& m, int i, Fx& fx) {
 }
 
 /// Open a panel row: a tab (of any window) or a window.
-void go_to_machine(Model& m, const Known& k, Fx& fx);
+void go_to_machine(Model& m, const Known& k, Fx& fx, std::string window = {});
 
 void open_item(Model& m, int item, Fx& fx) {
     const auto r = resolve(m, item);
-    if (r.machine) return go_to_machine(m, *r.machine, fx);
+    if (r.machine) return go_to_machine(m, *r.machine, fx, r.remote_window);
     if (!r.window) return;
     close_panel(m, fx);
     if (r.window->id != m.window) fx.send(proto::Open{r.window->name});
@@ -442,8 +472,9 @@ void open_item(Model& m, int item, Fx& fx) {
 
 /// ↵ on a machine: hand this terminal to `zero ssh` there -- into the
 /// window you were in. Your windows here keep running; come back with `zero`.
-void go_to_machine(Model& m, const Known& k, Fx& fx) {
-    const std::string host = k.host, window = k.window;
+void go_to_machine(Model& m, const Known& k, Fx& fx, std::string window) {
+    const std::string host = k.host;
+    if (window.empty()) window = k.window;  // the machine itself: the window you were in
     close_panel(m, fx);
     std::string bye = fx.out.empty() ? std::string{} : m.outer.frame(std::exchange(fx.out, {}));
     std::vector<std::string> argv = {sys::self_exe(), "ssh", host};
@@ -471,6 +502,7 @@ void close_item(Model& m, int item, Fx& fx) {
     const auto r = resolve(m, item);
     m.mode = PanelMode::list;
     m.target = -1;
+    if (r.machine && !r.remote_window.empty()) return draw(m, fx);  // (a window over there: not ours to close from here)
     if (r.machine) {  // ✕ on a machine: forget it
         const std::string host = r.machine->host;
         forget_host(host);
@@ -672,6 +704,20 @@ void refresh_found(Model& m) {
         }
     for (int i = 0; i < static_cast<int>(its.size()); ++i) {
         const auto& it = its[static_cast<std::size_t>(i)];
+        if (it.machine >= 0 && it.remote >= 0) {  // a window over there
+            const Known& k = m.machines[static_cast<std::size_t>(it.machine)];
+            const auto& rw = m.remote[k.host].windows[static_cast<std::size_t>(it.remote)];
+            ui::Found f;
+            f.kind = K::machine;
+            f.title = rw.name;
+            f.detail = "on " + k.host + " · " + std::to_string(rw.tabs) + (rw.tabs == 1 ? " tab" : " tabs");
+            f.target = {Hit::row, i};
+            f.item = i;
+            std::string tabs;
+            for (const auto& t : rw.tabs_text) tabs += t + " ";
+            best_of(std::move(f), {k.host, tabs});
+            continue;
+        }
         if (it.machine >= 0) {  // a machine: by its name, or the window you used there
             const Known& k = m.machines[static_cast<std::size_t>(it.machine)];
             ui::Found f;
@@ -1671,6 +1717,20 @@ Cmd Client::update(Model& m, Recapture r) {
         return fx.done(m);
     }
     if (r.gen == m.lend_gen && !m.outer.captured() && !m.open) take_mouse(m, fx);
+    return fx.done(m);
+}
+
+/// A machine answered (or the asking failed): its windows join the menu.
+Cmd Client::update(Model& m, RemoteList r) {
+    Fx fx;
+    auto& st = m.remote[r.host];
+    if (r.ok) {
+        st.status = RemoteState::Status::ok;
+        st.windows = parse_remote(r.tsv);
+    } else {
+        st.status = RemoteState::Status::unreachable;
+    }
+    if (m.open) draw(m, fx);  // (machines come after your windows: the selection doesn't move)
     return fx.done(m);
 }
 

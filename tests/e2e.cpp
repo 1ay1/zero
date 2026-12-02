@@ -887,10 +887,23 @@ int main() {
             h.type(kPrefix);
             h.type("s");
             EXPECT(h.until([&] { return h.screen_has("⇄ box"); }), "no machine in the menu");
+            // asked in the background: box's windows appear under it
+            const auto box_row = [&] { const int r = h.find_row("⇄ box"); return r >= 0 ? h.row(r) : std::string{}; };
+            EXPECT(h.until([&] { return box_row().find("windows ·") != std::string::npos; }, 6000),
+                   "box never answered: '%s'", box_row().c_str());
+            EXPECT(h.until([&] { return h.screen_has("╰ ▢ ") || h.screen_has("│ ▢ "); }), "box's windows aren't listed under it");
             if (std::getenv("ZERO_E2E_DEBUG")) h.dump();
-            h.type("/box");
-            EXPECT(h.until([&] { return h.screen_has(" find ") && h.screen_has("⇄ box"); }), "find doesn't offer the machine");
-            h.type("\r");
+            h.type("/far");
+            EXPECT(h.until([&] { return h.screen_has(" find ") && h.screen_has("on box"); }), "find doesn't offer box's windows");
+            h.type("\x1b");
+            EXPECT(h.until([&] { return h.screen_has("find anything") && !h.screen_has("⌕ far"); }), "esc didn't leave find");
+            {  // click box's "far", listed under it
+                int r = -1;
+                for (int y = 0; y < h.rows() && r < 0; ++y)
+                    if (h.row(y).find("▢ far") != std::string::npos && (h.row(y).find("│ ▢") != std::string::npos || h.row(y).find("╰ ▢") != std::string::npos)) r = y;
+                EXPECT(r >= 0, "no remote far row");
+                h.click(h.column_of(r, "▢ far") + 2, r + 1);
+            }
             EXPECT(h.until([&] { return h.bar().find("⚡ far") != std::string::npos; }, 8000),
                    "↵ on the machine didn't take you to its window: '%s'", h.bar().c_str());
             h.type(kPrefix);

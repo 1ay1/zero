@@ -10,6 +10,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <poll.h>
+#include <map>
+#include <sys/wait.h>
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -25,6 +28,7 @@ namespace {
 using Registration = jaal::platform::native_reactor::registration;
 constexpr std::uint64_t kStdin = 1;
 constexpr std::uint64_t kSock = 2;
+constexpr std::uint64_t kProbeBase = 16;  // and up: machines being asked for their windows
 
 std::int64_t now_ms() {
     using namespace std::chrono;
@@ -74,12 +78,13 @@ std::string handle_path(const std::string& handle) {
 
 class Host {
 public:
-    using event_type = std::variant<Stdin, FromServer, Winch, ServerLost>;
+    using event_type = std::variant<Stdin, FromServer, Winch, ServerLost, RemoteList>;
     using Cx = jaal::host_context<Host>;
 
     Host(Fd sock, sys::RawMode& raw) : sock_{std::move(sock)}, raw_{raw} {}
 
     void attach(Cx& cx) {
+        cx_ = &cx;
         sys::set_nonblocking(sock_.get());
         auto a = cx.watch(0, jaal::interest::read, kStdin);
         auto b = cx.watch(sock_.get(), jaal::interest::read, kSock);
@@ -96,6 +101,7 @@ public:
             else if (n == 0 || (errno != EINTR && errno != EAGAIN)) cx.stop(0);  // terminal gone
             return;
         }
+        if (r.token >= kProbeBase) return probe_ready(cx, r.token);
         if (r.token != kSock) return;
         for (;;) {
             const ssize_t n = ::read(sock_.get(), buf, sizeof buf);
@@ -122,6 +128,70 @@ public:
     }
 
     void handle(WriteTty w) { sys::write_all(1, w.bytes.data(), w.bytes.size()); }
+
+    // ── asking other machines for their windows (zero ls --tsv over ssh) ──
+    // In the background: a child with its own session (it can't touch this
+    // terminal), stdin from /dev/null, batch mode (it can't prompt); its
+    // output is read as it comes and reported when it ends.
+    void handle(Probe p) {
+        if (!cx_) return;
+        for (const auto& [_, q] : probes_)
+            if (q.host == p.host) return;  // already asking
+        int fds[2];
+        if (::pipe(fds) != 0) return;
+        const auto argv_s = probe_argv(p.host);
+        const pid_t pid = ::fork();
+        if (pid < 0) {
+            ::close(fds[0]);
+            ::close(fds[1]);
+            return;
+        }
+        if (pid == 0) {
+            ::setsid();
+            const int nul = ::open("/dev/null", O_RDWR);
+            ::dup2(nul, 0);
+            ::dup2(fds[1], 1);
+            ::dup2(nul, 2);
+            ::close(fds[0]);
+            std::vector<char*> argv;
+            for (const auto& a : argv_s) argv.push_back(const_cast<char*>(a.c_str()));
+            argv.push_back(nullptr);
+            ::execvp(argv[0], argv.data());
+            ::_exit(127);
+        }
+        ::close(fds[1]);
+        sys::set_nonblocking(fds[0]);
+        const std::uint64_t token = kProbeBase + next_probe_++;
+        auto reg = cx_->watch(fds[0], jaal::interest::read, token);
+        if (!reg) {
+            ::close(fds[0]);
+            ::kill(pid, SIGKILL);
+            ::waitpid(pid, nullptr, 0);
+            return;
+        }
+        probes_.emplace(token, ProbeJob{p.host, pid, Fd{fds[0]}, std::move(*reg), {}});
+    }
+
+    void probe_ready(Cx& cx, std::uint64_t token) {
+        auto it = probes_.find(token);
+        if (it == probes_.end()) return;
+        char buf[16384];
+        for (;;) {
+            const ssize_t n = ::read(it->second.fd.get(), buf, sizeof buf);
+            if (n > 0) {
+                if (it->second.out.size() < (1u << 20)) it->second.out.append(buf, static_cast<std::size_t>(n));
+                continue;
+            }
+            if (n < 0 && (errno == EINTR)) continue;
+            if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return;
+            break;  // EOF: it's done
+        }
+        int st = 0;
+        ::waitpid(it->second.pid, &st, 0);
+        const bool ok = WIFEXITED(st) && WEXITSTATUS(st) == 0;
+        cx.emit(RemoteList{it->second.host, std::move(it->second.out), ok});
+        probes_.erase(it);
+    }
     void handle(Send s) { send_frame(sock_.get(), s.msg); }
     void handle(Remember r) {
         for (std::size_t i = 1; i < r.path.size(); ++i)
@@ -141,6 +211,12 @@ public:
     }
 
     void release() {
+        for (auto& [_, q] : probes_) {  // still asking somewhere: stop
+            ::kill(-q.pid, SIGKILL);
+            ::kill(q.pid, SIGKILL);
+            ::waitpid(q.pid, nullptr, 0);
+        }
+        probes_.clear();
         // Give the terminal back on every path out (detach, server gone, a
         // signal): drop zero's scroll region, clear the bar row, and leave
         // the cursor where the shell's prompt goes (right under the content
@@ -162,6 +238,16 @@ private:
     wire::FrameReader<proto::ServerMsg> frames_;
     std::string farewell_;
     std::string restore_;  // the program's own goodbye bytes, if it sent any
+    struct ProbeJob {
+        std::string host;
+        pid_t pid;
+        Fd fd;
+        Registration reg;
+        std::string out;
+    };
+    std::map<std::uint64_t, ProbeJob> probes_;
+    std::uint64_t next_probe_ = 0;
+    Cx* cx_ = nullptr;
     std::vector<std::string> exec_;  // run this in the terminal next (going to another machine)
 
 public:

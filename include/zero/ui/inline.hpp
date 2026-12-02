@@ -97,12 +97,20 @@ struct Item {
     int window = -1;  // index into Windows::list
     int tab = -1;     // index into that window's tabs; -1: the window's own row
     int machine = -1; // a machine you reach with zero ssh (index into the machines), after the windows
+    int remote = -1;  // one of that machine's windows (index), under it
 };
-/// The machines of the menu: where `zero ssh` has taken you.
+/// The machines of the menu: where `zero ssh` has taken you, and what's
+/// running there (asked over ssh in the background when the menu opens).
+struct RemoteWin {
+    std::string name, detail;           // "far", "2 tabs · open"
+    std::vector<std::string> tabs;      // "label  ~/cwd"
+};
 struct Machine {
     std::string host, window, when;
+    std::string status;                 // "checking…", "unreachable", "" (answered)
+    std::vector<RemoteWin> windows;
 };
-[[nodiscard]] std::vector<Item> panel_items(const proto::Windows& w, int machines = 0);
+[[nodiscard]] std::vector<Item> panel_items(const proto::Windows& w, const std::vector<Machine>& machines = {});
 
 // ── the bar ───────────────────────────────────────────────────────────────
 struct BarView {

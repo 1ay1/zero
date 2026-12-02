@@ -501,6 +501,23 @@ void paint_preview(Canvas& cv, const PanelLayout& L, const proto::Windows& ws, c
         return;
     }
     const Item it = items[static_cast<std::size_t>(show)];
+    if (it.machine >= 0 && it.remote >= 0) {  // a window over there: its tabs
+        if (!g_machines || it.machine >= static_cast<int>(g_machines->size())) return;
+        const Machine& mc = (*g_machines)[static_cast<std::size_t>(it.machine)];
+        if (it.remote >= static_cast<int>(mc.windows.size())) return;
+        const RemoteWin& rw = mc.windows[static_cast<std::size_t>(it.remote)];
+        int y = y0;
+        int x = cv.text(x0, y, mc.host, Style{c::teal, c::base, true}, {}, x0 + pw);
+        x = cv.text(x, y, " › ", Style{c::surface2, c::base}, {}, x0 + pw);
+        cv.text(x, y++, rw.name, Style{c::lavender, c::base, true}, {}, x0 + pw);
+        cv.text(x0, y++, rw.detail, Style{c::overlay1, c::base}, {}, x0 + pw);
+        ++y;
+        for (std::size_t k = 0; k < rw.tabs.size() && y < y0 + ph - 3; ++k)
+            cv.text(x0, y++, std::to_string(k + 1) + "  " + rw.tabs[k], Style{c::subtext0, c::base}, {}, x0 + pw);
+        ++y;
+        cv.text(x0, std::min(y, y0 + ph - 1), "↵  open it: this terminal goes to " + mc.host, Style{c::green, c::base}, {}, x0 + pw);
+        return;
+    }
     if (it.machine >= 0) {  // a machine: where ↵ takes you
         if (!g_machines || it.machine >= static_cast<int>(g_machines->size())) return;
         const Machine& mc = (*g_machines)[static_cast<std::size_t>(it.machine)];
@@ -635,7 +652,7 @@ Canvas panel(const PanelView& v, int width, int height) {
     const proto::Windows& ws = v.windows ? *v.windows : empty;
     const auto& machines = v.machines ? *v.machines : no_machines;
     g_machines = &machines;
-    const std::vector<Item> items = panel_items(ws, static_cast<int>(machines.size()));
+    const std::vector<Item> items = panel_items(ws, machines);
     const int n = static_cast<int>(items.size());
     int ntabs = 0;
     for (const auto& w : ws.list) ntabs += static_cast<int>(w.tabs.size());
@@ -793,6 +810,24 @@ Canvas panel(const PanelView& v, int width, int height) {
                 continue;
             }
             const Item it = items[static_cast<std::size_t>(i)];
+            if (it.machine >= 0 && it.remote >= 0) {  // a window over there, under its machine
+                const Machine& mc = machines[static_cast<std::size_t>(it.machine)];
+                const RemoteWin& rw = mc.windows[static_cast<std::size_t>(it.remote)];
+                const bool last = it.remote + 1 == static_cast<int>(mc.windows.size());
+                const Target t{Hit::row, i};
+                const bool hv = hov(t);
+                const std::uint32_t rb = sel ? c::surface0 : hv ? c::mantle : c::base;
+                std::vector<Element> k;
+                k.push_back(span(sel ? "▌" : " ", ink(acc, rb)));
+                k.push_back(span(last ? "   ╰ " : "   │ ", ink(c::surface2, rb)));
+                k.push_back(span("▢ ", ink(c::teal, rb)));
+                const std::string name = fit(rw.name, list_w / 3);
+                k.push_back(span(name, ink(sel || hv ? c::text : c::subtext1, rb, sel)));
+                k.push_back(span("  " + fit(rw.detail, std::max(0, list_w - text_width(name) - 14)), ink(c::overlay0, rb)));
+                k.push_back(spacer(rb));
+                lrows.push_back(cell_box(list_w, rb, std::move(k), t));
+                continue;
+            }
             if (it.machine >= 0) {
                 const Machine& mc = machines[static_cast<std::size_t>(it.machine)];
                 const Target t{Hit::row, i}, cl{Hit::row_close, i};
@@ -814,8 +849,12 @@ Canvas panel(const PanelView& v, int width, int height) {
                 k.push_back(span(" ⇄ ", ink(c::teal, rb, true)));
                 const std::string host = fit(mc.host, list_w / 2);
                 k.push_back(span(host, ink(sel || hv ? c::text : c::subtext1, rb, true)));
-                k.push_back(span("  " + fit((mc.window.empty() ? "" : mc.window + " · ") + mc.when, std::max(0, list_w - text_width(host) - 14)),
-                                 ink(c::overlay0, rb)));
+                // what we know of it: still asking, unreachable, or how many windows
+                std::string about = mc.status;
+                if (about.empty()) about = std::to_string(mc.windows.size()) + (mc.windows.size() == 1 ? " window" : " windows");
+                about += " · " + mc.when;
+                const std::uint32_t ac = mc.status == "unreachable" ? c::red : mc.status.empty() ? c::overlay0 : c::yellow;
+                k.push_back(span("  " + fit(about, std::max(0, list_w - text_width(host) - 14)), ink(ac, rb)));
                 k.push_back(spacer(rb));
                 if (sel || hv) k.push_back(span(" ✕ ", ink(hov(cl) ? c::crust : c::red, hov(cl) ? c::red : rb, true), cl));
                 else k.push_back(span("   ", ink(c::text, rb)));

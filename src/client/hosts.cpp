@@ -67,6 +67,42 @@ void forget_host(const std::string& host) {
     save(hosts);
 }
 
+std::vector<RemoteWindow> parse_remote(std::string_view tsv) {
+    std::vector<RemoteWindow> out;
+    const char* home = std::getenv("HOME");
+    while (!tsv.empty()) {
+        const auto nl = tsv.find('\n');
+        const std::string_view line = tsv.substr(0, nl);
+        tsv.remove_prefix(nl == tsv.npos ? tsv.size() : nl + 1);
+        std::vector<std::string_view> f;
+        for (std::size_t i = 0;;) {
+            const auto t = line.find('\t', i);
+            f.push_back(line.substr(i, t == line.npos ? line.npos : t - i));
+            if (t == line.npos) break;
+            i = t + 1;
+        }
+        if (f[0] == "W" && f.size() >= 5) {
+            RemoteWindow w;
+            w.name = f[1];
+            std::from_chars(f[2].data(), f[2].data() + f[2].size(), w.tabs);
+            std::from_chars(f[3].data(), f[3].data() + f[3].size(), w.clients);
+            std::from_chars(f[4].data(), f[4].data() + f[4].size(), w.active_ms);
+            out.push_back(std::move(w));
+        } else if (f[0] == "T" && f.size() >= 4 && !out.empty()) {
+            std::string cwd{f[3]};
+            if (home && *home && cwd.starts_with(home)) cwd = "~" + cwd.substr(std::string_view(home).size());
+            out.back().tabs_text.push_back(std::string(f[1]) + (cwd.empty() ? "" : "  " + cwd));
+        }
+    }
+    return out;
+}
+
+std::vector<std::string> probe_argv(const std::string& host) {
+    const char* e = std::getenv("ZERO_SSH");
+    return {e && *e ? e : "ssh", "-oBatchMode=yes", "-oConnectTimeout=4", "-oServerAliveInterval=2", "-oServerAliveCountMax=2",
+            host, "PATH=\"$PATH:$HOME/.local/bin\" zero ls --tsv"};
+}
+
 std::string ago_text(std::int64_t then) {
     const auto s = (now_ms() - then) / 1000;
     if (s < 60) return "just now";

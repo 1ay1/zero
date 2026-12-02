@@ -32,7 +32,9 @@ struct [[= doc("open a new window (-d: keep it in the background)"), = alias("n"
     [[= doc("command to run instead of your shell (after --)"), = positional{}]] std::vector<std::string> command;
 };
 
-struct [[= doc("list windows and their tabs"), = alias("ls")]] list {};
+struct [[= doc("list windows and their tabs"), = alias("ls")]] list {
+    [[= doc("one tab-separated line per window and tab (for scripts, and zero ssh's menu)")]] bool tsv = false;
+};
 
 struct [[= doc("close a window and all its tabs"), = alias("kill")]] close {
     [[= doc("window name"), = positional{}]] std::string name;

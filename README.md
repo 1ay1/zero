@@ -28,9 +28,12 @@ from anywhere, and zero makes it pleasant:
   (↵ now, esc to stop). When the host answers, you land in the same
   window and the same tab you were in -- even if you switched tabs after
   connecting. The window never stopped running.
-- **Machines are in the menu.** Next to your windows the ⚡ menu lists the
-  machines you've been to (`⇄ box  far · 2h ago`); click one, or find it
-  with `/`, and this terminal goes there -- into the window you were in.
+- **Machines are in the menu, with their windows.** Next to your windows
+  the ⚡ menu lists the machines you've been to, and -- asked over ssh in
+  the background as the menu opens, never prompting -- what's running
+  there: `⇄ box  4 windows`, each window under it with its tabs in the
+  preview. Click one, or find it with `/`, and this terminal goes there,
+  into that window.
   Your windows here keep running; `zero` brings you back. `zero ls` shows
   them too.
 - **Even the server crashing is a non-event.** If zero's server dies while
