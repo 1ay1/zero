@@ -911,12 +911,13 @@ void live_input(Model& m, std::string_view input, Fx& fx) {
     while (i < in.size()) {
         if (m.armed) {
             std::string rest;
-            const auto ks = keys::decode(in.substr(i), rest, true);
+            const auto ks = keys::decode(in.substr(i), rest, false);
             if (ks.empty()) {
                 if (rest.size() < in.size() - i) {  // only a key release went by
                     i = in.size() - rest.size();
                     continue;
                 }
+                if (!rest.empty() && rest.size() < 32) m.key_rest.assign(rest);  // the key is still arriving
                 break;
             }
             m.armed = false;
@@ -952,6 +953,23 @@ void live_input(Model& m, std::string_view input, Fx& fx) {
             continue;
         }
         const std::string_view rest = in.substr(i);
+        // A read can end in the middle of an escape sequence (⌃B from kitty
+        // or neovim is ESC [ 98 ; 5 u, the end of a paste is ESC [ 201 ~).
+        // Hold the start back until the rest arrives -- forwarded now, the
+        // prefix would reach the program, or a paste would never end. A lone
+        // ESC (the Esc key) goes on after 25 ms (EscTimeout).
+        if (rest[0] == '\x1b' && rest.size() < 32) {
+            bool open = rest.size() == 1 || (rest.size() == 2 && (rest[1] == '[' || rest[1] == 'O'));
+            if (!open && rest[1] == '[') {
+                open = true;
+                for (std::size_t j = 2; j < rest.size() && open; ++j)
+                    if (rest[j] >= 0x40 && rest[j] <= 0x7e) open = false;
+            }
+            if (open) {
+                m.key_rest.assign(rest);
+                break;
+            }
+        }
         if (rest.starts_with("\x1b[200~")) m.in_paste = true;
         if (rest.starts_with("\x1b[201~")) m.in_paste = false;
         // Mouse reports are always zero's (it holds the mouse in SGR).
@@ -1017,8 +1035,10 @@ Cmd Client::update(Model& m, Stdin s) {
     if (m.open) panel_input(m, s.bytes, fx);
     else live_input(m, s.bytes, fx);
     if (!m.key_rest.empty()) {
+        // A lone ESC is the Esc key unless more follows at once; a half
+        // sequence (ESC [ 9...) is surely more on its way, over ssh too.
         using namespace std::chrono_literals;
-        fx.cmds.push_back(Cmd::after("esc", 25ms, EscTimeout{}));
+        fx.cmds.push_back(Cmd::after("esc", m.key_rest.size() == 1 ? 25ms : 150ms, EscTimeout{}));
     }
     return fx.done(m);
 }
@@ -1027,6 +1047,12 @@ Cmd Client::update(Model& m, EscTimeout) {
     Fx fx;
     if (m.key_rest.empty()) return Cmd::none();
     if (!m.open) {
+        if (m.armed) {  // ⌃B then Esc: never mind
+            m.key_rest.clear();
+            m.armed = false;
+            draw_bar(m, fx);
+            return fx.done(m);
+        }
         // live: a half sequence that never completed; give the program what it was
         std::string rest = std::exchange(m.key_rest, {});
         if (!rest.starts_with("\x1b[<")) fx.send(proto::Input{std::move(rest)});

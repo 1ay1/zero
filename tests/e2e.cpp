@@ -262,6 +262,31 @@ int main() {
             a.drain();
         }
 
+        section("⌃B never leaks to the program: split across reads, kitty, modifyOtherKeys");
+        {
+            // each form, then Esc; the shell must see none of it
+            // (a lone ESC then the rest 80 ms later is indistinguishable from
+            // pressing Esc and typing: terminals never split there)
+            const char* forms[][2] = {{"\x1b[98", ";5u"},        // kitty, split mid-sequence
+                                      {"\x1b[27;5", ";98~"},     // modifyOtherKeys, split
+                                      {"\x1b[27;5;98~", ""},     // modifyOtherKeys (vim/neovim)
+                                      {"\x1b[98;5:1u", ""}};    // kitty with an event type
+            for (const auto& f : forms) {
+                a.type(f[0]);
+                if (*f[1]) {
+                    a.drain(80);  // a separate read on zero's side (as over a slow link)
+                    a.type(f[1]);
+                }
+                EXPECT(a.until([&] { return a.bar().find("detach") != std::string::npos; }),
+                       "⌃B form %zu didn't arm the bar: '%s'", static_cast<std::size_t>(&f - forms), a.bar().c_str());
+                a.type("\x1b");
+                EXPECT(a.until([&] { return a.bar().find("⚡ work") != std::string::npos; }), "esc didn't disarm");
+            }
+            a.drain(200);
+            EXPECT(!a.screen_has("98") && !a.screen_has("5u") && !a.screen_has("[27"), "part of ⌃B reached the shell");
+            if (a.screen_has("98") || a.screen_has("5u")) a.dump();
+        }
+
         section("⌃B alone turns the bar into clickable keys");
         {
             a.type(kPrefix);

@@ -69,10 +69,21 @@ std::optional<Key> csi_key(std::string_view body, char final) {
                 case 3: k.special = Special::del; return k;
                 case 5: k.special = Special::page_up; return k;
                 case 6: k.special = Special::page_down; return k;
+                case 27:  // xterm modifyOtherKeys: ESC [ 27 ; <mods> ; <code> ~
+                    if (ps.size() < 3) return std::nullopt;
+                    switch (ps[2]) {
+                        case 13: k.special = Special::enter; return k;
+                        case 9: k.special = Special::tab; return k;
+                        case 27: k.special = Special::escape; return k;
+                        case 127: k.special = Special::backspace; return k;
+                        default: k.cp = static_cast<char32_t>(ps[2]); return k;
+                    }
                 default: return std::nullopt;
             }
         case 'u': {
             const int code = ps[0];
+            // kitty "report all keys": Shift, Ctrl, Caps Lock... alone are not keys
+            if ((code >= 57358 && code <= 57360) || (code >= 57441 && code <= 57454)) return std::nullopt;
             switch (code) {
                 case 13: k.special = Special::enter; return k;
                 case 9: k.special = Special::tab; return k;
@@ -161,16 +172,19 @@ std::vector<Key> decode(std::string_view in, std::string& rest, bool final_flush
 std::size_t match_prefix(std::string_view in, char letter) {
     if (in.empty()) return 0;
     if (static_cast<unsigned char>(in[0]) == static_cast<unsigned char>(letter & 0x1f)) return 1;
-    // kitty: ESC [ <code> ; <mods> u   (mods 5 = ctrl, possibly with :event)
-    if (in.size() >= 6 && in[0] == '\x1b' && in[1] == '[') {
-        const auto end = in.find('u', 2);
-        if (end == std::string_view::npos || end > 24) return 0;
-        if (is_release(in.substr(2, end - 2))) return 0;  // the program asked for releases: it gets them
-        const auto ps = params(in.substr(2, end - 2));
-        if (ps.size() >= 2 && ps[0] == static_cast<unsigned char>(letter) && ((ps[1] - 1) & 4) &&
-            !((ps[1] - 1) & ~(4 | 64 | 128)))  // ctrl, ignoring caps/num lock
-            return end + 1;
-    }
+    if (in.size() < 6 || in[0] != '\x1b' || in[1] != '[') return 0;
+    std::size_t end = 2;
+    while (end < in.size() && end < 32 && !(in[end] >= 0x40 && in[end] <= 0x7e)) ++end;
+    if (end >= in.size() || end >= 32) return 0;
+    const auto body = in.substr(2, end - 2);
+    if (is_release(body)) return 0;  // the program asked for releases: it gets them
+    const auto ps = params(body);
+    const auto ctrl_only = [](int m) { return ((m - 1) & 4) && !((m - 1) & ~(4 | 64 | 128)); };  // ignoring caps/num lock
+    const int code = static_cast<unsigned char>(letter);
+    // kitty: ESC [ <code>[:alt] ; <mods>[:event] u
+    if (in[end] == 'u' && ps.size() >= 2 && ps[0] == code && ctrl_only(ps[1])) return end + 1;
+    // xterm modifyOtherKeys (vim/neovim turn it on): ESC [ 27 ; <mods> ; <code> ~
+    if (in[end] == '~' && ps.size() >= 3 && ps[0] == 27 && ps[2] == code && ctrl_only(ps[1])) return end + 1;
     return 0;
 }
 

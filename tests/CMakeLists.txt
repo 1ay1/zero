@@ -3,6 +3,8 @@ add_executable(zero_tests
     wire_test.cpp
     cli_test.cpp
     snapshot_test.cpp
+    keys_test.cpp
+    ${PROJECT_SOURCE_DIR}/src/client/keys.cpp
 )
 target_link_libraries(zero_tests PRIVATE zero_core)
 add_test(NAME zero_tests COMMAND zero_tests)
