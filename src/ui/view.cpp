@@ -605,12 +605,22 @@ Canvas panel(const PanelView& v, int width, int height) {
     const int inner_w = W - 2;
     const int rows = std::max(1, H - 3);  // body rows (keys, settings)
     const bool zoom = v.zoom && v.mode == PanelMode::list;
-    const PanelLayout L = panel_layout(W, H, n, zoom);
+    const bool search = v.mode == PanelMode::search;
+    static const std::vector<Found> no_found;
+    const auto& found = v.found ? *v.found : no_found;
+    const int nfound = static_cast<int>(found.size());
+    const PanelLayout L = panel_layout(W, H, search ? std::max(nfound, 1) : n, zoom);
     const int list_w = L.list_w;
     // the row the preview shows: what's under the mouse, else the selection
-    const int show = v.hover.hit == Hit::row || v.hover.hit == Hit::row_rename || v.hover.hit == Hit::row_close
-                         ? v.hover.index
-                         : v.selected;
+    int show = v.hover.hit == Hit::row || v.hover.hit == Hit::row_rename || v.hover.hit == Hit::row_close
+                   ? v.hover.index
+                   : v.selected;
+    const Found* picked = nullptr;  // search: the result the preview is about
+    if (search) {
+        const int f = v.hover.hit == Hit::found ? v.hover.index : v.selected;
+        picked = f >= 0 && f < nfound ? &found[static_cast<std::size_t>(f)] : nullptr;
+        show = picked && picked->item >= 0 ? picked->item : -2;
+    }
 
     // ── body
     Element body;
@@ -662,6 +672,60 @@ Canvas panel(const PanelView& v, int width, int height) {
         body = vstack().grow(1).bg(col(c::base))(std::move(lines));
     } else if (zoom) {
         body = spacer(c::base);  // the preview is painted over it
+    } else if (search) {
+        // results: what it is, its name with the matched letters lit, and
+        // where / what it does, dimmer, on the right
+        std::vector<Element> lrows;
+        for (int r = 0; r < L.list_rows; ++r) {
+            const int i = v.scroll + r;
+            if (i >= nfound) {
+                if (i == 0 && nfound == 0)
+                    lrows.push_back(cell_box(list_w, c::base, {span("   nothing matches — ↵ makes a window called that", ink(c::overlay0, c::base))}));
+                else
+                    lrows.push_back(cell_box(list_w, c::base, {}));
+                continue;
+            }
+            const Found& f = found[static_cast<std::size_t>(i)];
+            const Target t{Hit::found, i};
+            const bool sel = i == v.selected, hv = hov(t);
+            const std::uint32_t rb = sel ? c::surface0 : hv ? c::mantle : c::base;
+            const char* glyph = "⚡";
+            std::uint32_t gc = acc;
+            switch (f.kind) {
+                case Found::Kind::window: glyph = "▢", gc = c::teal; break;
+                case Found::Kind::tab: glyph = "❯", gc = c::green; break;
+                case Found::Kind::action: glyph = "⚡", gc = acc; break;
+                case Found::Kind::setting: glyph = "✦", gc = c::yellow; break;
+            }
+            std::vector<Element> k;
+            k.push_back(span(sel ? "▌" : " ", ink(acc, rb)));
+            k.push_back(span(std::string(" ") + glyph + " ", ink(gc, rb, true)));
+            // the title, matched bytes highlighted
+            const int detail_w = std::min(text_width(f.detail), std::max(0, list_w / 2 - 2));
+            const std::string title = fit(f.title, list_w - 6 - detail_w - 2);
+            std::string run;
+            bool lit = false;
+            const auto flush = [&] {
+                if (!run.empty())
+                    k.push_back(span(std::exchange(run, {}), lit ? ink(acc, rb, true).with_underline() : ink(sel ? c::text : c::subtext1, rb, sel)));
+            };
+            for (std::size_t b = 0; b < title.size(); ++b) {
+                const bool h = std::ranges::find(f.hits, static_cast<std::uint16_t>(b)) != f.hits.end();
+                const bool cont = (static_cast<unsigned char>(title[b]) & 0xc0) == 0x80;
+                if (!cont && h != lit) {
+                    flush();
+                    lit = h;
+                }
+                run += title[b];
+            }
+            flush();
+            k.push_back(spacer(rb));
+            if (detail_w > 0) k.push_back(span(fit(f.detail, detail_w) + " ", ink(c::overlay0, rb)));
+            lrows.push_back(cell_box(list_w, rb, std::move(k), t));
+        }
+        Element list_col = vstack().width(m::Dimension::fixed(list_w)).bg(col(c::base))(std::move(lrows));
+        if (L.stacked) body = vstack().grow(1).bg(col(c::base))(std::move(list_col), spacer(c::base));
+        else body = hstack().grow(1).bg(col(c::base))(std::move(list_col), spacer(c::base));
     } else {
         const int name_w = std::clamp(list_w / 4, 8, 22), act_w = std::clamp(list_w / 7, 6, 12), age_w = 4;
 
@@ -792,6 +856,7 @@ Canvas panel(const PanelView& v, int width, int height) {
         }
         foot.push_back(spacer(c::base));
         const std::string hint = v.mode == PanelMode::keys       ? "esc back "
+                                 : search                        ? "↑↓ pick  ↵ go  esc back "
                                  : v.mode == PanelMode::settings ? "↑↓ ←→ change  esc back "
                                  : zoom                          ? "↑↓ flip  ↵ open  space back "
                                                                  : "↑↓ move  ␣ zoom  ↵ open  esc ";
@@ -812,8 +877,28 @@ Canvas panel(const PanelView& v, int width, int height) {
     tx = cv.text(tx, 0,
                  v.mode == PanelMode::keys       ? " keys & mouse "
                  : v.mode == PanelMode::settings ? " settings "
+                 : search                        ? " find "
                                                  : " windows ",
                  Style{c::subtext1, c::base, true});
+    {
+        // the search field, in the title: always there to click
+        const Target st{Hit::search, -1};
+        const int field_w = std::clamp(W / 3, 18, 44);
+        const int fx0 = tx + 1;
+        if (fx0 + field_w < W - 30) {
+            const bool h = hov(st);
+            const std::uint32_t fb = search ? c::surface0 : h ? c::surface0 : c::mantle;
+            cv.fill(fx0, 0, field_w, Style{c::text, fb}, st);
+            int x = cv.text(fx0, 0, " ⌕ ", Style{search ? acc : c::overlay1, fb, true}, st);
+            if (search) {
+                x = cv.text(x, 0, fit(v.input, field_w - 5), Style{c::text, fb, true}, st, fx0 + field_w - 1);
+                cv.text(x, 0, "▏", Style{acc, fb}, st);
+            } else {
+                cv.text(x, 0, "find anything", Style{c::overlay0, fb}, st, fx0 + field_w - 3);
+                cv.text(fx0 + field_w - 2, 0, "/", Style{c::overlay1, fb, true}, st);
+            }
+        }
+    }
     {
         const int nw = static_cast<int>(ws.list.size());
         const std::string info = " " + std::to_string(nw) + (nw == 1 ? " window" : " windows") + " · " +
@@ -826,8 +911,9 @@ Canvas panel(const PanelView& v, int width, int height) {
     if (v.mode != PanelMode::keys && v.mode != PanelMode::settings) {
         // scroll hints on the list's right edge
         if (!zoom) {
+            const int total = search ? nfound : n + 1;
             if (v.scroll > 0) cv.text(list_w - 1, 1, "▲", Style{c::overlay0, c::base});
-            if (v.scroll + L.list_rows < n + 1) cv.text(list_w - 1, L.list_rows, "▼", Style{c::overlay0, c::base});
+            if (v.scroll + L.list_rows < total) cv.text(list_w - 1, L.list_rows, "▼", Style{c::overlay0, c::base});
         }
         if (L.pv_w > 0) {
             // the separator, then the live screen of what's selected
@@ -835,8 +921,33 @@ Canvas panel(const PanelView& v, int width, int height) {
                 for (int x = 1; x < W - 1; ++x) cv.text(x, L.pv_y - 1, "─", Style{c::surface0, c::base});
             else if (!zoom)
                 for (int y = 1; y < H - 2; ++y) cv.text(1 + list_w, y, "│", Style{c::surface0, c::base});
-            paint_preview(cv, L, ws, items, show, v.now_ms, zoom);
-            cv.hit_rect(L.pv_x, L.pv_y + 1, L.pv_w, L.pv_h - 1, Target{Hit::preview, show});
+            if (search && show == -2) {
+                // an action or a setting: say what ↵ will do
+                if (picked) {
+                    cv.text(L.pv_x, L.pv_y, picked->title, Style{c::lavender, c::base, true}, {}, L.pv_x + L.pv_w);
+                    // what it does, wrapped to the box
+                    std::string about = picked->about.empty() ? picked->detail : picked->about;
+                    int y = L.pv_y + 2;
+                    while (!about.empty() && y < L.pv_y + L.pv_h - 2) {
+                        std::string line = fit(about, L.pv_w);
+                        if (text_width(about) > L.pv_w) {
+                            line = line.substr(0, line.size() - 3);  // drop the ellipsis
+                            if (const auto sp = line.rfind(' '); sp != line.npos && sp > 8) line.resize(sp);
+                        }
+                        cv.text(L.pv_x, y++, line, Style{c::subtext0, c::base}, {}, L.pv_x + L.pv_w);
+                        about.erase(0, line.size());
+                        while (!about.empty() && about.front() == ' ') about.erase(0, 1);
+                    }
+                    cv.text(L.pv_x, y + 1, "↵  to do it", Style{c::overlay0, c::base}, {}, L.pv_x + L.pv_w);
+                } else if (!v.input.empty()) {
+                    cv.text(L.pv_x, L.pv_y, "＋ a new window named “" + std::string(v.input) + "”", Style{c::green, c::base, true}, {},
+                            L.pv_x + L.pv_w);
+                    cv.text(L.pv_x, L.pv_y + 2, "↵  to open it", Style{c::overlay0, c::base}, {}, L.pv_x + L.pv_w);
+                }
+            } else {
+                paint_preview(cv, L, ws, items, show, v.now_ms, zoom);
+                cv.hit_rect(L.pv_x, L.pv_y + 1, L.pv_w, L.pv_h - 1, Target{Hit::preview, show});
+            }
         }
     }
     return cv;

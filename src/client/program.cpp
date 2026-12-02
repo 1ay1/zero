@@ -4,6 +4,8 @@
 #include <charconv>
 #include <ctime>
 
+#include "zero/ui/fuzzy.hpp"
+
 #include <toe/term/update.hpp>
 
 #include "zero/client/client.hpp"
@@ -195,7 +197,19 @@ void draw_bar(Model& m, Fx& fx) {
     m.outer.ack_bar();
 }
 
+void refresh_found(Model& m);
+
 void clamp_selection(Model& m) {
+    if (m.mode == PanelMode::search) {
+        refresh_found(m);
+        const int nf = static_cast<int>(m.found.size());
+        m.selected = std::clamp(m.selected, 0, std::max(0, nf - 1));
+        const int rows = ui::panel_list_rows(m.panel_h, m.outer.full().cols, std::max(nf, 1));
+        if (m.selected < m.scroll) m.scroll = m.selected;
+        if (m.selected >= m.scroll + rows) m.scroll = m.selected - rows + 1;
+        m.scroll = std::clamp(m.scroll, 0, std::max(0, nf - rows));
+        return;
+    }
     const int n = item_count(m);
     m.selected = std::clamp(m.selected, 0, n);  // n = the "new window" row
     const int rows = ui::panel_list_rows(m.panel_h, m.outer.full().cols, item_count(m));
@@ -239,6 +253,7 @@ void draw_panel(Model& m, Fx& fx) {
     v.prefix = m.prefix;
     v.now_ms = m.now_ms;
     v.zoom = m.zoom;
+    v.found = &m.found;
     v.accent = m.settings.accent();
     v.accent2 = m.settings.accent2();
     const std::vector<ui::SettingRow> rows = setting_rows(m);
@@ -416,6 +431,8 @@ bool tab_is_busy(const proto::TabInfo& t) {
 
 /// Act on a clicked (or Enter-ed) target.
 void run_action(Model& m, keys::Action a, Fx& fx);
+void begin_search(Model& m, Fx& fx);
+void run_found(Model& m, int i, Fx& fx);
 void activate(Model& m, ui::Target t, Fx& fx) {
     switch (t.hit) {
         case Hit::action:
@@ -512,6 +529,10 @@ void activate(Model& m, ui::Target t, Fx& fx) {
             change_setting(m, static_cast<Opt>(t.index / 64), t.index % 64, fx);
             break;
         case Hit::btn_close: close_panel(m, fx); break;
+        case Hit::search:
+            if (m.mode != PanelMode::search) begin_search(m, fx);
+            break;
+        case Hit::found: run_found(m, t.index, fx); break;
         case Hit::preview:
             if (!m.zoom) {
                 m.zoom = true;  // a click on the preview: see it big
@@ -521,6 +542,164 @@ void activate(Model& m, ui::Target t, Fx& fx) {
             }
             break;
         default: break;
+    }
+}
+
+// ── find anything ─────────────────────────────────────────────────────────
+//
+// One field for everything: windows (by name), tabs (by name, program,
+// folder or title, in any window), actions ("new tab", "detach") and every
+// settings choice ("accent pink", "clock on"). Each result carries the
+// target a click on it would hit, so ↵ runs exactly what clicking does.
+
+namespace {
+std::string home_short(std::string p) {
+    if (const char* h = std::getenv("HOME"); h && *h && p.starts_with(h)) p = "~" + p.substr(std::string_view(h).size());
+    return p;
+}
+}  // namespace
+
+void refresh_found(Model& m) {
+    using K = ui::Found::Kind;
+    std::vector<ui::Found> out;
+    const std::string& q = m.input;
+    const auto its = items(m);
+    int order = 0;  // empty query: keep a sensible order
+    const auto best_of = [&](ui::Found f, std::initializer_list<std::string_view> also) {
+        if (q.empty()) {
+            f.score = -(++order);
+            out.push_back(std::move(f));
+            return;
+        }
+        int score = -1;
+        std::vector<std::uint16_t> hits;
+        if (auto mt = ui::fuzzy(f.title, q)) score = mt->score + 8, hits = mt->positions;  // the name counts most
+        for (const auto field : also)
+            if (auto mt = ui::fuzzy(field, q); mt && mt->score > score) score = mt->score, hits.clear();
+        if (score < 0) return;
+        f.score = score;
+        f.hits = std::move(hits);
+        out.push_back(std::move(f));
+    };
+
+    // tabs: this window's first, then the rest
+    for (int pass = 0; pass < 2; ++pass)
+        for (int i = 0; i < static_cast<int>(its.size()); ++i) {
+            const auto& it = its[static_cast<std::size_t>(i)];
+            const auto& w = m.windows.list[static_cast<std::size_t>(it.window)];
+            if ((w.id == m.window) != (pass == 0) || it.tab < 0) continue;
+            const auto& t = w.tabs[static_cast<std::size_t>(it.tab)];
+            ui::Found f;
+            f.kind = K::tab;
+            f.title = t.label;
+            f.detail = (w.id == m.window ? std::string{} : w.name + " · ") + home_short(t.cwd);
+            if (t.id == m.tab && w.id == m.window) f.detail = "here · " + f.detail;
+            f.target = {Hit::row, i};
+            f.item = i;
+            best_of(std::move(f), {t.program, t.cwd, t.title, w.name});
+        }
+    for (int i = 0; i < static_cast<int>(its.size()); ++i) {
+        const auto& it = its[static_cast<std::size_t>(i)];
+        if (it.tab >= 0) continue;
+        const auto& w = m.windows.list[static_cast<std::size_t>(it.window)];
+        ui::Found f;
+        f.kind = K::window;
+        f.title = w.name;
+        f.detail = std::to_string(w.tabs.size()) + (w.tabs.size() == 1 ? " tab" : " tabs") +
+                   (w.id == m.window ? " · this window" : w.clients ? " · open elsewhere" : " · waiting");
+        f.target = {Hit::row, i};
+        f.item = i;
+        best_of(std::move(f), {"window"});
+    }
+
+    // actions
+    int here = -1;  // this window's row, for "rename this window"
+    for (int i = 0; i < static_cast<int>(its.size()); ++i)
+        if (its[static_cast<std::size_t>(i)].tab < 0 && m.windows.list[static_cast<std::size_t>(its[static_cast<std::size_t>(i)].window)].id == m.window)
+            here = i;
+    const auto act = [&](std::string title, std::string detail, ui::Target t) {
+        ui::Found f;
+        f.kind = K::action;
+        f.title = std::move(title);
+        f.detail = std::move(detail);
+        f.target = t;
+        best_of(std::move(f), {f.detail});
+    };
+    using A = keys::Action;
+    const auto key = [](A a) { return ui::Target{Hit::action, static_cast<int>(a)}; };
+    act("New tab", "in this window", {Hit::btn_new, -1});
+    act("New window", "with a tab of its own", {Hit::btn_window, -1});
+    act("Next tab", "", key(A::next));
+    act("Previous tab", "", key(A::previous));
+    act("Last tab", "the one you were in before", key(A::last));
+    act("Rename this tab", "", {Hit::btn_rename, -1});
+    if (here >= 0) act("Rename this window", m.window_name, {Hit::row_rename, here});
+    act("Close this tab", "", key(A::kill));
+    act("Detach", "leave; this window keeps running", {Hit::btn_detach, -1});
+    act("Keys & mouse", "what everything does", {Hit::btn_keys, -1});
+    act("Settings", "colours, prefix, bar, mouse, …", {Hit::btn_settings, -1});
+    act("Redraw", "repaint the screen", key(A::redraw));
+
+    // every settings choice, once you type ("accent pink", "clock on")
+    if (!q.empty()) {
+        const auto& opts = options();
+        for (std::size_t o = 0; o < opts.size(); ++o)
+            for (std::size_t c = 0; c < opts[o].choices.size(); ++c) {
+                ui::Found f;
+                f.kind = K::setting;
+                f.title = std::string(opts[o].label) + ": " + opts[o].choices[c].label;
+                const bool now = m.settings.get(static_cast<Opt>(o)) == static_cast<int>(c);
+                f.detail = now ? "✓ now" : "setting";
+                f.about = opts[o].help;
+                f.target = {Hit::setting_choice, static_cast<int>(o) * 64 + static_cast<int>(c)};
+                best_of(std::move(f), {opts[o].key, opts[o].choices[c].value});
+            }
+    }
+
+    std::ranges::stable_sort(out, [](const ui::Found& a, const ui::Found& b) { return a.score > b.score; });
+    if (out.size() > 60) out.resize(60);
+    m.found = std::move(out);
+}
+
+void begin_search(Model& m, Fx& fx) {
+    m.mode = PanelMode::search;
+    m.zoom = false;
+    m.input.clear();
+    m.selected = m.scroll = 0;
+    m.hover = {};
+    draw(m, fx);
+}
+
+void end_search(Model& m, Fx& fx) {
+    m.mode = PanelMode::list;
+    m.input.clear();
+    m.found.clear();
+    m.selected = current_item(m);
+    m.hover = {};
+    draw(m, fx);
+}
+
+/// ↵ or a click on result `i`: do what it is.
+void run_found(Model& m, int i, Fx& fx) {
+    refresh_found(m);
+    if (i < 0 || i >= static_cast<int>(m.found.size())) {
+        if (m.input.empty()) return;
+        // nothing matched: a new window called that
+        const std::string name = m.input;
+        close_panel(m, fx);
+        fx.send(proto::NewWindow{name, "", {}});
+        return;
+    }
+    const ui::Found f = m.found[static_cast<std::size_t>(i)];
+    // leave search first, so actions that change the panel's mode win
+    m.mode = PanelMode::list;
+    m.input.clear();
+    m.found.clear();
+    if (f.target.hit == Hit::setting_choice) m.selected = f.target.index / 64;
+    activate(m, f.target, fx);
+    if (m.open && f.target.hit == Hit::setting_choice) {
+        m.selected = current_item(m);
+        draw(m, fx);
     }
 }
 
@@ -564,6 +743,26 @@ void edit_line(std::string& s, const Key& k) {
 void panel_key(Model& m, const Key& k, Fx& fx) {
     const bool esc = k.special == Special::escape || (k.ctrl && (k.cp == U'c' || k.cp == U'g'));
     if (k.ctrl && k.cp == static_cast<char32_t>(m.prefix)) return close_panel(m, fx);
+
+    if (m.mode == PanelMode::search) {
+        m.hover = {};
+        const int nf = static_cast<int>(m.found.size());
+        if (esc || (k.special == Special::backspace && m.input.empty())) return end_search(m, fx);
+        if (k.special == Special::enter) return run_found(m, m.selected, fx);
+        if (k.special == Special::up || k.special == Special::backtab || (k.ctrl && (k.cp == U'p' || k.cp == U'k'))) {
+            m.selected = nf ? (m.selected + nf - 1) % nf : 0;
+        } else if (k.special == Special::down || k.special == Special::tab || (k.ctrl && (k.cp == U'n' || k.cp == U'j'))) {
+            m.selected = nf ? (m.selected + 1) % nf : 0;
+        } else if (k.special == Special::page_up || k.special == Special::page_down) {
+            const int step = std::max(1, ui::panel_list_rows(m.panel_h, m.outer.full().cols, std::max(nf, 1)));
+            m.selected = std::clamp(m.selected + (k.special == Special::page_up ? -step : step), 0, std::max(0, nf - 1));
+        } else {
+            const std::string before = m.input;
+            edit_line(m.input, k);
+            if (m.input != before) m.selected = m.scroll = 0;  // a new query: start from the best
+        }
+        return draw(m, fx);
+    }
 
     if (m.mode == PanelMode::input_new || m.mode == PanelMode::input_rename) {
         if (esc) {
@@ -635,6 +834,8 @@ void panel_key(Model& m, const Key& k, Fx& fx) {
         return select_tab(m, static_cast<int>(k.cp - U'1'), fx);
     } else if (k.cp == U'n' || k.cp == U'c' || k.cp == U't' || k.cp == U'+') {
         return activate(m, {Hit::btn_new, -1}, fx);
+    } else if (k.cp == U'/' || k.cp == U'f') {
+        return begin_search(m, fx);
     } else if (k.cp == U'o') {
         return activate(m, {Hit::btn_settings, -1}, fx);
     } else if (k.cp == U'w' || k.cp == U'N') {
@@ -694,6 +895,12 @@ void panel_mouse(Model& m, const Mouse& ev, Fx& fx) {
     const bool on_bar = y == m.outer.bar_row();
     const ui::Target t = hit_at(m, ev.x, ev.y);
     if (ev.wheel()) {
+        if (in_panel && m.mode == PanelMode::search) {
+            const int nf = static_cast<int>(m.found.size());
+            m.selected = std::clamp(m.selected + ((ev.b & 1) ? 1 : -1), 0, std::max(0, nf - 1));
+            m.hover = {};
+            draw(m, fx);
+        }
         if (in_panel && m.mode == PanelMode::list) {
             const int n = item_count(m);
             if (m.zoom) step_tab(m, (ev.b & 1) ? 1 : -1);
@@ -780,6 +987,10 @@ void run_action(Model& m, keys::Action a, Fx& fx) {
             draw_bar(m, fx);
             break;
         case A::help: open_panel(m, fx, PanelMode::keys); break;
+        case A::find:
+            open_panel(m, fx);
+            begin_search(m, fx);
+            break;
         case A::settings:
             open_panel(m, fx, PanelMode::settings);
             m.selected = 0;

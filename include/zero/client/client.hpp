@@ -69,6 +69,7 @@ struct Client {
         ui::Target hover;
         int panel_top = 0, panel_h = 0;  // rows the panel covers
         bool zoom = false;               // the preview fills the panel
+        std::vector<ui::Found> found;    // search: the results, best first
 
         // what's on screen, for hit testing
         ui::Canvas bar_cv, panel_cv;

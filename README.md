@@ -32,6 +32,11 @@ once the screen is full. Everything works with the mouse:
   it on a narrow terminal), rename, close, new window, detach
 - click a preview (or press space) to see it big; ↑↓ flips through every
   tab of every window, ↵ goes there
+- **find anything**: `/` in the menu (or ⌃B /, or click ⌕ in its title) and
+  type. Windows, tabs in any window (by name, program, folder or title),
+  actions ("new tab", "detach") and every setting choice ("accent pink",
+  "clock on") in one list; ↵ does it. Nothing matches? ↵ opens a new
+  window by that name
 - the wheel scrolls your terminal's own scrollback; drag selects and copies
 - **✦ Settings** (in the menu): accent colour, prefix key, inline or bottom
   bar, clock, who owns the mouse, notifications, when closing a tab asks,
@@ -77,6 +82,7 @@ Change it with `--prefix a` or `ZERO_PREFIX=a`.
 | `^b ,`     | rename this tab                               |
 | `^b x`     | close this tab                                |
 | `^b s`     | every window and tab                          |
+| `^b /`     | find anything                                 |
 | `^b d`     | detach (the window keeps running)             |
 | `^b o`     | settings                                      |
 | `^b ?`     | help                                          |

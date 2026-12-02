@@ -553,6 +553,31 @@ int main() {
             EXPECT(b.until([&] { return b.bar().find(":") != std::string::npos; }), "no clock on the bar: '%s'", b.bar().c_str());
         }
 
+        section("find anything: / then type a setting, a window, an action");
+        {
+            b.type(kPrefix);
+            b.type("/");
+            EXPECT(b.until([&] { return b.screen_has(" find ") && b.screen_has("New tab"); }), "⌃B / didn't open find");
+            b.type("clock off");
+            EXPECT(b.until([&] { return b.screen_has("Clock: off"); }), "no setting result for 'clock off'");
+            if (std::getenv("ZERO_E2E_DEBUG")) b.dump();
+            b.type("\r");
+            EXPECT(b.until([&] { return b.screen_has("Clock: off · saved"); }), "↵ didn't apply the setting");
+            b.type("\x1b");
+            b.drain();
+            // an action, by a few letters
+            b.type(kPrefix);
+            b.type("/");
+            EXPECT(b.until([&] { return b.screen_has(" find "); }), "find didn't open again");
+            b.type("keys");
+            EXPECT(b.until([&] { return b.screen_has("Keys & mouse"); }), "no action result");
+            b.type("\r");
+            EXPECT(b.until([&] { return b.screen_has("keys & mouse") && b.screen_has("go to that tab"); }), "↵ didn't run the action");
+            b.type("\x1b");
+            b.type("\x1b");
+            b.drain();
+        }
+
         section("live previews: the tab's real screen, in colour; under the list when narrow");
         {
             Term n({zero_bin(), "open", "narrow"}, 72, 30);

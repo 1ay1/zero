@@ -36,6 +36,8 @@ enum class Hit : std::uint8_t {
     setting,        // a settings row, index = row
     setting_choice, // one of its choices, index = row * 64 + choice
     preview,        // the live preview: click to zoom it (and, zoomed, to open)
+    search,         // the ⌕ field in the title: start searching
+    found,          // a search result, index = result
 };
 struct Target {
     Hit hit = Hit::none;
@@ -113,7 +115,19 @@ struct BarView {
 [[nodiscard]] Canvas bar(const BarView& v, int width);
 
 // ── the panel ─────────────────────────────────────────────────────────────
-enum class PanelMode : std::uint8_t { list, input_new, input_rename, confirm_close, keys, settings };
+enum class PanelMode : std::uint8_t { list, input_new, input_rename, confirm_close, keys, settings, search };
+
+/// One search result: a window, a tab, an action or a setting -- with what
+/// clicking it (or ↵) does, so every kind runs through the same path.
+struct Found {
+    enum class Kind : std::uint8_t { window, tab, action, setting } kind = Kind::action;
+    std::string title, detail;
+    std::string about;                // longer, for the preview side (settings: what it does)
+    std::vector<std::uint16_t> hits;  // byte offsets in `title` that matched
+    Target target;                    // what it does
+    int item = -1;                    // windows and tabs: their panel row (for the preview)
+    int score = 0;
+};
 
 /// One row of the ⚙ page.
 struct SettingRow {
@@ -138,6 +152,7 @@ struct PanelView {
     const std::vector<SettingRow>* settings = nullptr;
     std::string_view settings_path;
     bool zoom = false;             // the preview fills the panel
+    const std::vector<Found>* found = nullptr;  // search mode: the results
 };
 /// Where things go in a panel of `width` x `height`, at any width: wide,
 /// the list on the left and a live preview of the screen beside it; narrow,
