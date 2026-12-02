@@ -48,7 +48,8 @@ struct Run {
                                .create = !a.no_create,
                                .prefix = prefix_from(a.prefix),
                                .history = a.history,
-                               .command = {}});
+                               .command = {},
+                               .handle = a.handle});
     }
     int operator()(const cmd::new_& n) const {
         if (n.detached) return oneshot::create_detached(n.name, n.command, cwd());

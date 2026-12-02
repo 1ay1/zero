@@ -17,6 +17,7 @@
 #include <string>
 #include <thread>
 #include <sys/ioctl.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -43,9 +44,14 @@ std::string sock_dir;
         }                                                                              \
     } while (0)
 
+std::vector<std::string> setenv_for_terms;  // extra environment for the next Terms
+
 std::vector<std::string> base_env() {
-    return {"ZERO_SOCKET=" + sock_dir + "/sock", "SHELL=/bin/sh", "TERM=xterm-256color", "PS1=$ ",
+    std::vector<std::string> extra = setenv_for_terms;
+    std::vector<std::string> env = {"ZERO_SOCKET=" + sock_dir + "/sock", "SHELL=/bin/sh", "TERM=xterm-256color", "PS1=$ ",
             "ENV=", "HOME=" + sock_dir, "ZERO_WINDOW=", "ZERO_PREFIX="};
+    env.insert(env.end(), extra.begin(), extra.end());
+    return env;
 }
 
 class Term {
@@ -228,6 +234,40 @@ private:
 constexpr char kPrefix[] = "\x02";
 
 std::string zero_bin() { return ZERO_BIN; }
+
+/// A stand-in ssh for `zero ssh`: skips options, "connects" to any host by
+/// running the command here. While `$sock_dir/net-down` exists it can't
+/// reach anything (exit 255, as ssh does). The session's pid goes to
+/// `$sock_dir/ssh.pid`, so a test can drop the connection.
+std::string fake_ssh() {
+    const std::string path = sock_dir + "/ssh";
+    if (FILE* f = std::fopen(path.c_str(), "w")) {
+        std::fprintf(f,
+                     "#!/bin/sh\n"
+                     "while [ $# -gt 0 ]; do case \"$1\" in -t|-o*) shift;; *) break;; esac; done\n"
+                     "shift  # the host\n"
+                     "[ -e '%s/net-down' ] && exit 255\n"
+                     "echo $$ > '%s/ssh.pid'\n"
+                     "exec sh -c \"$*\"\n",
+                     sock_dir.c_str(), sock_dir.c_str());
+        std::fclose(f);
+    }
+    ::chmod(path.c_str(), 0755);
+    return path;
+}
+
+/// Drop the network: the "ssh" session dies as ssh does when the link is
+/// gone (status 255, the remote zero client with it), and stays down.
+void network_down() {
+    if (FILE* f = std::fopen((sock_dir + "/net-down").c_str(), "w")) std::fclose(f);
+    int pid = 0;
+    if (FILE* f = std::fopen((sock_dir + "/ssh.pid").c_str(), "r")) {
+        if (std::fscanf(f, "%d", &pid) != 1) pid = 0;
+        std::fclose(f);
+    }
+    if (pid > 0) ::kill(pid, SIGKILL);  // exec'd into the remote zero: the session is gone
+}
+void network_up() { std::filesystem::remove(sock_dir + "/net-down"); }
 
 /// SIGKILL the test's zero server (found by its ZERO_SOCKET), as a crash or
 /// a power cut would: no goodbye, no last save.
@@ -670,6 +710,51 @@ int main() {
         b.type(kPrefix);
         b.type("d");
         b.until([&] { return b.exited(); });
+    }
+
+    {
+        section("zero ssh: the connection drops, zero reconnects by itself, into the tab you were in");
+        {
+            const std::string bin_dir = std::filesystem::path(zero_bin()).parent_path();
+            const char* path = std::getenv("PATH");
+            setenv_for_terms = {"ZERO_SSH=" + fake_ssh(), "PATH=" + bin_dir + ":" + (path ? path : "/usr/bin:/bin")};
+            Term r({zero_bin(), "ssh", "box", "far"});
+            EXPECT(r.wait_text("$"), "no prompt over ssh");
+            r.type("echo FAR-AWAY\r");
+            EXPECT(r.until([&] { return r.count_rows("FAR-AWAY") >= 2; }), "the remote shell didn't run");
+            // open a second tab and stay there: that's the one to come back to
+            r.type(kPrefix);
+            r.type("c");
+            EXPECT(r.until([&] { return r.bar().find("2 ") != std::string::npos; }), "no second tab");
+            r.drain(300);
+            r.type("echo IN-TAB-TWO\r");
+            EXPECT(r.until([&] { return r.count_rows("IN-TAB-TWO") >= 2; }), "tab two didn't run");
+
+            network_down();
+            EXPECT(r.until([&] { return r.screen_has("connection lost") || r.screen_has("still unreachable"); }),
+                   "no word that the connection dropped");
+            EXPECT(!r.mouse_on() && !r.on_alt(), "the dead session's modes were left on the terminal");
+            if (std::getenv("ZERO_E2E_DEBUG")) r.dump();
+            EXPECT(r.until([&] { return r.screen_has("still unreachable"); }, 6000), "it should keep trying while the network is down");
+
+            network_up();
+            r.type("\r");  // ↵: try now
+            EXPECT(r.until([&] { return r.bar().find("⚡ far") != std::string::npos && r.screen_has("IN-TAB-TWO"); }, 8000),
+                   "didn't come back into the same tab: '%s'", r.bar().c_str());
+            EXPECT(r.until([&] { return r.bar().find("   2 ") != std::string::npos; }), "the second tab is gone after reconnecting");
+            r.type("echo STILL-HERE\r");  // straight away: keys typed as it reconnects mustn't be lost
+            EXPECT(r.until([&] { return r.count_rows("STILL-HERE") >= 2; }), "the resumed session doesn't type");
+            if (r.count_rows("STILL-HERE") < 2) {
+                std::string raw = r.raw().substr(r.raw().size() > 1500 ? r.raw().size() - 1500 : 0);
+                for (auto& ch : raw) if (ch == 0x1b) ch = '~';
+                std::fprintf(stderr, "    raw tail: %s\n", raw.c_str());
+            }
+            if (std::getenv("ZERO_E2E_DEBUG")) r.dump();
+            r.type(kPrefix);
+            r.type("d");
+            EXPECT(r.until([&] { return r.exited(); }), "detach should end zero ssh, not reconnect");
+            setenv_for_terms.clear();
+        }
     }
 
     {

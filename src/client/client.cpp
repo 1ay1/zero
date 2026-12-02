@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <poll.h>
+#include <sys/stat.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -60,6 +61,16 @@ std::expected<void, std::string> expect_handshake(int fd) {
 }
 
 }  // namespace
+
+std::string handle_path(const std::string& handle) {
+    if (handle.empty() || handle.find('/') != handle.npos || handle.starts_with(".")) return {};
+    std::string dir;
+    if (const char* s = std::getenv("ZERO_SOCKET"); s && *s) dir = std::string(s) + ".handles";
+    else if (const char* x = std::getenv("XDG_STATE_HOME"); x && *x) dir = std::string(x) + "/zero/handles";
+    else if (const char* h = std::getenv("HOME"); h && *h) dir = std::string(h) + "/.local/state/zero/handles";
+    else return {};
+    return dir + "/" + handle;
+}
 
 class Host {
 public:
@@ -112,6 +123,16 @@ public:
 
     void handle(WriteTty w) { sys::write_all(1, w.bytes.data(), w.bytes.size()); }
     void handle(Send s) { send_frame(sock_.get(), s.msg); }
+    void handle(Remember r) {
+        for (std::size_t i = 1; i < r.path.size(); ++i)
+            if (r.path[i] == '/') ::mkdir(r.path.substr(0, i).c_str(), 0700);
+        const std::string tmp = r.path + ".tmp";
+        if (FILE* f = std::fopen(tmp.c_str(), "w")) {
+            std::fputs(r.text.c_str(), f);
+            std::fclose(f);
+            std::rename(tmp.c_str(), r.path.c_str());
+        }
+    }
     void handle(Farewell f) {
         farewell_ = std::move(f.text);
         if (!f.restore.empty()) restore_ = std::move(f.restore);
@@ -145,7 +166,9 @@ private:
 namespace {
 /// Where the shell left the cursor: CPR from the terminal, waited for
 /// briefly (0-based row; the last row if the terminal doesn't answer).
-int cursor_row(proto::Size size) {
+/// Ask the terminal where the cursor is. Anything else that arrives meanwhile
+/// (you typing as zero reconnects) goes to `typed`, not into the void.
+int cursor_row(proto::Size size, std::string& typed) {
     sys::write_all(1, "\x1b[6n", 4);
     std::string got;
     for (int i = 0; i < 20; ++i) {  // up to ~400 ms
@@ -160,9 +183,11 @@ int cursor_row(proto::Size size) {
         if (r != got.npos && e != got.npos) {
             int row = 0;
             std::from_chars(got.data() + r + 2, got.data() + e, row);
+            typed = got.substr(0, r) + got.substr(e + 1);
             return std::clamp(row - 1, 0, size.rows - 1);
         }
     }
+    typed = got;
     return size.rows - 1;
 }
 }  // namespace
@@ -203,13 +228,26 @@ int attach(const AttachOptions& opt) {
     model.settings = Settings::load();
     model.prefix_forced = opt.prefix != 0;  // --prefix / ZERO_PREFIX beat the setting
     model.prefix = opt.prefix ? opt.prefix : model.settings.prefix();
-    model.welcome = opt.window.empty() && opt.command.empty();
+    // A resume token (zero ssh coming back after a drop): the window it last
+    // showed wins -- you may have switched since you first connected.
+    std::string window = opt.window;
+    model.handle_path = handle_path(opt.handle);
+    if (!model.handle_path.empty())
+        if (FILE* f = std::fopen(model.handle_path.c_str(), "r")) {
+            char buf[256];
+            const std::size_t n = std::fread(buf, 1, sizeof buf, f);
+            std::fclose(f);
+            if (n > 0) window.assign(buf, n);
+        }
+    model.welcome = window.empty() && opt.command.empty();
     proto::Size full = sys::tty_size(1);
     if (full.rows < 4) full.rows = 24;
     {
         // Take the terminal: the last row becomes zero's bar, the program
         // gets the rows above it.
-        std::string setup = model.outer.attach(full, cursor_row(full));
+        std::string typed;
+        std::string setup = model.outer.attach(full, cursor_row(full, typed));
+        model.key_rest = typed;  // typed while we connected: it goes first
         model.outer.set_pinned(model.settings.pinned());
         if (model.settings.mouse()) setup += model.outer.set_capture(true);  // the bar is clickable from the start
         sys::write_all(1, setup.data(), setup.size());
@@ -218,7 +256,7 @@ int attach(const AttachOptions& opt) {
     proto::Hello hello;
     hello.mode = proto::HelloMode::attach;
     hello.size = model.outer.program_size();
-    hello.window = opt.window;
+    hello.window = window;
     hello.create = opt.create;
     hello.history = opt.history;
     hello.command = opt.command.empty() ? model.settings.shell_command() : opt.command;

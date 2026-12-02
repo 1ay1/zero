@@ -1405,6 +1405,8 @@ Cmd Client::update(Model& m, FromServer f) {
                 m.window = msg.window;
                 m.window_name = msg.name;
                 m.tab = msg.tab;
+                if (!m.handle_path.empty()) fx.cmds.emplace_back(Remember{m.handle_path, msg.name});
+                if (!m.key_rest.empty() && !m.open) live_input(m, "", fx);  // keys typed while we connected
                 m.outer.reset_tab();
                 if (!m.clock_started) {
                     m.clock_started = true;

@@ -39,10 +39,12 @@ struct Pulse      { std::int64_t now_ms = 0; }; // the clock's minute
 struct WriteTty { std::string bytes; };
 struct Send     { proto::ClientMsg msg; };
 struct Farewell { std::string text; std::string restore = {}; };  // restore: bytes that give the tty back
+struct Remember { std::string path; std::string text; };          // write a small file (the resume token's window)
 
 using write_tty = jaal::pure_fx<WriteTty, "write_tty">;
 using to_server = jaal::pure_fx<Send, "to_server">;
 using farewell  = jaal::pure_fx<Farewell, "farewell">;
+using remember  = jaal::pure_fx<Remember, "remember">;
 
 struct Client {
     struct Model {
@@ -89,12 +91,13 @@ struct Client {
         std::uint64_t lend_gen = 0;      // which lend the Recapture timer belongs to
         int anim = 0;                    // panel-open animation step, 0 = done
         bool clock_started = false;
+        std::string handle_path;         // zero ssh's resume token: where to note the window shown
         bool welcome = false;            // bare `zero`: offer the other windows on the first listing
     };
 
     using Msg = std::variant<Stdin, FromServer, Winch, ServerLost, EscTimeout, Tick, Recapture, Pulse>;
     // jaal wants the effect row sorted by name.
-    using Cmd = jaal::Cmd<Msg, farewell, to_server, write_tty>;
+    using Cmd = jaal::Cmd<Msg, farewell, remember, to_server, write_tty>;
 
     static Cmd update(Model&, Stdin);
     static Cmd update(Model&, FromServer);
@@ -117,7 +120,11 @@ struct AttachOptions {
     char prefix = 0;  // 0: from settings
     std::uint32_t history = 0;
     std::vector<std::string> command;
+    std::string handle;  // resume token (zero ssh)
 };
+
+/// Where a resume token's window is noted.
+[[nodiscard]] std::string handle_path(const std::string& handle);
 
 /// Open a window in this terminal (starting the server if needed).
 int attach(const AttachOptions& opt);

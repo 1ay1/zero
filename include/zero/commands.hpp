@@ -22,6 +22,7 @@ struct [[= doc("open a window here (the last one you left, or a new one)"), = al
     [[= doc("fail instead of creating the window"), = flag('x')]] bool no_create = false;
     [[= doc("prefix key: ctrl + this letter"), = flag('p')]] std::string prefix;
     [[= doc("scrollback rows to replay on attach (0 = all)")]] std::uint32_t history = 0;
+    [[= doc("resume token: come back to the window it last showed (zero ssh uses it)")]] std::string handle;
 };
 
 struct [[= doc("open a new window (-d: keep it in the background)"), = alias("n")]] new_ {
