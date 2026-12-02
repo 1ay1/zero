@@ -273,6 +273,81 @@ std::string paint_rows(const toe::term::Model& m, int first, int last) {
     return out;
 }
 
+namespace {
+bool selected(const Selection& s, int r, int c) {
+    if (r < s.r0 || r > s.r1) return false;
+    if (r == s.r0 && c < s.c0) return false;
+    if (r == s.r1 && c > s.c1) return false;
+    return true;
+}
+}  // namespace
+
+std::string paint_selection(const toe::term::Model& m, const Selection& sel) {
+    const Screen& s = m.screen;
+    const int cols = s.size().cols;
+    std::string out;
+    RowWriter w{out, s};
+    for (int r = std::max(sel.r0, 0); r <= std::min(sel.r1, s.size().rows - 1); ++r) {
+        // Each cell keeps its colours, reversed where selected (as terminals
+        // draw their own selection). Rows are written whole so the
+        // highlight covers trailing blanks inside the selection too.
+        std::vector<Cell> row(s.row(toe::Row{r}).begin(), s.row(toe::Row{r}).end());
+        for (int c = 0; c < static_cast<int>(row.size()); ++c)
+            if (selected(sel, r, c)) row[static_cast<std::size_t>(c)].pen.attr = row[static_cast<std::size_t>(c)].pen.attr ^ Attr::Reverse;
+        cup(out, r, 0);
+        const int printed = w.write(row, cols, true);
+        w.plain();
+        if (printed < cols) out += "\x1b[K";
+    }
+    w.plain();
+    return out;
+}
+
+std::string selection_text(const toe::term::Model& m, const Selection& sel) {
+    const Screen& s = m.screen;
+    std::string out;
+    for (int r = std::max(sel.r0, 0); r <= std::min(sel.r1, s.size().rows - 1); ++r) {
+        const auto row = s.row(toe::Row{r});
+        const int from = r == sel.r0 ? sel.c0 : 0;
+        const int to = r == sel.r1 ? std::min(sel.c1, static_cast<int>(row.size()) - 1) : static_cast<int>(row.size()) - 1;
+        std::string line;
+        for (int c = std::max(from, 0); c <= to; ++c) {
+            const Cell& cell = row[static_cast<std::size_t>(c)];
+            if (cell.spacer()) continue;
+            append_utf8(line, cell.cp < 0x20 ? U' ' : cell.cp);
+            for (char32_t mk : s.marks_of(cell)) append_utf8(line, mk);
+        }
+        const bool soft = r < sel.r1 && s.wrapped_abs(s.viewport_to_abs(r)) && to == static_cast<int>(row.size()) - 1;
+        if (!soft)
+            while (!line.empty() && line.back() == ' ') line.pop_back();
+        out += line;
+        if (r < sel.r1 && !soft) out += '\n';
+    }
+    return out;
+}
+
+Selection word_at(const toe::term::Model& m, int r, int c) {
+    const Screen& s = m.screen;
+    Selection sel{r, c, r, c};
+    if (r < 0 || r >= s.size().rows) return sel;
+    const auto row = s.row(toe::Row{r});
+    const int n = static_cast<int>(row.size());
+    if (c < 0 || c >= n) return sel;
+    const auto cls = [&](int i) {
+        const char32_t cp = row[static_cast<std::size_t>(i)].cp;
+        if (cp == U' ' || cp == 0) return 0;
+        // word characters, plus what paths and URLs are made of
+        if ((cp >= U'0' && cp <= U'9') || (cp >= U'a' && cp <= U'z') || (cp >= U'A' && cp <= U'Z') || cp > 0x7f ||
+            std::u32string_view(U"_-./~:@%+=?&#").contains(cp))
+            return 1;
+        return 2 + static_cast<int>(cp);  // punctuation: each its own class
+    };
+    const int k = cls(c);
+    while (sel.c0 > 0 && (cls(sel.c0 - 1) == k || row[static_cast<std::size_t>(sel.c0 - 1)].spacer())) --sel.c0;
+    while (sel.c1 + 1 < n && (cls(sel.c1 + 1) == k || row[static_cast<std::size_t>(sel.c1 + 1)].spacer())) ++sel.c1;
+    return sel;
+}
+
 std::string sgr_for(const toe::term::Pen& p) {
     std::string out;
     sgr(out, p);

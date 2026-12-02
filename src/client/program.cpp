@@ -61,10 +61,12 @@ void draw_bar(Model& m, Fx& fx) {
     v.sessions = &m.sessions;
     v.current = m.session;
     v.active = m.open;
-    v.hover = m.hover;
+    v.hover = m.open ? m.hover : m.bar_hover;
     v.seen = &m.seen;
     v.prefix = m.prefix;
     v.toast = m.toast;
+    v.lent = !m.outer.captured();
+    v.armed = m.armed && !m.open;
     m.bar_cv = ui::bar(v, m.outer.full().cols);
     fx.out += m.outer.ui_begin();
     if (!m.open) fx.out += m.outer.place_bar();  // (the panel hangs off it: it stays put while open)
@@ -88,7 +90,8 @@ void draw_panel(Model& m, Fx& fx) {
     const int pr = m.outer.program_size().rows;
     const int bar = m.outer.bar_row();
     const int below = m.outer.full().rows - 1 - bar, above = bar;
-    const int want = ui::panel_height(session_count(m), pr);
+    int want = ui::panel_height(session_count(m), pr);
+    if (m.mode == PanelMode::keys) want = std::min(std::max(want, 21), std::max(8, pr - 1));  // 5 mouse + 12 key lines
     int top, h;
     if (below >= want) top = bar + 1, h = want;
     else if (above >= want || above >= below) h = std::min(want, above), top = bar - h;
@@ -137,6 +140,40 @@ void toast(Model& m, std::string text, Fx& fx) {
 
 // ── the panel ─────────────────────────────────────────────────────────────
 
+/// Unpaint zero's own selection (the program's rows come back as they are).
+std::string clear_selection(Model& m) {
+    if (!m.selected_any) return {};
+    m.selected_any = false;
+    m.selecting = false;
+    return m.outer.ui_begin() + m.outer.restore_rows(m.sel.r0, m.sel.r1) + m.outer.ui_end();
+}
+
+/// OSC 52: put text on the system clipboard (kitty, foot, WezTerm,
+/// Ghostty, Alacritty, xterm with allowWindowOps all honour it).
+std::string osc52(std::string_view text) {
+    static constexpr char tbl[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string out = "\x1b]52;c;";
+    std::size_t i = 0;
+    for (; i + 2 < text.size(); i += 3) {
+        const unsigned v = (static_cast<unsigned char>(text[i]) << 16) | (static_cast<unsigned char>(text[i + 1]) << 8) |
+                           static_cast<unsigned char>(text[i + 2]);
+        out += tbl[v >> 18];
+        out += tbl[(v >> 12) & 63];
+        out += tbl[(v >> 6) & 63];
+        out += tbl[v & 63];
+    }
+    if (i < text.size()) {
+        unsigned v = static_cast<unsigned char>(text[i]) << 16;
+        if (i + 1 < text.size()) v |= static_cast<unsigned char>(text[i + 1]) << 8;
+        out += tbl[v >> 18];
+        out += tbl[(v >> 12) & 63];
+        out += i + 1 < text.size() ? tbl[(v >> 6) & 63] : '=';
+        out += '=';
+    }
+    out += "\x1b\\";
+    return out;
+}
+
 void open_panel(Model& m, Fx& fx, PanelMode mode = PanelMode::list) {
     if (!m.open) {
         m.open = true;
@@ -144,8 +181,10 @@ void open_panel(Model& m, Fx& fx, PanelMode mode = PanelMode::list) {
         m.scroll = 0;
         m.panel_h = 0;
         m.hover = {};
+        m.bar_hover = {};
+        fx.out += clear_selection(m);
         fx.out += m.outer.ui_begin() + m.outer.place_bar() + m.outer.ui_end();  // settle the bar first
-        fx.out += "\x1b[?1000l\x1b[?1002l\x1b[?9l\x1b[?1005l\x1b[?1015l\x1b[?1016l\x1b[?1003h\x1b[?1006h";
+        fx.out += m.outer.set_capture(true);
         fx.send(proto::List{});  // fresh previews
     }
     m.mode = mode;
@@ -160,11 +199,11 @@ void close_panel(Model& m, Fx& fx) {
     m.input.clear();
     m.target = -1;
     m.hover = {};
+    m.anim = 0;
     fx.out += m.outer.ui_begin();
     fx.out += m.outer.restore_rows(m.panel_top, m.panel_top + m.panel_h - 1);
     fx.out += m.outer.ui_end();
     m.panel_h = 0;
-    fx.out += m.outer.program_mouse();  // the mouse back to the program (and the terminal)
     // What the program wrote meanwhile, now that its rows are uncovered.
     if (!m.held_output.empty()) {
         fx.out += m.outer.program(m.held_output);
@@ -188,9 +227,16 @@ void switch_to(Model& m, int i, Fx& fx) {
 }
 
 /// Act on a clicked (or Enter-ed) target.
+void run_action(Model& m, keys::Action a, Fx& fx);
 void activate(Model& m, ui::Target t, Fx& fx) {
     switch (t.hit) {
+        case Hit::action:
+            m.armed = false;
+            run_action(m, static_cast<keys::Action>(t.index), fx);
+            if (!m.open) draw_bar(m, fx);
+            break;
         case Hit::logo:
+            m.armed = false;
             if (m.open) close_panel(m, fx);
             else open_panel(m, fx);
             break;
@@ -211,8 +257,11 @@ void activate(Model& m, ui::Target t, Fx& fx) {
             begin_input(m, PanelMode::input_rename, current_index(m), m.session, fx);
             break;
         case Hit::row_close:
+        case Hit::tab_close:
+            if (!m.open) open_panel(m, fx);
             m.mode = PanelMode::confirm_close;
             m.target = t.index;
+            m.selected = t.index;
             draw(m, fx);
             break;
         case Hit::confirm_yes:
@@ -464,16 +513,179 @@ void run_action(Model& m, keys::Action a, Fx& fx) {
     }
 }
 
-void live_input(Model& m, std::string_view in, Fx& fx) {
+// ── the mouse, live ───────────────────────────────────────────────────────
+//
+// zero holds the mouse (any-motion, SGR) all the time, so the bar answers
+// hover and clicks whatever runs inside. Everything else is routed:
+//   - the program asked for the mouse: its events, re-encoded as it asked;
+//   - it didn't: a left drag selects (word on double click, line on triple)
+//     and copies with OSC 52, like the terminal would;
+//   - the wheel over a program that doesn't want it lends the mouse back to
+//     the terminal, so it scrolls the terminal's own scrollback; zero takes
+//     it again on the next keystroke or after a few quiet seconds;
+//   - on the alternate screen (less, man) the wheel becomes arrow keys, the
+//     way terminals do it for programs that don't use the mouse.
+
+constexpr auto kLend = std::chrono::milliseconds(6000);
+
+void lend_mouse(Model& m, Fx& fx) {
+    fx.out += m.outer.set_capture(false);
+    ++m.lend_gen;
+    fx.cmds.push_back(Cmd::after("lend", kLend, Recapture{m.lend_gen}));
+    m.bar_hover = {};
+    draw_bar(m, fx);
+}
+
+void take_mouse(Model& m, Fx& fx) {
+    if (m.outer.captured()) return;
+    fx.out += m.outer.set_capture(true);
+    draw_bar(m, fx);
+}
+
+int sel_last_row(const Model& m) {
+    return m.outer.bar_floating() ? m.outer.bar_row() - 1 : m.outer.program_size().rows - 1;
+}
+
+Outer::Span ordered(Outer::Span a, Outer::Span b) {
+    // anchor a, head b: whichever comes first starts the selection
+    const bool fwd = a.r0 < b.r0 || (a.r0 == b.r0 && a.c0 <= b.c1);
+    return fwd ? Outer::Span{a.r0, a.c0, b.r1, b.c1} : Outer::Span{b.r0, b.c0, a.r1, a.c1};
+}
+
+void paint_sel(Model& m, Outer::Span next, Fx& fx) {
+    fx.out += m.outer.ui_begin();
+    if (m.selected_any) fx.out += m.outer.restore_rows(m.sel.r0, m.sel.r1);
+    m.sel = next;
+    m.selected_any = true;
+    fx.out += m.outer.paint_selection(m.sel);
+    fx.out += m.outer.ui_end();
+}
+
+Outer::Span unit_at(const Model& m, int r, int c) {
+    if (m.clicks == 2) return m.outer.word_at(r, c);
+    if (m.clicks >= 3) return {r, 0, r, m.outer.full().cols - 1};
+    return {r, c, r, c};
+}
+
+void finish_selection(Model& m, Fx& fx) {
+    m.selecting = false;
+    if (!m.selected_any) return;
+    const std::string text = m.outer.selection_text(m.sel);
+    if (text.empty()) {
+        fx.out += clear_selection(m);
+        return;
+    }
+    fx.out += osc52(text);
+    const auto n = text.size();
+    toast(m, "copied " + std::to_string(n) + (n == 1 ? " char" : " chars"), fx);
+}
+
+void live_mouse(Model& m, const Mouse& ev, std::string& out, Fx& fx) {
+    const int x0 = ev.x - 1, y0 = ev.y - 1;
+    const bool shift = ev.b & 4;
+    const bool program = m.outer.program_wants_mouse() && !shift;
+
+    // a press that went to the program keeps going there until released
+    if (m.program_drag) {
+        out += m.outer.mouse_for_program(ev.b, ev.x, std::min(ev.y, static_cast<int>(m.outer.program_size().rows)), ev.release);
+        if (ev.release) m.program_drag = false;
+        return;
+    }
+    if (m.selecting) {
+        if (ev.release) return finish_selection(m, fx);
+        if (ev.motion()) {
+            const int r = std::clamp(y0, 0, sel_last_row(m));
+            const int c = std::clamp(x0, 0, m.outer.full().cols - 1);
+            paint_sel(m, ordered(unit_at(m, m.sel_anchor.r0, m.sel_anchor.c0), unit_at(m, r, c)), fx);
+        }
+        return;
+    }
+
+    if (y0 == m.outer.bar_row()) {
+        const ui::Target t = m.bar_cv.hit(x0, 0);
+        if (ev.motion()) {
+            if (!(t == m.bar_hover)) {
+                m.bar_hover = t;
+                draw_bar(m, fx);
+            }
+            return;
+        }
+        if (ev.wheel()) {  // over the bar: flip through sessions
+            if (session_count(m) > 1) fx.send(proto::Cycle{static_cast<std::int8_t>((ev.b & 1) ? 1 : -1)});
+            return;
+        }
+        if (ev.release || ev.button() != 0) {
+            if (!ev.release && ev.button() == 2) open_panel(m, fx);  // right click: the menu
+            return;
+        }
+        fx.out += clear_selection(m);
+        activate(m, t, fx);
+        return;
+    }
+    if (!(m.bar_hover == ui::Target{})) {
+        m.bar_hover = {};
+        draw_bar(m, fx);
+    }
+    if (y0 >= m.outer.program_size().rows) return;  // below a floating bar: nothing there
+
+    if (ev.wheel()) {
+        if (program) {
+            out += m.outer.mouse_for_program(ev.b, ev.x, ev.y, false);
+        } else if (m.outer.screen().on_alt_screen()) {
+            const bool app = m.outer.screen().app_cursor_keys();
+            const std::string key = (ev.b & 1) ? (app ? "\x1bOB" : "\x1b[B") : (app ? "\x1bOA" : "\x1b[A");
+            for (int k = 0; k < 3; ++k) out += key;
+        } else {
+            lend_mouse(m, fx);  // the terminal's own scrollback takes it from here
+        }
+        return;
+    }
+    if (program) {
+        const std::string bytes = m.outer.mouse_for_program(ev.b, ev.x, ev.y, ev.release);
+        out += bytes;
+        if (!ev.release && !ev.motion() && !bytes.empty()) m.program_drag = true;
+        fx.out += clear_selection(m);
+        return;
+    }
+    if (ev.motion() || ev.release) return;
+    if (ev.button() == 2) return open_panel(m, fx);  // right click: the menu
+    if (ev.button() != 0) return;
+
+    // left press over a program that doesn't use the mouse: select
+    const bool again = m.now_ms - m.last_click_ms < 400 && std::abs(x0 - m.last_click_x) <= 1 && y0 == m.last_click_y;
+    m.clicks = again ? m.clicks % 3 + 1 : 1;
+    m.last_click_ms = m.now_ms;
+    m.last_click_x = x0;
+    m.last_click_y = y0;
+    fx.out += clear_selection(m);
+    const int r = std::clamp(y0, 0, sel_last_row(m));
+    m.sel_anchor = {r, x0, r, x0};
+    m.selecting = true;
+    if (m.clicks > 1) paint_sel(m, unit_at(m, r, x0), fx);
+}
+
+void live_input(Model& m, std::string_view input, Fx& fx) {
+    std::string buf = std::exchange(m.key_rest, {});
+    buf.append(input);
+    const std::string_view in = buf;
     std::string out;
-    const bool sgr_mouse = m.outer.program_wants_mouse() && m.outer.screen().mouse_sgr() &&
-                           m.outer.screen().mouse_encoding() != 1016;
     std::size_t i = 0;
+    const auto keystroke = [&] {
+        // typing: the mouse comes back to zero, a selection goes away
+        take_mouse(m, fx);
+        fx.out += clear_selection(m);
+    };
     while (i < in.size()) {
         if (m.armed) {
             std::string rest;
             const auto ks = keys::decode(in.substr(i), rest, true);
-            if (ks.empty()) break;
+            if (ks.empty()) {
+                if (rest.size() < in.size() - i) {  // only a key release went by
+                    i = in.size() - rest.size();
+                    continue;
+                }
+                break;
+            }
             m.armed = false;
             const Key k = ks.front();
             std::size_t used = in.size() - i - rest.size();
@@ -485,11 +697,16 @@ void live_input(Model& m, std::string_view in, Fx& fx) {
                 }
             }
             i += used;
+            keystroke();
             if (k.ctrl && k.cp == static_cast<char32_t>(m.prefix)) {
                 out += keys::prefix_bytes(m.prefix);
+                draw_bar(m, fx);
                 continue;
             }
-            if (k.special == Special::escape) continue;
+            if (k.special == Special::escape) {
+                draw_bar(m, fx);
+                continue;
+            }
             if (!out.empty()) fx.send(proto::Input{std::exchange(out, {})});
             if (k.cp >= U'1' && k.cp <= U'9' && !k.ctrl) {
                 switch_to(m, static_cast<int>(k.cp - U'1'), fx);
@@ -504,32 +721,24 @@ void live_input(Model& m, std::string_view in, Fx& fx) {
         const std::string_view rest = in.substr(i);
         if (rest.starts_with("\x1b[200~")) m.in_paste = true;
         if (rest.starts_with("\x1b[201~")) m.in_paste = false;
-        // The program has the mouse (SGR): a click on the bar row is ours.
-        // The program does NOT have the mouse: a mouse report can only be a
-        // straggler from the panel (the release of the click that closed
-        // it) -- never hand it to the program as typing.
-        if (rest.starts_with("\x1b[<") && !sgr_mouse) {
+        // Mouse reports are always zero's (it holds the mouse in SGR).
+        if (!m.in_paste && rest.starts_with("\x1b[<")) {
             const auto end = rest.find_first_of("Mm", 3);
-            if (end != rest.npos && parse_sgr_mouse(rest.substr(0, end + 1)) && !m.outer.program_wants_mouse()) {
-                i += end + 1;
-                continue;
-            }
-        }
-        if (sgr_mouse && rest.starts_with("\x1b[<")) {
-            const auto end = rest.find_first_of("Mm", 3);
-            if (end != rest.npos) {
-                const auto seq = rest.substr(0, end + 1);
-                if (auto ev = parse_sgr_mouse(seq); ev && ev->y - 1 == m.outer.bar_row()) {
-                    if (!ev->release && !ev->motion() && !ev->wheel() && ev->button() == 0) {
-                        if (!out.empty()) fx.send(proto::Input{std::exchange(out, {})});
-                        activate(m, hit_at(m, ev->x, ev->y), fx);
-                        if (m.open) return panel_input(m, in.substr(i + seq.size()), fx);
-                    }
-                    i += seq.size();
-                    continue;
+            if (end == rest.npos) {
+                if (rest.size() < 32) {
+                    m.key_rest.assign(rest);  // the rest is on its way
+                    break;
                 }
-                out.append(seq);
+            } else {
+                const auto seq = rest.substr(0, end + 1);
                 i += seq.size();
+                if (auto ev = parse_sgr_mouse(seq)) {
+                    live_mouse(m, *ev, out, fx);
+                    if (m.open) {
+                        if (!out.empty()) fx.send(proto::Input{std::exchange(out, {})});
+                        return panel_input(m, in.substr(i), fx);
+                    }
+                }
                 continue;
             }
         }
@@ -537,9 +746,12 @@ void live_input(Model& m, std::string_view in, Fx& fx) {
             if (const std::size_t n = keys::match_prefix(rest, m.prefix)) {
                 i += n;
                 m.armed = true;
+                keystroke();
+                draw_bar(m, fx);  // the bar turns into the menu of keys (and they're clickable)
                 continue;
             }
         }
+        keystroke();
         out.push_back(in[i++]);
     }
     if (!out.empty()) fx.send(proto::Input{std::move(out)});
@@ -554,6 +766,11 @@ void program_output(Model& m, std::string_view bytes, Fx& fx) {
         return;
     }
     fx.out += m.outer.program(bytes);
+    if (m.selected_any || m.selecting) {
+        // the text under the selection may have moved: drop it (as terminals do)
+        m.selecting = false;
+        m.selected_any = false;
+    }
     if (m.outer.bar_damaged()) draw_bar(m, fx);
 }
 
@@ -575,7 +792,13 @@ Cmd Client::update(Model& m, Stdin s) {
 
 Cmd Client::update(Model& m, EscTimeout) {
     Fx fx;
-    if (m.key_rest.empty() || !m.open) return Cmd::none();
+    if (m.key_rest.empty()) return Cmd::none();
+    if (!m.open) {
+        // live: a half sequence that never completed; give the program what it was
+        std::string rest = std::exchange(m.key_rest, {});
+        if (!rest.starts_with("\x1b[<")) fx.send(proto::Input{std::move(rest)});
+        return fx.done(m);
+    }
     std::string rest;
     for (const Key& k : keys::decode(std::exchange(m.key_rest, {}), rest, true)) {
         panel_key(m, k, fx);
@@ -591,6 +814,21 @@ Cmd Client::update(Model& m, Tick) {
         draw_bar(m, fx);
         if (m.open) fx.out += "\x1b[?25l";
     }
+    return fx.done(m);
+}
+
+Cmd Client::update(Model& m, Recapture r) {
+    Fx fx;
+    if (r.gen == m.lend_gen && !m.outer.captured() && !m.open) take_mouse(m, fx);
+    return fx.done(m);
+}
+
+Cmd Client::update(Model& m, Pulse) {
+    Fx fx;
+    if (!m.open || m.anim <= 0) return Cmd::none();
+    --m.anim;
+    draw(m, fx);
+    if (m.anim > 0) fx.cmds.push_back(Cmd::after("pulse", std::chrono::milliseconds(16), Pulse{}));
     return fx.done(m);
 }
 
@@ -634,8 +872,10 @@ Cmd Client::update(Model& m, Winch w) {
     if (was_open) {
         m.open = false;  // the server repaints the program rows; no restore needed
         m.panel_h = 0;
-        fx.out += m.outer.program_mouse();
+        m.anim = 0;
     }
+    m.selected_any = m.selecting = false;
+    m.bar_hover = {};
     fx.out += m.outer.resize(w.size);
     if (!m.held_output.empty()) {
         fx.out += m.outer.program(m.held_output);

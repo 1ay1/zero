@@ -56,6 +56,19 @@ struct SnapshotOptions {
 /// the pen at default. For putting back rows a UI was drawn over.
 [[nodiscard]] std::string paint_rows(const toe::term::Model& m, int first, int last);
 
+/// A stream selection over live rows, from (r0, c0) to (r1, c1) inclusive,
+/// both 0-based, already ordered. `line` selects whole rows.
+struct Selection {
+    int r0 = 0, c0 = 0, r1 = 0, c1 = 0;
+};
+/// paint_rows over the selection's rows, its cells drawn highlighted.
+[[nodiscard]] std::string paint_selection(const toe::term::Model& m, const Selection& s);
+/// The selected text: rows joined with '\n' (not across soft wraps),
+/// trailing blanks dropped.
+[[nodiscard]] std::string selection_text(const toe::term::Model& m, const Selection& s);
+/// The word (non-blank run, or run of the same class) around (row, col).
+[[nodiscard]] Selection word_at(const toe::term::Model& m, int row, int col);
+
 /// "\x1b[...m" that selects exactly this rendition.
 [[nodiscard]] std::string sgr_for(const toe::term::Pen& p);
 

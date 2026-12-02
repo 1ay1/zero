@@ -206,7 +206,8 @@ int attach(const AttachOptions& opt) {
     {
         // Take the terminal: the last row becomes zero's bar, the program
         // gets the rows above it.
-        const std::string setup = model.outer.attach(full, cursor_row(full));
+        std::string setup = model.outer.attach(full, cursor_row(full));
+        setup += model.outer.set_capture(true);  // the bar is clickable from the start
         sys::write_all(1, setup.data(), setup.size());
     }
 

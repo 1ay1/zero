@@ -53,16 +53,16 @@ struct bind {
 };
 
 enum class Action : std::uint8_t {
-    switcher  [[= bind("s w", "session switcher: fuzzy find, preview, create")]],
-    detach    [[= bind("d", "detach (the session keeps running)")]],
+    switcher  [[= bind("s w", "sessions: switch, preview, create")]],
+    detach    [[= bind("d", "detach: the session keeps running")]],
     create    [[= bind("c", "new session in the current directory")]],
     next      [[= bind("n )", "next session")]],
     previous  [[= bind("p (", "previous session")]],
     last      [[= bind("l", "last session you were in")]],
     rename    [[= bind(",", "rename this session")]],
-    kill      [[= bind("x", "kill this session")]],
+    kill      [[= bind("x", "close this session")]],
     redraw    [[= bind("r", "redraw the screen")]],
-    help      [[= bind("?", "this help")]],
+    help      [[= bind("?", "help: keys and mouse")]],
 };
 
 /// The action bound to a key typed after the prefix.

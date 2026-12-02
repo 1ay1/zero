@@ -289,6 +289,30 @@ std::string Outer::program(std::string_view bytes) {
 
         if (seq[1] == '[') {
             const Csi c = parse_csi(seq);
+            if (c.marker == '?' && c.inter.empty() && (c.final == 'h' || c.final == 'l')) {
+                // Mouse modes are zero's: the program's requests are recorded
+                // (fed to the mirror) but its mouse arrives through zero.
+                std::string keep;
+                bool dropped = false;
+                for (const auto p : split(c.params, ';')) {
+                    const int mode = to_int(p, -1);
+                    if (mode == 9 || mode == 1000 || mode == 1001 || mode == 1002 || mode == 1003 || mode == 1005 ||
+                        mode == 1006 || mode == 1015 || mode == 1016) {
+                        dropped = true;
+                        continue;
+                    }
+                    if (!keep.empty()) keep += ';';
+                    keep += p;
+                }
+                if (dropped) {
+                    flush(esc);
+                    feed(seq);  // the mirror learns what the program wants
+                    if (!keep.empty()) out += "\x1b[?" + keep + c.final;
+                    flushed = esc + len;
+                    i = esc + len;
+                    continue;
+                }
+            }
             if (!c.marker && c.inter.empty()) {
                 const auto ps = split(c.params, ';');
                 if (c.final == 'r') {  // DECSTBM: never let the region include the bar row
@@ -334,6 +358,7 @@ std::string Outer::program(std::string_view bytes) {
             const std::string r = region_keeping_cursor();
             out += r;
             feed(r);
+            if (capture_) out += "\x1b[?1003h\x1b[?1006h";  // RIS dropped zero's mouse
         }
         i = esc + len;
     }
@@ -434,19 +459,70 @@ std::string Outer::restore_rows(int top, int bottom) const {
     return term::paint_rows(*m_, top, std::min(bottom, full_.rows - 1));
 }
 
-std::string Outer::program_mouse() const {
-    using MM = toe::term::Screen::MouseMode;
-    const auto& s = m_->screen;
-    std::string out = "\x1b[?1003l\x1b[?1002l\x1b[?1000l\x1b[?9l\x1b[?1006l\x1b[?1005l\x1b[?1015l\x1b[?1016l";
-    switch (s.mouse_mode()) {
-        case MM::off: break;
-        case MM::x10: out += "\x1b[?9h"; break;
-        case MM::normal: out += "\x1b[?1000h"; break;
-        case MM::button: out += "\x1b[?1002h"; break;
-        case MM::any: out += "\x1b[?1003h"; break;
-    }
-    if (const int e = s.mouse_encoding()) out += "\x1b[?" + std::to_string(e) + "h";
+std::string Outer::set_capture(bool on) {
+    if (on == capture_) return {};
+    capture_ = on;
+    // Everything off first: terminals keep the last mode set, and a stale
+    // encoding would garble the reports zero parses.
+    std::string out = "\x1b[?1003l\x1b[?1002l\x1b[?1000l\x1b[?9l\x1b[?1005l\x1b[?1015l\x1b[?1016l";
+    out += on ? "\x1b[?1003h\x1b[?1006h" : "\x1b[?1006l";
     return out;
+}
+
+std::string Outer::mouse_for_program(int b, int x, int y, bool release) const {
+    using MM = toe::term::Screen::MouseMode;
+    if (!m_) return {};
+    const auto& s = m_->screen;
+    const MM mode = s.mouse_mode();
+    if (mode == MM::off) return {};
+    const bool motion = b & 32, wheel = (b & 64) && !(b & 128);
+    const bool held = (b & 3) != 3;  // motion with a button down
+    if (motion && !wheel) {
+        if (mode == MM::any) {
+        } else if (mode == MM::button) {
+            if (!held) return {};
+        } else {
+            return {};
+        }
+    }
+    if (mode == MM::x10 && (release || wheel)) return {};
+    if (mode == MM::x10) b &= 3;  // X10: no modifiers
+    switch (s.mouse_encoding()) {
+        case 1006:
+            return "\x1b[<" + std::to_string(b) + ";" + std::to_string(x) + ";" + std::to_string(y) + (release ? "m" : "M");
+        case 1015:
+            return "\x1b[" + std::to_string(32 + (release ? 3 : b)) + ";" + std::to_string(x) + ";" + std::to_string(y) + "M";
+        case 1016:  // SGR-pixels: zero only knows cells; report the cell's corner
+            return "\x1b[<" + std::to_string(b) + ";" + std::to_string(x) + ";" + std::to_string(y) + (release ? "m" : "M");
+        default: {
+            // X10 / normal / UTF-8 (1005) bytes: release is button 3
+            const int code = 32 + (release && !wheel ? (b & ~3) | 3 : b);
+            std::string out = "\x1b[M";
+            out += static_cast<char>(code);
+            const auto coord = [&](int v) {
+                v += 32;
+                if (s.mouse_encoding() == 1005) {
+                    term::append_utf8(out, static_cast<char32_t>(v));
+                } else {
+                    out += static_cast<char>(std::min(v, 255));
+                }
+            };
+            coord(x);
+            coord(y);
+            return out;
+        }
+    }
+}
+
+std::string Outer::paint_selection(Span s) const {
+    return term::paint_selection(*m_, {s.r0, s.c0, std::min(s.r1, program_size().rows - 1), s.c1});
+}
+std::string Outer::selection_text(Span s) const {
+    return term::selection_text(*m_, {s.r0, s.c0, std::min(s.r1, program_size().rows - 1), s.c1});
+}
+Outer::Span Outer::word_at(int row, int col) const {
+    const auto w = term::word_at(*m_, row, col);
+    return {w.r0, w.c0, w.r1, w.c1};
 }
 
 }  // namespace zero::client

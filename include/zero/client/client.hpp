@@ -1,12 +1,13 @@
 #pragma once
 // The zero client as a jaal program.
 //
-// The terminal's last row is zero's tab bar; the program gets the rows above
-// it and writes them directly (see client/outer.hpp), so its output lands in
-// the terminal's own scrollback and the mouse wheel and selection stay the
-// terminal's. zero draws only the bar, and -- when you ask, with the prefix
-// key or by clicking the bar's ⚡ -- an inline panel just above it, which
-// takes the mouse while it's open.
+// The program writes the terminal directly (see client/outer.hpp), so its
+// output lands in the terminal's own scrollback. zero draws an inline tab bar
+// right under the program's content and, on request (⌃B, or a click on the
+// bar), a panel that drops down from it. zero holds the mouse so the bar is
+// always clickable; programs that want the mouse get it re-encoded, the
+// wheel lends the mouse back to the terminal for native scrollback, and a
+// drag over a plain shell selects and copies (OSC 52).
 
 #include <cstdint>
 #include <map>
@@ -30,6 +31,8 @@ struct Winch      { proto::Size size; };
 struct ServerLost { std::string why; };
 struct EscTimeout {};
 struct Tick       { std::int64_t now_ms = 0; };
+struct Recapture  { std::uint64_t gen = 0; };  // lend-the-mouse timer ran out
+struct Pulse      { std::int64_t now_ms = 0; }; // animation frame (panel opening)
 
 // ── program → host ────────────────────────────────────────────────────────
 struct WriteTty { std::string bytes; };
@@ -66,9 +69,20 @@ struct Client {
         std::string toast;
         // output that arrived while the panel covered the program's rows
         std::string held_output;
+
+        // the mouse, in live mode (zero holds it; see Outer::set_capture)
+        ui::Target bar_hover;            // what the pointer is over on the bar
+        bool program_drag = false;       // a press went to the program: so do its motion and release
+        bool selecting = false;          // left-drag over the program: zero's own selection
+        bool selected_any = false;       // a selection is painted
+        Outer::Span sel, sel_anchor;
+        std::int64_t last_click_ms = 0;  // double / triple click
+        int last_click_x = -1, last_click_y = -1, clicks = 0;
+        std::uint64_t lend_gen = 0;      // which lend the Recapture timer belongs to
+        int anim = 0;                    // panel-open animation step, 0 = done
     };
 
-    using Msg = std::variant<Stdin, FromServer, Winch, ServerLost, EscTimeout, Tick>;
+    using Msg = std::variant<Stdin, FromServer, Winch, ServerLost, EscTimeout, Tick, Recapture, Pulse>;
     // jaal wants the effect row sorted by name.
     using Cmd = jaal::Cmd<Msg, farewell, to_server, write_tty>;
 
@@ -78,6 +92,8 @@ struct Client {
     static Cmd update(Model&, ServerLost);
     static Cmd update(Model&, EscTimeout);
     static Cmd update(Model&, Tick);
+    static Cmd update(Model&, Recapture);
+    static Cmd update(Model&, Pulse);
 
     template <class E>
         requires std::constructible_from<Msg, E>

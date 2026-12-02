@@ -1,7 +1,9 @@
 #pragma once
-// zero's UI: the tab bar on the terminal's last row, and the panel that opens
-// above it. Both are drawn into a Canvas -- cells plus a hit map -- so a mouse
-// click resolves to exactly what was drawn under it.
+// zero's UI: the inline tab bar, and the panel that hangs off it. Both are
+// laid out with maya (flexbox, borders, gradients) and land in a Canvas --
+// cells plus a hit map built from maya's paint-time hit regions -- so a mouse
+// click resolves to exactly what was drawn under it, and zero can place the
+// result at any row of a terminal it shares with the program.
 
 #include <cstdint>
 #include <map>
@@ -18,6 +20,7 @@ enum class Hit : std::uint8_t {
     none,
     logo,        // the ⚡ zero pill: opens / closes the panel
     tab,         // index = session
+    tab_close,   // the ✕ a hovered tab shows, index = session
     add,         // ＋ new session
     row,         // panel list row, index = session
     row_rename,  // the ✎ on a row
@@ -27,6 +30,7 @@ enum class Hit : std::uint8_t {
     confirm_yes, confirm_no,
     input,       // the text field
     list,        // background of the list (for the wheel)
+    action,      // a key-binding chip on the armed bar, index = keys::Action
 };
 struct Target {
     Hit hit = Hit::none;
@@ -51,6 +55,12 @@ public:
     int text(int x, int y, std::string_view s, Style st, Target t = {}, int max_x = -1);
     void fill(int x, int y, int w, Style st, Target t = {});
     void hit_rect(int x, int y, int w, int h, Target t);
+    /// Put one cell (`width` 2: a wide glyph, its right half follows).
+    void put(int x, int y, char32_t cp, int width, Style st);
+    /// Recolour foregrounds / backgrounds along a horizontal gradient.
+    void tint_fg(int x, int y, int w, std::uint32_t from, std::uint32_t to);
+    void tint_bg(int x, int y, int w, std::uint32_t from, std::uint32_t to);
+    [[nodiscard]] char32_t cp_at(int x, int y) const;
     [[nodiscard]] Target hit(int x, int y) const;
     /// Bytes that draw the canvas with its top-left at screen row `row0`
     /// (0-based), column 0. Assumes origin mode off and a plain state.
@@ -75,11 +85,13 @@ struct BarView {
     const proto::Sessions* sessions = nullptr;
     std::string_view current;
     bool active = false;           // the panel is open: interactive styling
-    Target hover;
+    Target hover;                  // under the mouse
     const std::map<std::string, std::int64_t>* seen = nullptr;  // session -> last active_ms seen
     char prefix = 'b';
     std::string_view clock;        // "14:32", empty for none
     std::string_view toast;        // a passing message, shown on the right
+    bool lent = false;             // the mouse is lent to the terminal (native scrollback)
+    bool armed = false;            // the prefix was pressed: the bar shows what keys do
 };
 [[nodiscard]] Canvas bar(const BarView& v, int width);
 

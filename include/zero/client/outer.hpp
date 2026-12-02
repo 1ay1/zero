@@ -77,8 +77,25 @@ public:
     [[nodiscard]] std::string ui_end() const;
     /// Repaint program rows [top, bottom] (0-based) from the mirror.
     [[nodiscard]] std::string restore_rows(int top, int bottom) const;
-    /// Mouse reporting as the program asked for it (to hand the mouse back).
-    [[nodiscard]] std::string program_mouse() const;
+    /// The mouse. zero owns the terminal's mouse reporting (any-motion, SGR)
+    /// so the bar is clickable and hoverable at all times; the program's own
+    /// mouse requests never reach the terminal -- the mirror records them and
+    /// zero forwards events to the program in the mode and encoding it asked
+    /// for (mouse_for_program). set_capture(false) lends the mouse back to
+    /// the terminal (native wheel scrollback and selection) for a while.
+    [[nodiscard]] std::string set_capture(bool on);
+    [[nodiscard]] bool captured() const noexcept { return capture_; }
+    /// An SGR event (button code `b`, 1-based x/y) re-encoded for the
+    /// program, or "" when its mouse mode doesn't report this kind of event.
+    [[nodiscard]] std::string mouse_for_program(int b, int x, int y, bool release) const;
+
+    /// zero's own selection over the program's rows (0-based, ordered).
+    struct Span {
+        int r0 = 0, c0 = 0, r1 = 0, c1 = 0;
+    };
+    [[nodiscard]] std::string paint_selection(Span s) const;
+    [[nodiscard]] std::string selection_text(Span s) const;
+    [[nodiscard]] Span word_at(int row, int col) const;
 
     /// The bar is inline: it sits on the row right under the program's
     /// content (its lowest non-blank row, or the cursor), and pins to the
@@ -116,6 +133,7 @@ private:
     std::string carry_;
     std::uint64_t bar_ver_ = 0;
     int bar_ = -1;  // row the bar is drawn on, -1: not on screen
+    bool capture_ = false;
 };
 
 }  // namespace zero::client

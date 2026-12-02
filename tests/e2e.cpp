@@ -142,7 +142,7 @@ public:
     /// The bar's row (0-based): it floats right under the content, inline.
     int bar_row() const {
         for (int r = rows() - 1; r >= 0; --r)
-            if (row(r).starts_with(" ⚡ zero")) return r;
+            if (row(r).starts_with(" ⚡ zero") || row(r).starts_with(" ⌃B ")) return r;
         return rows() - 1;
     }
     std::string bar() const { return row(bar_row()); }
@@ -184,6 +184,9 @@ public:
         type("\x1b[<0;" + std::to_string(col) + ";" + std::to_string(row1) + "m");
     }
     bool mouse_on() const { return model_.screen.mouse_mode() != toe::term::Screen::MouseMode::off; }
+    bool mouse_sgr() const { return model_.screen.mouse_sgr(); }
+    const std::string& raw() const { return raw_; }
+    void clear_raw() { raw_.clear(); }
     bool on_alt() const { return model_.screen.on_alt_screen(); }
     bool exited() const { return exited_; }
     void dump() const {
@@ -243,7 +246,56 @@ int main() {
         if (std::getenv("ZERO_E2E_DEBUG")) a.dump();
         EXPECT(a.bar_row() < a.rows() - 1, "the bar should float under short content, not sit at the bottom");
         EXPECT(a.row(a.bar_row() - 1).find("$") != std::string::npos, "the bar isn't right under the prompt");
-        EXPECT(!a.mouse_on(), "zero must leave the mouse to the terminal while idle");
+        EXPECT(a.mouse_on() && a.mouse_sgr(), "zero holds the mouse (SGR) so the bar is clickable");
+
+        section("idle mouse: hover lights a tab, the ⌃B chip opens the menu, ＋ asks for a name");
+        {
+            const int br = a.bar_row();
+            const int col = a.column_of(br, "⌃B");
+            EXPECT(col > 0, "no ⌃B menu chip: '%s'", a.bar().c_str());
+            a.type("\x1b[<35;" + std::to_string(col + 1) + ";" + std::to_string(br + 1) + "M");  // motion over it
+            a.drain(100);
+            a.click(col + 1, br + 1);
+            EXPECT(a.until([&] { return a.screen_has("Detach"); }), "clicking ⌃B menu didn't open the panel");
+            a.type("\x1b");
+            EXPECT(a.until([&] { return !a.screen_has("sessions"); }), "panel didn't close");
+            a.drain();
+        }
+
+        section("⌃B alone turns the bar into clickable keys");
+        {
+            a.type(kPrefix);
+            EXPECT(a.until([&] { return a.bar().find("detach") != std::string::npos; }), "armed bar doesn't show keys: '%s'",
+                   a.bar().c_str());
+            if (std::getenv("ZERO_E2E_DEBUG")) a.dump();
+            a.type("\x1b");
+            EXPECT(a.until([&] { return a.bar().find("work") != std::string::npos; }), "esc didn't disarm: '%s'", a.bar().c_str());
+            a.drain();
+        }
+
+        section("the wheel over the shell lends the mouse to the terminal's scrollback; typing takes it back");
+        {
+            a.type("\x1b[<65;10;1M");  // wheel down over the program
+            EXPECT(a.until([&] { return !a.mouse_on(); }), "the wheel should hand the mouse back to the terminal");
+            EXPECT(a.bar().find("scrollback") != std::string::npos, "the bar should say the mouse is lent: '%s'", a.bar().c_str());
+            a.type(" ");
+            a.type("\x7f");
+            EXPECT(a.until([&] { return a.mouse_on(); }), "typing should take the mouse back");
+            a.drain();
+        }
+
+        section("drag selects over the shell and copies (OSC 52)");
+        {
+            const int pr = a.bar_row();  // the prompt is just above the bar
+            a.clear_raw();
+            a.type("\x1b[<0;1;" + std::to_string(pr) + "M");
+            a.type("\x1b[<32;2;" + std::to_string(pr) + "M");
+            a.type("\x1b[<0;2;" + std::to_string(pr) + "m");
+            EXPECT(a.until([&] { return a.raw().find("\x1b]52;c;") != std::string::npos; }), "no OSC 52 copy after a drag");
+            EXPECT(a.raw().find("\x1b]52;c;JCA=") != std::string::npos || a.raw().find("\x1b]52;c;JA==") != std::string::npos,
+                   "copied the wrong text");
+            a.drain();
+        }
 
         section("with the bar floating, the panel drops down below it and closes cleanly");
         {
@@ -251,7 +303,7 @@ int main() {
             const int bar = a.bar_row();
             a.type(kPrefix);
             a.type("s");
-            EXPECT(a.until([&] { return a.screen_has("sessions"); }), "panel not shown");
+            EXPECT(a.until([&] { return a.screen_has("Detach"); }), "panel not shown");
             if (std::getenv("ZERO_E2E_DEBUG")) a.dump();
             EXPECT(a.bar_row() == bar && a.find_row("sessions") == bar + 1, "panel should hang under the bar");
             a.type("\x1b");
@@ -350,7 +402,7 @@ int main() {
         const int hist0 = b.history_rows();
         b.type(kPrefix);
         b.type("s");
-        EXPECT(b.until([&] { return b.screen_has("sessions"); }), "panel not shown");
+        EXPECT(b.until([&] { return b.screen_has("Detach"); }), "panel not shown");
         if (!b.screen_has("sessions") || std::getenv("ZERO_E2E_DEBUG")) b.dump();
         EXPECT(!b.on_alt(), "the panel must be inline, not on the alternate screen");
         EXPECT(b.mouse_on(), "the panel should take the mouse while open");
@@ -360,13 +412,27 @@ int main() {
         b.drain();
         EXPECT(b.screen_text() == before, "rows under the panel not restored");
         if (b.screen_text() != before) b.dump();
-        EXPECT(!b.mouse_on(), "mouse not handed back after the panel");
         EXPECT(b.history_rows() == hist0, "the panel touched scrollback (%d → %d)", hist0, b.history_rows());
+
+        section("a program that wants the mouse gets it, in its own encoding");
+        {
+            b.type("printf '\\033[?1000h'; read -r x; printf '\\033[?1000l'\r");
+            b.drain(300);
+            b.clear_raw();
+            b.type("\x1b[<0;3;2M");  // left press at (3,2)
+            b.type("\x1b[<0;3;2m");
+            b.drain(200);
+            // X10 encoding: ESC [ M <32+b> <32+x> <32+y>; the pty echoes it back (cooked mode)
+            EXPECT(b.until([&] { return b.raw().find("^[[M #\"") != std::string::npos || b.raw().find("\x1b[M #\"") != std::string::npos; }),
+                   "the press didn't reach the program re-encoded");
+            b.type("\r");
+            b.drain(200);
+        }
 
         section("everything by mouse: open from the bar, click a session to switch");
         b.type(kPrefix);
         b.type("s");
-        EXPECT(b.until([&] { return b.screen_has("sessions"); }), "panel not shown");
+        EXPECT(b.until([&] { return b.screen_has("Detach"); }), "panel not shown");
         {
             // the bar's tab for session 2
             const int col = b.column_of(b.bar_row(), "2 ");
@@ -374,11 +440,10 @@ int main() {
             b.click(col + 2, b.bar_row() + 1);
             EXPECT(b.until([&] { return b.screen_has("SECOND-SESSION"); }), "clicking tab 2 didn't switch");
             b.drain();
-            EXPECT(!b.mouse_on(), "mouse not handed back after switching");
         }
         b.type(kPrefix);
         b.type("s");
-        EXPECT(b.until([&] { return b.screen_has("sessions"); }), "panel not shown");
+        EXPECT(b.until([&] { return b.screen_has("Detach"); }), "panel not shown");
         {
             // a row in the panel list: click the first session's name
             int r = -1, col = 0;
@@ -395,7 +460,7 @@ int main() {
         b.drain();
         b.type(kPrefix);
         b.type("s");
-        EXPECT(b.until([&] { return b.screen_has("Rename"); }), "panel not shown");
+        EXPECT(b.until([&] { return b.screen_has("⏏ Detach"); }), "panel not shown");
         if (const int r = b.find_row("✎ Rename"); r >= 0) {
             b.click(b.column_of(r, "✎ Rename") + 1, r + 1);
             b.drain(200);
@@ -411,7 +476,8 @@ int main() {
         section("keys panel");
         b.type(kPrefix);
         b.type("?");
-        EXPECT(b.until([&] { return b.screen_has("detach"); }), "keys not shown");
+        EXPECT(b.until([&] { return b.screen_has("detach: the session") && b.screen_has("Sessions"); }), "keys not shown");
+        if (std::getenv("ZERO_E2E_DEBUG")) b.dump();
         b.type("\x1b");
         b.type("\x1b");
         EXPECT(b.until([&] { return !b.screen_has("jump to that session"); }), "keys didn't close");

@@ -87,6 +87,17 @@ std::optional<Key> csi_key(std::string_view body, char final) {
 
 }  // namespace
 
+namespace {
+/// kitty progressive enhancement (flag 2) reports key releases as
+/// "<code>;<mods>:3u". A release is not a key press.
+bool is_release(std::string_view body) {
+    const auto semi = body.find(';');
+    if (semi == body.npos) return false;
+    const auto mods = body.substr(semi + 1, body.find(';', semi + 1) - semi - 1);
+    return mods.ends_with(":3");
+}
+}  // namespace
+
 std::vector<Key> decode(std::string_view in, std::string& rest, bool final_flush) {
     std::vector<Key> out;
     std::size_t i = 0;
@@ -100,6 +111,11 @@ std::vector<Key> decode(std::string_view in, std::string& rest, bool final_flush
                 continue;
             }
             const char k = in[i + 1];
+            if (k == '\x1b') {  // ESC ESC: the first is the Escape key
+                out.push_back({.special = Special::escape});
+                ++i;
+                continue;
+            }
             if (k == '[' || k == 'O') {
                 std::size_t j = i + 2;
                 while (j < in.size() && (static_cast<unsigned char>(in[j]) < 0x40 || static_cast<unsigned char>(in[j]) > 0x7e)) ++j;
@@ -108,7 +124,9 @@ std::vector<Key> decode(std::string_view in, std::string& rest, bool final_flush
                     i = in.size();
                     continue;
                 }
-                if (auto key = csi_key(in.substr(i + 2, j - i - 2), in[j])) out.push_back(*key);
+                const auto body = in.substr(i + 2, j - i - 2);
+                if (!is_release(body))
+                    if (auto key = csi_key(body, in[j])) out.push_back(*key);
                 i = j + 1;
                 continue;
             }
@@ -147,6 +165,7 @@ std::size_t match_prefix(std::string_view in, char letter) {
     if (in.size() >= 6 && in[0] == '\x1b' && in[1] == '[') {
         const auto end = in.find('u', 2);
         if (end == std::string_view::npos || end > 24) return 0;
+        if (is_release(in.substr(2, end - 2))) return 0;  // the program asked for releases: it gets them
         const auto ps = params(in.substr(2, end - 2));
         if (ps.size() >= 2 && ps[0] == static_cast<unsigned char>(letter) && ((ps[1] - 1) & 4) &&
             !((ps[1] - 1) & ~(4 | 64 | 128)))  // ctrl, ignoring caps/num lock
