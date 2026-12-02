@@ -34,7 +34,7 @@ struct Tick       { std::int64_t now_ms = 0; };
 // ── program → host ────────────────────────────────────────────────────────
 struct WriteTty { std::string bytes; };
 struct Send     { proto::ClientMsg msg; };
-struct Farewell { std::string text; };
+struct Farewell { std::string text; std::string restore = {}; };  // restore: bytes that give the tty back
 
 using write_tty = jaal::pure_fx<WriteTty, "write_tty">;
 using to_server = jaal::pure_fx<Send, "to_server">;

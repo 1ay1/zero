@@ -139,7 +139,29 @@ public:
     }
     int history_rows() const { return model_.screen.history_rows(); }
     int rows() const { return model_.screen.size().rows; }
-    std::string bar() const { return row(rows() - 1); }
+    /// The bar's row (0-based): it floats right under the content, inline.
+    int bar_row() const {
+        for (int r = rows() - 1; r >= 0; --r)
+            if (row(r).starts_with(" ⚡ zero")) return r;
+        return rows() - 1;
+    }
+    std::string bar() const { return row(bar_row()); }
+    int find_row(std::string_view s) const {
+        for (int r = 0; r < rows(); ++r)
+            if (row(r).find(s) != std::string::npos) return r;
+        return -1;
+    }
+    int count_rows(std::string_view s) const {
+        int n = 0;
+        for (int r = 0; r < rows(); ++r) n += row(r).find(s) != std::string::npos;
+        return n;
+    }
+    std::string screen_text() const {
+        std::string out;
+        for (int r = 0; r < rows(); ++r) out += row(r) + "\n";
+        return out;
+    }
+    int model_cursor_row() const { return model_.screen.cursor().row.get(); }
     /// Column (1-based) where `s` starts on screen row `r` (0-based), or 0.
     int column_of(int r, std::string_view s) const {
         int col = 0;
@@ -213,14 +235,33 @@ int main() {
     const auto t_start = steady_clock::now();
 
     {
-        section("attach starts a server and a shell, with the tab bar on the last row");
+        section("attach starts a server and a shell, the tab bar inline right under the prompt");
         Term a({zero_bin(), "attach", "work"});
         EXPECT(a.wait_text("$"), "no prompt");
         EXPECT(a.until([&] { return a.bar().find("zero") != std::string::npos && a.bar().find("work") != std::string::npos; }),
                "no tab bar: '%s'", a.bar().c_str());
+        if (std::getenv("ZERO_E2E_DEBUG")) a.dump();
+        EXPECT(a.bar_row() < a.rows() - 1, "the bar should float under short content, not sit at the bottom");
+        EXPECT(a.row(a.bar_row() - 1).find("$") != std::string::npos, "the bar isn't right under the prompt");
         EXPECT(!a.mouse_on(), "zero must leave the mouse to the terminal while idle");
 
-        section("output streams into the OUTER terminal's native scrollback, bar stays put");
+        section("with the bar floating, the panel drops down below it and closes cleanly");
+        {
+            const std::string before = a.screen_text();
+            const int bar = a.bar_row();
+            a.type(kPrefix);
+            a.type("s");
+            EXPECT(a.until([&] { return a.screen_has("sessions"); }), "panel not shown");
+            if (std::getenv("ZERO_E2E_DEBUG")) a.dump();
+            EXPECT(a.bar_row() == bar && a.find_row("sessions") == bar + 1, "panel should hang under the bar");
+            a.type("\x1b");
+            EXPECT(a.until([&] { return !a.screen_has("sessions"); }), "panel didn't close");
+            a.drain();
+            EXPECT(a.screen_text() == before, "screen not restored after the drop-down");
+            if (a.screen_text() != before) a.dump();
+        }
+
+        section("output streams into the OUTER terminal's native scrollback, the bar follows it down and pins");
         a.type("for i in $(seq 1 300); do echo line$i; done\r");
         EXPECT(a.wait_text("line300"), "loop output missing");
         a.drain();
@@ -229,6 +270,8 @@ int main() {
         EXPECT(a.history_rows() >= 270, "history only %d rows", a.history_rows());
         EXPECT(!a.history_has("⚡ zero"), "the bar leaked into scrollback");
         EXPECT(a.bar().find("work") != std::string::npos, "bar gone after output: '%s'", a.bar().c_str());
+        EXPECT(a.bar_row() == a.rows() - 1, "a full screen should pin the bar to the last row");
+        EXPECT(a.count_rows("⚡ zero") == 1, "stale bar copies left on screen");
         EXPECT(a.row(a.rows() - 2).find("$") != std::string::npos, "prompt not just above the bar");
 
         section("keystroke round-trip latency");
@@ -249,10 +292,12 @@ int main() {
                         lat[lat.size() / 2], lat[lat.size() * 95 / 100]);
         }
 
-        section("clear (ED 2) wipes the bar row on the terminal: zero redraws it");
+        section("clear (ED 2) wipes the bar row on the terminal: zero redraws it under the prompt");
         a.type("printf '\\033[2J\\033[H'\r");  // ED 2 (not `clear`: its ED 3 would empty the history)
         a.drain(300);
         EXPECT(a.bar().find("work") != std::string::npos, "bar not redrawn after clear: '%s'", a.bar().c_str());
+        EXPECT(a.bar_row() == 1, "after clear the bar belongs on row 2 (under the prompt), is on %d", a.bar_row());
+        EXPECT(a.count_rows("⚡ zero") == 1, "stale bar copies left on screen");
 
         section("detach keeps the session and gives the terminal back");
         a.drain();
@@ -260,6 +305,7 @@ int main() {
         a.type("d");
         EXPECT(a.until([&] { return a.exited(); }), "client did not exit on detach");
         EXPECT(a.bar().find("zero") == std::string::npos, "bar left behind after detach");
+        EXPECT(a.model_cursor_row() <= 2, "the shell's prompt should come back inline, right under the content");
     }
 
     {
@@ -298,9 +344,9 @@ int main() {
         b.drain();
         EXPECT(b.history_rows() >= hist_before, "scrollback shrank: %d → %d", hist_before, b.history_rows());
 
-        section("the panel opens inline above the bar (no alt screen), takes the mouse, closes cleanly");
+        section("the panel opens inline off the bar (no alt screen), takes the mouse, closes cleanly");
         b.drain();
-        const std::string above = b.row(b.rows() - 2);
+        const std::string before = b.screen_text();
         const int hist0 = b.history_rows();
         b.type(kPrefix);
         b.type("s");
@@ -312,8 +358,8 @@ int main() {
         b.type("\x1b");
         EXPECT(b.until([&] { return !b.screen_has("sessions"); }), "panel didn't close");
         b.drain();
-        EXPECT(b.row(b.rows() - 2) == above, "row under the panel not restored: '%s' vs '%s'",
-               b.row(b.rows() - 2).c_str(), above.c_str());
+        EXPECT(b.screen_text() == before, "rows under the panel not restored");
+        if (b.screen_text() != before) b.dump();
         EXPECT(!b.mouse_on(), "mouse not handed back after the panel");
         EXPECT(b.history_rows() == hist0, "the panel touched scrollback (%d → %d)", hist0, b.history_rows());
 
@@ -323,9 +369,9 @@ int main() {
         EXPECT(b.until([&] { return b.screen_has("sessions"); }), "panel not shown");
         {
             // the bar's tab for session 2
-            const int col = b.column_of(b.rows() - 1, "2 ");
+            const int col = b.column_of(b.bar_row(), "2 ");
             EXPECT(col > 0, "no tab 2 on the bar: '%s'", b.bar().c_str());
-            b.click(col + 2, b.rows());
+            b.click(col + 2, b.bar_row() + 1);
             EXPECT(b.until([&] { return b.screen_has("SECOND-SESSION"); }), "clicking tab 2 didn't switch");
             b.drain();
             EXPECT(!b.mouse_on(), "mouse not handed back after switching");
@@ -350,8 +396,8 @@ int main() {
         b.type(kPrefix);
         b.type("s");
         EXPECT(b.until([&] { return b.screen_has("Rename"); }), "panel not shown");
-        if (int col = b.column_of(b.rows() - 2, "✎ Rename"); col > 0) {
-            b.click(col + 1, b.rows() - 1);
+        if (const int r = b.find_row("✎ Rename"); r >= 0) {
+            b.click(b.column_of(r, "✎ Rename") + 1, r + 1);
             b.drain(200);
             b.type("\x15renamed\r");
             EXPECT(b.until([&] { return b.bar().find("renamed") != std::string::npos; }), "rename didn't show on the bar: '%s'",

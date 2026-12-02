@@ -114,15 +114,18 @@ public:
     void handle(Send s) { send_frame(sock_.get(), s.msg); }
     void handle(Farewell f) {
         farewell_ = std::move(f.text);
+        if (!f.restore.empty()) restore_ = std::move(f.restore);
         done_ = true;
     }
 
     void release() {
         // Give the terminal back on every path out (detach, server gone, a
         // signal): drop zero's scroll region, clear the bar row, and leave
-        // the cursor on the last row where the shell's prompt goes.
+        // the cursor where the shell's prompt goes (right under the content
+        // when the program said where that is; else the last row).
         const proto::Size sz = sys::tty_size(1);
-        std::string out = "\x1b[?2026l\x1b[r\x1b[" + std::to_string(sz.rows) + ";1H\x1b[0m\x1b[2K";
+        std::string out = !restore_.empty() ? restore_
+                                            : "\x1b[?2026l\x1b[r\x1b[" + std::to_string(sz.rows) + ";1H\x1b[0m\x1b[2K";
         out += term::reset_modes();
         sys::write_all(1, out.data(), out.size());
         raw_.restore();
@@ -135,6 +138,7 @@ private:
     std::optional<Registration> stdin_reg_, sock_reg_;
     wire::FrameReader<proto::ServerMsg> frames_;
     std::string farewell_;
+    std::string restore_;  // the program's own goodbye bytes, if it sent any
     bool done_ = false;
 };
 

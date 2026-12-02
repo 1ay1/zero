@@ -67,6 +67,7 @@ void draw_bar(Model& m, Fx& fx) {
     v.toast = m.toast;
     m.bar_cv = ui::bar(v, m.outer.full().cols);
     fx.out += m.outer.ui_begin();
+    if (!m.open) fx.out += m.outer.place_bar();  // (the panel hangs off it: it stays put while open)
     fx.out += m.bar_cv.render(m.outer.bar_row());
     fx.out += m.outer.ui_end();
     m.outer.ack_bar();
@@ -82,13 +83,21 @@ void clamp_selection(Model& m) {
 }
 
 void draw_panel(Model& m, Fx& fx) {
+    // Like a menu off the bar: drop down below it while the bar floats
+    // under short content, open above it once the bar is pinned at the bottom.
     const int pr = m.outer.program_size().rows;
+    const int bar = m.outer.bar_row();
+    const int below = m.outer.full().rows - 1 - bar, above = bar;
     const int want = ui::panel_height(session_count(m), pr);
-    if (want != m.panel_h) {
-        // the panel got shorter: give the rows it no longer covers back
-        if (m.panel_h > want) fx.out += m.outer.restore_rows(m.panel_top, pr - want - 1);
-        m.panel_h = want;
-        m.panel_top = pr - want;
+    int top, h;
+    if (below >= want) top = bar + 1, h = want;
+    else if (above >= want || above >= below) h = std::min(want, above), top = bar - h;
+    else top = bar + 1, h = below;
+    if (top != m.panel_top || h != m.panel_h) {
+        // moved or resized: give back the rows it covered
+        if (m.panel_h > 0) fx.out += m.outer.restore_rows(m.panel_top, m.panel_top + m.panel_h - 1);
+        m.panel_top = top;
+        m.panel_h = h;
     }
     clamp_selection(m);
     ui::PanelView v;
@@ -135,6 +144,7 @@ void open_panel(Model& m, Fx& fx, PanelMode mode = PanelMode::list) {
         m.scroll = 0;
         m.panel_h = 0;
         m.hover = {};
+        fx.out += m.outer.ui_begin() + m.outer.place_bar() + m.outer.ui_end();  // settle the bar first
         fx.out += "\x1b[?1000l\x1b[?1002l\x1b[?9l\x1b[?1005l\x1b[?1015l\x1b[?1016l\x1b[?1003h\x1b[?1006h";
         fx.send(proto::List{});  // fresh previews
     }
@@ -151,7 +161,7 @@ void close_panel(Model& m, Fx& fx) {
     m.target = -1;
     m.hover = {};
     fx.out += m.outer.ui_begin();
-    fx.out += m.outer.restore_rows(m.panel_top, m.outer.program_size().rows - 1);
+    fx.out += m.outer.restore_rows(m.panel_top, m.panel_top + m.panel_h - 1);
     fx.out += m.outer.ui_end();
     m.panel_h = 0;
     fx.out += m.outer.program_mouse();  // the mouse back to the program (and the terminal)
@@ -608,7 +618,8 @@ Cmd Client::update(Model& m, FromServer f) {
                 toast(m, msg.text, fx);
             } else if constexpr (std::is_same_v<T, proto::Bye>) {
                 if (m.open) close_panel(m, fx);
-                fx.cmds.emplace_back(Farewell{msg.reason});
+                std::string bye = fx.out.empty() ? std::string{} : m.outer.frame(std::exchange(fx.out, {}));
+                fx.cmds.emplace_back(Farewell{msg.reason, bye + m.outer.detach()});
                 fx.cmds.push_back(Cmd::quit(0));
             }
         },
@@ -638,7 +649,9 @@ Cmd Client::update(Model& m, Winch w) {
 
 Cmd Client::update(Model& m, ServerLost l) {
     Fx fx;
-    fx.cmds.emplace_back(Farewell{"lost the server: " + l.why});
+    if (m.open) close_panel(m, fx);
+    std::string bye = fx.out.empty() ? std::string{} : m.outer.frame(std::exchange(fx.out, {}));
+    fx.cmds.emplace_back(Farewell{"lost the server: " + l.why, bye + m.outer.detach()});
     fx.cmds.push_back(Cmd::quit(1));
     return fx.done(m);
 }

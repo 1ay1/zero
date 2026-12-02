@@ -3,12 +3,12 @@
 // program running in the session.
 //
 // Layout. The terminal has R rows. The program gets the top R-1 (its pty is
-// one row shorter) and zero's tab bar owns row R. A scroll region 1..R-1
-// keeps the program's scrolling above the bar, and because that region is
+// one row shorter) and zero's tab bar sits right under the program's content,
+// inline, pinning to row R once the screen is full. A scroll region 1..R-1
+// keeps the program's scrolling above row R, and because that region is
 // anchored at the top row, every terminal (xterm, kitty, Alacritty, VTE,
 // Ghostty, WezTerm, foot) still saves the lines scrolled off it into its own
-// scrollback. Native scrollback, native wheel, native selection; the bar
-// never moves.
+// scrollback. Native scrollback, native wheel, native selection.
 //
 // The mirror. A toe model of the outer terminal, fed every byte the program
 // sends it but NOT zero's own drawing. So it always knows what the terminal
@@ -80,15 +80,29 @@ public:
     /// Mouse reporting as the program asked for it (to hand the mouse back).
     [[nodiscard]] std::string program_mouse() const;
 
-    /// The program wrote over the bar row since the last ack_bar().
+    /// The bar is inline: it sits on the row right under the program's
+    /// content (its lowest non-blank row, or the cursor), and pins to the
+    /// last row once the screen is full. While it floats it is inside the
+    /// program's rows, so before output that could reach it the bar is
+    /// lifted (its row repainted from the mirror) and drawn again after.
+    ///
+    /// Needs drawing: never drawn, lifted, the content moved, or the program
+    /// wrote over its row since the last ack_bar().
     [[nodiscard]] bool bar_damaged() const;
+    /// Bytes (inside ui_begin/ui_end) that clear the bar's old row if it is
+    /// about to move, then commit the new row. Call right before drawing it.
+    [[nodiscard]] std::string place_bar();
     void ack_bar();
+    /// Where the bar belongs now.
+    [[nodiscard]] int want_bar_row() const;
+    /// The bar floats above the last row.
+    [[nodiscard]] bool bar_floating() const noexcept { return bar_ >= 0 && bar_ < full_.rows - 1; }
 
     [[nodiscard]] proto::Size full() const noexcept { return full_; }
     [[nodiscard]] proto::Size program_size() const noexcept {
         return {full_.cols, static_cast<std::uint16_t>(full_.rows > 1 ? full_.rows - 1 : 1)};
     }
-    [[nodiscard]] int bar_row() const noexcept { return full_.rows - 1; }
+    [[nodiscard]] int bar_row() const noexcept { return bar_ >= 0 ? bar_ : full_.rows - 1; }
     [[nodiscard]] const toe::term::Screen& screen() const;
     [[nodiscard]] bool program_wants_mouse() const;
 
@@ -101,6 +115,7 @@ private:
     proto::Size full_{80, 24};
     std::string carry_;
     std::uint64_t bar_ver_ = 0;
+    int bar_ = -1;  // row the bar is drawn on, -1: not on screen
 };
 
 }  // namespace zero::client

@@ -166,6 +166,7 @@ std::string Outer::resize(proto::Size full) {
     const std::string region = "\x1b[1;" + std::to_string(program_size().rows) + "r";
     feed(region);
     bar_ver_ = ~0ull;
+    bar_ = -1;  // the terminal reflowed: its old row means nothing (the repaint covers it)
     return region;  // the server's repaint puts the cursor back
 }
 
@@ -177,14 +178,67 @@ void Outer::reset_session() {
 }
 
 std::string Outer::detach() {
-    std::string out = "\x1b[?2026l\x1b[r";  // drop the region (homes the cursor)
-    out += cup(full_.rows, 1);
+    // Drop the region (homes the cursor), then clear the bar's row and leave
+    // the cursor on it: the shell's prompt goes right under the program's
+    // last line, inline, wherever that is.
+    std::string out = "\x1b[?2026l\x1b[r";
+    out += cup((bar_ >= 0 ? bar_ : want_bar_row()) + 1, 1);
     out += "\x1b[0m\x1b[2K";
     return out;
 }
 
-bool Outer::bar_damaged() const { return m_ && m_->screen.row_version(bar_row()) != bar_ver_; }
-void Outer::ack_bar() { bar_ver_ = m_ ? m_->screen.row_version(bar_row()) : 0; }
+int Outer::want_bar_row() const {
+    const int last = full_.rows - 1;
+    if (!m_ || last <= 0) return last;
+    const auto& s = m_->screen;
+    if (s.on_alt_screen()) return last;  // full-screen programs: the bar goes to the bottom
+    int low = s.cursor().row.get();
+    for (int r = program_size().rows - 1; r > low; --r) {
+        bool content = false;
+        for (const auto& c : s.row(toe::Row{r}))
+            if (!c.blank()) { content = true; break; }
+        if (content) { low = r; break; }
+    }
+    return std::min(low + 1, last);
+}
+
+bool Outer::bar_damaged() const {
+    return m_ && (bar_ < 0 || bar_ != want_bar_row() || m_->screen.row_version(bar_) != bar_ver_);
+}
+
+std::string Outer::place_bar() {
+    const int want = want_bar_row();
+    std::string out;
+    if (bar_ >= 0 && bar_ != want) out = term::paint_rows(*m_, bar_, bar_);  // what's under the old one
+    bar_ = want;
+    return out;
+}
+
+void Outer::ack_bar() { bar_ver_ = m_ && bar_ >= 0 ? m_->screen.row_version(bar_) : 0; }
+
+namespace {
+/// Output that can't leave the cursor's row or scroll: text that ends before
+/// the margin, CR, BS, TAB, BEL, and row-local CSIs (SGR, EL, ECH, ICH, DCH,
+/// CUB) such as a shell's syntax-highlighted echo. Bytes over-count wide
+/// characters, which only errs toward "unsafe".
+bool stays_on_row(std::string_view b, int col, int cols) {
+    int text = 0;
+    for (std::size_t i = 0; i < b.size(); ++i) {
+        const auto u = static_cast<unsigned char>(b[i]);
+        if (u == '\n' || u == '\v' || u == '\f') return false;
+        if (u == 0x1b) {
+            if (i + 1 >= b.size() || b[i + 1] != '[') return false;
+            std::size_t j = i + 2;
+            while (j < b.size() && ((b[j] >= '0' && b[j] <= '9') || b[j] == ';' || b[j] == ':')) ++j;
+            if (j >= b.size() || !std::string_view("mKX@PD").contains(b[j])) return false;
+            i = j;
+            continue;
+        }
+        if (u >= 0x20) ++text;
+    }
+    return col + text < cols - 1;
+}
+}  // namespace
 
 std::string Outer::program(std::string_view bytes) {
     std::string in;
@@ -197,6 +251,14 @@ std::string Outer::program(std::string_view bytes) {
     const int pr = program_size().rows;
     std::string out;
     out.reserve(bytes.size() + 16);
+    if (bar_floating() && !stays_on_row(bytes, m_->screen.cursor().col.get(), full_.cols)) {
+        // The bar sits inside the program's rows: lift it so a scroll can't
+        // carry it into scrollback, nor the program's text mix with it.
+        out += ui_begin();
+        out += term::paint_rows(*m_, bar_, bar_);
+        out += ui_end();
+        bar_ = -1;
+    }
     std::size_t flushed = 0;  // bytes[flushed, i) are passed through but not yet fed
     const auto flush = [&](std::size_t upto) {
         if (upto > flushed) {
@@ -369,7 +431,7 @@ std::string Outer::frame(std::string body) const {
 }
 
 std::string Outer::restore_rows(int top, int bottom) const {
-    return term::paint_rows(*m_, top, std::min(bottom, program_size().rows - 1));
+    return term::paint_rows(*m_, top, std::min(bottom, full_.rows - 1));
 }
 
 std::string Outer::program_mouse() const {
