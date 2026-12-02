@@ -136,8 +136,9 @@ std::string Outer::query(std::string_view q) const {
     return out;
 }
 
-std::string Outer::attach(proto::Size full, int cursor_row) {
+std::string Outer::attach(proto::Size full, int cursor_row, bool fullscreen) {
     full_ = full;
+    fullscreen_ = fullscreen;
     toe::term::Config cfg;
     cfg.scrollback_lines = 0;          // the mirror needs the screen, not history
     cfg.allow_resize_requests = false;
@@ -145,6 +146,13 @@ std::string Outer::attach(proto::Size full, int cursor_row) {
     carry_.clear();
 
     std::string out;
+    if (fullscreen) {  // the whole window, on the alternate screen
+        const std::string setup = "\x1b[1;" + std::to_string(program_size().rows) + "r\x1b[H";
+        out = "\x1b[?1049h\x1b[H\x1b[2J" + setup;
+        feed(setup);
+        bar_ver_ = ~0ull;
+        return out;
+    }
     int r = std::clamp(cursor_row, 0, full.rows - 1);
     // The shell left the cursor on the last row: scroll once (no region yet,
     // so it lands in native scrollback) to free that row for the bar.
@@ -177,7 +185,31 @@ void Outer::reset_tab() {
     bar_ver_ = ~0ull;
 }
 
+std::string Outer::set_fullscreen(bool on) {
+    if (on == fullscreen_ || !m_) return {};
+    fullscreen_ = on;
+    const int pr = program_size().rows;
+    std::string out;
+    if (on) {
+        // onto the alternate screen (the terminal keeps what was there), then
+        // the program's screen as the mirror has it
+        out = "\x1b[?1049h\x1b[H\x1b[2J";
+    } else if (!m_->screen.on_alt_screen()) {
+        // back to the normal screen and its scrollback; the program's rows
+        // are repainted over what was there when fullscreen began
+        out = "\x1b[?1049l";
+    }
+    out += ui_begin() + "\x1b[1;" + std::to_string(pr) + "r" + term::paint_rows(*m_, 0, pr - 1) + ui_end();
+    bar_ = -1;
+    bar_ver_ = ~0ull;
+    return out;
+}
+
 std::string Outer::detach() {
+    if (fullscreen_) {
+        // give the window back as it was before zero took it
+        return "\x1b[?2026l\x1b[r\x1b[0m\x1b[?1049l";
+    }
     // Drop the region (homes the cursor), then clear the bar's row and leave
     // the cursor on it: the shell's prompt goes right under the program's
     // last line, inline, wherever that is.
@@ -191,7 +223,7 @@ int Outer::want_bar_row() const {
     const int last = full_.rows - 1;
     if (!m_ || last <= 0) return last;
     const auto& s = m_->screen;
-    if (s.on_alt_screen() || pinned_) return last;  // full-screen programs (or the setting): the bar goes to the bottom
+    if (s.on_alt_screen() || pinned_ || fullscreen_) return last;  // full-screen programs (or the setting): the bar goes to the bottom
     int low = s.cursor().row.get();
     for (int r = program_size().rows - 1; r > low; --r) {
         bool content = false;
@@ -292,13 +324,19 @@ std::string Outer::program(std::string_view bytes) {
             if (c.marker == '?' && c.inter.empty() && (c.final == 'h' || c.final == 'l')) {
                 // Mouse modes are zero's: the program's requests are recorded
                 // (fed to the mirror) but its mouse arrives through zero.
+                // Fullscreen: so is the alternate screen (zero is on it):
+                // the program's switch becomes a repaint of its rows.
                 std::string keep;
-                bool dropped = false;
+                bool dropped = false, screen_switch = false;
                 for (const auto p : split(c.params, ';')) {
                     const int mode = to_int(p, -1);
                     if (mode == 9 || mode == 1000 || mode == 1001 || mode == 1002 || mode == 1003 || mode == 1005 ||
                         mode == 1006 || mode == 1015 || mode == 1016) {
                         dropped = true;
+                        continue;
+                    }
+                    if (fullscreen_ && (mode == 47 || mode == 1047 || mode == 1049)) {
+                        dropped = screen_switch = true;
                         continue;
                     }
                     if (!keep.empty()) keep += ';';
@@ -308,10 +346,21 @@ std::string Outer::program(std::string_view bytes) {
                     flush(esc);
                     feed(seq);  // the mirror learns what the program wants
                     if (!keep.empty()) out += "\x1b[?" + keep + c.final;
+                    if (screen_switch)  // the screen it switched to, as the mirror has it
+                        out += ui_begin() + term::paint_rows(*m_, 0, pr - 1) + ui_end();
                     flushed = esc + len;
                     i = esc + len;
                     continue;
                 }
+            }
+            if (fullscreen_ && !c.marker && c.inter.empty() && c.final == 'J' && to_int(c.params, 0) == 3) {
+                // ED 3 would empty the terminal's scrollback -- yours, from
+                // before zero: not the program's to clear. (Its own history
+                // is zero's, and stays.)
+                flush(esc);
+                flushed = esc + len;
+                i = esc + len;
+                continue;
             }
             if (!c.marker && c.inter.empty()) {
                 const auto ps = split(c.params, ';');

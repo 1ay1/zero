@@ -74,6 +74,8 @@ struct Client {
         ui::Target hover;
         int panel_top = 0, panel_h = 0;  // rows the panel covers
         bool zoom = false;               // the preview fills the panel
+        int scroll_off = 0, scroll_total = 0;
+        std::optional<std::string> nested_held;  // a prefix held for a zero inside this tab (is a second coming?)  // fullscreen: looking at history, this many rows up (0: live)
         std::vector<ui::Found> found;    // search: the results, best first
 
         // what's on screen, for hit testing
@@ -95,7 +97,8 @@ struct Client {
         int anim = 0;                    // panel-open animation step, 0 = done
         bool clock_started = false;
         std::string handle_path;         // zero ssh's resume token: where to note the window shown
-        bool welcome = false;            // bare `zero`: offer the other windows on the first listing
+        bool welcome = false;
+        bool painted = false;            // the window's first repaint has arrived            // bare `zero`: offer the other windows on the first listing
     };
 
     using Msg = std::variant<Stdin, FromServer, Winch, ServerLost, EscTimeout, Tick, Recapture, Pulse>;

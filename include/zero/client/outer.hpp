@@ -52,7 +52,14 @@ public:
     /// take over the terminal: make room for the bar below `cursor_row`
     /// (0-based row the shell left the cursor on), set the region, put the
     /// cursor back.
-    [[nodiscard]] std::string attach(proto::Size full, int cursor_row);
+    [[nodiscard]] std::string attach(proto::Size full, int cursor_row, bool fullscreen = false);
+    /// Fullscreen mode: zero takes the window (the terminal's alternate
+    /// screen, so leaving puts back exactly what was there), the bar on the
+    /// last row; the program's own alternate-screen switches become repaints
+    /// and it can't clear the terminal's scrollback. Inline: under the prompt,
+    /// output into native scrollback. Bytes that switch, live.
+    [[nodiscard]] std::string set_fullscreen(bool on);
+    [[nodiscard]] bool fullscreen() const noexcept { return fullscreen_; }
     /// The terminal was resized. Returns the bytes that re-establish the
     /// layout (the server then repaints the program rows).
     [[nodiscard]] std::string resize(proto::Size full);
@@ -137,6 +144,7 @@ private:
     int bar_ = -1;  // row the bar is drawn on, -1: not on screen
     bool capture_ = false;
     bool pinned_ = false;
+    bool fullscreen_ = false;
 };
 
 }  // namespace zero::client

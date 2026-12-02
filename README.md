@@ -79,6 +79,38 @@ once the screen is full. Everything works with the mouse:
   to `~/.config/zero/settings` (plain `key = value`, edit it by hand if you
   like)
 
+## Inline or fullscreen
+
+Pick in ✦ Settings → Mode (it switches live):
+
+- **inline** (the default): zero lives under your prompt; output goes to
+  your terminal's own scrollback, so its wheel, search and selection work.
+- **fullscreen**: zero takes the window, like tmux, the bar on the last
+  row. Leaving gives the terminal back exactly as it was. The terminal has
+  no scrollback in this mode -- so the wheel (or Shift+PgUp) scrolls the
+  tab's own history, drawn by zero; typing or esc returns to live. No copy
+  mode to learn. Programs can't wipe your terminal's scrollback either.
+
+## What it fixes about tmux and zellij
+
+- **Scrollback that works.** tmux and zellij replace it with their own
+  copy mode. zero keeps your terminal's native scrollback (inline) or
+  scrolls with the wheel without a mode (fullscreen).
+- **Mouse that works.** Click, hover, drag tabs, select and copy (OSC 52),
+  wheel. No `set -g mouse on`, no broken selection across panes.
+- **No keys to memorise.** Everything is on the bar and in the menu;
+  ⌃B alone shows the keys as clickable chips; `/` finds anything.
+- **zero inside zero.** ssh into a box that runs zero and the prefix goes
+  to the inner one (its tab shows ⇄); press it twice for the outer.
+  No double-prefix dance, no remapping.
+- **It comes back.** Detach, close the terminal, reboot, crash, lose the
+  network: your windows and tabs come back, in their folders, with their
+  output.
+- **No config file to write.** Every setting is in the UI and applies
+  live; the file is there if you want it.
+- **Your terminal stays yours.** Your $TERM, true colour, kitty keyboard
+  protocol, images and hyperlinks reach it untouched.
+
 ## How it works
 
 zero is a server that owns your shells, and a thin client that shows one

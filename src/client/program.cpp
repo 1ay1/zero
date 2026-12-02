@@ -49,6 +49,15 @@ const proto::WindowInfo* my_window(const Model& m) {
     return nullptr;
 }
 
+/// The tab this terminal shows, as the server last described it.
+const proto::TabInfo* current_tab(const Model& m) {
+    const auto* w = my_window(m);
+    if (!w) return nullptr;
+    for (const auto& t : w->tabs)
+        if (t.id == m.tab) return &t;
+    return nullptr;
+}
+
 int tab_count(const Model& m) {
     const auto* w = my_window(m);
     return w ? static_cast<int>(w->tabs.size()) : 0;
@@ -152,7 +161,11 @@ proto::NewTab new_tab(const Model& m) {
 }
 
 void draw(Model& m, Fx& fx);
+void draw_bar(Model& m, Fx& fx);
 void toast(Model& m, std::string text, Fx& fx);
+void close_panel(Model& m, Fx& fx);
+void end_scroll(Model& m, Fx& fx);
+void open_panel(Model& m, Fx& fx, PanelMode mode = PanelMode::list);
 
 /// Wake on the next minute while the clock shows.
 void schedule_clock(const Model& m, Fx& fx) {
@@ -170,6 +183,20 @@ void change_setting(Model& m, Opt o, int i, Fx& fx) {
             if (!m.prefix_forced) m.prefix = m.settings.prefix();
             break;
         case Opt::bar: m.outer.set_pinned(m.settings.pinned()); break;
+        case Opt::mode: {
+            // switch now: the panel off, the terminal over, the bar redrawn
+            const bool was_open = m.open;
+            close_panel(m, fx);
+            end_scroll(m, fx);
+            fx.out += m.outer.set_fullscreen(m.settings.fullscreen());
+            m.outer.set_pinned(m.settings.pinned());
+            // inline keeps a terminal's worth of history in native scrollback;
+            // fullscreen has none to keep (the server has it all)
+            fx.send(proto::SetHistory{m.settings.fullscreen() ? 1u : 0u});
+            draw_bar(m, fx);
+            if (was_open) open_panel(m, fx, PanelMode::settings);
+            break;
+        }
         case Opt::clock: schedule_clock(m, fx); break;
         default: break;
     }
@@ -204,6 +231,7 @@ void draw_bar(Model& m, Fx& fx) {
     }
     v.clock = clock;
     v.armed = m.armed && !m.open;
+    v.nested = current_tab(m) && current_tab(m)->nested;
     v.drag_from = m.tab_drag;
     v.drag_to = m.tab_drop;
     m.bar_cv = ui::bar(v, m.outer.full().cols);
@@ -242,7 +270,7 @@ void draw_panel(Model& m, Fx& fx) {
     const int bar = m.outer.bar_row();
     const int below = m.outer.full().rows - 1 - bar, above = bar;
     int want = ui::panel_height(item_count(m), pr, m.outer.full().cols);
-    if (m.mode == PanelMode::keys) want = std::min(std::max(want, 28), std::max(8, pr - 1));  // 8 mouse + 14 key lines + chrome
+    if (m.mode == PanelMode::keys) want = std::min(std::max(want, 26), std::max(8, pr - 1));  // 6 mouse + 14 key lines + chrome
     if (m.mode == PanelMode::settings)
         want = std::min(std::max(want, static_cast<int>(options().size()) + 6), std::max(8, pr - 1));
     if (m.zoom && m.mode == PanelMode::list) want = std::max(8, pr - 1);  // zoomed: as big as the screen allows
@@ -339,7 +367,7 @@ std::string osc52(std::string_view text) {
     return out;
 }
 
-void open_panel(Model& m, Fx& fx, PanelMode mode = PanelMode::list) {
+void open_panel(Model& m, Fx& fx, PanelMode mode) {
     if (!m.open) {
         m.open = true;
         m.selected = current_item(m);
@@ -1120,6 +1148,78 @@ void finish_selection(Model& m, Fx& fx) {
     toast(m, "copied " + std::to_string(n) + (n == 1 ? " char" : " chars"), fx);
 }
 
+// ── fullscreen scrolling ──────────────────────────────────────────────────
+//
+// On the alternate screen the terminal has no scrollback, which is why
+// scrolling in tmux means a "copy mode". zero's server has every tab's
+// history, so the wheel (or Shift+PgUp) just shows it: rows painted over
+// the program's, a pill saying how far up you are, live output held back
+// meanwhile. Wheel down to the bottom, esc, or simply typing: back to live.
+// Shift+drag selects it, as the terminal always does.
+
+void end_scroll(Model& m, Fx& fx) {
+    if (m.scroll_off == 0) return;
+    m.scroll_off = 0;
+    fx.out += m.outer.ui_begin() + m.outer.restore_rows(0, m.outer.program_size().rows - 1) + m.outer.ui_end();
+    if (!m.held_output.empty() && !m.open) {
+        fx.out += m.outer.program(m.held_output);
+        m.held_output.clear();
+    }
+    draw_bar(m, fx);
+}
+
+void scroll_by(Model& m, int delta, Fx& fx) {
+    const int want = std::max(0, m.scroll_off + delta);
+    if (m.scroll_total > 0) {
+        if (want > m.scroll_total && m.scroll_off == m.scroll_total) return;
+    }
+    if (want == 0) return end_scroll(m, fx);
+    m.scroll_off = m.scroll_total > 0 ? std::min(want, m.scroll_total) : want;
+    fx.send(proto::Scroll{m.scroll_off, static_cast<std::uint16_t>(m.outer.program_size().rows)});
+}
+
+/// Input while scrolled: ↑↓ PgUp PgDn g G and the wheel move; esc / q go
+/// back; anything else goes back AND goes to the program.
+void scroll_input(Model& m, std::string_view in, Fx& fx, std::string& rest) {
+    const int page = std::max(1, m.outer.program_size().rows - 2);
+    std::size_t i = 0;
+    while (i < in.size() && m.scroll_off > 0) {
+        const std::string_view r = in.substr(i);
+        if (r.starts_with("\x1b[<")) {
+            const auto end = r.find_first_of("Mm", 3);
+            if (end == r.npos) break;
+            if (auto ev = parse_sgr_mouse(r.substr(0, end + 1))) {
+                if (ev->wheel()) scroll_by(m, (ev->b & 1) ? -3 : 3, fx);
+                else if (ev->y - 1 == m.outer.bar_row() && !ev->release && !ev->motion()) {
+                    end_scroll(m, fx);  // the bar: back to live, then it's a click like any other
+                    rest.assign(r);
+                    return;
+                }
+            }
+            i += end + 1;
+            continue;
+        }
+        const auto key = [&](std::string_view seq, int delta) {
+            if (!r.starts_with(seq)) return false;
+            if (delta == 0) end_scroll(m, fx);
+            else scroll_by(m, delta, fx);
+            i += seq.size();
+            return true;
+        };
+        if (key("\x1b[A", 1) || key("\x1bOA", 1) || key("k", 1) || key("\x1b[B", -1) || key("\x1bOB", -1) || key("j", -1) ||
+            key("\x1b[5;2~", page) || key("\x1b[6;2~", -page) || key("\x1b[5~", page) || key("\x1b[6~", -page) ||
+            key(" ", -page) || key("g", 1 << 30) || key("G", 0) || key("q", 0))
+            continue;
+        if (r == "\x1b") {  // the Esc key
+            end_scroll(m, fx);
+            return;
+        }
+        end_scroll(m, fx);  // typing: live again, and the key goes on
+        rest.assign(r);
+        return;
+    }
+}
+
 void live_mouse(Model& m, const Mouse& ev, std::string& out, Fx& fx) {
     const int x0 = ev.x - 1, y0 = ev.y - 1;
     const bool shift = ev.b & 4;
@@ -1219,6 +1319,8 @@ void live_mouse(Model& m, const Mouse& ev, std::string& out, Fx& fx) {
             const bool app = m.outer.screen().app_cursor_keys();
             const std::string key = (ev.b & 1) ? (app ? "\x1bOB" : "\x1b[B") : (app ? "\x1bOA" : "\x1b[A");
             for (int k = 0; k < 3; ++k) out += key;
+        } else if (m.outer.fullscreen()) {
+            scroll_by(m, (ev.b & 1) ? -3 : 3, fx);  // the tab's own history (the alt screen has none)
         } else {
             lend_mouse(m, fx);  // the terminal's own scrollback takes it from here
         }
@@ -1304,6 +1406,14 @@ void live_input(Model& m, std::string_view input, Fx& fx) {
             continue;
         }
         const std::string_view rest = in.substr(i);
+        // a prefix held for a zero inside: anything but a second prefix sends it on first
+        if (m.nested_held && !keys::match_prefix(rest, m.prefix)) {
+            // (an unfinished ESC sequence may yet be the prefix: the code
+            // below holds it until the rest arrives, and comes back here)
+            const bool unfinished = rest[0] == '\x1b' && rest.size() < 32 &&
+                                    rest.find_first_of("ABCDHFPQRSZu~", 2) == std::string_view::npos && rest.find('m') == std::string_view::npos;
+            if (!unfinished) out += *std::exchange(m.nested_held, std::nullopt);
+        }
         // A read can end in the middle of an escape sequence (⌃B from kitty
         // or neovim is ESC [ 98 ; 5 u, the end of a paste is ESC [ 201 ~).
         // Hold the start back until the rest arrives -- forwarded now, the
@@ -1323,6 +1433,20 @@ void live_input(Model& m, std::string_view input, Fx& fx) {
         }
         if (rest.starts_with("\x1b[200~")) m.in_paste = true;
         if (rest.starts_with("\x1b[201~")) m.in_paste = false;
+        // Fullscreen: Shift+PgUp scrolls the tab's history (the terminal
+        // can't: zero is on its alternate screen).
+        if (m.outer.fullscreen() && !m.outer.screen().on_alt_screen() && rest.starts_with("\x1b[5;2~")) {
+            if (!out.empty()) fx.send(proto::Input{std::exchange(out, {})});
+            i += 6;
+            scroll_by(m, std::max(1, m.outer.program_size().rows - 2), fx);
+            if (m.scroll_off > 0) {
+                std::string tail;
+                scroll_input(m, in.substr(i), fx, tail);
+                if (!tail.empty()) live_input(m, tail, fx);
+                return;
+            }
+            continue;
+        }
         // Mouse reports are always zero's (it holds the mouse in SGR).
         if (!m.in_paste && rest.starts_with("\x1b[<")) {
             const auto end = rest.find_first_of("Mm", 3);
@@ -1346,6 +1470,19 @@ void live_input(Model& m, std::string_view input, Fx& fx) {
         }
         if (!m.in_paste) {
             if (const std::size_t n = keys::match_prefix(rest, m.prefix)) {
+                // A zero runs in this tab (zero ssh box): the prefix is its.
+                // Pressed twice, it's ours -- the outer zero's menu. So the
+                // first is held a moment: a second prefix makes it ours; any
+                // other key (or a pause) and it goes on to the inner zero,
+                // with the key. Nothing is sent that has to be taken back.
+                if (const auto* t = current_tab(m); t && t->nested && !m.nested_held) {
+                    keystroke();
+                    m.nested_held = std::string(rest.substr(0, n));
+                    i += n;
+                    fx.cmds.push_back(Cmd::after("nested", std::chrono::milliseconds(400), Recapture{~0ull}));
+                    continue;
+                }
+                m.nested_held.reset();  // the second prefix: ours
                 i += n;
                 m.armed = true;
                 keystroke();
@@ -1362,7 +1499,16 @@ void live_input(Model& m, std::string_view input, Fx& fx) {
 /// Program output, live: pass it through the outer terminal, redraw the bar
 /// if the program wrote over it.
 void program_output(Model& m, std::string_view bytes, Fx& fx) {
-    if (m.open) {
+    // Mid-frame (the program began a synchronized update and hasn't ended
+    // it): let it finish, or the terminal would sit frozen behind the menu.
+    if ((m.open || m.scroll_off > 0) && m.outer.screen().sync_active()) {
+        fx.out += m.outer.program(bytes);
+        if (!m.outer.screen().sync_active()) {  // done: the menu goes back on top
+            if (m.open) draw(m, fx);
+        }
+        return;
+    }
+    if (m.open || m.scroll_off > 0) {  // the program's rows are covered: keep it for later
         m.held_output.append(bytes);
         if (m.held_output.size() > kMaxHeld) close_panel(m, fx);  // don't sit on megabytes
         return;
@@ -1383,8 +1529,15 @@ void program_output(Model& m, std::string_view bytes, Fx& fx) {
 Cmd Client::update(Model& m, Stdin s) {
     m.now_ms = s.now_ms;
     Fx fx;
-    if (m.open) panel_input(m, s.bytes, fx);
-    else live_input(m, s.bytes, fx);
+    if (m.open) {
+        panel_input(m, s.bytes, fx);
+    } else if (m.scroll_off > 0) {
+        std::string rest;
+        scroll_input(m, s.bytes, fx, rest);
+        if (!rest.empty()) live_input(m, rest, fx);
+    } else {
+        live_input(m, s.bytes, fx);
+    }
     if (!m.key_rest.empty()) {
         // A lone ESC is the Esc key unless more follows at once; a half
         // sequence (ESC [ 9...) is surely more on its way, over ssh too.
@@ -1429,6 +1582,10 @@ Cmd Client::update(Model& m, Tick) {
 
 Cmd Client::update(Model& m, Recapture r) {
     Fx fx;
+    if (r.gen == ~0ull) {  // a held prefix, alone: it was the inner zero's
+        if (m.nested_held) fx.send(proto::Input{*std::exchange(m.nested_held, std::nullopt)});
+        return fx.done(m);
+    }
     if (r.gen == m.lend_gen && !m.outer.captured() && !m.open) take_mouse(m, fx);
     return fx.done(m);
 }
@@ -1444,6 +1601,19 @@ Cmd Client::update(Model& m, Pulse) {
     return fx.done(m);
 }
 
+/// A bare `zero` resumed (or made) one window; if others are waiting in
+/// the background, open the list on them: pick one, or carry on. Once the
+/// window's first repaint is on screen (else the repaint would cover it).
+void offer_waiting(Model& m, Fx& fx) {
+    m.welcome = false;
+    int waiting = 0;
+    for (const auto& w : m.windows.list) waiting += w.id != m.window && w.clients == 0;
+    if (waiting > 0 && !m.open) {
+        open_panel(m, fx);
+        toast(m, std::to_string(waiting) + (waiting == 1 ? " more window waiting" : " more windows waiting"), fx);
+    }
+}
+
 Cmd Client::update(Model& m, FromServer f) {
     m.now_ms = f.now_ms;
     Fx fx;
@@ -1451,6 +1621,10 @@ Cmd Client::update(Model& m, FromServer f) {
         [&]<class T>(T& msg) {
             if constexpr (std::is_same_v<T, proto::Output>) {
                 program_output(m, msg.bytes, fx);
+                if (!m.painted && m.window && !m.outer.screen().sync_active()) {
+                    m.painted = true;  // the window is on screen: now it can be offered over
+                    if (m.welcome && !m.windows.list.empty()) offer_waiting(m, fx);
+                }
             } else if constexpr (std::is_same_v<T, proto::Attached>) {
                 const bool other_window = m.window && m.window != msg.window;
                 m.window = msg.window;
@@ -1472,22 +1646,20 @@ Cmd Client::update(Model& m, FromServer f) {
                     for (const auto& t : w->tabs)
                         if (t.id == m.tab) m.seen[t.id] = t.active_ms;
                 if (m.open && m.windows.list.empty()) close_panel(m, fx);
-                if (m.welcome && m.window) {
-                    m.welcome = false;
-                    // A bare `zero` resumed (or made) one window; if others are
-                    // waiting in the background, show them: pick one, or carry on.
-                    int waiting = 0;
-                    for (const auto& w : m.windows.list) waiting += w.id != m.window && w.clients == 0;
-                    if (waiting > 0 && !m.open) {
-                        open_panel(m, fx);
-                        toast(m, std::to_string(waiting) + (waiting == 1 ? " more window waiting" : " more windows waiting"), fx);
-                    }
-                }
+                if (m.welcome && m.window && m.painted) offer_waiting(m, fx);
                 draw(m, fx);
             } else if constexpr (std::is_same_v<T, proto::Notice>) {
                 if (msg.level != proto::Level::info && m.settings.notify())
                     fx.out += osc_notify(m, msg.where.empty() ? "zero" : "zero · " + msg.where, msg.text);
                 toast(m, msg.text, fx);
+            } else if constexpr (std::is_same_v<T, proto::HistoryView>) {
+                if (m.scroll_off == 0 || m.open) return;  // back to live meanwhile
+                m.scroll_total = msg.total;
+                m.scroll_off = msg.offset;
+                if (m.scroll_off == 0) return end_scroll(m, fx);
+                const int pr = m.outer.program_size().rows;
+                const ui::Canvas cv = ui::history(msg, m.outer.full().cols, pr, m.settings.accent());
+                fx.out += m.outer.ui_begin() + cv.render(0) + m.outer.ui_end() + "\x1b[?25l";
             } else if constexpr (std::is_same_v<T, proto::Bye>) {
                 if (m.open) close_panel(m, fx);
                 std::string bye = fx.out.empty() ? std::string{} : m.outer.frame(std::exchange(fx.out, {}));

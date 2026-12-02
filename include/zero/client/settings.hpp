@@ -25,7 +25,7 @@ struct Option {
     std::vector<Choice> choices;  // the first is the default
 };
 
-enum class Opt : int { accent, prefix, bar, clock, mouse, notify, confirm, new_tab, shell, count };
+enum class Opt : int { mode, accent, prefix, bar, clock, mouse, notify, confirm, new_tab, shell, count };
 
 /// Every option, in the order the page shows them.
 [[nodiscard]] const std::vector<Option>& options();
@@ -40,7 +40,8 @@ struct Settings {
     [[nodiscard]] std::uint32_t accent() const;   // the main colour
     [[nodiscard]] std::uint32_t accent2() const;  // its gradient partner
     [[nodiscard]] char prefix() const;
-    [[nodiscard]] bool pinned() const { return value(Opt::bar) == "bottom"; }
+    [[nodiscard]] bool fullscreen() const { return value(Opt::mode) == "fullscreen"; }
+    [[nodiscard]] bool pinned() const { return fullscreen() || value(Opt::bar) == "bottom"; }
     [[nodiscard]] bool clock() const { return value(Opt::clock) == "on"; }
     [[nodiscard]] bool mouse() const { return value(Opt::mouse) == "zero"; }
     [[nodiscard]] bool notify() const { return value(Opt::notify) == "on"; }

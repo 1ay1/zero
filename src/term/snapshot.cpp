@@ -449,6 +449,24 @@ std::uint8_t attr_of(const Pen& p) {
 
 }  // namespace
 
+/// One row as styled runs, trailing blanks dropped.
+std::vector<proto::Run> runs_of(const Screen& s, std::span<const Cell> row, int max_cols) {
+    int end = static_cast<int>(row.size());
+    while (end > 0 && row[static_cast<std::size_t>(end - 1)].blank()) --end;
+    end = std::min(end, max_cols);
+    std::vector<proto::Run> runs;
+    for (int c = 0; c < end; ++c) {
+        const Cell& cell = row[static_cast<std::size_t>(c)];
+        if (cell.spacer()) continue;
+        const std::uint32_t fg = rgb_of(cell.pen.fg), bg = rgb_of(cell.pen.bg);
+        const std::uint8_t at = attr_of(cell.pen);
+        if (runs.empty() || runs.back().fg != fg || runs.back().bg != bg || runs.back().attr != at) runs.push_back({{}, fg, bg, at});
+        append_utf8(runs.back().text, cell.cp < 0x20 ? U' ' : cell.cp);
+        for (char32_t mk : s.marks_of(cell)) append_utf8(runs.back().text, mk);
+    }
+    return runs;
+}
+
 proto::ScreenShot screen_shot(const toe::term::Model& m, int max_rows, int max_cols) {
     const Screen& s = m.screen;
     proto::ScreenShot out;
@@ -472,25 +490,20 @@ proto::ScreenShot screen_shot(const toe::term::Model& m, int max_rows, int max_c
     out.cursor_col = static_cast<std::uint16_t>(cur.col.v);
     if (cur.row.v < first || cur.row.v > last) out.cursor = false;
 
-    for (int r = first; r <= last; ++r) {
-        const auto row = s.row(toe::Row{r});
-        // the end of what's drawn: the last cell that isn't a default blank
-        int end = static_cast<int>(row.size());
-        while (end > 0 && row[static_cast<std::size_t>(end - 1)].blank()) --end;
-        end = std::min(end, max_cols);
-        std::vector<proto::Run> runs;
-        for (int c = 0; c < end; ++c) {
-            const Cell& cell = row[static_cast<std::size_t>(c)];
-            if (cell.spacer()) continue;
-            const std::uint32_t fg = rgb_of(cell.pen.fg), bg = rgb_of(cell.pen.bg);
-            const std::uint8_t at = attr_of(cell.pen);
-            if (runs.empty() || runs.back().fg != fg || runs.back().bg != bg || runs.back().attr != at)
-                runs.push_back({{}, fg, bg, at});
-            append_utf8(runs.back().text, cell.cp < 0x20 ? U' ' : cell.cp);
-            for (char32_t mk : s.marks_of(cell)) append_utf8(runs.back().text, mk);
-        }
-        out.rows.push_back(std::move(runs));
-    }
+    for (int r = first; r <= last; ++r) out.rows.push_back(runs_of(s, s.row(toe::Row{r}), max_cols));
+    return out;
+}
+
+proto::ScreenShot history_shot(const toe::term::Model& m, int& offset, int rows, int max_cols, int& total) {
+    const Screen& s = m.screen;
+    proto::ScreenShot out;
+    out.cols = static_cast<std::uint16_t>(s.size().cols);
+    const std::int64_t live_top = s.on_alt_screen() ? 0 : s.viewport_to_abs(0);
+    total = static_cast<int>(live_top);
+    offset = std::clamp(offset, 0, total);
+    const std::int64_t first = live_top - offset, end = live_top + s.size().rows;
+    for (std::int64_t a = first; a < std::min<std::int64_t>(first + rows, end); ++a)
+        out.rows.push_back(runs_of(s, s.on_alt_screen() ? s.row(toe::Row{static_cast<int>(a)}) : s.abs_row_cells(a), max_cols));
     return out;
 }
 

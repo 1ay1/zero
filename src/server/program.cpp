@@ -284,6 +284,7 @@ proto::Windows listing(const Model& m, bool previews) {
             i.active_ms = t.active_ms;
             i.bell = t.bell;
             i.done = t.done;
+            i.nested = t.nested;
             i.alt_screen = t.term->screen.on_alt_screen();
             i.running = t.term->commands.in_progress() != nullptr;
             i.program = t.program;
@@ -522,6 +523,17 @@ struct OnClient {
 
     void operator()(const proto::Watch& w) { c.watching = w.on; }
 
+    void operator()(const proto::SetHistory& h) { c.history = h.rows; }
+
+    void operator()(const proto::Scroll& sc) {
+        Tab* t = current();
+        if (!t) return;
+        proto::HistoryView hv;
+        hv.offset = sc.offset;
+        hv.shot = term::history_shot(*t->term, hv.offset, std::clamp<int>(sc.rows, 1, 500), c.size.cols, hv.total);
+        fx.send(c, std::move(hv));
+    }
+
     void operator()(const proto::MoveTab& mv) {
         Tab* t = find_tab(m, TabId{mv.tab});
         Window* w = t ? find_window(m, t->window) : nullptr;
@@ -572,7 +584,8 @@ Cmd Server::update(Model& m, FromClient f) {
     // Anything but typing, resizing and queries can change what the tab bar shows.
     if (!std::holds_alternative<proto::Input>(f.msg) && !std::holds_alternative<proto::Resize>(f.msg) &&
         !std::holds_alternative<proto::List>(f.msg) && !std::holds_alternative<proto::Redraw>(f.msg) &&
-        !std::holds_alternative<proto::Watch>(f.msg))
+        !std::holds_alternative<proto::Watch>(f.msg) && !std::holds_alternative<proto::Scroll>(f.msg) &&
+        !std::holds_alternative<proto::SetHistory>(f.msg))
         m.dirty = m.layout_dirty = true;
     return fx.done();
 }
@@ -592,6 +605,15 @@ Cmd Server::update(Model& m, PtyData d) {
     const std::string title_before = tm.title;
 
     const bool watched = viewers_of(m, t->id) > 0;
+    // a zero inside this tab (over ssh, say) says hello and goodbye
+    if (d.bytes.find("\x1b]7777;zero;") != std::string::npos) {
+        const auto on_at = d.bytes.rfind("\x1b]7777;zero;on"), off_at = d.bytes.rfind("\x1b]7777;zero;off");
+        const bool on = on_at != std::string::npos && (off_at == std::string::npos || on_at > off_at);  // the last word wins
+        if (on != t->nested) {
+            t->nested = on;
+            m.dirty = true;
+        }
+    }
     for (auto& cmd : toe::term::feed_output(tm, d.bytes, d.now_ms)) {
         if (auto* w = std::get_if<toe::WriteChild>(&cmd)) {
             fx.cmds.emplace_back(ToPty{t->id, std::move(w->bytes)});

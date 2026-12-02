@@ -176,10 +176,11 @@ std::string Canvas::render(int row0) const {
         if (s.dim) out += ";2";
         if (s.italic) out += ";3";
         if (s.underline) out += ";4";
-        out += ";38;2;" + std::to_string(s.fg >> 16) + ";" + std::to_string((s.fg >> 8) & 255) + ";" +
-               std::to_string(s.fg & 255);
-        out += ";48;2;" + std::to_string(s.bg >> 16) + ";" + std::to_string((s.bg >> 8) & 255) + ";" +
-               std::to_string(s.bg & 255) + "m";
+        // proto::kDefaultColor: the terminal's own default (SGR 39 / 49)
+        if (s.fg == proto::kDefaultColor) out += ";39";
+        else out += ";38;2;" + std::to_string(s.fg >> 16) + ";" + std::to_string((s.fg >> 8) & 255) + ";" + std::to_string(s.fg & 255);
+        if (s.bg == proto::kDefaultColor) out += ";49m";
+        else out += ";48;2;" + std::to_string(s.bg >> 16) + ";" + std::to_string((s.bg >> 8) & 255) + ";" + std::to_string(s.bg & 255) + "m";
     };
     for (int y = 0; y < h_; ++y) {
         out += "\x1b[" + std::to_string(row0 + y + 1) + ";1H";

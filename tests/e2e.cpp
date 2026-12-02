@@ -713,6 +713,88 @@ int main() {
     }
 
     {
+        section("fullscreen mode: the whole window, the wheel scrolls the tab's history, leaving restores the terminal");
+        // the setting, as the ⚙ page would write it
+        {
+            const std::string dir = sock_dir + "/.config/zero";
+            std::filesystem::create_directories(dir);
+            std::string conf;
+            if (FILE* f = std::fopen((dir + "/settings").c_str(), "r")) {
+                char buf[8192];
+                conf.assign(buf, std::fread(buf, 1, sizeof buf, f));
+                std::fclose(f);
+            }
+            if (FILE* f = std::fopen((dir + "/settings").c_str(), "w")) {
+                std::fputs((conf + "\nmode = fullscreen\n").c_str(), f);
+                std::fclose(f);
+            }
+        }
+        Term f({"/bin/sh", "-c", "echo BEFORE-ZERO; exec " + std::string(zero_bin()) + " open full"});
+        EXPECT(f.until([&] { return f.on_alt() && f.bar_row() == f.rows() - 1 && f.bar().find("⚡ full") != std::string::npos; }),
+               "fullscreen should take the window, bar on the last row: alt=%d '%s'", f.on_alt(), f.bar().c_str());
+        f.type("for i in $(seq 1 200); do echo hist$i; done\r");
+        EXPECT(f.until([&] { return f.screen_has("hist200"); }), "no output");
+        f.drain();
+        EXPECT(!f.screen_has("hist100"), "hist100 shouldn't be on screen yet");
+        for (int k = 0; k < 12; ++k) f.type("\x1b[<64;10;5M");  // wheel up, 36 rows
+        EXPECT(f.until([&] { return f.screen_has("lines up") && f.screen_has("hist1"); }), "the wheel didn't show the history");
+        if (std::getenv("ZERO_E2E_DEBUG")) f.dump();
+        f.type("x");  // typing: back to live, and the key goes to the shell
+        EXPECT(f.until([&] { return !f.screen_has("lines up") && f.screen_has("hist200"); }), "typing didn't return to live");
+        f.type("\x7f");
+        // Shift+PgUp too
+        f.type("\x1b[5;2~");
+        EXPECT(f.until([&] { return f.screen_has("lines up"); }), "shift+pgup didn't scroll");
+        f.type("\x1b");
+        EXPECT(f.until([&] { return !f.screen_has("lines up"); }), "esc didn't return to live");
+        // a full-screen program inside still works: its switch is a repaint
+        f.type("printf '\\033[?1049h\\033[2J\\033[HINNER-ALT'; read x; printf '\\033[?1049l'\r");
+        EXPECT(f.until([&] { return f.row(0) == "INNER-ALT"; }), "the program's alternate screen didn't show");
+        f.type("\r");
+        // (INNER-ALT stays in the echoed command line: look for the screen it painted, alone on row 1)
+        EXPECT(f.until([&] { return f.row(0) != "INNER-ALT" && f.screen_has("hist190") && f.screen_has("printf '"); }),
+               "leaving the program's screen didn't restore the shell's");
+        f.type(kPrefix);
+        f.type("d");
+        EXPECT(f.until([&] { return !f.on_alt(); }), "detach should leave the alternate screen");
+        f.drain();
+        EXPECT(f.screen_has("BEFORE-ZERO"), "the terminal wasn't given back as it was");
+        // back to inline for the rest
+        if (FILE* fp = std::fopen((sock_dir + "/.config/zero/settings").c_str(), "w")) std::fclose(fp);
+    }
+
+    {
+        section("zero inside zero (over ssh): the prefix goes to the inner one, twice is the outer's");
+        Term o({zero_bin(), "open", "outer"});
+        EXPECT(o.wait_text("$"), "no prompt");
+        // a stand-in inner zero: says hello, echoes what it gets
+        o.type("printf '\\033]7777;zero;on\\033\\\\'; cat -v\r");
+        EXPECT(o.until([&] { return o.bar().find("⇄") != std::string::npos && o.bar().find("inner") != std::string::npos; }),
+               "the bar should show the tab runs a zero: '%s'", o.bar().c_str());
+
+        o.type(kPrefix);
+        o.type("x\r");
+        EXPECT(o.until([&] { return o.screen_has("^Bx"); }), "the prefix should have gone to the inner zero");
+        EXPECT(o.bar().find("detach") == std::string::npos, "the outer zero shouldn't have armed");
+        o.drain(600);
+        o.type(kPrefix);
+        o.type(kPrefix);
+        EXPECT(o.until([&] { return o.bar().find("detach") != std::string::npos; }), "prefix twice should arm the outer zero");
+        o.type("\x1b");
+        EXPECT(o.until([&] { return o.bar().find("detach") == std::string::npos; }), "esc didn't disarm");
+        o.drain(200);
+        o.type("\x04");  // end cat
+        o.drain(200);
+        o.type("printf '\\033]7777;zero;off\\033\\\\'\r");
+        EXPECT(o.until([&] { return o.bar().find("⇄") == std::string::npos; }), "the inner zero left: the bar should say so");
+        if (o.bar().find("⇄") != std::string::npos) o.dump();
+
+        o.type(kPrefix);
+        o.type("x");
+        o.until([&] { return o.exited(); });
+    }
+
+    {
         section("zero ssh: the connection drops, zero reconnects by itself, into the tab you were in");
         {
             const std::string bin_dir = std::filesystem::path(zero_bin()).parent_path();
@@ -892,7 +974,7 @@ int main() {
         section("a bare `zero` with windows waiting offers them to resume");
         {
             Term w({zero_bin()});
-            EXPECT(w.until([&] { return w.screen_has("waiting") && w.screen_has("New window"); }),
+            EXPECT(w.until([&] { return w.screen_has("windows ·") && w.screen_has("▢ main2"); }),
                    "no resume picker for the waiting windows");
             if (std::getenv("ZERO_E2E_DEBUG")) w.dump();
             w.type("\x1b");

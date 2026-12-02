@@ -233,8 +233,13 @@ Canvas bar(const BarView& v, int width) {
         add_right(" close ", ink(c::overlay1, c::mantle));
     } else {
         const bool h = hov(menu);
-        add_right(" " + prefix_label(v.prefix) + " ", ink(h ? c::crust : c::text, h ? acc : c::surface1, true), menu);
-        add_right(" menu ", ink(h ? c::text : c::overlay1, h ? c::surface0 : c::mantle, h), menu);
+        if (v.nested) {  // the prefix goes to the zero inside; twice is ours
+            add_right(" " + prefix_label(v.prefix) + " ", ink(h ? c::crust : c::text, h ? acc : c::surface1, true), menu);
+            add_right(" inner · twice: this menu ", ink(h ? c::text : c::overlay1, h ? c::surface0 : c::mantle, h), menu);
+        } else {
+            add_right(" " + prefix_label(v.prefix) + " ", ink(h ? c::crust : c::text, h ? acc : c::surface1, true), menu);
+            add_right(" menu ", ink(h ? c::text : c::overlay1, h ? c::surface0 : c::mantle, h), menu);
+        }
     }
     if (!v.clock.empty()) add_right("  " + std::string(v.clock) + " ", ink(c::overlay0, c::mantle));
 
@@ -260,6 +265,7 @@ Canvas bar(const BarView& v, int width) {
         const bool unseen = v.seen && i != cur &&
                             (!v.seen->contains(s.id) || v.seen->at(s.id) < s.active_ms);
         if (s.bell && i != cur) t.extra = " !", t.extra_fg = c::red;
+        else if (s.nested) t.extra = " ⇄", t.extra_fg = c::teal;
         else if (s.done == 2 && i != cur) t.extra = " ✗", t.extra_fg = c::red;
         else if (s.done == 1 && i != cur) t.extra = " ✓", t.extra_fg = c::green;
         else if (s.running && i != cur) t.extra = " ◌", t.extra_fg = c::yellow;
@@ -436,13 +442,11 @@ Element keys_view(const PanelView& v, int inner_w, int rows) {
         line(std::move(ks), what);
     };
     mouse_line("click", "a tab to switch · ＋ for a new tab · ⚡ for windows");
-    mouse_line("hover a tab", "its ✕ closes it (asks first if something runs: ✦)");
-    mouse_line("drag a tab", "to reorder · middle-click closes · double-click renames");
-    mouse_line("wheel", "scrolls your terminal's own scrollback (over the tabs: switch)");
+    mouse_line("a tab", "drag: reorder · middle-click / hover ✕: close · double-click: rename");
+    mouse_line("wheel", "scrollback (fullscreen: the tab's history) · over the tabs: switch");
     mouse_line("the preview", "click (or space) to see it big; ↑↓ flips through every tab");
-    mouse_line("drag · 2× · 3×", "select text, a word, a line: copied to the clipboard");
-    mouse_line("shift + drag", "your terminal's own selection, as always");
-    mouse_line("✦ Settings", "colours, prefix key, bar position, clock, mouse, notifications");
+    mouse_line("drag · 2× · 3×", "select text, a word, a line: copied · shift+drag: your terminal's");
+    mouse_line("✦ Settings", "inline or fullscreen, colours, prefix, clock, mouse, shell …");
     for (const auto& b : keys::bindings()) {
         std::string ks;
         for (char k : b.keys) {
@@ -1017,6 +1021,40 @@ Canvas panel(const PanelView& v, int width, int height) {
             }
         }
     }
+    return cv;
+}
+
+Canvas history(const proto::HistoryView& hv, int width, int height, std::uint32_t accent) {
+    constexpr std::uint32_t D = proto::kDefaultColor;
+    Canvas cv(width, height, Style{D, D});
+    for (int r = 0; r < std::min(height, static_cast<int>(hv.shot.rows.size())); ++r) {
+        int col = 0;
+        for (const auto& run : hv.shot.rows[static_cast<std::size_t>(r)]) {
+            std::uint32_t fg = run.fg, bg = run.bg;
+            if (run.attr & proto::run_reverse) {
+                std::swap(fg, bg);
+                if (fg == D) fg = c::base;  // (reverse of the defaults: something visible)
+                if (bg == D) bg = c::text;
+            }
+            const Style st{fg, bg, (run.attr & proto::run_bold) != 0, (run.attr & proto::run_dim) != 0,
+                           (run.attr & proto::run_italic) != 0, (run.attr & proto::run_underline) != 0};
+            for (std::size_t i = 0; i < run.text.size();) {
+                char32_t cp;
+                const std::size_t len = next_cp(run.text, i, cp);
+                const int cw = std::max(1, text_width(run.text.substr(i, len)));
+                i += len;
+                if (col + cw <= width) cv.put(col, r, cp, cw, st);
+                col += cw;
+            }
+        }
+    }
+    // where you are, top right: ↑ 120 of 4000 lines · wheel ↓ / esc: back to live
+    const int pct = hv.total ? hv.offset * 100 / hv.total : 0;
+    const std::string where = " ↑ " + std::to_string(hv.offset) + " lines up · " + std::to_string(pct) + "% ";
+    const std::string how = " esc back to live ";
+    const int x = std::max(0, width - text_width(where) - text_width(how) - 1);
+    int e = cv.text(x, 0, where, Style{c::crust, accent, true});
+    cv.text(e, 0, how, Style{c::text, c::surface1});
     return cv;
 }
 

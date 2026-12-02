@@ -116,6 +116,7 @@ struct BarView {
     bool lent = false;             // the mouse is lent to the terminal (native scrollback)
     bool armed = false;            // the prefix was pressed: the bar shows what keys do
     int drag_from = -1, drag_to = -1;  // a tab being dragged: from its index to a position
+    bool nested = false;           // a zero runs in the current tab: the prefix is its
     std::uint32_t accent = 0xcba6f7, accent2 = 0xf5c2e7;
 };
 [[nodiscard]] Canvas bar(const BarView& v, int width);
@@ -175,5 +176,10 @@ struct PanelLayout {
 /// How many list rows a panel of `width` x `height` shows.
 [[nodiscard]] int panel_list_rows(int height, int width = 0, int items = 0);
 [[nodiscard]] Canvas panel(const PanelView& v, int width, int height);
+
+/// Fullscreen scrolling: a tab's history (`hv`), `width` x `height`, in its
+/// own colours on the terminal's default ones, with a pill saying where you
+/// are and how to get back.
+[[nodiscard]] Canvas history(const proto::HistoryView& hv, int width, int height, std::uint32_t accent);
 
 }  // namespace zero::ui

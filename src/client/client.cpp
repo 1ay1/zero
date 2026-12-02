@@ -149,6 +149,7 @@ public:
         std::string out = !restore_.empty() ? restore_
                                             : "\x1b[?2026l\x1b[r\x1b[" + std::to_string(sz.rows) + ";1H\x1b[0m\x1b[2K";
         out += term::reset_modes();
+        out += "\x1b]7777;zero;off\x1b\\";  // a zero outside (we were nested in its tab): we're gone
         sys::write_all(1, out.data(), out.size());
         raw_.restore();
         if (!farewell_.empty()) std::fprintf(stderr, "\x1b[2m[zero]\x1b[0m %s\r\n", farewell_.c_str());
@@ -205,9 +206,11 @@ int attach(const AttachOptions& opt) {
         return 1;
     }
     if (const char* inside = std::getenv("ZERO_WINDOW"); inside && *inside && !std::getenv("ZERO_NESTED")) {
+        // zero inside zero on the same machine: a second bar, a second
+        // prefix fighting the first -- never what you want. Point at what is.
         std::fprintf(stderr,
-                     "zero: you're already inside zero (window '%s').\n"
-                     "      open a tab with your prefix key + c, or set ZERO_NESTED=1 to nest anyway.\n",
+                     "\x1b[2m[zero]\x1b[0m you're in zero already (window %s): ⌃B s shows every window, ⌃B c opens a tab.\n"
+                     "       (to really run zero inside zero, set ZERO_NESTED=1)\n",
                      inside);
         return 1;
     }
@@ -253,7 +256,9 @@ int attach(const AttachOptions& opt) {
         // Take the terminal: the last row becomes zero's bar, the program
         // gets the rows above it.
         std::string typed;
-        std::string setup = model.outer.attach(full, cursor_row(full, typed));
+        const bool fs = model.settings.fullscreen();
+        std::string setup = model.outer.attach(full, fs ? 0 : cursor_row(full, typed), fs);
+        setup += "\x1b]7777;zero;on\x1b\\";  // a zero outside us (we're in one of its tabs, over ssh): steps aside
         model.key_rest = typed;  // typed while we connected: it goes first
         model.outer.set_pinned(model.settings.pinned());
         if (model.settings.mouse()) setup += model.outer.set_capture(true);  // the bar is clickable from the start
@@ -265,7 +270,7 @@ int attach(const AttachOptions& opt) {
     hello.size = model.outer.program_size();
     hello.window = window;
     hello.create = opt.create;
-    hello.history = opt.history;
+    hello.history = opt.history ? opt.history : model.settings.fullscreen() ? 1 : 0;  // fullscreen: the screen, not history
     hello.command = opt.command.empty() ? model.settings.shell_command() : opt.command;
     if (char cwd[PATH_MAX]; ::getcwd(cwd, sizeof cwd)) hello.cwd = cwd;
     if (const char* t = std::getenv("TERM")) hello.term = t;

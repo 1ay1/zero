@@ -57,6 +57,11 @@ struct SnapshotOptions {
 /// (Catppuccin Mocha for 0-15, the xterm cube and greys above).
 [[nodiscard]] proto::ScreenShot screen_shot(const toe::term::Model& m, int max_rows, int max_cols);
 
+/// `rows` rows of history and screen, starting `offset` rows above the top
+/// of the live screen (clamped), as styled runs. `total` gets how many rows
+/// of history there are (the most `offset` can be).
+[[nodiscard]] proto::ScreenShot history_shot(const toe::term::Model& m, int& offset, int rows, int max_cols, int& total);
+
 /// A tab's output as plain terminal lines (SGR colours kept, no cursor
 /// moves, no modes): its last `max_lines` of history and screen, trailing
 /// blank lines dropped. Feeding it to a fresh terminal shows the same text,

@@ -51,9 +51,11 @@ struct Redraw  {};                                      // repaint my screen in 
 struct Shutdown {};
 struct Watch   { bool on = false; };                    // the panel is open: send live previews
 struct MoveTab { std::uint32_t tab = 0; std::uint32_t to = 0; };  // reorder: tab to position `to` in its window
+struct SetHistory { std::uint32_t rows = 0; };          // history to replay on tab switches (0: all)
+struct Scroll  { std::int32_t offset = 0; std::uint16_t rows = 0; };  // show the tab's history, `offset` rows up
 
 using ClientMsg = std::variant<Hello, Input, Resize, SelectTab, NewTab, NewWindow, Open, Rename, Close, Cycle,
-                               Detach, List, Redraw, Shutdown, Watch, MoveTab>;
+                               Detach, List, Redraw, Shutdown, Watch, MoveTab, SetHistory, Scroll>;
 
 // ── server → client ───────────────────────────────────────────────────────
 
@@ -86,6 +88,7 @@ struct TabInfo {
     std::int64_t active_ms = 0;  // last output
     bool bell = false;           // rang while nobody was looking
     std::uint8_t done = 0;       // a command finished while nobody was looking: 1 ok, 2 failed
+    bool nested = false;         // a zero runs in it (zero ssh box): its keys go there
     bool alt_screen = false;     // a full-screen program is running
     bool running = false;        // a command is running (OSC 133)
     std::string program;         // the pty's foreground process ("vim", "cargo")
@@ -112,8 +115,11 @@ struct Windows  { std::vector<WindowInfo> list; };
 enum class Level : std::uint8_t { info, success, warning, error };
 struct Notice   { Level level = Level::info; std::string where; std::string text; };  // where: "window · tab"
 struct Bye      { std::string reason; bool ended = false; };
+/// The tab's history, for zero's own scrolling (fullscreen mode): rows
+/// starting `offset` rows above the live screen, and how many there are.
+struct HistoryView { ScreenShot shot; std::int32_t offset = 0; std::int32_t total = 0; };
 
-using ServerMsg = std::variant<Attached, Output, Windows, Notice, Bye>;
+using ServerMsg = std::variant<Attached, Output, Windows, Notice, Bye, HistoryView>;
 
 // ── saved state ───────────────────────────────────────────────────────────
 // What survives the server: written as it changes, read when it starts, so

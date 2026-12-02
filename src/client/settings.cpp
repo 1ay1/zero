@@ -35,6 +35,11 @@ std::vector<Choice> shell_choices() {
 
 const std::vector<Option>& options() {
     static const std::vector<Option> opts = {
+        {"mode", "Mode",
+         "inline: zero lives under your prompt, output goes to your terminal's own scrollback · "
+         "fullscreen: zero takes the window (like tmux), the wheel scrolls each tab's history, "
+         "and leaving gives your terminal back exactly as it was",
+         {{"inline", "inline"}, {"fullscreen", "fullscreen"}}},
         {"accent", "Accent", "the colour of the bar's window pill, the current tab and the menu",
          {{"mauve", "mauve"}, {"blue", "blue"}, {"teal", "teal"}, {"green", "green"},
           {"peach", "peach"}, {"pink", "pink"}, {"red", "red"}, {"lavender", "lavender"}}},
