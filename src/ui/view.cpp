@@ -260,21 +260,33 @@ Canvas bar(const BarView& v, int width) {
         const bool unseen = v.seen && i != cur &&
                             (!v.seen->contains(s.id) || v.seen->at(s.id) < s.active_ms);
         if (s.bell && i != cur) t.extra = " !", t.extra_fg = c::red;
+        else if (s.done == 2 && i != cur) t.extra = " ✗", t.extra_fg = c::red;
+        else if (s.done == 1 && i != cur) t.extra = " ✓", t.extra_fg = c::green;
         else if (s.running && i != cur) t.extra = " ◌", t.extra_fg = c::yellow;
         else if (unseen) t.extra = " •", t.extra_fg = c::peach;
         t.w = 1 + text_width(t.num) + 1 + text_width(t.name) + text_width(t.extra) + 1;
         tabs.push_back(std::move(t));
     }
+    // dragging: show the tab where it would land; hits are positions then
+    const bool dragging = v.drag_from >= 0 && v.drag_from < n && v.drag_to >= 0 && v.drag_to < n;
+    if (dragging && v.drag_from != v.drag_to) {
+        Tab moved = tabs[static_cast<std::size_t>(v.drag_from)];
+        tabs.erase(tabs.begin() + v.drag_from);
+        tabs.insert(tabs.begin() + v.drag_to, std::move(moved));
+    }
+    int cpos = cur;  // where the current tab is now
+    for (int k = 0; k < n; ++k)
+        if (tabs[static_cast<std::size_t>(k)].i == cur) cpos = k;
     const int add_w = 4;
     const int room = width - logo_w - 1 - add_w - rw - 1;
     // the window of tabs shown: grow around the current one
     int first = 0, last = 0;  // [first, last)
     {
         int used = 0;
-        first = last = std::clamp(cur, 0, std::max(n - 1, 0));
-        if (n > 0 && tabs[static_cast<std::size_t>(cur)].w + 1 <= room) {
-            used = tabs[static_cast<std::size_t>(cur)].w + 1;
-            last = cur + 1;
+        first = last = std::clamp(cpos, 0, std::max(n - 1, 0));
+        if (n > 0 && tabs[static_cast<std::size_t>(cpos)].w + 1 <= room) {
+            used = tabs[static_cast<std::size_t>(cpos)].w + 1;
+            last = cpos + 1;
             for (bool grew = true; grew;) {
                 grew = false;
                 if (last < n && used + tabs[static_cast<std::size_t>(last)].w + 1 <= room - 4) {
@@ -294,9 +306,10 @@ Canvas bar(const BarView& v, int width) {
     for (int k = first; k < last; ++k) {
         const Tab& t = tabs[static_cast<std::size_t>(k)];
         const bool is_cur = t.i == cur;
-        const Target tg{Hit::tab, t.i}, close{Hit::tab_close, t.i};
-        const bool h = hov(tg) || hov(close);
-        const std::uint32_t bg = is_cur ? c::surface1 : h ? c::surface0 : c::mantle;
+        const bool held = dragging && t.i == v.drag_from;  // the one in your hand
+        const Target tg{Hit::tab, dragging ? k : t.i}, close{Hit::tab_close, t.i};
+        const bool h = !dragging && (hov(tg) || hov(close));
+        const std::uint32_t bg = held ? acc : is_cur ? c::surface1 : h ? c::surface0 : c::mantle;
         std::vector<Element> kids;
         kids.push_back(span(" ", ink(c::text, bg)));
         if (h && !v.active) {
@@ -304,10 +317,10 @@ Canvas bar(const BarView& v, int width) {
             const bool hc = hov(close);
             kids.push_back(span(pad("✕", text_width(t.num)), ink(hc ? c::crust : c::red, hc ? c::red : bg, true), close));
         } else {
-            kids.push_back(span(t.num, ink(is_cur ? acc : c::overlay0, bg, true)));
+            kids.push_back(span(t.num, ink(held ? c::crust : is_cur ? acc : c::overlay0, bg, true)));
         }
         kids.push_back(span(" ", ink(c::text, bg)));
-        kids.push_back(span(t.name, ink(is_cur ? c::text : h ? c::subtext1 : c::subtext0, bg, is_cur)));
+        kids.push_back(span(t.name, ink(held ? c::crust : is_cur ? c::text : h ? c::subtext1 : c::subtext0, bg, is_cur || held)));
         if (!t.extra.empty()) kids.push_back(span(t.extra, ink(t.extra_fg, bg, true)));
         kids.push_back(span(" ", ink(c::text, bg)));
         left.push_back(cell_box(t.w, bg, std::move(kids), tg));
@@ -424,6 +437,7 @@ Element keys_view(const PanelView& v, int inner_w, int rows) {
     };
     mouse_line("click", "a tab to switch · ＋ for a new tab · ⚡ for windows");
     mouse_line("hover a tab", "its ✕ closes it (asks first if something runs: ✦)");
+    mouse_line("drag a tab", "to reorder · middle-click closes · double-click renames");
     mouse_line("wheel", "scrolls your terminal's own scrollback (over the tabs: switch)");
     mouse_line("the preview", "click (or space) to see it big; ↑↓ flips through every tab");
     mouse_line("drag · 2× · 3×", "select text, a word, a line: copied to the clipboard");
@@ -811,7 +825,8 @@ Canvas panel(const PanelView& v, int width, int height) {
                 k.push_back(span(std::to_string(it.tab + 1) + " ", ink(cur ? acc : c::overlay0, rb, true)));
                 k.push_back(cell_box(name_w + 1, rb, {span(fit(tab->label, name_w), ink(cur ? c::green : c::text, rb, cur))}));
                 if (show_act)
-                    k.push_back(cell_box(act_w + 1, rb, {span(fit(tab->bell ? "! bell" : activity(*tab), act_w), ink(tab->bell ? c::yellow : ac, rb))}));
+                    k.push_back(cell_box(act_w + 1, rb, {span(fit(tab->bell ? "! bell" : tab->done == 2 ? "✗ failed" : tab->done == 1 ? "✓ done" : activity(*tab), act_w),
+                                                                     ink(tab->bell ? c::yellow : tab->done == 2 ? c::red : tab->done == 1 ? c::green : ac, rb))}));
                 k.push_back(cell_box(cwd_w + 2, rb, {span(fit(pretty_cwd(tab->cwd), cwd_w), ink(c::blue, rb))}));
                 k.push_back(cell_box(age_w, rb, {spacer(rb), span(age, ink(c::overlay0, rb))}));
                 k.push_back(spacer(rb));

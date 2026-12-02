@@ -32,7 +32,10 @@ $ zero ssh box    # the same on another machine (installs zero there if needed)
 The tab bar sits inline, right under your prompt, and pins to the bottom
 once the screen is full. Everything works with the mouse:
 
-- click a tab to switch, hover it for ✕, click ＋ for a new tab
+- click a tab to switch, hover it for ✕, click ＋ for a new tab; drag tabs
+  to reorder them, middle-click to close, double-click to rename
+- a tab whose command finished while you were elsewhere shows ✓ (or ✗ if
+  it failed) until you look; `!` is a bell, `•` new output
 - click the ⚡ window name (or ⌃B menu) for every window and tab, with live
   previews of each tab's real screen in colour (beside the list, or under
   it on a narrow terminal), rename, close, new window, detach

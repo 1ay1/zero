@@ -75,6 +75,7 @@ struct Tab {
     std::int64_t active_ms = 0;
     std::uint64_t used = 0;          // MRU clock (within its window)
     bool bell = false;
+    std::uint8_t done = 0;           // a command finished unwatched: 1 ok, 2 failed (until looked at)
     std::string program;             // foreground process name
     std::string cwd;                 // its working directory (from /proc; OSC 7 wins when present)
     std::uint64_t seen_command = 0;  // last OSC-133 command we reported

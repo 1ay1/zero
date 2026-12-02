@@ -189,6 +189,7 @@ void show(Model& m, Client& c, Tab& t, bool clear, Fx& fx) {
     c.tab = t.id;
     t.used = ++m.clock;
     t.bell = false;
+    t.done = 0;
     resize_tab(m, t, c.size, fx);  // the terminal that looks is the one in charge
     const Window* w = find_window(m, t.window);
     fx.send(c, proto::Attached{t.window.v, w ? w->name : std::string{}, t.id.v});
@@ -282,6 +283,7 @@ proto::Windows listing(const Model& m, bool previews) {
             i.created_ms = t.created_ms;
             i.active_ms = t.active_ms;
             i.bell = t.bell;
+            i.done = t.done;
             i.alt_screen = t.term->screen.on_alt_screen();
             i.running = t.term->commands.in_progress() != nullptr;
             i.program = t.program;
@@ -520,6 +522,18 @@ struct OnClient {
 
     void operator()(const proto::Watch& w) { c.watching = w.on; }
 
+    void operator()(const proto::MoveTab& mv) {
+        Tab* t = find_tab(m, TabId{mv.tab});
+        Window* w = t ? find_window(m, t->window) : nullptr;
+        if (!w) return;
+        auto at = std::ranges::find(w->tabs, t->id);
+        if (at == w->tabs.end()) return;
+        w->tabs.erase(at);
+        const std::size_t to = std::min<std::size_t>(mv.to, w->tabs.size());
+        w->tabs.insert(w->tabs.begin() + static_cast<std::ptrdiff_t>(to), t->id);
+        m.dirty = m.layout_dirty = true;
+    }
+
     void operator()(const proto::Redraw&) {
         if (Tab* t = current()) fx.output(c, term::render_viewport(*t->term, c.size));
     }
@@ -598,6 +612,10 @@ Cmd Server::update(Model& m, PtyData d) {
     // A command finished while nobody was watching: say so, wherever they are.
     if (const auto* b = tm.commands.last_completed(); b && b->id != t->seen_command) {
         t->seen_command = b->id;
+        if (!watched) {  // the tab's ✓ / ✗ on the bar
+            t->done = b->succeeded() ? 1 : 2;
+            m.dirty = true;
+        }
         if (!watched && b->duration_ms() >= 3000) {
             const std::string cmd = first_line(tm.screen.text_between_abs(b->input_row, b->output_row, b->input_col), 48);
             const bool ok = b->succeeded();

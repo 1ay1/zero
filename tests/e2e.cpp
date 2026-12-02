@@ -673,6 +673,42 @@ int main() {
     }
 
     {
+        section("the bar is a browser's: a ✓ for a command that finished out of sight, drag to reorder, middle-click to close");
+        Term d({zero_bin(), "open", "tabs"});
+        EXPECT(d.wait_text("$"), "no prompt");
+        d.type(kPrefix);
+        d.type("c");
+        EXPECT(d.until([&] { return d.bar().find("2 ") != std::string::npos; }), "no second tab");
+        d.drain(200);
+        // tab 2 runs a command (with OSC 133 marks, as fish/zsh/bash integrations send) that ends after we've left it
+        d.type("sleep 1; printf '\\033]133;A\\007$ \\033]133;B\\007\\033]133;C\\007ok\\n\\033]133;D;0\\007'\r");
+        d.type(kPrefix);
+        d.type("l");
+        EXPECT(d.until([&] { return d.bar().find("✓") != std::string::npos; }, 6000), "no ✓ on the tab: '%s'", d.bar().c_str());
+        // drag tab 2 (the ✓ one) onto tab 1's place
+        const int br = d.bar_row();
+        const int c1 = d.column_of(br, "1 "), c2 = d.column_of(br, "2 ");
+        EXPECT(c1 > 0 && c2 > c1, "tabs not found: '%s'", d.bar().c_str());
+        const std::string row = std::to_string(br + 1);
+        d.type("\x1b[<0;" + std::to_string(c2 + 2) + ";" + row + "M");
+        d.type("\x1b[<32;" + std::to_string(c1 + 1) + ";" + row + "M");
+        d.drain(100);
+        d.type("\x1b[<0;" + std::to_string(c1 + 1) + ";" + row + "m");
+        EXPECT(d.until([&] { const auto bar = d.bar(); return bar.find("✓") != std::string::npos && bar.find("✓") < bar.find("2 "); }),
+               "the dragged tab didn't move first: '%s'", d.bar().c_str());
+        // middle-click it: gone (nothing runs in it, so no question)
+        const int cm = d.column_of(d.bar_row(), "1 ");
+        d.type("\x1b[<1;" + std::to_string(cm + 2) + ";" + std::to_string(d.bar_row() + 1) + "M");
+        d.type("\x1b[<1;" + std::to_string(cm + 2) + ";" + std::to_string(d.bar_row() + 1) + "m");
+        EXPECT(d.until([&] { return d.bar().find("2 ") == std::string::npos && d.bar().find("✓") == std::string::npos; }),
+               "middle click didn't close the tab: '%s'", d.bar().c_str());
+        if (std::getenv("ZERO_E2E_DEBUG")) d.dump();
+        d.type(kPrefix);
+        d.type("x");
+        d.until([&] { return d.exited(); });
+    }
+
+    {
         section("the server dies (kill -9): `zero` brings every window back, output and folder");
         {
             Term w({zero_bin(), "open", "keep"});

@@ -110,6 +110,7 @@ struct BarView {
     std::string_view toast;        // a passing message, shown on the right
     bool lent = false;             // the mouse is lent to the terminal (native scrollback)
     bool armed = false;            // the prefix was pressed: the bar shows what keys do
+    int drag_from = -1, drag_to = -1;  // a tab being dragged: from its index to a position
     std::uint32_t accent = 0xcba6f7, accent2 = 0xf5c2e7;
 };
 [[nodiscard]] Canvas bar(const BarView& v, int width);

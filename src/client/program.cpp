@@ -190,6 +190,8 @@ void draw_bar(Model& m, Fx& fx) {
     }
     v.clock = clock;
     v.armed = m.armed && !m.open;
+    v.drag_from = m.tab_drag;
+    v.drag_to = m.tab_drop;
     m.bar_cv = ui::bar(v, m.outer.full().cols);
     fx.out += m.outer.ui_begin();
     if (!m.open) fx.out += m.outer.place_bar();  // (the panel hangs off it: it stays put while open)
@@ -226,7 +228,7 @@ void draw_panel(Model& m, Fx& fx) {
     const int bar = m.outer.bar_row();
     const int below = m.outer.full().rows - 1 - bar, above = bar;
     int want = ui::panel_height(item_count(m), pr, m.outer.full().cols);
-    if (m.mode == PanelMode::keys) want = std::min(std::max(want, 26), std::max(8, pr - 1));  // 7 mouse + 13 key lines + chrome
+    if (m.mode == PanelMode::keys) want = std::min(std::max(want, 28), std::max(8, pr - 1));  // 8 mouse + 14 key lines + chrome
     if (m.mode == PanelMode::settings)
         want = std::min(std::max(want, static_cast<int>(options().size()) + 6), std::max(8, pr - 1));
     if (m.zoom && m.mode == PanelMode::list) want = std::max(8, pr - 1);  // zoomed: as big as the screen allows
@@ -1088,6 +1090,41 @@ void live_mouse(Model& m, const Mouse& ev, std::string& out, Fx& fx) {
         return;
     }
 
+    // A tab pressed on the bar: drag it to reorder, or let go to pick it
+    // (twice quickly: rename it). Like a browser's tabs.
+    if (m.tab_drag >= 0) {
+        const ui::Target t = y0 == m.outer.bar_row() ? m.bar_cv.hit(x0, 0) : ui::Target{};
+        if (ev.motion()) {
+            if (t.hit == Hit::tab && t.index != m.tab_drop) {  // while dragging, tab hits are positions
+                m.tab_drop = t.index;
+                draw_bar(m, fx);
+            }
+            return;
+        }
+        if (!ev.release) return;
+        const int from = std::exchange(m.tab_drag, -1), to = std::exchange(m.tab_drop, -1);
+        if (y0 != m.outer.bar_row()) return draw_bar(m, fx);  // dropped off the bar: never mind
+        if (to >= 0 && to != from) {
+            if (const auto* tab = tab_at(m, from)) {
+                fx.send(proto::MoveTab{tab->id, static_cast<std::uint32_t>(to)});
+                fx.send(proto::List{});
+            }
+            return draw_bar(m, fx);
+        }
+        const bool twice = m.now_ms - m.last_click_ms < 400 && m.last_click_y == -2 - from;
+        m.last_click_ms = m.now_ms;
+        m.last_click_y = -2 - from;  // (a tab, not a screen row)
+        if (twice) {  // double click: rename it
+            const int item = item_of_tab(m, from);
+            if (item < 0) return draw_bar(m, fx);
+            open_panel(m, fx);
+            m.selected = item;
+            return activate(m, {Hit::row_rename, item}, fx);
+        }
+        draw_bar(m, fx);
+        return select_tab(m, from, fx);
+    }
+
     if (y0 == m.outer.bar_row()) {
         const ui::Target t = m.bar_cv.hit(x0, 0);
         if (ev.motion()) {
@@ -1101,11 +1138,20 @@ void live_mouse(Model& m, const Mouse& ev, std::string& out, Fx& fx) {
             if (tab_count(m) > 1) fx.send(proto::Cycle{static_cast<std::int8_t>((ev.b & 1) ? 1 : -1)});
             return;
         }
+        if (!ev.release && ev.button() == 1 && (t.hit == Hit::tab || t.hit == Hit::tab_close)) {
+            fx.out += clear_selection(m);
+            return activate(m, {Hit::tab_close, t.index}, fx);  // middle click: close it
+        }
         if (ev.release || ev.button() != 0) {
             if (!ev.release && ev.button() == 2) open_panel(m, fx);  // right click: the menu
             return;
         }
         fx.out += clear_selection(m);
+        if (t.hit == Hit::tab && t.index >= 0 && t.index < tab_count(m)) {
+            m.tab_drag = m.tab_drop = t.index;  // decided on release
+            m.bar_hover = {};
+            return draw_bar(m, fx);
+        }
         activate(m, t, fx);
         return;
     }

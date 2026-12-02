@@ -80,6 +80,7 @@ struct Client {
         // the mouse, in live mode (zero holds it; see Outer::set_capture)
         ui::Target bar_hover;            // what the pointer is over on the bar
         bool program_drag = false;       // a press went to the program: so do its motion and release
+        int tab_drag = -1, tab_drop = -1;  // a bar tab pressed (index), and where it would land
         bool selecting = false;          // left-drag over the program: zero's own selection
         bool selected_any = false;       // a selection is painted
         Outer::Span sel, sel_anchor;

@@ -50,9 +50,10 @@ struct List    {};
 struct Redraw  {};                                      // repaint my screen in place
 struct Shutdown {};
 struct Watch   { bool on = false; };                    // the panel is open: send live previews
+struct MoveTab { std::uint32_t tab = 0; std::uint32_t to = 0; };  // reorder: tab to position `to` in its window
 
 using ClientMsg = std::variant<Hello, Input, Resize, SelectTab, NewTab, NewWindow, Open, Rename, Close, Cycle,
-                               Detach, List, Redraw, Shutdown, Watch>;
+                               Detach, List, Redraw, Shutdown, Watch, MoveTab>;
 
 // ── server → client ───────────────────────────────────────────────────────
 
@@ -84,6 +85,7 @@ struct TabInfo {
     std::int64_t created_ms = 0;
     std::int64_t active_ms = 0;  // last output
     bool bell = false;           // rang while nobody was looking
+    std::uint8_t done = 0;       // a command finished while nobody was looking: 1 ok, 2 failed
     bool alt_screen = false;     // a full-screen program is running
     bool running = false;        // a command is running (OSC 133)
     std::string program;         // the pty's foreground process ("vim", "cargo")
