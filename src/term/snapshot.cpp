@@ -246,6 +246,41 @@ std::string render_full(const toe::term::Model& m, const SnapshotOptions& opt) {
     return out;
 }
 
+std::string transcript(const toe::term::Model& m, int max_lines) {
+    const Screen& s = m.screen;
+    const int cols = s.size().cols;
+    std::string out;
+    const auto blank = [&](std::span<const Cell> row) {
+        for (const Cell& c : row)
+            if (!c.blank()) return false;
+        return true;
+    };
+    RowWriter w{out, s};
+    if (s.on_alt_screen()) {
+        // a full-screen program: what it showed, as lines
+        int last = s.size().rows - 1;
+        while (last >= 0 && blank(s.row(toe::Row{last}))) --last;
+        for (int r = std::max(0, last + 1 - max_lines); r <= last; ++r) {
+            w.write(s.row(toe::Row{r}), cols, false);
+            w.plain();
+            out += "\r\n";
+        }
+    } else {
+        std::int64_t last = s.viewport_to_abs(0) + s.size().rows - 1;
+        while (last >= 0 && blank(s.abs_row_cells(last))) --last;
+        const std::int64_t first = std::max<std::int64_t>(0, last + 1 - max_lines);
+        for (std::int64_t abs = first; abs <= last; ++abs) {
+            const bool wrapped = abs < last && s.wrapped_abs(abs);
+            const int printed = w.write(s.abs_row_cells(abs), cols, wrapped);
+            w.plain();
+            if (!(wrapped && printed == cols)) out += "\r\n";
+        }
+    }
+    w.plain();
+    out += "\x1b[0m";
+    return out;
+}
+
 std::string render_viewport(const toe::term::Model& m, proto::Size size) {
     std::string out;
     out.reserve(static_cast<std::size_t>(size.cols) * size.rows * 2 + 256);

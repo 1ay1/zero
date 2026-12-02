@@ -15,6 +15,7 @@
 #include <filesystem>
 #include <poll.h>
 #include <string>
+#include <thread>
 #include <sys/ioctl.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -227,6 +228,33 @@ private:
 constexpr char kPrefix[] = "\x02";
 
 std::string zero_bin() { return ZERO_BIN; }
+
+/// SIGKILL the test's zero server (found by its ZERO_SOCKET), as a crash or
+/// a power cut would: no goodbye, no last save.
+bool kill_server_hard() {
+    const std::string want = "ZERO_SOCKET=" + sock_dir + "/sock";
+    bool killed = false;
+    for (const auto& e : std::filesystem::directory_iterator("/proc")) {
+        const std::string pid = e.path().filename();
+        if (pid.empty() || pid.find_first_not_of("0123456789") != std::string::npos) continue;
+        std::string cmd, env;
+        if (FILE* f = std::fopen(("/proc/" + pid + "/cmdline").c_str(), "r")) {
+            char buf[512];
+            cmd.assign(buf, std::fread(buf, 1, sizeof buf, f));
+            std::fclose(f);
+        }
+        if (cmd.find("server") == std::string::npos || cmd.find("zero") == std::string::npos) continue;
+        if (FILE* f = std::fopen(("/proc/" + pid + "/environ").c_str(), "r")) {
+            char buf[65536];
+            env.assign(buf, std::fread(buf, 1, sizeof buf, f));
+            std::fclose(f);
+        }
+        if (env.find(want + '\0') == std::string::npos) continue;
+        ::kill(std::stoi(pid), SIGKILL);
+        killed = true;
+    }
+    return killed;
+}
 
 int run_zero(std::vector<std::string> args, std::string* out = nullptr) {
     Term t([&] {
@@ -645,6 +673,52 @@ int main() {
     }
 
     {
+        section("the server dies (kill -9): `zero` brings every window back, output and folder");
+        {
+            Term w({zero_bin(), "open", "keep"});
+            EXPECT(w.wait_text("$"), "no prompt");
+            w.type("mkdir -p sub && cd sub && echo BEFORE-THE-CRASH\r");
+            EXPECT(w.until([&] { return w.count_rows("BEFORE-THE-CRASH") >= 2; }), "the echo didn't run");
+            // the server saves within a second of a change; wait for it to
+            // have the output and the new folder on disk
+            const auto saved = [&] {
+                std::string st;
+                if (FILE* f = std::fopen((sock_dir + "/sock.state").c_str(), "rb")) {
+                    char buf[65536];
+                    for (std::size_t n; (n = std::fread(buf, 1, sizeof buf, f)) > 0;) st.append(buf, n);
+                    std::fclose(f);
+                }
+                return st;
+            };
+            bool on_disk = false;
+            for (int i = 0; i < 100 && !on_disk; ++i) {  // up to 5 s, checked every 50 ms
+                const auto st = saved();
+                on_disk = st.find("BEFORE-THE-CRASH") != std::string::npos && st.find("/sub") != std::string::npos;
+                if (!on_disk) w.pump(50);
+            }
+            EXPECT(on_disk, "the state was never saved");
+            w.type(kPrefix);
+            w.type("d");
+            w.until([&] { return w.exited(); });
+            EXPECT(kill_server_hard(), "couldn't find the server to kill");
+            for (int i = 0; i < 100 && kill_server_hard(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));  // until it's gone
+
+            Term r({zero_bin(), "open", "keep"});
+            EXPECT(r.until([&] { return r.screen_has("BEFORE-THE-CRASH") || r.history_has("BEFORE-THE-CRASH"); }),
+                   "the window came back without its output");
+            EXPECT(r.until([&] { return r.screen_has("zero restarted"); }), "no note that the shell is new");
+            r.type("pwd\r");
+            EXPECT(r.until([&] { return r.screen_has("/sub"); }), "the tab came back in another folder");
+            if (std::getenv("ZERO_E2E_DEBUG")) r.dump();
+            std::string out;
+            run_zero({"ls"}, &out);
+            EXPECT(out.find("work") != std::string::npos && out.find("keep") != std::string::npos,
+                   "every window should be back:\n%s", out.c_str());
+            r.type(kPrefix);
+            r.type("d");
+            r.until([&] { return r.exited(); });
+        }
+
         section("zero ls / rename / new -d / close");
         std::string out;
         run_zero({"ls"}, &out);

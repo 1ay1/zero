@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <optional>
 #include <cstdlib>
+#include <cstring>
 #include <toe/term/update.hpp>
 
 #include "zero/server/server.hpp"
@@ -204,7 +205,7 @@ void select_tab(Model& m, Window& w, Tab& t, Fx& fx) {
     each_client_of(m, w.id, [&](Client& c) {
         if (c.tab != t.id) show(m, c, t, true, fx);
     });
-    m.dirty = true;
+    m.dirty = m.layout_dirty = true;
 }
 
 Tab& create_tab(Model& m, Window& w, proto::Size size, std::string cwd, std::vector<std::string> command,
@@ -227,6 +228,9 @@ Tab& create_tab(Model& m, Window& w, proto::Size size, std::string cwd, std::vec
     t.used = ++m.clock;
 
     sys::SpawnSpec spec;
+    t.command = command;
+    t.term_name = who.term;
+    t.colorterm = who.colorterm;
     spec.argv = std::move(command);
     spec.cwd = std::move(cwd);
     spec.size = size;
@@ -240,7 +244,7 @@ Tab& create_tab(Model& m, Window& w, proto::Size size, std::string cwd, std::vec
     auto at = std::ranges::find(w.tabs, w.active);
     w.tabs.insert(at == w.tabs.end() ? w.tabs.end() : at + 1, id);
     if (!w.active) w.active = id;
-    m.dirty = true;
+    m.dirty = m.layout_dirty = true;
     return m.tabs.emplace(id, std::move(t)).first->second;
 }
 
@@ -251,7 +255,7 @@ Window& create_window(Model& m, std::string name, std::string_view cwd, std::int
     w.name = unique_window_name(m, std::move(name), cwd);
     w.created_ms = now;
     w.used = ++m.clock;
-    m.dirty = true;
+    m.dirty = m.layout_dirty = true;
     return m.windows.emplace(id, std::move(w)).first->second;
 }
 
@@ -298,7 +302,7 @@ void end_tab(Model& m, TabId tid, std::string_view why, Fx& fx) {
     const WindowId wid = it->second.window;
     const std::string label = where(m, it->second);
     m.tabs.erase(it);
-    m.dirty = true;
+    m.dirty = m.layout_dirty = true;
     if (Window* w = find_window(m, wid)) {
         auto pos = std::ranges::find(w->tabs, tid);
         const std::size_t idx = static_cast<std::size_t>(pos - w->tabs.begin());
@@ -322,7 +326,10 @@ void end_tab(Model& m, TabId tid, std::string_view why, Fx& fx) {
             (void)why;
         }
     }
-    if (m.tabs.empty() && !m.shutting_down) fx.cmds.push_back(Cmd::quit(0));  // nothing left to keep alive
+    if (m.tabs.empty() && !m.shutting_down) {
+        fx.cmds.emplace_back(Persist{Server::save(m, 0)});  // nothing left: nothing to bring back
+        fx.cmds.push_back(Cmd::quit(0));                      // and nothing to keep alive
+    }
     (void)label;
 }
 
@@ -526,6 +533,7 @@ struct OnClient {
         }
         m.tabs.clear();
         m.windows.clear();
+        fx.cmds.emplace_back(Persist{Server::save(m, now)});  // `zero kill-server` closes them for good
         fx.cmds.push_back(Cmd::quit(0));
     }
 };
@@ -551,13 +559,13 @@ Cmd Server::update(Model& m, FromClient f) {
     if (!std::holds_alternative<proto::Input>(f.msg) && !std::holds_alternative<proto::Resize>(f.msg) &&
         !std::holds_alternative<proto::List>(f.msg) && !std::holds_alternative<proto::Redraw>(f.msg) &&
         !std::holds_alternative<proto::Watch>(f.msg))
-        m.dirty = true;
+        m.dirty = m.layout_dirty = true;
     return fx.done();
 }
 
 Cmd Server::update(Model& m, ClientGone g) {
     m.clients.erase(g.id);
-    m.dirty = true;
+    m.dirty = m.layout_dirty = true;
     return Cmd::none();
 }
 
@@ -575,7 +583,7 @@ Cmd Server::update(Model& m, PtyData d) {
             fx.cmds.emplace_back(ToPty{t->id, std::move(w->bytes)});
         } else if (std::holds_alternative<toe::RingBell>(cmd) && !watched && !t->bell) {
             t->bell = true;
-            m.dirty = true;
+            m.dirty = m.layout_dirty = true;
             for (auto& [_, c] : m.clients)
                 if (c.attach_mode) fx.notice(c, proto::Level::warning, where(m, *t), "🔔 bell in " + where(m, *t));
         }
@@ -585,6 +593,7 @@ Cmd Server::update(Model& m, PtyData d) {
     bool previews = false;
     for (const auto& [_, c] : m.clients) previews = previews || (c.attach_mode && c.watching);
     if (!watched || tm.title != title_before || previews) m.dirty = true;
+    m.screen_dirty = true;
 
     // A command finished while nobody was watching: say so, wherever they are.
     if (const auto* b = tm.commands.last_completed(); b && b->id != t->seen_command) {
@@ -619,7 +628,7 @@ Cmd Server::update(Model& m, PtyData d) {
 
 Cmd Server::update(Model& m, PtyClosed p) {
     Fx fx;
-    m.dirty = true;
+    m.dirty = m.layout_dirty = true;
     end_tab(m, p.id, "exited", fx);
     return fx.done();
 }
@@ -638,11 +647,11 @@ Cmd Server::update(Model& m, SpawnFailed f) {
 
 Cmd Server::update(Model& m, Foreground f) {
     if (Tab* t = find_tab(m, f.id)) {
-        if (t->program != f.program) m.dirty = true;  // the tab's label may change
+        if (t->program != f.program) m.dirty = m.layout_dirty = true;  // the tab's label may change
         t->program = std::move(f.program);
         if (!f.cwd.empty() && f.cwd != t->cwd) {
             t->cwd = std::move(f.cwd);
-            m.dirty = true;
+            m.dirty = m.layout_dirty = true;
         }
     }
     return Cmd::none();
@@ -672,10 +681,101 @@ Cmd Server::update(Model& m, Push) {
     return fx.done();
 }
 
+// ── saving and restoring ──────────────────────────────────────────────────
+//
+// The server writes its windows, their tabs (name, folder, command, size)
+// and each tab's recent output to disk as they change: the layout within a
+// second, screens at most every ten. When it starts again -- after a
+// reboot, a crash, a `kill -9` -- it rebuilds every window: each tab gets a
+// fresh shell in the same folder, under the output it had.
+
+constexpr int kSavedLines = 2000;   // per tab
+constexpr std::uint32_t kScreenEvery = 10;  // seconds between screen-only saves
+
+std::string Server::save(const Model& m, std::int64_t now_ms) {
+    proto::Saved st;
+    st.saved_ms = now_ms;
+    for (const auto& [wid, w] : m.windows) {
+        proto::SavedWindow sw;
+        sw.name = w.name;
+        for (std::size_t i = 0; i < w.tabs.size(); ++i) {
+            const auto it = m.tabs.find(w.tabs[i]);
+            if (it == m.tabs.end()) continue;
+            const Tab& t = it->second;
+            if (t.id == w.active) sw.active = static_cast<std::uint32_t>(sw.tabs.size());
+            if (sw.term.empty()) sw.term = t.term_name, sw.colorterm = t.colorterm;
+            proto::SavedTab stab;
+            stab.name = t.name;
+            // where the shell is now (a shell without OSC 7 never told us
+            // about its last `cd`); what we know, if it's gone
+            stab.cwd = t.term->working_dir.empty() ? sys::process_cwd(t.pid) : tab_cwd(t);
+            if (stab.cwd.empty()) stab.cwd = tab_cwd(t);
+            stab.command = t.command;
+            stab.size = t.size;
+            stab.screen = term::transcript(*t.term, kSavedLines);
+            sw.tabs.push_back(std::move(stab));
+        }
+        if (!sw.tabs.empty()) st.windows.push_back(std::move(sw));
+    }
+    std::string out(proto::kSavedMagic, sizeof proto::kSavedMagic);
+    const auto fp = wire::to_le(proto::kSavedFingerprint);
+    out.append(reinterpret_cast<const char*>(&fp), sizeof fp);
+    wire::append_frame(out, st);
+    return out;
+}
+
+std::pair<Server::Model, Server::Cmd> Server::restore(std::string_view bytes, std::int64_t now_ms) {
+    Model m;
+    if (bytes.size() < 16 || bytes.substr(0, 8) != std::string_view(proto::kSavedMagic, 8)) return {std::move(m), Cmd::none()};
+    std::uint64_t fp = 0;
+    std::memcpy(&fp, bytes.data() + 8, 8);
+    if (wire::to_le(fp) != proto::kSavedFingerprint) return {std::move(m), Cmd::none()};  // another zero's format
+    wire::FrameReader<proto::Saved> fr;
+    fr.feed(bytes.substr(16));
+    auto got = fr.next();
+    if (!got || !*got) return {std::move(m), Cmd::none()};
+    const proto::Saved& st = **got;
+
+    Fx fx;
+    for (const auto& sw : st.windows) {
+        if (sw.tabs.empty()) continue;
+        Window& w = create_window(m, sw.name, sw.tabs.front().cwd, now_ms);
+        Client who;  // the terminal they were started for
+        who.term = sw.term;
+        who.colorterm = sw.colorterm;
+        std::vector<TabId> order;
+        for (const auto& stab : sw.tabs) {
+            Tab& t = create_tab(m, w, stab.size, stab.cwd, stab.command, who, now_ms, fx);
+            t.name = stab.name;
+            // its old output, then a quiet line saying what happened; the
+            // new shell's prompt comes up under it
+            (void)toe::term::feed_output(*t.term, stab.screen);
+            (void)toe::term::feed_output(*t.term, "\x1b[2m── zero restarted · a new shell, same folder ──\x1b[0m\r\n");
+            order.push_back(t.id);
+        }
+        w.tabs = order;  // as they were (create_tab inserts after the active tab)
+        w.active = order[std::min<std::size_t>(sw.active, order.size() - 1)];
+        w.previous = {};
+    }
+    m.dirty = false;
+    m.layout_dirty = false;
+    return {std::move(m), fx.done()};
+}
+
+Cmd Server::update(Model& m, SaveTick) {
+    ++m.save_ticks;
+    if (!m.layout_dirty && !(m.screen_dirty && m.save_ticks >= kScreenEvery)) return Cmd::none();
+    m.layout_dirty = m.screen_dirty = false;
+    m.save_ticks = 0;
+    const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+    return Persist{save(m, now)};
+}
+
 Server::Sub Server::subscribe(const Model& m) {
     using namespace std::chrono_literals;
-    const auto [repaint, push] = subs_key(m);
+    const auto [repaint, push, unsaved] = subs_key(m);
     std::vector<Sub> subs;
+    if (unsaved) subs.push_back(Sub::every(1000ms, SaveTick{}));
     if (repaint) subs.push_back(Sub::every(33ms, Tick{}));
     if (push) subs.push_back(Sub::every(200ms, Push{}));
     if (subs.empty()) return Sub::none();

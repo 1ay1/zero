@@ -45,6 +45,7 @@ struct SpawnFailed{ TabId id; std::string why; };
 struct Foreground { TabId id; std::string program; std::string cwd; };  // the pty's foreground job changed
 struct Tick       {};  // throttled repaint of mirror clients
 struct Push       {};  // throttled window/tab list update to attached clients
+struct SaveTick   {};  // a second went by: save the state if it changed
 
 // ── program → host ────────────────────────────────────────────────────────
 struct ToClient   { ClientId id; TabId tab; std::string frames; };  // already framed
@@ -53,6 +54,7 @@ struct ToPty      { TabId id; std::string bytes; };
 struct SizePty    { TabId id; proto::Size size; };
 struct Spawn      { TabId id; sys::SpawnSpec spec; };
 struct Hangup     { TabId id; };
+struct Persist    { std::string bytes; };  // write the saved state (atomically)
 
 using to_client   = jaal::pure_fx<ToClient, "to_client">;
 using drop_client = jaal::pure_fx<DropClient, "drop_client">;
@@ -60,6 +62,7 @@ using to_pty      = jaal::pure_fx<ToPty, "to_pty">;
 using size_pty    = jaal::pure_fx<SizePty, "size_pty">;
 using spawn       = jaal::pure_fx<Spawn, "spawn">;
 using hangup      = jaal::pure_fx<Hangup, "hangup">;
+using persist     = jaal::pure_fx<Persist, "persist">;
 
 struct Tab {
     TabId id;
@@ -75,6 +78,8 @@ struct Tab {
     std::string program;             // foreground process name
     std::string cwd;                 // its working directory (from /proc; OSC 7 wins when present)
     std::uint64_t seen_command = 0;  // last OSC-133 command we reported
+    std::vector<std::string> command;  // what it was started with (to start it again after a restart)
+    std::string term_name, colorterm;  // $TERM / $COLORTERM it was started with
 };
 
 struct Window {
@@ -112,12 +117,15 @@ struct Server {
         std::uint64_t clock = 0;
         bool shutting_down = false;
         bool dirty = false;  // the window/tab list changed: tell attached clients
+        // saving: the layout soon after it changes, screens now and then
+        bool layout_dirty = false, screen_dirty = false;
+        std::uint32_t save_ticks = 0;
     };
 
     using Msg = std::variant<Accepted, FromClient, ClientGone, PtyData, PtyClosed, Spawned, SpawnFailed,
-                             Foreground, Tick, Push>;
+                             Foreground, Tick, Push, SaveTick>;
     // jaal wants the effect row sorted by name (one canonical type per set).
-    using Cmd = jaal::Cmd<Msg, drop_client, hangup, size_pty, spawn, to_client, to_pty>;
+    using Cmd = jaal::Cmd<Msg, drop_client, hangup, persist, size_pty, spawn, to_client, to_pty>;
     using Sub = jaal::Sub<Msg>;
 
     static Cmd update(Model&, Accepted);
@@ -130,12 +138,18 @@ struct Server {
     static Cmd update(Model&, Foreground);
     static Cmd update(Model&, Tick);
     static Cmd update(Model&, Push);
+    static Cmd update(Model&, SaveTick);
+
+    /// The saved state of `m` (its windows, tabs, folders and recent output).
+    [[nodiscard]] static std::string save(const Model& m, std::int64_t now_ms);
+    /// A model rebuilt from saved state, and the shells to start for it.
+    [[nodiscard]] static std::pair<Model, Cmd> restore(std::string_view saved, std::int64_t now_ms);
 
     static Sub subscribe(const Model&);
     static auto subs_key(const Model& m) {
         bool any = false;
         for (const auto& [_, c] : m.clients) any = any || c.dirty;
-        return std::pair{any, m.dirty};
+        return std::tuple{any, m.dirty, m.layout_dirty || m.screen_dirty};
     }
 
     // Host events become messages one-to-one; signals are left to jaal's

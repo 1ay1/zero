@@ -22,6 +22,12 @@ $ zero ssh box    # the same on another machine (installs zero there if needed)
   rename them.
 - **Detach** (or just close the terminal) and the window keeps running with
   all its tabs. `zero` brings it back; `zero ls` shows every window.
+- **Even a reboot doesn't lose them.** zero saves your windows as they
+  change (`~/.local/state/zero/state`, readable only by you): each tab's
+  name, folder, command and its last 2000 lines. When the server starts
+  again -- after a reboot, a crash, a `kill -9` -- every window comes back,
+  each tab a fresh shell in the same folder under the output it had.
+  (Running programs can't survive a reboot; your place in them does.)
 
 The tab bar sits inline, right under your prompt, and pins to the bottom
 once the screen is full. Everything works with the mouse:

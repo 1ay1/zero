@@ -113,6 +113,31 @@ struct Bye      { std::string reason; bool ended = false; };
 
 using ServerMsg = std::variant<Attached, Output, Windows, Notice, Bye>;
 
+// ── saved state ───────────────────────────────────────────────────────────
+// What survives the server: written as it changes, read when it starts, so
+// a reboot or a crash brings every window back -- each tab a fresh shell in
+// the same folder, its old output still there above the prompt.
+
+struct SavedTab {
+    std::string name;                  // as the user named it
+    std::string cwd;
+    std::vector<std::string> command;  // what it was started with (empty: login shell)
+    Size size{};
+    std::string screen;                // its history and screen, as terminal bytes
+};
+struct SavedWindow {
+    std::string name;
+    std::uint32_t active = 0;          // index into tabs
+    std::string term, colorterm;       // what its tabs were started for
+    std::vector<SavedTab> tabs;
+};
+struct Saved {
+    std::int64_t saved_ms = 0;
+    std::vector<SavedWindow> windows;
+};
+inline constexpr char kSavedMagic[8] = {'z', 'e', 'r', 'o', 's', 't', '0', '1'};
+inline constexpr std::uint64_t kSavedFingerprint = wire::fingerprint<Saved>();
+
 // ── handshake ─────────────────────────────────────────────────────────────
 // Before any frame, each side writes 16 raw bytes: the magic, then the
 // fingerprint of both message sets. Raw bytes, so a changed Hello can't

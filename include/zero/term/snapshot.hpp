@@ -57,6 +57,12 @@ struct SnapshotOptions {
 /// (Catppuccin Mocha for 0-15, the xterm cube and greys above).
 [[nodiscard]] proto::ScreenShot screen_shot(const toe::term::Model& m, int max_rows, int max_cols);
 
+/// A tab's output as plain terminal lines (SGR colours kept, no cursor
+/// moves, no modes): its last `max_lines` of history and screen, trailing
+/// blank lines dropped. Feeding it to a fresh terminal shows the same text,
+/// ready for a new prompt under it -- how a tab comes back after a restart.
+[[nodiscard]] std::string transcript(const toe::term::Model& m, int max_lines);
+
 /// Repaint live rows [first, last] (0-based, inclusive) exactly as the model
 /// holds them, with absolute positioning (origin mode must be off). Leaves
 /// the pen at default. For putting back rows a UI was drawn over.

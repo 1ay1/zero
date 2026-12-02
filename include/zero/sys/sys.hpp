@@ -39,6 +39,8 @@ bool set_pty_size(int master, proto::Size size) noexcept;
 [[nodiscard]] pid_t foreground_pgrp(int master) noexcept;
 /// argv[0] of the pty's foreground process ("vim", "cargo"), or "".
 [[nodiscard]] std::string foreground_name(int master);
+/// A process's working directory, or "".
+[[nodiscard]] std::string process_cwd(pid_t pid);
 /// The working directory of the pty's foreground process, or "".
 [[nodiscard]] std::string foreground_cwd(int master);
 

@@ -96,6 +96,14 @@ std::string foreground_name(int master) {
     return name;
 }
 
+std::string process_cwd(pid_t pid) {
+    if (pid <= 0) return {};
+    char buf[4096];
+    const std::string link = "/proc/" + std::to_string(pid) + "/cwd";
+    const ssize_t n = ::readlink(link.c_str(), buf, sizeof buf - 1);
+    return n > 0 ? std::string(buf, static_cast<std::size_t>(n)) : std::string{};
+}
+
 std::string foreground_cwd(int master) {
     const pid_t pg = ::tcgetpgrp(master);
     if (pg <= 0) return {};

@@ -6,7 +6,10 @@
 #include <csignal>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
 #include <map>
+#include <sstream>
+#include <sys/stat.h>
 #include <sys/socket.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -31,6 +34,34 @@ std::int64_t now_ms() {
     return duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
 }
 
+/// Where the server keeps its windows between runs: $XDG_STATE_HOME/zero/
+/// state (~/.local/state/zero/state), or next to $ZERO_SOCKET when set (so
+/// tests and second servers keep their own). Empty: don't persist.
+std::string state_path() {
+    if (const char* e = std::getenv("ZERO_STATE"); e) return e;  // "" turns it off
+    if (const char* s = std::getenv("ZERO_SOCKET"); s && *s) return std::string(s) + ".state";
+    std::string dir;
+    if (const char* x = std::getenv("XDG_STATE_HOME"); x && *x) dir = x;
+    else if (const char* h = std::getenv("HOME"); h && *h) dir = std::string(h) + "/.local/state";
+    else return {};
+    return dir + "/zero/state";
+}
+
+void write_state(const std::string& path, const std::string& bytes) {
+    if (path.empty()) return;
+    for (std::size_t i = 1; i < path.size(); ++i)
+        if (path[i] == '/') ::mkdir(path.substr(0, i).c_str(), 0700);
+    const std::string tmp = path + ".tmp";
+    {
+        std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
+        if (!f) return;
+        f.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+        if (!f) return;
+    }
+    ::chmod(tmp.c_str(), 0600);       // what your shells printed is yours alone
+    std::rename(tmp.c_str(), path.c_str());  // atomic: never half a file
+}
+
 std::string handshake_bytes() {
     std::string h(proto::kMagic, sizeof proto::kMagic);
     const auto fp = wire::to_le(proto::kFingerprint);
@@ -52,6 +83,9 @@ public:
         auto reg = cx.watch(listen_.get(), jaal::interest::read, kListen);
         if (!reg) { cx.stop(70); return; }
         listen_reg_.emplace(std::move(*reg));
+        // shells started before the loop ran (windows brought back at start)
+        for (auto& [id, p] : ptys_)
+            if (!p.reg) watch_pty(id, p);
     }
 
     void on_ready(Cx& cx, const readiness& r) {
@@ -107,6 +141,8 @@ public:
         watch_pty(s.id, p);
         return Spawned{s.id, p.pid};
     }
+
+    void handle(Persist p) { write_state(state_path(), p.bytes); }
 
     void handle(Hangup h) {
         auto it = ptys_.find(h.id);
@@ -362,7 +398,21 @@ int run_server(bool foreground) {
     Host host{std::move(*fd)};
     jaal::run_options opt;
     opt.kernel.fold_budget_time = std::chrono::milliseconds(100);
-    return jaal::run<Server>(host, std::move(opt));
+    // Bring back the windows of the last run (reboot, crash, kill -9).
+    std::string saved;
+    if (const std::string sp = state_path(); !sp.empty()) {
+        std::ifstream f(sp, std::ios::binary);
+        std::ostringstream ss;
+        ss << f.rdbuf();
+        saved = ss.str();
+    }
+    auto [model, start] = Server::restore(saved, now_ms());
+    if (model.windows.empty()) return jaal::run<Server>(host, std::move(opt));
+    std::fprintf(stderr, "zero: brought back %zu window(s)\n", model.windows.size());
+    jaal::durable<Server> d;
+    d.resume = std::move(model);
+    d.resume_cmd = std::move(start);
+    return jaal::run<Server>(host, std::move(opt), std::move(d));
 }
 
 }  // namespace zero::server
