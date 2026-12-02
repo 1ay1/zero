@@ -582,7 +582,7 @@ proto::Windows listing(const Model& m, bool previews) {
             i.alt_screen = lead->term->screen.on_alt_screen();
             i.running = lead->term->commands.in_progress() != nullptr;
             i.program = lead->program;
-            if (previews) i.screen = is_split(t) ? split_shot(m, t) : term::screen_shot(*lead->term, 60, 220);
+            if (previews) i.screen = is_split(t) ? split_shot(m, t) : term::screen_shot(*lead->term, 200, 400);
             wi.active_ms = std::max(wi.active_ms, t.active_ms);
             wi.tabs.push_back(std::move(i));
         }

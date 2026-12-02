@@ -277,12 +277,18 @@ void draw_bar(Model& m, Fx& fx) {
 
 void refresh_found(Model& m);
 
+/// How many list rows the menu shows, for `items` rows of it.
+int list_rows(const Model& m, int items) {
+    if (m.staged) return std::max(1, ui::stage_card(m.outer.full().cols, m.panel_h, items).h - 3);
+    return ui::panel_list_rows(m.panel_h, m.outer.full().cols, items);
+}
+
 void clamp_selection(Model& m) {
     if (m.mode == PanelMode::search) {
         refresh_found(m);
         const int nf = static_cast<int>(m.found.size());
         m.selected = std::clamp(m.selected, 0, std::max(0, nf - 1));
-        const int rows = ui::panel_list_rows(m.panel_h, m.outer.full().cols, std::max(nf, 1));
+        const int rows = list_rows(m, std::max(nf, 1));
         if (m.selected < m.scroll) m.scroll = m.selected;
         if (m.selected >= m.scroll + rows) m.scroll = m.selected - rows + 1;
         m.scroll = std::clamp(m.scroll, 0, std::max(0, nf - rows));
@@ -290,7 +296,7 @@ void clamp_selection(Model& m) {
     }
     const int n = item_count(m);
     m.selected = std::clamp(m.selected, 0, n);  // n = the "new window" row
-    const int rows = ui::panel_list_rows(m.panel_h, m.outer.full().cols, item_count(m));
+    const int rows = list_rows(m, item_count(m));
     if (m.selected < m.scroll) m.scroll = m.selected;
     if (m.selected >= m.scroll + rows) m.scroll = m.selected - rows + 1;
     m.scroll = std::clamp(m.scroll, 0, std::max(0, n + 1 - rows));
@@ -308,14 +314,17 @@ void draw_panel(Model& m, Fx& fx) {
         want = std::min(std::max(want, static_cast<int>(options().size()) + 6), std::max(8, pr - 1));
     if (m.zoom && m.mode == PanelMode::list) want = std::max(8, pr - 1);  // zoomed: as big as the screen allows
     int top, h;
-    if (below >= want) top = bar + 1, h = want;
+    if (m.staged) top = 0, h = pr;  // the stage: every row above the bar
+    else if (below >= want) top = bar + 1, h = want;
     else if (above >= want || above >= below) h = std::min(want, above), top = bar - h;
     else top = bar + 1, h = below;
+    bool fresh = false;  // the rows under it are the program's again: draw all of it
     if (top != m.panel_top || h != m.panel_h) {
         // moved or resized: give back the rows it covered
         if (m.panel_h > 0) fx.out += m.outer.restore_rows(m.panel_top, m.panel_top + m.panel_h - 1);
         m.panel_top = top;
         m.panel_h = h;
+        fresh = true;
     }
     clamp_selection(m);
     ui::PanelView v;
@@ -340,8 +349,13 @@ void draw_panel(Model& m, Fx& fx) {
     const std::string spath = Settings::path();
     v.settings = &rows;
     v.settings_path = spath;
-    m.panel_cv = ui::panel(v, m.outer.full().cols, m.panel_h);
-    fx.out += m.panel_cv.render(m.panel_top);
+    v.stage = m.staged;
+    proto::ScreenShot here;  // what this terminal shows (the mirror), for the stage until previews come
+    if (m.staged) here = term::screen_shot(*m.outer.model(), m.outer.program_size().rows, m.outer.full().cols);
+    v.here = &here;
+    ui::Canvas cv = ui::panel(v, m.outer.full().cols, m.panel_h);
+    fx.out += fresh ? cv.render(m.panel_top) : cv.render_diff(m.panel_cv, m.panel_top);
+    m.panel_cv = std::move(cv);
 }
 
 /// Redraw everything zero owns on screen.
@@ -409,6 +423,10 @@ void open_panel(Model& m, Fx& fx, PanelMode mode) {
         m.hover = {};
         m.bar_hover = {};
         fx.out += clear_selection(m);
+        // Room for it: the stage -- the selected tab across the window, the
+        // list floating over it. The bar goes to the last row meanwhile.
+        m.staged = ui::can_stage(m.outer.full().cols, m.outer.program_size().rows);
+        if (m.staged) m.outer.set_pinned(true);
         fx.out += m.outer.ui_begin() + m.outer.place_bar() + m.outer.ui_end();  // settle the bar first
         fx.out += m.outer.set_capture(true);
         m.machines = load_hosts();     // where zero ssh has taken you, freshly
@@ -441,6 +459,8 @@ void close_panel(Model& m, Fx& fx) {
     fx.out += m.outer.restore_rows(m.panel_top, m.panel_top + m.panel_h - 1);
     fx.out += m.outer.ui_end();
     m.panel_h = 0;
+    m.panel_cv = {};
+    if (std::exchange(m.staged, false)) m.outer.set_pinned(m.settings.fullscreen() || m.split || m.settings.pinned());
     fx.send(proto::Watch{false});
     for (auto& w : m.windows.list)  // the previews are stale now: drop them
         for (auto& t : w.tabs) t.screen = {};
@@ -647,7 +667,9 @@ void activate(Model& m, ui::Target t, Fx& fx) {
             break;
         case Hit::found: run_found(m, t.index, fx); break;
         case Hit::preview:
-            if (!m.zoom) {
+            if (t.index < 0) {  // the stage with nothing selected on it: a click there is done
+                close_panel(m, fx);
+            } else if (!m.zoom) {
                 m.zoom = true;  // a click on the preview: see it big
                 draw(m, fx);
             } else {
@@ -897,7 +919,7 @@ void panel_key(Model& m, const Key& k, Fx& fx) {
         } else if (k.special == Special::down || k.special == Special::tab || (k.ctrl && (k.cp == U'n' || k.cp == U'j'))) {
             m.selected = nf ? (m.selected + 1) % nf : 0;
         } else if (k.special == Special::page_up || k.special == Special::page_down) {
-            const int step = std::max(1, ui::panel_list_rows(m.panel_h, m.outer.full().cols, std::max(nf, 1)));
+            const int step = std::max(1, list_rows(m, std::max(nf, 1)));
             m.selected = std::clamp(m.selected + (k.special == Special::page_up ? -step : step), 0, std::max(0, nf - 1));
         } else {
             const std::string before = m.input;
@@ -949,7 +971,7 @@ void panel_key(Model& m, const Key& k, Fx& fx) {
     }
 
     const int n = item_count(m);
-    const int rows = ui::panel_list_rows(m.panel_h, m.outer.full().cols, item_count(m));
+    const int rows = list_rows(m, item_count(m));
     m.hover = {};
     if (k.special == Special::up || k.special == Special::backtab || (k.ctrl && (k.cp == U'p' || k.cp == U'k')) || k.cp == U'k') {
         if (m.zoom) return step_tab(m, -1), draw(m, fx);
@@ -1899,6 +1921,9 @@ Cmd Client::update(Model& m, Winch w) {
         // repaint waits, like any output while the menu is open.
         // The reflow left pieces of the old panel around: put every row back
         // as the program has it first.
+        m.panel_cv = {};
+        m.staged = ui::can_stage(m.outer.full().cols, m.outer.program_size().rows);  // grown into it, or out of it
+        m.outer.set_pinned(m.staged || m.settings.fullscreen() || m.split || m.settings.pinned());
         fx.out += m.outer.ui_begin() + m.outer.restore_rows(0, m.outer.full().rows - 1) + m.outer.place_bar() + m.outer.ui_end();
         draw(m, fx);
     } else {

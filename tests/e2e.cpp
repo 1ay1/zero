@@ -410,15 +410,17 @@ int main() {
             a.drain();
         }
 
-        section("with the bar floating, the panel drops down below it and closes cleanly");
+        section("the menu is a stage: the selected tab across the window, the list floating; closes cleanly");
         {
             const std::string before = a.screen_text();
-            const int bar = a.bar_row();
             a.type(kPrefix);
             a.type("s");
             EXPECT(a.until([&] { return a.screen_has("Detach"); }), "panel not shown");
             if (std::getenv("ZERO_E2E_DEBUG")) a.dump();
-            EXPECT(a.bar_row() == bar && a.find_row(" windows ") == bar + 1, "panel should hang under the bar");
+            EXPECT(a.bar_row() == a.rows() - 1, "staged, the bar sits on the last row");
+            EXPECT(a.until([&] { return a.row(0).find("work › ") != std::string::npos && a.screen_has("$"); }),
+                   "the tab should fill the window behind the list, labelled: '%s'", a.row(0).c_str());
+            EXPECT(a.row(a.find_row(" windows ")).find("╭") > 4, "the list should float as a card");
             a.type("\x1b");
             EXPECT(a.until([&] { return !a.screen_has("Detach"); }), "panel didn't close");
             a.drain();
@@ -662,7 +664,7 @@ int main() {
 
         section("live previews: the tab's real screen, in colour; under the list when narrow");
         {
-            Term n({zero_bin(), "open", "narrow"}, 72, 30);
+            Term n({zero_bin(), "open", "narrow"}, 58, 30);  // too narrow to stage: the classic menu
             EXPECT(n.wait_text("$"), "no prompt");
             n.type("printf '\\033[38;2;255;0;0mRED-TEXT\\033[0m\\n'\r");
             EXPECT(n.until([&] { return n.count_rows("RED-TEXT") >= 2; }), "the red line didn't print");
@@ -691,8 +693,8 @@ int main() {
             EXPECT(n.until([&] { return n.screen_has("New window"); }), "space didn't go back to the list");
             // resizing with the menu open keeps it open, laid out for the new width
             n.resize(110, 30);
-            EXPECT(n.until([&] { return n.screen_has("New window") && n.row(n.find_row("New window")).find("│ ") != std::string::npos; }),
-                   "after a resize the menu should still be open, now with the preview beside the list");
+            EXPECT(n.until([&] { return n.screen_has("Detach") && n.row(0).find(" › ") != std::string::npos; }),
+                   "after a resize the menu should still be open, now staged");
             n.drain(150);
             EXPECT(n.count_rows("╰─") == 1, "pieces of the old panel left on screen after the resize");
             if (std::getenv("ZERO_E2E_DEBUG")) n.dump();
@@ -1009,14 +1011,10 @@ int main() {
             if (std::getenv("ZERO_E2E_DEBUG")) h.dump();
             h.type("/far");
             EXPECT(h.until([&] { return h.screen_has(" find ") && h.screen_has("on box"); }), "find doesn't offer box's windows");
-            h.type("\x1b");
-            EXPECT(h.until([&] { return h.screen_has("find anything") && !h.screen_has("⌕ far"); }), "esc didn't leave find");
-            {  // click box's "far", listed under it
-                int r = -1;
-                for (int y = 0; y < h.rows() && r < 0; ++y)
-                    if (h.row(y).find("▢ far") != std::string::npos && (h.row(y).find("│ ▢") != std::string::npos || h.row(y).find("╰ ▢") != std::string::npos)) r = y;
+            {  // click box's "far" in the results
+                const int r = h.find_row("on box");
                 EXPECT(r >= 0, "no remote far row");
-                h.click(h.column_of(r, "▢ far") + 2, r + 1);
+                h.click(h.column_of(r, "far") + 1, r + 1);
             }
             EXPECT(h.until([&] { return h.bar().find("⚡ far") != std::string::npos; }, 8000),
                    "↵ on the machine didn't take you to its window: '%s'", h.bar().c_str());
@@ -1135,7 +1133,7 @@ int main() {
         section("a bare `zero` with windows waiting offers them to resume");
         {
             Term w({zero_bin()});
-            EXPECT(w.until([&] { return w.screen_has("windows ·") && w.screen_has("▢ main2"); }),
+            EXPECT(w.until([&] { return w.screen_has("Detach") && w.screen_has("▢ main2"); }),
                    "no resume picker for the waiting windows");
             if (std::getenv("ZERO_E2E_DEBUG")) w.dump();
             w.type("\x1b");

@@ -130,6 +130,7 @@ public:
     }
     [[nodiscard]] int bar_row() const noexcept { return bar_ >= 0 ? bar_ : full_.rows - 1; }
     [[nodiscard]] const toe::term::Screen& screen() const;
+    [[nodiscard]] const toe::term::Model* model() const noexcept { return m_.get(); }
     [[nodiscard]] bool program_wants_mouse() const;
 
 private:

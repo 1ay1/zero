@@ -65,9 +65,11 @@ once the screen is full. Everything works with the mouse:
   to reorder them, middle-click to close, double-click to rename
 - a tab whose command finished while you were elsewhere shows ✓ (or ✗ if
   it failed) until you look; `!` is a bell, `•` new output
-- click the ⚡ window name (or ⌃B menu) for every window and tab, with live
-  previews of each tab's real screen in colour (beside the list, or under
-  it on a narrow terminal), rename, close, new window, detach
+- click the ⚡ window name (or ⌃B menu) for every window and tab. The tab
+  you're on in the list fills the window behind it, real size and live, as
+  if you'd switched to it; the list floats over the bottom as a card.
+  Rename, close, new window, detach are on it too (on a small terminal it
+  falls back to a list with a preview beside it)
 - click a preview (or press space) to see it big; ↑↓ flips through every
   tab of every window, ↵ goes there
 - **find anything**: `/` in the menu (or ⌃B /, or click ⌕ in its title) and

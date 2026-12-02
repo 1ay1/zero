@@ -648,7 +648,10 @@ Element input_row(int list_w, std::string_view glyph, std::uint32_t accent, std:
 
 }  // namespace
 
+Canvas staged(const PanelView& v, int width, int height);
+
 Canvas panel(const PanelView& v, int width, int height) {
+    if (v.stage) return staged(v, width, height);
     acc = v.accent;
     acc2 = v.accent2;
     static const proto::Windows empty;
@@ -669,7 +672,12 @@ Canvas panel(const PanelView& v, int width, int height) {
     static const std::vector<Found> no_found;
     const auto& found = v.found ? *v.found : no_found;
     const int nfound = static_cast<int>(found.size());
-    const PanelLayout L = panel_layout(W, H, search ? std::max(nfound, 1) : n, zoom);
+    PanelLayout L = panel_layout(W, H, search ? std::max(nfound, 1) : n, zoom);
+    if (v.card) {  // floating over the stage: the list alone (the stage is the preview)
+        L = PanelLayout{};
+        L.list_w = inner_w;
+        L.list_rows = std::max(1, H - 3);
+    }
     const int list_w = L.list_w;
     // the row the preview shows: what's under the mouse, else the selection
     int show = v.hover.hit == Hit::row || v.hover.hit == Hit::row_rename || v.hover.hit == Hit::row_close
@@ -994,12 +1002,17 @@ Canvas panel(const PanelView& v, int width, int height) {
                  : search                        ? " find "
                                                  : " windows ",
                  Style{c::subtext1, c::base, true});
+    const int nw_ = static_cast<int>(ws.list.size());
+    const std::string info = " " + std::to_string(nw_) + (nw_ == 1 ? " window" : " windows") + " · " + std::to_string(ntabs) +
+                             (ntabs == 1 ? " tab " : " tabs ");
+    const bool show_info = W >= 92;
     {
         // the search field, in the title: always there to click
         const Target st{Hit::search, -1};
-        const int field_w = std::clamp(W / 3, 18, 44);
         const int fx0 = tx + 1;
-        if (fx0 + field_w < W - 30) {
+        const int room = W - 2 - 5 - (show_info ? text_width(info) : 0) - 2 - fx0;
+        const int field_w = std::min(std::clamp(W / 3, 18, 44), room);
+        if (field_w >= 16) {
             const bool h = hov(st);
             const std::uint32_t fb = search ? c::surface0 : h ? c::surface0 : c::mantle;
             cv.fill(fx0, 0, field_w, Style{c::text, fb}, st);
@@ -1014,12 +1027,9 @@ Canvas panel(const PanelView& v, int width, int height) {
         }
     }
     {
-        const int nw = static_cast<int>(ws.list.size());
-        const std::string info = " " + std::to_string(nw) + (nw == 1 ? " window" : " windows") + " · " +
-                                 std::to_string(ntabs) + (ntabs == 1 ? " tab " : " tabs ");
         const Target close{Hit::btn_close, -1};
         const int cw = 5;
-        cv.text(W - 2 - cw - text_width(info), 0, info, Style{c::overlay1, c::base});
+        if (show_info) cv.text(W - 2 - cw - text_width(info), 0, info, Style{c::overlay1, c::base});
         cv.text(W - 2 - cw, 0, "  ✕  ", Style{hov(close) ? c::crust : c::overlay1, hov(close) ? c::red : c::base, true}, close);
     }
     if (v.mode != PanelMode::keys && v.mode != PanelMode::settings) {
@@ -1063,6 +1073,234 @@ Canvas panel(const PanelView& v, int width, int height) {
                 cv.hit_rect(L.pv_x, L.pv_y + 1, L.pv_w, L.pv_h - 1, Target{Hit::preview, show});
             }
         }
+    }
+    return cv;
+}
+
+// ── the stage ─────────────────────────────────────────────────────────────
+//
+// Staged, the menu shows the tab you're on in the list the way it really
+// is: its screen across the whole window, real size, in its own colours on
+// the terminal's -- readable, as if you'd switched to it. The list floats
+// over the bottom as a card with a shadow, and a pill at the top says what
+// you're looking at. Zoomed, the card steps away.
+
+CardRect stage_card(int width, int height, int items) {
+    CardRect r;
+    r.w = std::min(width, std::clamp(width * 7 / 10, 72, 100));
+    const int want = items + 1 + 3;  // its rows, the "new window" row, borders and buttons
+    // as tall as it needs, up to 60% of the window: the stage keeps the top
+    r.h = std::min(height - 1, std::clamp(want, 7, std::max(7, height * 60 / 100)));
+    r.x = (width - r.w) / 2;
+    r.y = std::max(0, height - r.h - 1);  // a row of the stage under it, for the shadow
+    return r;
+}
+
+namespace {
+
+/// A tab's screen as it is: row 0 at the top (cropped around the cursor
+/// when it's taller than the stage), the terminal's default colours left as
+/// its own, the cursor where the program has it.
+void paint_screen(Canvas& cv, const proto::ScreenShot& shot, int W, int H) {
+    constexpr std::uint32_t D = proto::kDefaultColor;
+    const int cols = shot.cols ? shot.cols : W;
+    if (cols < W)  // the tab is narrower than this window: what's past its edge is nothing
+        for (int y = 0; y < H; ++y) {
+            cv.fill(cols, y, W - cols, Style{c::surface0, c::crust});
+            cv.text(cols, y, "▏", Style{c::surface0, c::crust});
+        }
+    const int R = static_cast<int>(shot.rows.size());
+    int top = 0;
+    if (R > H) top = shot.cursor ? std::clamp(static_cast<int>(shot.cursor_row) - H * 2 / 3, 0, R - H) : R - H;
+    int left = 0;
+    if (cols > W && shot.cursor && shot.cursor_col >= W - 2) left = std::min(static_cast<int>(shot.cursor_col) - W * 2 / 3, cols - W);
+    left = std::max(left, 0);
+    for (int r = 0; r < std::min(H, R - top); ++r) {
+        int col = 0;
+        for (const auto& run : shot.rows[static_cast<std::size_t>(top + r)]) {
+            std::uint32_t fg = run.fg, bg = run.bg;
+            if (run.attr & proto::run_reverse) {
+                std::swap(fg, bg);
+                if (fg == D) fg = c::base;
+                if (bg == D) bg = c::text;
+            }
+            if (run.attr & proto::run_dim) fg = blend(fg == D ? c::text : fg, bg == D ? c::base : bg, 0.45f);
+            const Style st{fg, bg, (run.attr & proto::run_bold) != 0, false, (run.attr & proto::run_italic) != 0,
+                           (run.attr & proto::run_underline) != 0};
+            for (std::size_t i = 0; i < run.text.size();) {
+                char32_t cp;
+                const std::size_t len = next_cp(run.text, i, cp);
+                const int cw = std::max(1, text_width(run.text.substr(i, len)));
+                i += len;
+                const int x = col - left;
+                col += cw;
+                if (x >= 0 && x + cw <= std::min(W, cols)) cv.put(x, r, cp, cw, st);
+            }
+        }
+    }
+    if (shot.cursor) {
+        const int cy = static_cast<int>(shot.cursor_row) - top, cx = static_cast<int>(shot.cursor_col) - left;
+        if (cy >= 0 && cy < H && cx >= 0 && cx < W) {
+            const char32_t under = cv.cp_at(cx, cy);
+            cv.put(cx, cy, under ? under : U' ', 1, Style{c::crust, acc, false});
+        }
+    }
+}
+
+/// A box with a rounded border, for what has no screen to show.
+void box(Canvas& cv, int x, int y, int w, int h) {
+    for (int r = y; r < y + h; ++r) cv.fill(x, r, w, Style{c::text, c::base});
+    const Style b{c::surface2, c::base};
+    for (int k = x + 1; k < x + w - 1; ++k) {
+        cv.text(k, y, "─", b);
+        cv.text(k, y + h - 1, "─", b);
+    }
+    for (int r = y + 1; r < y + h - 1; ++r) {
+        cv.text(x, r, "│", b);
+        cv.text(x + w - 1, r, "│", b);
+    }
+    cv.text(x, y, "╭", b);
+    cv.text(x + w - 1, y, "╮", b);
+    cv.text(x, y + h - 1, "╰", b);
+    cv.text(x + w - 1, y + h - 1, "╯", b);
+}
+
+}  // namespace
+
+Canvas staged(const PanelView& v, int W, int H) {
+    acc = v.accent;
+    acc2 = v.accent2;
+    static const proto::Windows empty;
+    static const std::vector<Machine> no_machines;
+    static const std::vector<Found> no_found;
+    const proto::Windows& ws = v.windows ? *v.windows : empty;
+    const auto& machines = v.machines ? *v.machines : no_machines;
+    g_machines = &machines;
+    const auto& found = v.found ? *v.found : no_found;
+    const std::vector<Item> items = panel_items(ws, machines);
+    const int n = static_cast<int>(items.size()), nfound = static_cast<int>(found.size());
+    const bool zoom = v.zoom && v.mode == PanelMode::list;
+    const bool search = v.mode == PanelMode::search;
+    const bool aside = v.mode == PanelMode::keys || v.mode == PanelMode::settings;  // pages with nothing to preview
+
+    // what's shown: the row under the mouse, else the selection
+    int show = v.hover.hit == Hit::row || v.hover.hit == Hit::row_rename || v.hover.hit == Hit::row_close ? v.hover.index : v.selected;
+    const Found* picked = nullptr;
+    if (search) {
+        const int f = v.hover.hit == Hit::found ? v.hover.index : v.selected;
+        picked = f >= 0 && f < nfound ? &found[static_cast<std::size_t>(f)] : nullptr;
+        show = picked ? picked->item : -2;
+    }
+    const auto tab_of = [&](int i) -> std::pair<const proto::WindowInfo*, const proto::TabInfo*> {
+        if (i < 0 || i >= n) return {nullptr, nullptr};
+        const Item it = items[static_cast<std::size_t>(i)];
+        if (it.machine >= 0 || it.window < 0) return {nullptr, nullptr};
+        const auto& w = ws.list[static_cast<std::size_t>(it.window)];
+        if (it.tab >= 0) return {&w, &w.tabs[static_cast<std::size_t>(it.tab)]};
+        for (const auto& t : w.tabs)
+            if (t.id == w.active) return {&w, &t};
+        return {&w, w.tabs.empty() ? nullptr : &w.tabs.front()};
+    };
+    auto [win, tab] = aside ? std::pair<const proto::WindowInfo*, const proto::TabInfo*>{} : tab_of(show);
+    const bool real = tab != nullptr;
+    if (!real)  // nothing with a screen selected: the tab you're on, dimmed, behind
+        for (int i = 0; i < n && !tab; ++i) {
+            const auto [w2, t2] = tab_of(i);
+            if (w2 && t2 && w2->id == v.current_window && t2->id == v.current_tab) win = w2, tab = t2;
+        }
+
+    Canvas cv(W, H, Style{proto::kDefaultColor, proto::kDefaultColor});
+    if (tab) {
+        // this terminal's own tab, before the server's preview of it arrives: the screen it's showing
+        const bool own = win && win->id == v.current_window && tab->id == v.current_tab;
+        paint_screen(cv, tab->screen.rows.empty() && own && v.here ? *v.here : tab->screen, W, H);
+    }
+    cv.hit_rect(0, 0, W, H, Target{Hit::preview, real ? show : -1});
+    if (!real) cv.shade(0, 0, W, H, c::crust, 0.6f);
+
+    // the pill, top right: what you're looking at
+    if (real) {
+        const bool live = v.now_ms - tab->active_ms < 2000;
+        std::string lead;
+        if (zoom) {
+            int k = 0, total = 0;
+            for (int i = 0; i < n; ++i)
+                if (items[static_cast<std::size_t>(i)].tab >= 0) {
+                    ++total;
+                    if (i <= show) k = total;
+                }
+            lead = " ‹ " + std::to_string(std::max(k, 1)) + "/" + std::to_string(total) + " ›";
+        }
+        const std::string name = lead + " " + fit(win->name, 20) + " › " + fit(tab->label, 24) + " ";
+        const std::string title = tab->title.empty() || tab->title == tab->label ? std::string{} : " " + fit(tab->title, 30) + " ";
+        const std::string state = std::string(live ? " ● live " : " ") + std::to_string(tab->size.cols) + "×" + std::to_string(tab->size.rows) + " ";
+        const std::string hint = zoom ? " ↑↓ flip  ↵ open  space back " : "";
+        const int pw = text_width(name) + text_width(title) + text_width(state) + text_width(hint);
+        int x = std::max(0, W - pw - 1);
+        const int x0 = x;
+        x = cv.text(x, 0, name, Style{c::crust, acc, true});
+        cv.tint_bg(x0, 0, x - x0, acc, acc2);
+        if (!title.empty()) x = cv.text(x, 0, title, Style{c::subtext1, c::surface0});
+        const int sx = x;
+        x = cv.text(x, 0, state, Style{c::overlay1, c::surface0});
+        if (live) cv.recolor(sx + 1, 0, c::green, c::surface0);
+        if (!hint.empty()) cv.text(x, 0, hint, Style{c::text, c::surface1});
+        cv.shade(x0 + 1, 1, pw, 1, c::crust, 0.35f);  // a soft shadow under it
+    }
+
+    // what has no screen: a box that says what ↵ will do
+    if (!real && !aside) {
+        const int bw = std::min(W - 8, 72), bh = std::min(12, std::max(6, H / 2 - 2));
+        const int bx = (W - bw) / 2, by = std::max(1, (H - stage_card(W, H, search ? nfound : n).h) / 2 - bh / 2);
+        box(cv, bx, by, bw, bh);
+        PanelLayout pl;
+        pl.pv_x = bx + 3;
+        pl.pv_y = by + 1;
+        pl.pv_w = bw - 6;
+        pl.pv_h = bh - 2;
+        if (search && picked) {
+            cv.text(pl.pv_x, pl.pv_y, picked->title, Style{c::lavender, c::base, true}, {}, pl.pv_x + pl.pv_w);
+            std::string about = picked->about.empty() ? picked->detail : picked->about;
+            int y = pl.pv_y + 2;
+            while (!about.empty() && y < pl.pv_y + pl.pv_h - 1) {
+                std::string line = fit(about, pl.pv_w);
+                if (text_width(about) > pl.pv_w) {
+                    line = line.substr(0, line.size() - 3);
+                    if (const auto sp = line.rfind(' '); sp != line.npos && sp > 8) line.resize(sp);
+                }
+                cv.text(pl.pv_x, y++, line, Style{c::subtext0, c::base}, {}, pl.pv_x + pl.pv_w);
+                about.erase(0, line.size());
+                while (!about.empty() && about.front() == ' ') about.erase(0, 1);
+            }
+            cv.text(pl.pv_x, std::min(y + 1, pl.pv_y + pl.pv_h - 1), "↵  to do it", Style{c::overlay0, c::base}, {}, pl.pv_x + pl.pv_w);
+        } else if (search && !v.input.empty()) {
+            cv.text(pl.pv_x, pl.pv_y, "＋ a new window named “" + std::string(v.input) + "”", Style{c::green, c::base, true}, {},
+                    pl.pv_x + pl.pv_w);
+            cv.text(pl.pv_x, pl.pv_y + 2, "↵  to open it", Style{c::overlay0, c::base}, {}, pl.pv_x + pl.pv_w);
+        } else {
+            paint_preview(cv, pl, ws, items, show, v.now_ms, false);
+        }
+        cv.shade(bx + 2, by + bh, bw, 1, c::crust, 0.5f);
+        cv.shade(bx + bw, by + 1, 2, bh, c::crust, 0.5f);
+    }
+
+    // the list, floating over the bottom (zoomed: out of the way)
+    if (!zoom) {
+        CardRect r = stage_card(W, H, search ? nfound : n);
+        if (aside) {  // keys and settings: a taller card, centred
+            const int rows = v.mode == PanelMode::keys ? 29 : (v.settings ? static_cast<int>(v.settings->size()) : 10) + 7;
+            r.w = std::min(W, 100);
+            r.h = std::min(H - 1, rows);
+            r.x = (W - r.w) / 2;
+            r.y = std::max(0, (H - r.h) / 2 - 1);
+        }
+        PanelView cardv = v;
+        cardv.stage = false;
+        cardv.card = true;
+        const Canvas card = panel(cardv, r.w, r.h);
+        cv.shade(r.x + 2, r.y + r.h, r.w, 1, c::crust, 0.55f);  // the shadow: below, and to the right
+        cv.shade(r.x + r.w, r.y + 1, 2, r.h, c::crust, 0.55f);
+        cv.blit(card, r.x, r.y);
     }
     return cv;
 }

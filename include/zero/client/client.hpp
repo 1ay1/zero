@@ -77,6 +77,7 @@ struct Client {
         std::string input;
         ui::Target hover;
         int panel_top = 0, panel_h = 0;  // rows the panel covers
+        bool staged = false;             // the panel is the stage: the selected tab full size, the list floating
         bool zoom = false;               // the preview fills the panel
         int scroll_off = 0, scroll_total = 0;
         bool history = false;            // the tab's history is shown (scrolled, or searching)

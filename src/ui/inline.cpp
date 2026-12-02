@@ -162,6 +162,37 @@ void Canvas::recolor(int x, int y, std::uint32_t fg, std::uint32_t bg) {
     st.bg = bg;
 }
 
+void Canvas::blit(const Canvas& src, int x, int y) {
+    for (int r = 0; r < src.h_; ++r) {
+        const int ty = y + r;
+        if (ty < 0 || ty >= h_) continue;
+        for (int c = 0; c < src.w_; ++c) {
+            const int tx = x + c;
+            if (tx < 0 || tx >= w_) continue;
+            auto& dst = cells_[static_cast<std::size_t>(ty * w_ + tx)];
+            // landing on half of a wide glyph: blank its other half
+            if (c == 0 && dst.width == 0 && tx > 0) cells_[static_cast<std::size_t>(ty * w_ + tx - 1)].cp = U' ',
+                                                    cells_[static_cast<std::size_t>(ty * w_ + tx - 1)].width = 1;
+            dst = src.cells_[static_cast<std::size_t>(r * src.w_ + c)];
+            hits_[static_cast<std::size_t>(ty * w_ + tx)] = src.hits_[static_cast<std::size_t>(r * src.w_ + c)];
+        }
+        const int after = x + src.w_;  // a wide glyph cut by the right edge
+        if (after < w_ && after >= 0 && cells_[static_cast<std::size_t>(ty * w_ + after)].width == 0)
+            cells_[static_cast<std::size_t>(ty * w_ + after)] = {U' ', 1, cells_[static_cast<std::size_t>(ty * w_ + after)].st};
+    }
+}
+
+void Canvas::shade(int x, int y, int w, int h, std::uint32_t into, float t) {
+    for (int r = std::max(y, 0); r < std::min(y + h, h_); ++r)
+        for (int c = std::max(x, 0); c < std::min(x + w, w_); ++c) {
+            auto& st = cells_[static_cast<std::size_t>(r * w_ + c)].st;
+            const std::uint32_t fg = st.fg == proto::kDefaultColor ? 0xcdd6f4 : st.fg;  // the terminal's defaults, as Mocha
+            const std::uint32_t bg = st.bg == proto::kDefaultColor ? 0x1e1e2e : st.bg;
+            st.fg = mix(fg, into, t);
+            st.bg = mix(bg, into, t);
+        }
+}
+
 char32_t Canvas::cp_at(int x, int y) const {
     if (x < 0 || y < 0 || x >= w_ || y >= h_) return 0;
     return cells_[static_cast<std::size_t>(y * w_ + x)].cp;
@@ -177,7 +208,20 @@ Target Canvas::hit(int x, int y) const {
     return hits_[static_cast<std::size_t>(y * w_ + x)];
 }
 
-std::string Canvas::render(int row0) const {
+std::string Canvas::render(int row0) const { return render_rows(row0, std::vector<bool>(static_cast<std::size_t>(h_), true)); }
+
+std::string Canvas::render_diff(const Canvas& prev, int row0) const {
+    if (prev.w_ != w_ || prev.h_ != h_) return render(row0);
+    std::vector<bool> which(static_cast<std::size_t>(h_), false);
+    bool any = false;
+    for (int y = 0; y < h_; ++y)
+        for (int x = 0; x < w_ && !which[static_cast<std::size_t>(y)]; ++x)
+            if (!(cells_[static_cast<std::size_t>(y * w_ + x)] == prev.cells_[static_cast<std::size_t>(y * w_ + x)]))
+                which[static_cast<std::size_t>(y)] = any = true;
+    return any ? render_rows(row0, which) : std::string{};
+}
+
+std::string Canvas::render_rows(int row0, const std::vector<bool>& which) const {
     std::string out;
     out.reserve(static_cast<std::size_t>(w_ * h_) * 6);
     const auto sgr = [&](const Style& s) {
@@ -193,6 +237,7 @@ std::string Canvas::render(int row0) const {
         else out += ";48;2;" + std::to_string(s.bg >> 16) + ";" + std::to_string((s.bg >> 8) & 255) + ";" + std::to_string(s.bg & 255) + "m";
     };
     for (int y = 0; y < h_; ++y) {
+        if (!which[static_cast<std::size_t>(y)]) continue;
         out += "\x1b[" + std::to_string(row0 + y + 1) + ";1H";
         const Style* cur = nullptr;
         for (int x = 0; x < w_; ++x) {

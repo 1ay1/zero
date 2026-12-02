@@ -72,17 +72,26 @@ public:
     void fade(int x, int y, int w, int h, std::uint32_t into, bool left, bool right, bool top, bool bottom);
     [[nodiscard]] char32_t cp_at(int x, int y) const;
     void recolor(int x, int y, std::uint32_t fg, std::uint32_t bg);
+    /// Copy `src` (cells and hits) onto this canvas at (x, y).
+    void blit(const Canvas& src, int x, int y);
+    /// Darken the rect toward `into` by `t` (0..1): shadows, dimming.
+    void shade(int x, int y, int w, int h, std::uint32_t into, float t);
     [[nodiscard]] Target hit(int x, int y) const;
     /// Bytes that draw the canvas with its top-left at screen row `row0`
     /// (0-based), column 0. Assumes origin mode off and a plain state.
     [[nodiscard]] std::string render(int row0) const;
+    /// Only the rows that differ from `prev` (drawn at the same place):
+    /// what changes when the selection moves, not the whole window again.
+    [[nodiscard]] std::string render_diff(const Canvas& prev, int row0) const;
 
 private:
     struct Cell {
         char32_t cp = U' ';
         std::uint8_t width = 1;  // 0 = right half of a wide glyph
         Style st;
+        constexpr bool operator==(const Cell&) const = default;
     };
+    [[nodiscard]] std::string render_rows(int row0, const std::vector<bool>& which) const;
     int w_ = 0, h_ = 0;
     std::vector<Cell> cells_;
     std::vector<Target> hits_;
@@ -170,6 +179,9 @@ struct PanelView {
     std::string_view settings_path;
     bool zoom = false;             // the preview fills the panel
     const std::vector<Found>* found = nullptr;  // search mode: the results
+    bool stage = false;            // the selected tab fills the window, real size; the list floats over it
+    const proto::ScreenShot* here = nullptr;  // this terminal's own screen (until the server's previews arrive)
+    bool card = false;             // (internal) the floating list: no preview of its own
     const std::vector<Machine>* machines = nullptr;
 };
 /// Where things go in a panel of `width` x `height`, at any width: wide,
@@ -186,6 +198,14 @@ struct PanelLayout {
 /// How many list rows a panel of `width` x `height` shows.
 [[nodiscard]] int panel_list_rows(int height, int width = 0, int items = 0);
 [[nodiscard]] Canvas panel(const PanelView& v, int width, int height);
+
+/// Staged: where the floating list sits on a `width` x `height` stage.
+struct CardRect {
+    int x = 0, y = 0, w = 0, h = 0;
+};
+[[nodiscard]] CardRect stage_card(int width, int height, int items);
+/// A terminal big enough to stage the preview behind the menu.
+[[nodiscard]] constexpr bool can_stage(int cols, int rows) { return cols >= 60 && rows >= 14; }
 
 /// Fullscreen scrolling: a tab's history (`hv`), `width` x `height`, in its
 /// own colours on the terminal's default ones, with a pill saying where you
