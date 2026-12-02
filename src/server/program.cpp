@@ -1,7 +1,14 @@
-// The server's pure logic: sessions, clients, attach/switch, and the choice
+// The server's pure logic: windows and their tabs, clients, and the choice
 // between passthrough (native scrollback) and repaint. No fd in sight.
+//
+// A window is what a terminal shows; it holds tabs, each a shell. A terminal
+// that runs `zero` gets a window of its own (the most recent window nobody is
+// looking at, or a new one); detaching leaves the window and all its tabs
+// running. Two terminals can show the same window (`zero <name>` on both):
+// they follow each other's tab, like a mirrored screen.
 
 #include <algorithm>
+#include <cstdlib>
 #include <toe/term/update.hpp>
 
 #include "zero/server/server.hpp"
@@ -22,13 +29,13 @@ struct Fx {
     void send(const Client& c, const proto::ServerMsg& msg) {
         std::string f;
         wire::append_frame(f, msg);
-        cmds.emplace_back(ToClient{c.id, c.session, std::move(f)});
+        cmds.emplace_back(ToClient{c.id, c.tab, std::move(f)});
     }
     void output(const Client& c, std::string bytes) {
         if (!bytes.empty()) send(c, proto::Output{std::move(bytes)});
     }
-    void notice(const Client& c, proto::Level lv, std::string session, std::string text) {
-        send(c, proto::Notice{lv, std::move(session), std::move(text)});
+    void notice(const Client& c, proto::Level lv, std::string where, std::string text) {
+        send(c, proto::Notice{lv, std::move(where), std::move(text)});
     }
     Cmd done() {
         if (cmds.empty()) return Cmd::none();
@@ -37,24 +44,56 @@ struct Fx {
     }
 };
 
-std::string prefix_of(const Session& s) { return "[" + s.name + "] "; }
+// ── lookups ───────────────────────────────────────────────────────────────
 
-Session* find(Model& m, SessionId id) {
-    auto it = m.sessions.find(id);
-    return it == m.sessions.end() ? nullptr : &it->second;
+Tab* find_tab(Model& m, TabId id) {
+    auto it = m.tabs.find(id);
+    return it == m.tabs.end() ? nullptr : &it->second;
 }
 
-Session* find(Model& m, std::string_view name) {
-    for (auto& [_, s] : m.sessions)
-        if (s.name == name) return &s;
+Window* find_window(Model& m, WindowId id) {
+    auto it = m.windows.find(id);
+    return it == m.windows.end() ? nullptr : &it->second;
+}
+
+Window* find_window(Model& m, std::string_view name) {
+    for (auto& [_, w] : m.windows)
+        if (w.name == name) return &w;
     return nullptr;
 }
 
-Session* most_recent(Model& m, SessionId except = {}) {
-    Session* best = nullptr;
-    for (auto& [id, s] : m.sessions)
-        if (id != except && (!best || s.used > best->used)) best = &s;
+std::uint32_t clients_of(const Model& m, WindowId wid) {
+    std::uint32_t n = 0;
+    for (const auto& [_, c] : m.clients) n += c.attach_mode && c.window == wid;
+    return n;
+}
+
+std::uint32_t viewers_of(const Model& m, TabId tid) {
+    std::uint32_t n = 0;
+    for (const auto& [_, c] : m.clients) n += c.attach_mode && c.tab == tid;
+    return n;
+}
+
+/// The window a bare `zero` should bring back: the most recent one no
+/// terminal is showing (a second terminal gets its own window, like a
+/// browser's "new window", instead of mirroring the first).
+Window* most_recent_free(Model& m) {
+    Window* best = nullptr;
+    for (auto& [id, w] : m.windows)
+        if (clients_of(m, id) == 0 && (!best || w.used > best->used)) best = &w;
     return best;
+}
+
+template <class F>
+void each_viewer(Model& m, TabId tid, F&& f) {
+    for (auto& [_, c] : m.clients)
+        if (c.attach_mode && c.tab == tid) f(c);
+}
+
+template <class F>
+void each_client_of(Model& m, WindowId wid, F&& f) {
+    for (auto& [_, c] : m.clients)
+        if (c.attach_mode && c.window == wid) f(c);
 }
 
 std::string base_name(std::string_view path) {
@@ -67,37 +106,62 @@ std::string base_name(std::string_view path) {
     return b;
 }
 
-std::string unique_name(Model& m, std::string want, std::string_view cwd) {
+std::string unique_window_name(Model& m, std::string want, std::string_view cwd) {
     if (want.empty()) want = base_name(cwd);
     if (want.empty()) want = "main";
-    if (!find(m, want)) return want;
+    if (!find_window(m, want)) return want;
     for (int i = 2;; ++i) {
         std::string n = want + "-" + std::to_string(i);
-        if (!find(m, n)) return n;
+        if (!find_window(m, n)) return n;
     }
 }
 
-template <class F>
-void each_client_of(Model& m, SessionId sid, F&& f) {
-    for (auto& [_, c] : m.clients)
-        if (c.attach_mode && c.session == sid) f(c);
+std::string tab_cwd(const Tab& t) {
+    std::string cwd = t.term->working_dir.empty() ? t.cwd : t.term->working_dir;
+    if (cwd.starts_with("file://")) {  // OSC 7 gives a URI: file://host/path
+        const auto slash = cwd.find('/', 7);
+        cwd = slash == cwd.npos ? std::string{} : cwd.substr(slash);
+    }
+    return cwd;
 }
 
-std::uint32_t clients_of(const Model& m, SessionId sid) {
-    std::uint32_t n = 0;
-    for (const auto& [_, c] : m.clients) n += c.attach_mode && c.session == sid;
-    return n;
+bool is_shell(std::string_view p) {
+    static constexpr std::string_view shells[] = {"bash", "zsh", "fish", "sh", "dash", "nu", "elvish", "xonsh", "ksh", "tcsh"};
+    return p.empty() || std::ranges::find(shells, p) != std::end(shells);
 }
 
-/// The session takes `size`. Clients of that size keep passthrough (their
+/// What a tab is called: its name if you gave it one, else what runs in it,
+/// else where it is -- like a terminal emulator's tab title.
+std::string label_of(const Tab& t) {
+    if (!t.name.empty()) return t.name;
+    if (!is_shell(t.program)) return t.program;
+    std::string b = base_name(tab_cwd(t));
+    if (const char* home = std::getenv("HOME"); home && tab_cwd(t) == home) b = "~";
+    return b.empty() ? std::string("shell") : b;
+}
+
+std::string where(const Model& m, const Tab& t) {
+    const auto it = m.windows.find(t.window);
+    const std::string w = it == m.windows.end() ? std::string{} : it->second.name;
+    return w.empty() ? label_of(t) : w + " · " + label_of(t);
+}
+
+std::string title_prefix(const Model& m, const Tab& t) {
+    const auto it = m.windows.find(t.window);
+    return it == m.windows.end() ? std::string{} : "[" + it->second.name + "] ";
+}
+
+// ── tabs and the terminals showing them ───────────────────────────────────
+
+/// The tab takes `size`. Viewers of that size keep passthrough (their
 /// terminal reflowed natively, just like the program's view did); the rest
 /// become mirrors until they're the active one again.
-void resize_session(Model& m, Session& s, proto::Size size, Fx& fx) {
-    if (size.cols < 2 || size.rows < 2 || s.size == size) return;
-    toe::term::resize(*s.term, toe::Extent{size.cols, size.rows});
-    s.size = size;
-    fx.cmds.emplace_back(SizePty{s.id, size});
-    each_client_of(m, s.id, [&](Client& c) {
+void resize_tab(Model& m, Tab& t, proto::Size size, Fx& fx) {
+    if (size.cols < 2 || size.rows < 2 || t.size == size) return;
+    toe::term::resize(*t.term, toe::Extent{size.cols, size.rows});
+    t.size = size;
+    fx.cmds.emplace_back(SizePty{t.id, size});
+    each_viewer(m, t.id, [&](Client& c) {
         if (c.size != size) {
             c.synced = false;
             c.dirty = true;
@@ -105,113 +169,166 @@ void resize_session(Model& m, Session& s, proto::Size size, Fx& fx) {
     });
 }
 
-/// Bring a client's terminal in line with a session: history into native
+/// Bring a client's terminal in line with a tab: history into native
 /// scrollback, then the screen, the modes and the cursor.
-void resync(Client& c, Session& s, bool clear, Fx& fx) {
+void resync(const Model& m, Client& c, Tab& t, bool clear, Fx& fx) {
+    const std::string tp = title_prefix(m, t);
     c.filter->reset();
-    c.filter->set_title_prefix(prefix_of(s));
-    fx.output(c, term::render_full(*s.term, {.clear_scrollback = clear,
-                                             .history = c.history,
-                                             .title_prefix = prefix_of(s)}));
+    c.filter->set_title_prefix(tp);
+    fx.output(c, term::render_full(*t.term, {.clear_scrollback = clear, .history = c.history, .title_prefix = tp}));
     c.synced = true;
     c.dirty = false;
-    c.primary_valid = !s.term->screen.on_alt_screen();
+    c.primary_valid = !t.term->screen.on_alt_screen();
 }
 
-void attach(Model& m, Client& c, Session& s, bool clear, Fx& fx) {
-    if (c.session && c.session != s.id) c.previous = c.session;
-    c.session = s.id;
-    s.used = ++m.clock;
-    s.bell = false;
-    resize_session(m, s, c.size, fx);  // the attaching client is the active one
-    fx.send(c, proto::Attached{s.id.v, s.name});
-    resync(c, s, clear, fx);
+/// Show `t` in terminal `c`.
+void show(Model& m, Client& c, Tab& t, bool clear, Fx& fx) {
+    c.window = t.window;
+    c.tab = t.id;
+    t.used = ++m.clock;
+    t.bell = false;
+    resize_tab(m, t, c.size, fx);  // the terminal that looks is the one in charge
+    const Window* w = find_window(m, t.window);
+    fx.send(c, proto::Attached{t.window.v, w ? w->name : std::string{}, t.id.v});
+    resync(m, c, t, clear, fx);
 }
 
-Session& create_session(Model& m, std::string name, proto::Size size, std::string cwd,
-                        std::vector<std::string> command, const Client& who, std::int64_t now, Fx& fx) {
-    const SessionId id{m.next_session++};
+/// Window `w` now shows tab `t`: every terminal showing the window follows.
+void select_tab(Model& m, Window& w, Tab& t, Fx& fx) {
+    if (w.active != t.id) {
+        w.previous = w.active;
+        w.active = t.id;
+    }
+    w.used = ++m.clock;
+    each_client_of(m, w.id, [&](Client& c) {
+        if (c.tab != t.id) show(m, c, t, true, fx);
+    });
+    m.dirty = true;
+}
+
+Tab& create_tab(Model& m, Window& w, proto::Size size, std::string cwd, std::vector<std::string> command,
+                const Client& who, std::int64_t now, Fx& fx) {
+    const TabId id{m.next_tab++};
     if (size.cols < 2 || size.rows < 2) size = {80, 24};
     toe::term::Config cfg;
     cfg.scrollback_lines = kScrollback;
-    // The session's size is the attached terminal's; a program can't resize
-    // the user's window from inside a multiplexer.
+    // The tab's size is the attached terminal's; a program can't resize the
+    // user's window from inside a multiplexer.
     cfg.allow_resize_requests = false;
-    Session s;
-    s.id = id;
-    s.name = unique_name(m, std::move(name), cwd);
-    s.term = std::make_shared<toe::term::Model>(cfg, toe::Extent{size.cols, size.rows});
-    s.term->title.clear();  // toe's default title is "toe"; ours is the program's, or nothing
-    s.cwd = cwd;
-    s.size = size;
-    s.created_ms = s.active_ms = now;
-    s.used = ++m.clock;
+    Tab t;
+    t.id = id;
+    t.window = w.id;
+    t.term = std::make_shared<toe::term::Model>(cfg, toe::Extent{size.cols, size.rows});
+    t.term->title.clear();  // toe's default title is "toe"; ours is the program's, or nothing
+    t.cwd = cwd;
+    t.size = size;
+    t.created_ms = t.active_ms = now;
+    t.used = ++m.clock;
 
     sys::SpawnSpec spec;
     spec.argv = std::move(command);
     spec.cwd = std::move(cwd);
     spec.size = size;
-    spec.env.push_back("ZERO_SESSION=" + s.name);
+    spec.env.push_back("ZERO_WINDOW=" + w.name);
     // Bytes reach the user's real terminal untouched, so programs must target
     // THAT terminal: its TERM, not an emulator's lowest common denominator.
     spec.env.push_back("TERM=" + (who.term.empty() ? std::string("xterm-256color") : who.term));
     if (!who.colorterm.empty()) spec.env.push_back("COLORTERM=" + who.colorterm);
     fx.cmds.emplace_back(Spawn{id, std::move(spec)});
-    return m.sessions.emplace(id, std::move(s)).first->second;
+    // a new tab opens right after the one you're on (as browsers do)
+    auto at = std::ranges::find(w.tabs, w.active);
+    w.tabs.insert(at == w.tabs.end() ? w.tabs.end() : at + 1, id);
+    if (!w.active) w.active = id;
+    m.dirty = true;
+    return m.tabs.emplace(id, std::move(t)).first->second;
 }
 
-proto::Sessions listing(const Model& m) {
-    proto::Sessions out;
-    for (const auto& [id, s] : m.sessions) {
-        proto::SessionInfo i;
-        i.id = id.v;
-        i.name = s.name;
-        i.title = s.term->title;
-        i.cwd = s.term->working_dir.empty() ? s.cwd : s.term->working_dir;
-        i.size = s.size;
-        i.clients = clients_of(m, id);
-        i.created_ms = s.created_ms;
-        i.active_ms = s.active_ms;
-        i.bell = s.bell;
-        i.alt_screen = s.term->screen.on_alt_screen();
-        i.running = s.term->commands.in_progress() != nullptr;
-        i.program = s.program;
-        i.preview = term::plain_tail(*s.term, 14, 160);
-        out.list.push_back(std::move(i));
+Window& create_window(Model& m, std::string name, std::string_view cwd, std::int64_t now) {
+    const WindowId id{m.next_window++};
+    Window w;
+    w.id = id;
+    w.name = unique_window_name(m, std::move(name), cwd);
+    w.created_ms = now;
+    w.used = ++m.clock;
+    m.dirty = true;
+    return m.windows.emplace(id, std::move(w)).first->second;
+}
+
+proto::Windows listing(const Model& m) {
+    proto::Windows out;
+    for (const auto& [wid, w] : m.windows) {
+        proto::WindowInfo wi;
+        wi.id = wid.v;
+        wi.name = w.name;
+        wi.clients = clients_of(m, wid);
+        wi.created_ms = w.created_ms;
+        wi.active = w.active.v;
+        for (const TabId tid : w.tabs) {
+            const auto it = m.tabs.find(tid);
+            if (it == m.tabs.end()) continue;
+            const Tab& t = it->second;
+            proto::TabInfo i;
+            i.id = tid.v;
+            i.name = t.name;
+            i.label = label_of(t);
+            i.title = t.term->title;
+            i.cwd = tab_cwd(t);
+            i.size = t.size;
+            i.created_ms = t.created_ms;
+            i.active_ms = t.active_ms;
+            i.bell = t.bell;
+            i.alt_screen = t.term->screen.on_alt_screen();
+            i.running = t.term->commands.in_progress() != nullptr;
+            i.program = t.program;
+            i.preview = term::plain_tail(*t.term, 14, 160);
+            wi.active_ms = std::max(wi.active_ms, t.active_ms);
+            wi.tabs.push_back(std::move(i));
+        }
+        out.list.push_back(std::move(wi));
     }
     return out;
 }
 
-/// A session is gone (its pty closed, or it was killed). Its clients move to
-/// the most recent other session, or are told goodbye.
-Cmd end_session(Model& m, SessionId sid, std::string_view why, Fx& fx) {
-    auto it = m.sessions.find(sid);
-    if (it == m.sessions.end()) return fx.done();
-    const std::string name = it->second.name;
-    m.sessions.erase(it);
-    for (auto& [_, c] : m.clients) {
-        if (c.previous == sid) c.previous = {};
-        if (!c.attach_mode || c.session != sid) continue;
-        c.session = {};
-        if (Session* next = most_recent(m)) {
-            attach(m, c, *next, true, fx);
-            fx.notice(c, proto::Level::info, name, "session " + name + " " + std::string(why));
-        } else {
-            fx.send(c, proto::Bye{"session " + name + " " + std::string(why), true});
-            fx.cmds.emplace_back(DropClient{c.id});
+/// A tab is gone (its shell exited, or it was closed). Its window shows a
+/// neighbour; a window with no tabs left closes, and its terminals are told.
+void end_tab(Model& m, TabId tid, std::string_view why, Fx& fx) {
+    auto it = m.tabs.find(tid);
+    if (it == m.tabs.end()) return;
+    const WindowId wid = it->second.window;
+    const std::string label = where(m, it->second);
+    m.tabs.erase(it);
+    m.dirty = true;
+    if (Window* w = find_window(m, wid)) {
+        auto pos = std::ranges::find(w->tabs, tid);
+        const std::size_t idx = static_cast<std::size_t>(pos - w->tabs.begin());
+        if (pos != w->tabs.end()) w->tabs.erase(pos);
+        if (w->previous == tid) w->previous = {};
+        if (w->tabs.empty()) {
+            const std::string name = w->name;
+            each_client_of(m, wid, [&](Client& c) {
+                fx.send(c, proto::Bye{"window " + name + " closed", true});
+                fx.cmds.emplace_back(DropClient{c.id});
+                c.window = {};
+                c.tab = {};
+            });
+            m.windows.erase(wid);
+        } else if (w->active == tid) {
+            // the last-used tab if there is one, else the one that slid into place
+            TabId next = w->previous && find_tab(m, w->previous) ? w->previous : w->tabs[std::min(idx, w->tabs.size() - 1)];
+            w->active = {};
+            if (Tab* t = find_tab(m, next)) select_tab(m, *w, *t, fx);
+            (void)why;
         }
     }
-    if (m.sessions.empty() && !m.shutting_down) {
-        fx.cmds.push_back(Cmd::quit(0));  // last session gone: the server's job is done
-    }
-    return fx.done();
+    if (m.tabs.empty() && !m.shutting_down) fx.cmds.push_back(Cmd::quit(0));  // nothing left to keep alive
+    (void)label;
 }
 
 /// The client typed or attached with a size: it's now the one in charge.
-void make_active(Model& m, Client& c, Session& s, Fx& fx) {
-    if (c.synced && c.size == s.size) return;
-    resize_session(m, s, c.size, fx);
-    resync(c, s, true, fx);
+void make_active(Model& m, Client& c, Tab& t, Fx& fx) {
+    if (c.synced && c.size == t.size) return;
+    resize_tab(m, t, c.size, fx);
+    resync(m, c, t, true, fx);
 }
 
 std::string first_line(std::string s, std::size_t max) {
@@ -235,7 +352,17 @@ struct OnClient {
     Fx& fx;
     std::int64_t now;
 
-    Session* current() { return c.session ? find(m, c.session) : nullptr; }
+    Tab* current() { return c.tab ? find_tab(m, c.tab) : nullptr; }
+    Window* window() { return c.window ? find_window(m, c.window) : nullptr; }
+
+    void open_window(Window& w) {
+        Tab* t = find_tab(m, w.active);
+        if (!t && !w.tabs.empty()) t = find_tab(m, w.tabs.front());
+        if (!t) return;
+        w.active = t->id;
+        w.used = ++m.clock;
+        show(m, c, *t, true, fx);
+    }
 
     void operator()(const proto::Hello& h) {
         c.hello = true;
@@ -245,128 +372,151 @@ struct OnClient {
         c.history = h.history;
         if (h.mode != proto::HelloMode::attach) return;
         c.attach_mode = true;
-        Session* s = h.session.empty() ? most_recent(m) : find(m, h.session);
-        if (!s) {
-            if (!h.create) {
-                fx.send(c, proto::Bye{"no session named '" + h.session + "'", false});
+        Window* w = h.window.empty() ? most_recent_free(m) : find_window(m, h.window);
+        if (!w) {
+            if (!h.window.empty() && !h.create) {
+                fx.send(c, proto::Bye{"no window named '" + h.window + "'", false});
                 fx.cmds.emplace_back(DropClient{c.id});
                 return;
             }
-            s = &create_session(m, h.session, h.size, h.cwd, h.command, c, now, fx);
+            w = &create_window(m, h.window, h.cwd, now);
+            create_tab(m, *w, h.size, h.cwd, h.command, c, now, fx);
         }
-        attach(m, c, *s, false, fx);
+        open_window(*w);
     }
 
     void operator()(const proto::Input& in) {
-        Session* s = current();
-        if (!s || in.bytes.empty()) return;
-        make_active(m, c, *s, fx);
-        fx.cmds.emplace_back(ToPty{s->id, in.bytes});
+        Tab* t = current();
+        if (!t || in.bytes.empty()) return;
+        make_active(m, c, *t, fx);
+        fx.cmds.emplace_back(ToPty{t->id, in.bytes});
     }
 
     void operator()(const proto::Resize& r) {
         const bool was_active = c.synced;
         c.size = r.size;
-        Session* s = current();
-        if (!s) return;
+        Tab* t = current();
+        if (!t) return;
         if (was_active) {
-            resize_session(m, *s, r.size, fx);
-        } else if (r.size == s->size) {
-            resync(c, *s, true, fx);
+            resize_tab(m, *t, r.size, fx);
+        } else if (r.size == t->size) {
+            resync(m, c, *t, true, fx);
         } else {
             c.dirty = true;
         }
     }
 
-    void operator()(const proto::Switch& sw) {
-        Session* s = find(m, sw.name);
-        if (!s) return fx.notice(c, proto::Level::error, sw.name, "no session named '" + sw.name + "'");
-        if (s->id == c.session) return;
-        attach(m, c, *s, true, fx);
+    void operator()(const proto::SelectTab& st) {
+        Window* w = window();
+        Tab* t = find_tab(m, TabId{st.tab});
+        if (!w || !t || t->window != w->id) return;
+        select_tab(m, *w, *t, fx);
     }
 
-    void operator()(const proto::Create& cr) {
-        if (Session* s = cr.name.empty() ? nullptr : find(m, cr.name)) {
-            if (!c.attach_mode) return fx.notice(c, proto::Level::error, cr.name, "session '" + cr.name + "' exists");
-            if (s->id != c.session) attach(m, c, *s, true, fx);
-            return;
-        }
-        std::string cwd = cr.cwd;
+    void operator()(const proto::NewTab& nt) {
+        Window* w = window();
+        if (!w) return;
+        std::string cwd = nt.cwd;
         if (cwd.empty())
-            if (Session* cur = current()) cwd = cur->term->working_dir.empty() ? cur->cwd : cur->term->working_dir;
-        if (cwd.starts_with("file://")) {  // OSC 7 gives a URI: file://host/path
-            const auto slash = cwd.find('/', 7);
-            cwd = slash == cwd.npos ? std::string{} : cwd.substr(slash);
-        }
-        Session& s = create_session(m, cr.name, c.size, cwd, cr.command, c, now, fx);
-        if (c.attach_mode) {
-            attach(m, c, s, true, fx);
-        } else {
-            fx.notice(c, proto::Level::success, s.name, "created " + s.name);
-        }
+            if (Tab* cur = current()) cwd = tab_cwd(*cur);
+        Tab& t = create_tab(m, *w, c.size, cwd, nt.command, c, now, fx);
+        select_tab(m, *w, t, fx);
+    }
+
+    void operator()(const proto::NewWindow& nw) {
+        if (!nw.name.empty() && find_window(m, nw.name))
+            return fx.notice(c, proto::Level::error, nw.name, "a window named '" + nw.name + "' exists");
+        std::string cwd = nw.cwd;
+        if (cwd.empty())
+            if (Tab* cur = current()) cwd = tab_cwd(*cur);
+        Window& w = create_window(m, nw.name, cwd, now);
+        create_tab(m, w, c.attach_mode ? c.size : proto::Size{80, 24}, cwd, nw.command, c, now, fx);
+        if (c.attach_mode) open_window(w);
+        else fx.notice(c, proto::Level::success, w.name, "opened window " + w.name);
+    }
+
+    void operator()(const proto::Open& o) {
+        Window* w = find_window(m, o.window);
+        if (!w) return fx.notice(c, proto::Level::error, o.window, "no window named '" + o.window + "'");
+        if (w->id == c.window) return;
+        open_window(*w);
     }
 
     void operator()(const proto::Rename& rn) {
-        Session* s = rn.from.empty() ? current() : find(m, rn.from);
-        if (!s) return fx.notice(c, proto::Level::error, rn.from, "no such session");
-        if (rn.to.empty() || (find(m, rn.to) && find(m, rn.to) != s))
+        if (rn.tab) {
+            Tab* t = find_tab(m, TabId{rn.tab});
+            if (!t) return fx.notice(c, proto::Level::error, "", "no such tab");
+            t->name = rn.to;  // empty: back to the automatic label
+            return;
+        }
+        Window* w = rn.window.empty() ? window() : find_window(m, rn.window);
+        if (!w) return fx.notice(c, proto::Level::error, rn.window, "no window named '" + rn.window + "'");
+        if (rn.to.empty() || (find_window(m, rn.to) && find_window(m, rn.to) != w))
             return fx.notice(c, proto::Level::error, rn.to, "name '" + rn.to + "' is taken or empty");
-        s->name = rn.to;
-        const SessionId sid = s->id;
-        each_client_of(m, sid, [&](Client& o) {
-            o.filter->set_title_prefix(prefix_of(*s));
-            fx.output(o, "\x1b]2;" + prefix_of(*s) + s->term->title + "\x1b\\");
+        w->name = rn.to;
+        each_client_of(m, w->id, [&](Client& o) {
+            if (Tab* t = find_tab(m, o.tab)) {
+                o.filter->set_title_prefix(title_prefix(m, *t));
+                fx.output(o, "\x1b]2;" + title_prefix(m, *t) + t->term->title + "\x1b\\");
+            }
+            fx.send(o, proto::Attached{w->id.v, w->name, o.tab.v});
         });
+        if (!c.attach_mode) fx.notice(c, proto::Level::success, w->name, "renamed to " + w->name);
     }
 
-    void operator()(const proto::Kill& k) {
-        Session* s = k.name.empty() ? current() : find(m, k.name);
-        if (!s) return fx.notice(c, proto::Level::error, k.name, "no such session");
-        const SessionId sid = s->id;
-        fx.cmds.emplace_back(Hangup{sid});
-        (void)end_session(m, sid, "was killed", fx);
+    void operator()(const proto::Close& cl) {
+        if (cl.tab) {
+            if (!find_tab(m, TabId{cl.tab})) return fx.notice(c, proto::Level::error, "", "no such tab");
+            fx.cmds.emplace_back(Hangup{TabId{cl.tab}});
+            end_tab(m, TabId{cl.tab}, "was closed", fx);
+            return;
+        }
+        Window* w = cl.window.empty() ? window() : find_window(m, cl.window);
+        if (!w) return fx.notice(c, proto::Level::error, cl.window, "no window named '" + cl.window + "'");
+        const std::vector<TabId> tabs = w->tabs;
+        for (const TabId t : tabs) {
+            fx.cmds.emplace_back(Hangup{t});
+            end_tab(m, t, "was closed", fx);
+        }
     }
 
     void operator()(const proto::Cycle& cy) {
-        if (m.sessions.empty()) return;
-        Session* target = nullptr;
+        Window* w = window();
+        if (!w || w->tabs.empty()) return;
+        TabId target{};
         if (cy.dir == 0) {
-            target = c.previous ? find(m, c.previous) : most_recent(m, c.session);
+            target = w->previous;
         } else {
-            auto it = m.sessions.find(c.session);
-            if (it == m.sessions.end()) it = m.sessions.begin();
-            if (cy.dir > 0) {
-                ++it;
-                if (it == m.sessions.end()) it = m.sessions.begin();
-            } else {
-                if (it == m.sessions.begin()) it = m.sessions.end();
-                --it;
-            }
-            target = &it->second;
+            auto it = std::ranges::find(w->tabs, w->active);
+            std::size_t i = it == w->tabs.end() ? 0 : static_cast<std::size_t>(it - w->tabs.begin());
+            const std::size_t n = w->tabs.size();
+            i = cy.dir > 0 ? (i + 1) % n : (i + n - 1) % n;
+            target = w->tabs[i];
         }
-        if (target && target->id != c.session) attach(m, c, *target, true, fx);
+        if (Tab* t = find_tab(m, target); t && t->id != c.tab) select_tab(m, *w, *t, fx);
     }
 
     void operator()(const proto::Detach&) {
-        const Session* s = current();
-        fx.send(c, proto::Bye{s ? "detached from " + s->name : "detached", false});
+        const Window* w = window();
+        fx.send(c, proto::Bye{w ? "detached; window " + w->name + " keeps running" : "detached", false});
         fx.cmds.emplace_back(DropClient{c.id});
     }
 
     void operator()(const proto::List&) { fx.send(c, listing(m)); }
 
     void operator()(const proto::Redraw&) {
-        if (Session* s = current()) fx.output(c, term::render_viewport(*s->term, c.size));
+        if (Tab* t = current()) fx.output(c, term::render_viewport(*t->term, c.size));
     }
 
     void operator()(const proto::Shutdown&) {
         m.shutting_down = true;
-        for (auto& [id, _] : m.sessions) fx.cmds.emplace_back(Hangup{id});
+        for (auto& [id, _] : m.tabs) fx.cmds.emplace_back(Hangup{id});
         for (auto& [_, o] : m.clients) {
             fx.send(o, proto::Bye{"server shut down", true});
             fx.cmds.emplace_back(DropClient{o.id});
         }
-        m.sessions.clear();
+        m.tabs.clear();
+        m.windows.clear();
         fx.cmds.push_back(Cmd::quit(0));
     }
 };
@@ -391,60 +541,60 @@ Cmd Server::update(Model& m, FromClient f) {
     // Anything but typing, resizing and queries can change what the tab bar shows.
     if (!std::holds_alternative<proto::Input>(f.msg) && !std::holds_alternative<proto::Resize>(f.msg) &&
         !std::holds_alternative<proto::List>(f.msg) && !std::holds_alternative<proto::Redraw>(f.msg))
-        m.sessions_dirty = true;
+        m.dirty = true;
     return fx.done();
 }
 
 Cmd Server::update(Model& m, ClientGone g) {
     m.clients.erase(g.id);
-    m.sessions_dirty = true;
+    m.dirty = true;
     return Cmd::none();
 }
 
 Cmd Server::update(Model& m, PtyData d) {
-    Session* s = find(m, d.id);
-    if (!s) return Cmd::none();
+    Tab* t = find_tab(m, d.id);
+    if (!t) return Cmd::none();
     Fx fx;
-    s->active_ms = d.now_ms;
-    toe::term::Model& t = *s->term;
-    const std::string title_before = t.title;
+    t->active_ms = d.now_ms;
+    toe::term::Model& tm = *t->term;
+    const std::string title_before = tm.title;
 
-    const bool attached = clients_of(m, s->id) > 0;
-    for (auto& cmd : toe::term::feed_output(t, d.bytes, d.now_ms)) {
+    const bool watched = viewers_of(m, t->id) > 0;
+    for (auto& cmd : toe::term::feed_output(tm, d.bytes, d.now_ms)) {
         if (auto* w = std::get_if<toe::WriteChild>(&cmd)) {
-            fx.cmds.emplace_back(ToPty{s->id, std::move(w->bytes)});
-        } else if (std::holds_alternative<toe::RingBell>(cmd) && !attached && !s->bell) {
-            s->bell = true;
-            m.sessions_dirty = true;
+            fx.cmds.emplace_back(ToPty{t->id, std::move(w->bytes)});
+        } else if (std::holds_alternative<toe::RingBell>(cmd) && !watched && !t->bell) {
+            t->bell = true;
+            m.dirty = true;
             for (auto& [_, c] : m.clients)
-                if (c.attach_mode) fx.notice(c, proto::Level::warning, s->name, "🔔 bell in " + s->name);
+                if (c.attach_mode) fx.notice(c, proto::Level::warning, where(m, *t), "🔔 bell in " + where(m, *t));
         }
     }
-    // Background activity and title changes show on every client's tab bar.
-    if (!attached || t.title != title_before) m.sessions_dirty = true;
+    // Background activity and title changes show on the tab bar.
+    if (!watched || tm.title != title_before) m.dirty = true;
 
     // A command finished while nobody was watching: say so, wherever they are.
-    if (const auto* b = t.commands.last_completed(); b && b->id != s->seen_command) {
-        s->seen_command = b->id;
-        if (!attached && b->duration_ms() >= 3000) {
-            const std::string cmd = first_line(t.screen.text_between_abs(b->input_row, b->output_row, b->input_col), 48);
+    if (const auto* b = tm.commands.last_completed(); b && b->id != t->seen_command) {
+        t->seen_command = b->id;
+        if (!watched && b->duration_ms() >= 3000) {
+            const std::string cmd = first_line(tm.screen.text_between_abs(b->input_row, b->output_row, b->input_col), 48);
             const bool ok = b->succeeded();
             const std::string text = (cmd.empty() ? std::string("command") : "`" + cmd + "`") +
                                      (ok ? " finished" : " failed (exit " + std::to_string(b->exit_code.value_or(-1)) + ")") +
-                                     " in " + s->name + " after " + human_ms(b->duration_ms());
+                                     " in " + where(m, *t) + " after " + human_ms(b->duration_ms());
             for (auto& [_, c] : m.clients)
-                if (c.attach_mode) fx.notice(c, ok ? proto::Level::success : proto::Level::error, s->name, text);
+                if (c.attach_mode) fx.notice(c, ok ? proto::Level::success : proto::Level::error, where(m, *t), text);
         }
     }
 
-    const bool alt = t.screen.on_alt_screen();
-    each_client_of(m, s->id, [&](Client& c) {
+    const bool alt = tm.screen.on_alt_screen();
+    each_viewer(m, t->id, [&](Client& c) {
         if (!c.synced) {
             c.dirty = true;
         } else if (!c.primary_valid && !alt) {
             // Attached while a full-screen program ran, so this terminal never
             // got the primary screen. The program just left: send it now.
-            resync(c, *s, true, fx);
+            resync(m, c, *t, true, fx);
         } else {
             std::string out;
             c.filter->feed(d.bytes, out);
@@ -456,26 +606,31 @@ Cmd Server::update(Model& m, PtyData d) {
 
 Cmd Server::update(Model& m, PtyClosed p) {
     Fx fx;
-    m.sessions_dirty = true;
-    return end_session(m, p.id, "exited", fx);
+    m.dirty = true;
+    end_tab(m, p.id, "exited", fx);
+    return fx.done();
 }
 
 Cmd Server::update(Model& m, Spawned s) {
-    if (Session* ss = find(m, s.id)) ss->pid = s.pid;
+    if (Tab* t = find_tab(m, s.id)) t->pid = s.pid;
     return Cmd::none();
 }
 
 Cmd Server::update(Model& m, SpawnFailed f) {
     Fx fx;
-    each_client_of(m, f.id, [&](Client& c) { fx.notice(c, proto::Level::error, "", "couldn't start shell: " + f.why); });
-    return end_session(m, f.id, "failed to start", fx);
+    each_viewer(m, f.id, [&](Client& c) { fx.notice(c, proto::Level::error, "", "couldn't start shell: " + f.why); });
+    end_tab(m, f.id, "failed to start", fx);
+    return fx.done();
 }
 
 Cmd Server::update(Model& m, Foreground f) {
-    if (Session* s = find(m, f.id)) {
-        if (s->program != f.program) m.sessions_dirty = true;
-        s->program = std::move(f.program);
-        if (!f.cwd.empty()) s->cwd = std::move(f.cwd);
+    if (Tab* t = find_tab(m, f.id)) {
+        if (t->program != f.program) m.dirty = true;  // the tab's label may change
+        t->program = std::move(f.program);
+        if (!f.cwd.empty() && f.cwd != t->cwd) {
+            t->cwd = std::move(f.cwd);
+            m.dirty = true;
+        }
     }
     return Cmd::none();
 }
@@ -485,16 +640,16 @@ Cmd Server::update(Model& m, Tick) {
     for (auto& [_, c] : m.clients) {
         if (!c.dirty) continue;
         c.dirty = false;
-        if (Session* s = find(m, c.session)) fx.output(c, term::render_viewport(*s->term, c.size));
+        if (Tab* t = find_tab(m, c.tab)) fx.output(c, term::render_viewport(*t->term, c.size));
     }
     return fx.done();
 }
 
 Cmd Server::update(Model& m, Push) {
-    if (!m.sessions_dirty) return Cmd::none();
-    m.sessions_dirty = false;
+    if (!m.dirty) return Cmd::none();
+    m.dirty = false;
     Fx fx;
-    const proto::Sessions list = listing(m);
+    const proto::Windows list = listing(m);
     for (auto& [_, c] : m.clients)
         if (c.attach_mode && c.hello) fx.send(c, list);
     return fx.done();

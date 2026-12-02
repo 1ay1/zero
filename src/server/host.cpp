@@ -57,14 +57,14 @@ public:
     void on_ready(Cx& cx, const readiness& r) {
         if (r.token == kListen) return accept_all(cx);
         const std::uint32_t id = static_cast<std::uint32_t>(r.token);
-        if (r.token & kPtyBit) return pty_ready(cx, SessionId{id}, r);
+        if (r.token & kPtyBit) return pty_ready(cx, TabId{id}, r);
         if (r.token & kClientBit) return client_ready(cx, ClientId{id}, r);
     }
 
     void on_signal(Cx&, jaal::sig s) {
         if (s != jaal::sig::child) return;
         int st = 0;
-        while (::waitpid(-1, &st, WNOHANG) > 0) {}  // reap; a session ends when its pty closes
+        while (::waitpid(-1, &st, WNOHANG) > 0) {}  // reap; a tab ends when its pty closes
     }
 
     // ── effects ─────────────────────────────────────────────────────────
@@ -73,10 +73,10 @@ public:
         auto it = conns_.find(t.id);
         if (it == conns_.end()) return;
         Conn& c = it->second;
-        c.session = t.session;
+        c.tab = t.tab;
         c.out.append(t.frames);
         flush(c);
-        if (c.pending() > kPauseAt) set_paused(t.session, true);
+        if (c.pending() > kPauseAt) set_paused(t.tab, true);
     }
 
     void handle(DropClient d) {
@@ -137,7 +137,7 @@ private:
         std::size_t out_off = 0;
         bool watching_write = false;
         bool closing = false;
-        SessionId session{};
+        TabId tab{};
         [[nodiscard]] std::size_t pending() const noexcept { return out.size() - out_off; }
     };
 
@@ -226,7 +226,7 @@ private:
     void gone(Cx& cx, ClientId id) {
         auto it = conns_.find(id);
         if (it == conns_.end()) return;
-        const SessionId sid = it->second.session;
+        const TabId sid = it->second.tab;
         conns_.erase(it);
         cx.emit(ClientGone{id});
         maybe_resume(sid);
@@ -250,12 +250,12 @@ private:
         if (want != c.watching_write && c.reg &&
             c.reg->modify(want ? jaal::interest::read_write : jaal::interest::read))
             c.watching_write = want;
-        if (!want) maybe_resume(c.session);
+        if (!want) maybe_resume(c.tab);
     }
 
     // ── ptys ────────────────────────────────────────────────────────────
 
-    void watch_pty(SessionId id, Pty& p) {
+    void watch_pty(TabId id, Pty& p) {
         if (!cx_ || p.paused) return;
         const auto what = p.out.empty() ? jaal::interest::read : jaal::interest::read_write;
         auto reg = cx_->watch(p.master.get(), what, kPtyBit | id.v);
@@ -263,7 +263,7 @@ private:
         p.watching_write = !p.out.empty();
     }
 
-    void set_paused(SessionId id, bool paused) {
+    void set_paused(TabId id, bool paused) {
         auto it = ptys_.find(id);
         if (it == ptys_.end() || it->second.paused == paused) return;
         Pty& p = it->second;
@@ -275,16 +275,16 @@ private:
         }
     }
 
-    void maybe_resume(SessionId sid) {
+    void maybe_resume(TabId sid) {
         if (!sid) return;
         auto it = ptys_.find(sid);
         if (it == ptys_.end() || !it->second.paused) return;
         for (const auto& [_, c] : conns_)
-            if (c.session == sid && c.pending() > kResumeAt) return;
+            if (c.tab == sid && c.pending() > kResumeAt) return;
         set_paused(sid, false);
     }
 
-    void pty_ready(Cx& cx, SessionId id, const readiness& r) {
+    void pty_ready(Cx& cx, TabId id, const readiness& r) {
         auto it = ptys_.find(id);
         if (it == ptys_.end()) return;
         if (r.writable) flush_pty(id, it->second);
@@ -300,7 +300,7 @@ private:
             if (n > 0) { data.append(buf, static_cast<std::size_t>(n)); continue; }
             if (n < 0 && errno == EINTR) continue;
             if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) break;
-            closed = true;  // EIO: every slave fd is closed, the session is over
+            closed = true;  // EIO: every slave fd is closed, the tab is over
             break;
         }
         // The foreground job (and where it is) changes when a command starts
@@ -324,7 +324,7 @@ private:
         }
     }
 
-    void flush_pty(SessionId id, Pty& p) {
+    void flush_pty(TabId id, Pty& p) {
         while (!p.out.empty()) {
             const ssize_t n = ::write(p.master.get(), p.out.data(), p.out.size());
             if (n > 0) { p.out.erase(0, static_cast<std::size_t>(n)); continue; }
@@ -342,7 +342,7 @@ private:
     std::optional<Registration> listen_reg_;
     Cx* cx_ = nullptr;
     std::map<ClientId, Conn> conns_;
-    std::map<SessionId, Pty> ptys_;
+    std::map<TabId, Pty> ptys_;
     std::uint32_t next_client_ = 1;
 };
 

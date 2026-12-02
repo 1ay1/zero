@@ -46,15 +46,17 @@ using farewell  = jaal::pure_fx<Farewell, "farewell">;
 struct Client {
     struct Model {
         Outer outer;
-        proto::Sessions sessions;
-        std::string session;          // attached session's name
+        proto::Windows windows;       // every window and its tabs
+        std::uint32_t window = 0;     // this terminal's window
+        std::string window_name;
+        std::uint32_t tab = 0;        // the tab it shows
         char prefix = 'b';
         bool armed = false;           // the prefix was pressed
         bool in_paste = false;        // inside a bracketed paste: no prefix detection
         std::string key_rest;         // a half-received key / mouse sequence (panel open)
         std::int64_t now_ms = 0;
         std::string notify_style;     // OSC flavour for desktop notifications
-        std::map<std::string, std::int64_t> seen;  // session -> active_ms when last viewed
+        std::map<std::uint32_t, std::int64_t> seen;  // tab -> active_ms when last viewed
 
         // the panel
         bool open = false;
@@ -102,14 +104,14 @@ struct Client {
 };
 
 struct AttachOptions {
-    std::string session;
+    std::string window;
     bool create = true;
     char prefix = 'b';
     std::uint32_t history = 0;
     std::vector<std::string> command;
 };
 
-/// Attach this terminal to a session (starting the server if needed).
+/// Open a window in this terminal (starting the server if needed).
 int attach(const AttachOptions& opt);
 
 }  // namespace zero::client

@@ -34,17 +34,64 @@ struct Fx {
     }
 };
 
-int session_count(const Model& m) { return static_cast<int>(m.sessions.list.size()); }
+// ── windows and tabs ────────────────────────────────────────────────────────
 
-int current_index(const Model& m) {
-    for (int i = 0; i < session_count(m); ++i)
-        if (m.sessions.list[static_cast<std::size_t>(i)].name == m.session) return i;
+/// This terminal's window, as the server last described it.
+const proto::WindowInfo* my_window(const Model& m) {
+    for (const auto& w : m.windows.list)
+        if (w.id == m.window) return &w;
+    return nullptr;
+}
+
+int tab_count(const Model& m) {
+    const auto* w = my_window(m);
+    return w ? static_cast<int>(w->tabs.size()) : 0;
+}
+
+/// The i-th tab of this window.
+const proto::TabInfo* tab_at(const Model& m, int i) {
+    const auto* w = my_window(m);
+    if (!w || i < 0 || i >= static_cast<int>(w->tabs.size())) return nullptr;
+    return &w->tabs[static_cast<std::size_t>(i)];
+}
+
+/// The panel's rows: each window, its tabs under it.
+std::vector<ui::Item> items(const Model& m) { return ui::panel_items(m.windows); }
+int item_count(const Model& m) { return static_cast<int>(items(m).size()); }
+
+/// The panel row of this terminal's tab.
+int current_item(const Model& m) {
+    const auto its = items(m);
+    for (int i = 0; i < static_cast<int>(its.size()); ++i) {
+        const auto& w = m.windows.list[static_cast<std::size_t>(its[static_cast<std::size_t>(i)].window)];
+        const int t = its[static_cast<std::size_t>(i)].tab;
+        if (w.id == m.window && t >= 0 && w.tabs[static_cast<std::size_t>(t)].id == m.tab) return i;
+    }
     return 0;
 }
 
-const proto::SessionInfo* session_at(const Model& m, int i) {
-    if (i < 0 || i >= session_count(m)) return nullptr;
-    return &m.sessions.list[static_cast<std::size_t>(i)];
+/// The panel row of the i-th tab of this window.
+int item_of_tab(const Model& m, int i) {
+    const auto* tab = tab_at(m, i);
+    const auto its = items(m);
+    for (int k = 0; k < static_cast<int>(its.size()); ++k) {
+        const auto& w = m.windows.list[static_cast<std::size_t>(its[static_cast<std::size_t>(k)].window)];
+        const int t = its[static_cast<std::size_t>(k)].tab;
+        if (tab && t >= 0 && w.tabs[static_cast<std::size_t>(t)].id == tab->id) return k;
+    }
+    return -1;
+}
+
+struct Resolved {
+    const proto::WindowInfo* window = nullptr;
+    const proto::TabInfo* tab = nullptr;  // null: the window's own row
+};
+Resolved resolve(const Model& m, int item) {
+    const auto its = items(m);
+    if (item < 0 || item >= static_cast<int>(its.size())) return {};
+    const auto& it = its[static_cast<std::size_t>(item)];
+    const auto* w = &m.windows.list[static_cast<std::size_t>(it.window)];
+    return {w, it.tab >= 0 ? &w->tabs[static_cast<std::size_t>(it.tab)] : nullptr};
 }
 
 std::string osc_notify(const Model& m, std::string_view title, std::string_view body) {
@@ -54,12 +101,14 @@ std::string osc_notify(const Model& m, std::string_view title, std::string_view 
     return "\x1b]9;" + t + ": " + b + "\x1b\\";
 }
 
-// ── drawing ───────────────────────────────────────────────────────────────
+// ── drawing ─────────────────────────────────────────────────────────────────
 
 void draw_bar(Model& m, Fx& fx) {
     ui::BarView v;
-    v.sessions = &m.sessions;
-    v.current = m.session;
+    proto::WindowInfo fallback;  // before the first listing: just the name
+    fallback.name = m.window_name;
+    v.window = my_window(m) ? my_window(m) : &fallback;
+    v.current_tab = m.tab;
     v.active = m.open;
     v.hover = m.open ? m.hover : m.bar_hover;
     v.seen = &m.seen;
@@ -76,8 +125,8 @@ void draw_bar(Model& m, Fx& fx) {
 }
 
 void clamp_selection(Model& m) {
-    const int n = session_count(m);
-    m.selected = std::clamp(m.selected, 0, n);  // n = the "new session" row
+    const int n = item_count(m);
+    m.selected = std::clamp(m.selected, 0, n);  // n = the "new window" row
     const int rows = ui::panel_list_rows(m.panel_h);
     if (m.selected < m.scroll) m.scroll = m.selected;
     if (m.selected >= m.scroll + rows) m.scroll = m.selected - rows + 1;
@@ -90,7 +139,7 @@ void draw_panel(Model& m, Fx& fx) {
     const int pr = m.outer.program_size().rows;
     const int bar = m.outer.bar_row();
     const int below = m.outer.full().rows - 1 - bar, above = bar;
-    int want = ui::panel_height(session_count(m), pr);
+    int want = ui::panel_height(item_count(m), pr);
     if (m.mode == PanelMode::keys) want = std::min(std::max(want, 21), std::max(8, pr - 1));  // 5 mouse + 12 key lines
     int top, h;
     if (below >= want) top = bar + 1, h = want;
@@ -104,8 +153,9 @@ void draw_panel(Model& m, Fx& fx) {
     }
     clamp_selection(m);
     ui::PanelView v;
-    v.sessions = &m.sessions;
-    v.current = m.session;
+    v.windows = &m.windows;
+    v.current_window = m.window;
+    v.current_tab = m.tab;
     v.selected = m.selected;
     v.scroll = m.scroll;
     v.hover = m.hover;
@@ -177,7 +227,7 @@ std::string osc52(std::string_view text) {
 void open_panel(Model& m, Fx& fx, PanelMode mode = PanelMode::list) {
     if (!m.open) {
         m.open = true;
-        m.selected = current_index(m);
+        m.selected = current_item(m);
         m.scroll = 0;
         m.panel_h = 0;
         m.hover = {};
@@ -219,11 +269,48 @@ void begin_input(Model& m, PanelMode mode, int target, std::string initial, Fx& 
     draw(m, fx);
 }
 
-void switch_to(Model& m, int i, Fx& fx) {
-    const auto* s = session_at(m, i);
-    if (!s) return;
+/// Show the i-th tab of this window.
+void select_tab(Model& m, int i, Fx& fx) {
+    const auto* t = tab_at(m, i);
+    if (!t) return;
     close_panel(m, fx);
-    if (s->name != m.session) fx.send(proto::Switch{s->name});
+    if (t->id != m.tab) fx.send(proto::SelectTab{t->id});
+}
+
+/// Open a panel row: a tab (of any window) or a window.
+void open_item(Model& m, int item, Fx& fx) {
+    const auto r = resolve(m, item);
+    if (!r.window) return;
+    close_panel(m, fx);
+    if (r.window->id != m.window) fx.send(proto::Open{r.window->name});
+    if (r.tab && r.tab->id != m.tab) fx.send(proto::SelectTab{r.tab->id});
+}
+
+/// Close a panel row's tab or window (after the confirm).
+void close_item(Model& m, int item, Fx& fx) {
+    const auto r = resolve(m, item);
+    if (!r.window) return;
+    m.mode = PanelMode::list;
+    m.target = -1;
+    if (r.tab) {
+        const std::string what = r.tab->label;
+        fx.send(proto::Close{r.tab->id, {}});
+        toast(m, "closed tab " + what, fx);
+    } else {
+        const std::string what = r.window->name;
+        if (r.window->id == m.window) close_panel(m, fx);
+        fx.send(proto::Close{0, what});
+        toast(m, "closed window " + what, fx);
+    }
+    fx.send(proto::List{});
+}
+
+/// A tab with nothing going on closes at once (as in a browser); one
+/// running something asks first.
+bool tab_is_busy(const proto::TabInfo& t) {
+    static constexpr std::string_view shells[] = {"bash", "zsh", "fish", "sh", "dash", "nu", "elvish", "xonsh", "ksh", "tcsh"};
+    const bool shell = t.program.empty() || std::ranges::find(shells, t.program) != std::end(shells);
+    return t.running || t.alt_screen || !shell;
 }
 
 /// Act on a clicked (or Enter-ed) target.
@@ -240,41 +327,55 @@ void activate(Model& m, ui::Target t, Fx& fx) {
             if (m.open) close_panel(m, fx);
             else open_panel(m, fx);
             break;
-        case Hit::tab:
-        case Hit::row: switch_to(m, t.index, fx); break;
+        case Hit::tab: select_tab(m, t.index, fx); break;
+        case Hit::row: open_item(m, t.index, fx); break;
         case Hit::add:
-        case Hit::btn_new:
+        case Hit::btn_new:  // a new tab, right away (no questions: name it later if you like)
+            close_panel(m, fx);
+            fx.send(proto::NewTab{});
+            break;
+        case Hit::btn_window:
             if (!m.open) open_panel(m, fx);
-            m.selected = session_count(m);
+            m.selected = item_count(m);
             begin_input(m, PanelMode::input_new, -1, "", fx);
             break;
         case Hit::new_row: begin_input(m, PanelMode::input_new, -1, "", fx); break;
-        case Hit::row_rename:
-            if (const auto* s = session_at(m, t.index)) begin_input(m, PanelMode::input_rename, t.index, s->name, fx);
+        case Hit::row_rename: {
+            const auto r = resolve(m, t.index);
+            if (r.tab) begin_input(m, PanelMode::input_rename, t.index, r.tab->name, fx);
+            else if (r.window) begin_input(m, PanelMode::input_rename, t.index, r.window->name, fx);
             break;
-        case Hit::btn_rename:
+        }
+        case Hit::btn_rename: {  // this tab
             if (!m.open) open_panel(m, fx);
-            begin_input(m, PanelMode::input_rename, current_index(m), m.session, fx);
+            const int it = current_item(m);
+            const auto r = resolve(m, it);
+            m.selected = it;
+            begin_input(m, PanelMode::input_rename, it, r.tab ? r.tab->name : std::string{}, fx);
             break;
+        }
+        case Hit::tab_close: {  // the ✕ on a bar tab
+            const auto* tab = tab_at(m, t.index);
+            if (!tab) break;
+            if (!tab_is_busy(*tab)) {
+                fx.send(proto::Close{tab->id, {}});
+                fx.send(proto::List{});
+                m.bar_hover = {};
+                break;
+            }
+            if (!m.open) open_panel(m, fx);
+            m.mode = PanelMode::confirm_close;
+            m.target = m.selected = item_of_tab(m, t.index);
+            draw(m, fx);
+            break;
+        }
         case Hit::row_close:
-        case Hit::tab_close:
-            if (!m.open) open_panel(m, fx);
             m.mode = PanelMode::confirm_close;
             m.target = t.index;
             m.selected = t.index;
             draw(m, fx);
             break;
-        case Hit::confirm_yes:
-            if (const auto* s = session_at(m, t.index)) {
-                const std::string name = s->name;
-                m.mode = PanelMode::list;
-                m.target = -1;
-                if (name == m.session) close_panel(m, fx);
-                fx.send(proto::Kill{name});
-                fx.send(proto::List{});
-                toast(m, "closed " + name, fx);
-            }
-            break;
+        case Hit::confirm_yes: close_item(m, t.index, fx); break;
         case Hit::confirm_no:
             m.mode = PanelMode::list;
             m.target = -1;
@@ -296,18 +397,20 @@ void activate(Model& m, ui::Target t, Fx& fx) {
 void commit_input(Model& m, Fx& fx) {
     std::string name = m.input;
     while (!name.empty() && name.back() == ' ') name.pop_back();
-    if (m.mode == PanelMode::input_new) {
+    if (m.mode == PanelMode::input_new) {  // a new window, shown here
         close_panel(m, fx);
-        fx.send(proto::Create{name, "", {}});
+        fx.send(proto::NewWindow{name, "", {}});
         return;
     }
     if (m.mode == PanelMode::input_rename) {
-        const auto* s = session_at(m, m.target);
-        if (s && !name.empty() && name != s->name) {
-            fx.send(proto::Rename{s->name, name});
-            if (s->name == m.session) m.session = name;
-            fx.send(proto::List{});
+        const auto r = resolve(m, m.target);
+        if (r.tab) {
+            if (name != r.tab->name) fx.send(proto::Rename{r.tab->id, {}, name});  // empty: automatic again
+        } else if (r.window && !name.empty() && name != r.window->name) {
+            fx.send(proto::Rename{0, r.window->name, name});
+            if (r.window->id == m.window) m.window_name = name;
         }
+        fx.send(proto::List{});
         m.mode = PanelMode::list;
         m.target = -1;
         draw(m, fx);
@@ -348,7 +451,7 @@ void panel_key(Model& m, const Key& k, Fx& fx) {
     }
     if (esc) return m.mode == PanelMode::keys ? activate(m, {Hit::btn_keys, -1}, fx) : close_panel(m, fx);
 
-    const int n = session_count(m);
+    const int n = item_count(m);
     const int rows = ui::panel_list_rows(m.panel_h);
     m.hover = {};
     if (k.special == Special::up || k.special == Special::backtab || (k.ctrl && (k.cp == U'p' || k.cp == U'k')) || k.cp == U'k') {
@@ -356,9 +459,11 @@ void panel_key(Model& m, const Key& k, Fx& fx) {
     } else if (k.special == Special::down || k.special == Special::tab || (k.ctrl && (k.cp == U'n' || k.cp == U'j')) || k.cp == U'j') {
         m.selected = (m.selected + 1) % (n + 1);
     } else if (k.special == Special::left) {
-        return switch_to(m, (current_index(m) + n - 1) % std::max(n, 1), fx);
+        close_panel(m, fx);
+        return fx.send(proto::Cycle{-1});
     } else if (k.special == Special::right) {
-        return switch_to(m, (current_index(m) + 1) % std::max(n, 1), fx);
+        close_panel(m, fx);
+        return fx.send(proto::Cycle{1});
     } else if (k.special == Special::page_up) {
         m.selected = std::max(0, m.selected - rows);
     } else if (k.special == Special::page_down) {
@@ -370,9 +475,11 @@ void panel_key(Model& m, const Key& k, Fx& fx) {
     } else if (k.special == Special::enter) {
         return activate(m, m.selected == n ? ui::Target{Hit::new_row, -1} : ui::Target{Hit::row, m.selected}, fx);
     } else if (k.cp >= U'1' && k.cp <= U'9' && !k.ctrl && !k.alt) {
-        return switch_to(m, static_cast<int>(k.cp - U'1'), fx);
-    } else if (k.cp == U'n' || k.cp == U'c' || k.cp == U'+') {
+        return select_tab(m, static_cast<int>(k.cp - U'1'), fx);
+    } else if (k.cp == U'n' || k.cp == U'c' || k.cp == U't' || k.cp == U'+') {
         return activate(m, {Hit::btn_new, -1}, fx);
+    } else if (k.cp == U'w' || k.cp == U'N') {
+        return activate(m, {Hit::btn_window, -1}, fx);
     } else if (k.cp == U'r' || k.cp == U',') {
         if (m.selected < n) return activate(m, {Hit::row_rename, m.selected}, fx);
     } else if (k.cp == U'x' || k.special == Special::del) {
@@ -429,7 +536,7 @@ void panel_mouse(Model& m, const Mouse& ev, Fx& fx) {
     const ui::Target t = hit_at(m, ev.x, ev.y);
     if (ev.wheel()) {
         if (in_panel && m.mode == PanelMode::list) {
-            const int n = session_count(m);
+            const int n = item_count(m);
             m.selected = std::clamp(m.selected + ((ev.b & 1) ? 1 : -1), 0, n);
             m.hover = {};
             draw(m, fx);
@@ -481,7 +588,7 @@ void panel_input(Model& m, std::string_view in, Fx& fx) {
         if (auto ev = parse_sgr_mouse(s.substr(ms, end - ms + 1))) panel_mouse(m, *ev, fx);
         i = end + 1;
         if (!m.open) {
-            // The panel closed (a click switched sessions, say): what's left
+            // The panel closed (a click switched tabs, say): what's left
             // of this read is live input again -- minus mouse stragglers.
             live_input(m, s.substr(i), fx);
             return;
@@ -496,15 +603,18 @@ void run_action(Model& m, keys::Action a, Fx& fx) {
     switch (a) {
         case A::switcher: open_panel(m, fx); break;
         case A::detach: fx.send(proto::Detach{}); break;
-        case A::create: fx.send(proto::Create{}); break;
+        case A::create: fx.send(proto::NewTab{}); break;
         case A::next: fx.send(proto::Cycle{1}); break;
         case A::previous: fx.send(proto::Cycle{-1}); break;
         case A::last: fx.send(proto::Cycle{0}); break;
         case A::rename: activate(m, {Hit::btn_rename, -1}, fx); break;
-        case A::kill:
-            open_panel(m, fx);
-            activate(m, {Hit::row_close, current_index(m)}, fx);
+        case A::kill: {
+            bool found = false;
+            for (int i = 0; i < tab_count(m); ++i)
+                if (tab_at(m, i)->id == m.tab) activate(m, {Hit::tab_close, i}, fx), found = true;
+            if (!found && m.tab) fx.send(proto::Close{m.tab, {}});  // no listing yet: nothing to ask about
             break;
+        }
         case A::redraw:
             fx.send(proto::Redraw{});
             draw_bar(m, fx);
@@ -610,8 +720,8 @@ void live_mouse(Model& m, const Mouse& ev, std::string& out, Fx& fx) {
             }
             return;
         }
-        if (ev.wheel()) {  // over the bar: flip through sessions
-            if (session_count(m) > 1) fx.send(proto::Cycle{static_cast<std::int8_t>((ev.b & 1) ? 1 : -1)});
+        if (ev.wheel()) {  // over the bar: flip through tabs
+            if (tab_count(m) > 1) fx.send(proto::Cycle{static_cast<std::int8_t>((ev.b & 1) ? 1 : -1)});
             return;
         }
         if (ev.release || ev.button() != 0) {
@@ -709,7 +819,7 @@ void live_input(Model& m, std::string_view input, Fx& fx) {
             }
             if (!out.empty()) fx.send(proto::Input{std::exchange(out, {})});
             if (k.cp >= U'1' && k.cp <= U'9' && !k.ctrl) {
-                switch_to(m, static_cast<int>(k.cp - U'1'), fx);
+                select_tab(m, static_cast<int>(k.cp - U'1'), fx);
             } else if (auto a = keys::lookup(k.cp)) {
                 run_action(m, *a, fx);
             } else {
@@ -840,19 +950,23 @@ Cmd Client::update(Model& m, FromServer f) {
             if constexpr (std::is_same_v<T, proto::Output>) {
                 program_output(m, msg.bytes, fx);
             } else if constexpr (std::is_same_v<T, proto::Attached>) {
-                const bool switched = !m.session.empty() && m.session != msg.name;
-                m.session = msg.name;
-                m.outer.reset_session();
-                if (switched) toast(m, "→ " + msg.name, fx);
-            } else if constexpr (std::is_same_v<T, proto::Sessions>) {
-                m.sessions = std::move(msg);
-                for (const auto& s : m.sessions.list)
-                    if (s.name == m.session) m.seen[s.name] = s.active_ms;
-                if (m.open && m.sessions.list.empty()) close_panel(m, fx);
+                const bool other_window = m.window && m.window != msg.window;
+                m.window = msg.window;
+                m.window_name = msg.name;
+                m.tab = msg.tab;
+                m.outer.reset_tab();
+                if (other_window) toast(m, "window " + msg.name, fx);
+                else draw_bar(m, fx);
+            } else if constexpr (std::is_same_v<T, proto::Windows>) {
+                m.windows = std::move(msg);
+                if (const auto* w = my_window(m))
+                    for (const auto& t : w->tabs)
+                        if (t.id == m.tab) m.seen[t.id] = t.active_ms;
+                if (m.open && m.windows.list.empty()) close_panel(m, fx);
                 draw(m, fx);
             } else if constexpr (std::is_same_v<T, proto::Notice>) {
-                if (msg.level != proto::Level::info || msg.session != m.session)
-                    fx.out += osc_notify(m, msg.session.empty() ? "zero" : "zero · " + msg.session, msg.text);
+                if (msg.level != proto::Level::info)
+                    fx.out += osc_notify(m, msg.where.empty() ? "zero" : "zero · " + msg.where, msg.text);
                 toast(m, msg.text, fx);
             } else if constexpr (std::is_same_v<T, proto::Bye>) {
                 if (m.open) close_panel(m, fx);

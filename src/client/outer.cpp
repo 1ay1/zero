@@ -170,7 +170,7 @@ std::string Outer::resize(proto::Size full) {
     return region;  // the server's repaint puts the cursor back
 }
 
-void Outer::reset_session() {
+void Outer::reset_tab() {
     // The resync that follows repaints the program rows; keep modes the
     // mirror tracked, and the region.
     carry_.clear();

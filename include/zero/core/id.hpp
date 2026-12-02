@@ -1,6 +1,7 @@
 #pragma once
-// Strong identifiers. A SessionId is not a ClientId is not a pid: each is its
-// own type, so the compiler rejects "attached client 3 to session 3" mix-ups.
+// Strong identifiers. A TabId is not a WindowId is not a ClientId is not a
+// pid: each is its own type, so the compiler rejects "showed client 3 tab 3"
+// mix-ups.
 
 #include <compare>
 #include <cstdint>
@@ -24,13 +25,16 @@ struct Id {
 template <class T> inline constexpr bool is_id_v = false;
 template <class Tag, class Rep> inline constexpr bool is_id_v<Id<Tag, Rep>> = true;
 
-struct SessionTag;
+struct TabTag;
+struct WindowTag;
 struct ClientTag;
-using SessionId = Id<SessionTag>;
+using TabId     = Id<TabTag>;
+using WindowId  = Id<WindowTag>;
 using ClientId  = Id<ClientTag>;
 
-static_assert(!std::is_convertible_v<SessionId, ClientId>, "ids must not convert");
-static_assert(sizeof(SessionId) == sizeof(std::uint32_t));
+static_assert(!std::is_convertible_v<TabId, ClientId>, "ids must not convert");
+static_assert(!std::is_convertible_v<TabId, WindowId>, "ids must not convert");
+static_assert(sizeof(TabId) == sizeof(std::uint32_t));
 
 }  // namespace zero
 

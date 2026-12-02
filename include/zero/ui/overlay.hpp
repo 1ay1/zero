@@ -11,6 +11,6 @@
 namespace zero::ui {
 
 /// `zero ls`: a table for a terminal `width` wide.
-[[nodiscard]] std::string table(const proto::Sessions& s, int width, std::int64_t now_ms);
+[[nodiscard]] std::string table(const proto::Windows& s, int width, std::int64_t now_ms);
 
 }  // namespace zero::ui

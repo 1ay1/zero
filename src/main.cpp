@@ -35,16 +35,16 @@ std::string cwd() {
 }
 
 int usage() {
-    std::printf("\x1b[1;35m⚡ zero\x1b[0m \x1b[2m%s\x1b[0m — sessions that survive, scrollback that's yours\n\n", ZERO_VERSION);
+    std::printf("\x1b[1;35m⚡ zero\x1b[0m \x1b[2m%s\x1b[0m — windows and tabs that survive, scrollback that's yours\n\n", ZERO_VERSION);
     std::fputs(cli::help<cmd::Command>("zero").c_str(), stdout);
     std::printf("\n  \x1b[2mzero <name>\x1b[0m is short for \x1b[2mzero attach <name>\x1b[0m. "
-                "Inside a session press \x1b[1mctrl+b ?\x1b[0m for keys.\n");
+                "Inside zero press \x1b[1mctrl+b ?\x1b[0m for keys.\n");
     return 0;
 }
 
 struct Run {
-    int operator()(const cmd::attach& a) const {
-        return client::attach({.session = a.name,
+    int operator()(const cmd::open& a) const {
+        return client::attach({.window = a.name,
                                .create = !a.no_create,
                                .prefix = prefix_from(a.prefix),
                                .history = a.history,
@@ -52,10 +52,10 @@ struct Run {
     }
     int operator()(const cmd::new_& n) const {
         if (n.detached) return oneshot::create_detached(n.name, n.command, cwd());
-        return client::attach({.session = n.name, .create = true, .prefix = prefix_from(n.prefix), .history = 0, .command = n.command});
+        return client::attach({.window = n.name, .create = true, .prefix = prefix_from(n.prefix), .history = 0, .command = n.command});
     }
     int operator()(const cmd::list&) const { return oneshot::list(); }
-    int operator()(const cmd::kill& k) const { return oneshot::kill(k.name); }
+    int operator()(const cmd::close& k) const { return oneshot::kill(k.name); }
     int operator()(const cmd::rename& r) const { return oneshot::rename(r.from, r.to); }
     int operator()(const cmd::ssh& s) const { return remote::ssh(s.host, s.name, s.prefix, !s.no_install); }
     int operator()(const cmd::kill_server&) const { return oneshot::kill_server(); }
@@ -72,9 +72,9 @@ struct Run {
 int main(int argc, char** argv) {
     auto parsed = cli::parse<cmd::Command>(argc, argv);
     if (!parsed) {
-        // `zero work` → attach to "work"
+        // `zero work` → open the window "work"
         if (argc == 2 && argv[1][0] != '-' && parsed.error().starts_with("unknown command")) {
-            cmd::attach a;
+            cmd::open a;
             a.name = argv[1];
             return Run{}(a);
         }

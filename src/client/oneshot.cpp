@@ -68,15 +68,15 @@ public:
         }
     }
 
-    /// Send, then wait for the Sessions reply to a List sent after it: the
+    /// Send, then wait for the Windows reply to a List sent after it: the
     /// server handles one connection's messages in order, so when the list
     /// arrives the command is done. Notices on the way are printed.
-    std::expected<proto::Sessions, std::string> sync(int* errors = nullptr) {
+    std::expected<proto::Windows, std::string> sync(int* errors = nullptr) {
         send(proto::List{});
         for (;;) {
             auto m = next();
             if (!m) return std::unexpected(m.error());
-            if (auto* s = std::get_if<proto::Sessions>(&*m)) return std::move(*s);
+            if (auto* s = std::get_if<proto::Windows>(&*m)) return std::move(*s);
             if (auto* n = std::get_if<proto::Notice>(&*m)) {
                 const bool bad = n->level == proto::Level::error;
                 if (bad && errors) ++*errors;
@@ -113,7 +113,7 @@ int list() {
     auto c = Conn::open(false);
     if (!c) {
         if (c.error() == "no server running") {
-            std::printf("\x1b[2mno sessions\x1b[0m\n");
+            std::printf("\x1b[2mno windows\x1b[0m\n");
             return 0;
         }
         return fail(c.error());
@@ -126,14 +126,14 @@ int list() {
 }
 
 int kill(const std::string& name) {
-    if (name.empty()) return fail("which session? (zero kill <name>)");
+    if (name.empty()) return fail("which window? (zero close <name>)");
     auto c = Conn::open(false);
     if (!c) return fail(c.error());
     int errors = 0;
-    c->send(proto::Kill{name});
+    c->send(proto::Close{0, name});
     auto s = c->sync(&errors);
     if (!s) return fail(s.error());
-    if (!errors) std::printf("\x1b[32m✓\x1b[0m killed %s\n", name.c_str());
+    if (!errors) std::printf("\x1b[32m✓\x1b[0m closed window %s\n", name.c_str());
     return errors ? 1 : 0;
 }
 
@@ -142,7 +142,7 @@ int rename(const std::string& from, const std::string& to) {
     auto c = Conn::open(false);
     if (!c) return fail(c.error());
     int errors = 0;
-    c->send(proto::Rename{from, to});
+    c->send(proto::Rename{0, from, to});
     auto s = c->sync(&errors);
     if (!s) return fail(s.error());
     if (!errors) std::printf("\x1b[32m✓\x1b[0m %s → %s\n", from.c_str(), to.c_str());
@@ -153,7 +153,7 @@ int create_detached(const std::string& name, const std::vector<std::string>& com
     auto c = Conn::open(true);
     if (!c) return fail(c.error());
     int errors = 0;
-    c->send(proto::Create{name, cwd, command});
+    c->send(proto::NewWindow{name, cwd, command});
     auto s = c->sync(&errors);
     if (!s) return fail(s.error());
     return errors ? 1 : 0;

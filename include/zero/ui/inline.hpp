@@ -18,19 +18,20 @@ namespace zero::ui {
 // ── what a cell does when clicked ─────────────────────────────────────────
 enum class Hit : std::uint8_t {
     none,
-    logo,        // the ⚡ zero pill: opens / closes the panel
-    tab,         // index = session
-    tab_close,   // the ✕ a hovered tab shows, index = session
-    add,         // ＋ new session
-    row,         // panel list row, index = session
+    logo,        // the ⚡ window pill: opens / closes the panel
+    tab,         // index = tab, in this window
+    tab_close,   // the ✕ a hovered tab shows, index = tab
+    add,         // ＋ new tab
+    row,         // panel list row, index = item (see panel_items)
     row_rename,  // the ✎ on a row
     row_close,   // the ✕ on a row
-    new_row,     // "＋ New session" row
+    new_row,     // "＋ New window" row
     btn_new, btn_rename, btn_detach, btn_keys, btn_close,
     confirm_yes, confirm_no,
     input,       // the text field
     list,        // background of the list (for the wheel)
     action,      // a key-binding chip on the armed bar, index = keys::Action
+    btn_window,  // ＋ Window
 };
 struct Target {
     Hit hit = Hit::none;
@@ -80,13 +81,21 @@ private:
 /// Display width of UTF-8 text in cells.
 [[nodiscard]] int text_width(std::string_view s);
 
+// ── windows and tabs, as the panel lists them ─────────────────────────────
+// One row per window, its tabs indented under it.
+struct Item {
+    int window = -1;  // index into Windows::list
+    int tab = -1;     // index into that window's tabs; -1: the window's own row
+};
+[[nodiscard]] std::vector<Item> panel_items(const proto::Windows& w);
+
 // ── the bar ───────────────────────────────────────────────────────────────
 struct BarView {
-    const proto::Sessions* sessions = nullptr;
-    std::string_view current;
+    const proto::WindowInfo* window = nullptr;  // this terminal's window
+    std::uint32_t current_tab = 0;
     bool active = false;           // the panel is open: interactive styling
     Target hover;                  // under the mouse
-    const std::map<std::string, std::int64_t>* seen = nullptr;  // session -> last active_ms seen
+    const std::map<std::uint32_t, std::int64_t>* seen = nullptr;  // tab -> last active_ms seen
     char prefix = 'b';
     std::string_view clock;        // "14:32", empty for none
     std::string_view toast;        // a passing message, shown on the right
@@ -99,19 +108,19 @@ struct BarView {
 enum class PanelMode : std::uint8_t { list, input_new, input_rename, confirm_close, keys };
 
 struct PanelView {
-    const proto::Sessions* sessions = nullptr;
-    std::string_view current;
-    int selected = 0;              // 0..n-1 sessions, n = the "new" row
+    const proto::Windows* windows = nullptr;
+    std::uint32_t current_window = 0, current_tab = 0;
+    int selected = 0;              // 0..n-1 items, n = the "new window" row
     int scroll = 0;                // first list row shown
     Target hover;
     PanelMode mode = PanelMode::list;
-    int target = -1;               // session being renamed / closed
+    int target = -1;               // item being renamed / closed
     std::string_view input;        // the text field
     char prefix = 'b';
     std::int64_t now_ms = 0;
 };
-/// Rows the panel wants for this many sessions, given the program's rows.
-[[nodiscard]] int panel_height(int sessions, int program_rows);
+/// Rows the panel wants for this many list items, given the program's rows.
+[[nodiscard]] int panel_height(int items, int program_rows);
 /// How many list rows a panel of `height` shows.
 [[nodiscard]] int panel_list_rows(int height);
 [[nodiscard]] Canvas panel(const PanelView& v, int width, int height);

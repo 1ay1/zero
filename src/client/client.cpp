@@ -55,7 +55,7 @@ std::expected<void, std::string> expect_handshake(int fd) {
     if (got.compare(0, 8, std::string(proto::kMagic, 8)) != 0) return std::unexpected(std::string("not a zero server"));
     if (got != handshake_bytes())
         return std::unexpected(std::string("the running server is a different version of zero; "
-                                           "run `zero kill-server` (sessions will end) or finish them first"));
+                                           "run `zero kill-server` (its windows will close) or finish them first"));
     return {};
 }
 
@@ -172,10 +172,10 @@ int attach(const AttachOptions& opt) {
         std::fprintf(stderr, "zero: attach needs a terminal (stdin and stdout must be a tty)\n");
         return 1;
     }
-    if (const char* inside = std::getenv("ZERO_SESSION"); inside && *inside && !std::getenv("ZERO_NESTED")) {
+    if (const char* inside = std::getenv("ZERO_WINDOW"); inside && *inside && !std::getenv("ZERO_NESTED")) {
         std::fprintf(stderr,
-                     "zero: you're already inside session '%s'.\n"
-                     "      switch with your prefix key + s, or set ZERO_NESTED=1 to nest anyway.\n",
+                     "zero: you're already inside zero (window '%s').\n"
+                     "      open a tab with your prefix key + c, or set ZERO_NESTED=1 to nest anyway.\n",
                      inside);
         return 1;
     }
@@ -214,7 +214,7 @@ int attach(const AttachOptions& opt) {
     proto::Hello hello;
     hello.mode = proto::HelloMode::attach;
     hello.size = model.outer.program_size();
-    hello.session = opt.session;
+    hello.window = opt.window;
     hello.create = opt.create;
     hello.history = opt.history;
     hello.command = opt.command;

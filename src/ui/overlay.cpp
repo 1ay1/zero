@@ -96,8 +96,8 @@ std::string ago(std::int64_t then, std::int64_t now) {
     return std::to_string(s / 86400) + "d";
 }
 
-/// What a session is doing, in one word: the foreground program, else the title.
-std::string activity(const proto::SessionInfo& s) {
+/// What a tab is doing, in one word: the foreground program, else the title.
+std::string activity(const proto::TabInfo& s) {
     std::string p = s.program;
     static constexpr std::string_view shells[] = {"bash", "zsh", "fish", "sh", "dash", "nu", "elvish", "xonsh"};
     const bool shell = p.empty() || std::ranges::find(shells, std::string_view(p)) != std::end(shells);
@@ -169,25 +169,33 @@ Element title_bar(std::string_view right) {
 
 // ── zero ls ───────────────────────────────────────────────────────────────
 
-std::string table(const proto::Sessions& s, int width, std::int64_t now_ms) {
-    if (s.list.empty()) return render_to_string_ansi(el(text("no sessions", ink(c::overlay0).with_italic())), width) + "\n";
+std::string table(const proto::Windows& s, int width, std::int64_t now_ms) {
+    if (s.list.empty()) return render_to_string_ansi(el(text("no windows", ink(c::overlay0).with_italic())), width) + "\n";
     width = std::clamp(width, 40, 160);
-    const int name_w = 18, act_w = 12, age_w = 5, cl_w = 4;
-    const int cwd_w = std::max(8, width - name_w - act_w - age_w - cl_w - 8);
+    const int name_w = 18, act_w = 12, age_w = 5;
+    const int cwd_w = std::max(8, width - name_w - act_w - age_w - 10);
     std::vector<Element> rows;
-    rows.push_back(el(h(text("  " + fit("SESSION", name_w), ink(c::overlay0).with_bold()),
-                        text(" " + fit("DOING", act_w), ink(c::overlay0).with_bold()),
-                        text(" " + fit("WHERE", static_cast<std::size_t>(cwd_w)), ink(c::overlay0).with_bold()),
-                        text(" " + fit("UP", age_w), ink(c::overlay0).with_bold()),
-                        text(" " + fit("ATT", cl_w), ink(c::overlay0).with_bold()))));
-    for (const auto& si : s.list) {
-        const Color act_c = si.alt_screen ? c::peach : si.running ? c::yellow : c::overlay1;
-        rows.push_back(el(h(text(si.bell ? "! " : si.clients ? "● " : "○ ", ink(si.bell ? c::yellow : si.clients ? c::green : c::overlay0)),
-                            text(fit(si.name, name_w), ink(c::text).with_bold()),
-                            text(" " + fit(activity(si), act_w), ink(act_c)),
-                            text(" " + fit(pretty_cwd(si.cwd), static_cast<std::size_t>(cwd_w)), ink(c::blue)),
-                            text(" " + fit(ago(si.created_ms, now_ms), age_w), ink(c::overlay0)),
-                            text(" " + fit(si.clients ? std::to_string(si.clients) : "-", cl_w), ink(si.clients ? c::teal : c::overlay0)))));
+    for (const auto& w : s.list) {
+        // the window
+        const std::string state = w.clients ? "open" : "in the background";
+        rows.push_back(el(h(text(w.clients ? "▣ " : "▢ ", ink(w.clients ? c::green : c::overlay1)),
+                            text(w.name, ink(c::text).with_bold()),
+                            text("  " + std::to_string(w.tabs.size()) + (w.tabs.size() == 1 ? " tab" : " tabs") + " · " + state +
+                                     " · up " + ago(w.created_ms, now_ms),
+                                 ink(c::overlay0)))));
+        // its tabs
+        for (std::size_t i = 0; i < w.tabs.size(); ++i) {
+            const auto& t = w.tabs[i];
+            const bool last = i + 1 == w.tabs.size();
+            const bool shown = t.id == w.active;
+            const Color act_c = t.alt_screen ? c::peach : t.running ? c::yellow : c::overlay1;
+            rows.push_back(el(h(text(last ? "  ╰ " : "  │ ", ink(c::surface1)),
+                                text(std::to_string(i + 1) + " ", ink(shown ? c::mauve : c::overlay0).with_bold()),
+                                text(fit(t.label, name_w), ink(shown ? c::text : c::subtext0).with_bold(shown)),
+                                text(" " + fit(t.bell ? "! bell" : activity(t), act_w), ink(t.bell ? c::yellow : act_c)),
+                                text(" " + fit(pretty_cwd(t.cwd), static_cast<std::size_t>(cwd_w)), ink(c::blue)),
+                                text(" " + fit(ago(t.active_ms, now_ms), age_w), ink(c::overlay0)))));
+        }
     }
     return render_to_string_ansi(el(v(std::move(rows))), width) + "\n";
 }

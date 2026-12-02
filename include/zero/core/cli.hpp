@@ -3,8 +3,8 @@
 //
 // A subcommand is a struct; its fields are its options:
 //
-//   struct [[=doc("attach to a session")]] [[=alias("a")]] attach {
-//       [[=doc("session name"), =positional{}]] std::string name;
+//   struct [[=doc("open a window")]] [[=alias("a")]] attach {
+//       [[=doc("window name"), =positional{}]] std::string name;
 //       [[=doc("don't create it"), =flag('x')]]  bool no_create = false;
 //   };
 //   using Command = std::variant<attach, ls, ...>;

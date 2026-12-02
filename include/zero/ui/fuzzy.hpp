@@ -1,5 +1,5 @@
 #pragma once
-// Fuzzy matching for the session switcher: subsequence match with a score
+// Fuzzy matching for the window switcher: subsequence match with a score
 // that rewards consecutive runs and word starts (fzf-style, tiny).
 
 #include <algorithm>

@@ -1,6 +1,6 @@
 #pragma once
 // The OUTER terminal: the user's real terminal, as zero shares it with the
-// program running in the session.
+// program running in the tab it shows.
 //
 // Layout. The terminal has R rows. The program gets the top R-1 (its pty is
 // one row shorter) and zero's tab bar sits right under the program's content,
@@ -56,8 +56,8 @@ public:
     /// The terminal was resized. Returns the bytes that re-establish the
     /// layout (the server then repaints the program rows).
     [[nodiscard]] std::string resize(proto::Size full);
-    /// A new session's resync is about to arrive: forget the old one.
-    void reset_session();
+    /// A new tab's resync is about to arrive: forget the old one.
+    void reset_tab();
     /// Give the terminal back: drop the region, clear the bar row, leave the
     /// cursor where a shell prompt should go.
     [[nodiscard]] std::string detach();

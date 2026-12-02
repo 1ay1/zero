@@ -1,72 +1,87 @@
 # ⚡ zero
 
-**Sessions that survive. Scrollback that's yours.**
+**Terminal windows and tabs that survive. Scrollback that's yours.**
 
-tmux and screen give you persistent sessions but take your terminal away:
-they repaint everything into a box, so scrolling, search, selection,
-hyperlinks, images and reflow all go through *their* emulation and stop
-being native. zero keeps sessions alive without doing any of that.
+zero gives your terminal tabs, like a browser's, and keeps them running when
+you close the terminal. Unlike tmux and screen it doesn't repaint your
+programs into a box: their output goes straight to your terminal, so
+scrolling, search, selection, links, images and reflow all stay native.
 
 ```
-$ zero            # attach (the most recent session, or a new one)
-$ zero work       # attach to "work", creating it if needed
-$ zero ssh box    # the same thing on another machine (installs zero there if needed)
+$ zero            # a window here: the one you left, or a new one
+$ zero work       # the window called "work" (created if needed)
+$ zero ssh box    # the same on another machine (installs zero there if needed)
 ```
+
+## Windows and tabs
+
+- A **window** is what you open in a terminal. Run `zero` in another
+  terminal and you get another window, just like a browser's "new window".
+- A window holds **tabs**, each its own shell. Tabs are named after what's
+  running in them (`nvim`, `cargo`) or where they are (`api`), and you can
+  rename them.
+- **Detach** (or just close the terminal) and the window keeps running with
+  all its tabs. `zero` brings it back; `zero ls` shows every window.
+
+The tab bar sits inline, right under your prompt, and pins to the bottom
+once the screen is full. Everything works with the mouse:
+
+- click a tab to switch, hover it for ✕, click ＋ for a new tab
+- click the ⚡ window name (or ⌃B menu) for every window and tab, with live
+  previews, rename, close, new window, detach
+- the wheel scrolls your terminal's own scrollback; drag selects and copies
 
 ## How it works
 
-zero is a server that owns your shells, and a thin client that attaches your
-terminal to one of them. The difference from tmux is what the client does
+zero is a server that owns your shells, and a thin client that shows one
+window in your terminal. The difference from tmux is what the client does
 with the output:
 
 - **Live output goes to your terminal byte-for-byte.** Lines scroll into
-  your terminal's own scrollback. Mouse-wheel, Shift+PgUp, search, select,
-  copy, clickable links, kitty images, OSC 52 clipboard and OSC 133 prompt
-  jumps all work the way they do in a bare terminal, because it *is* a bare
+  your terminal's own scrollback (the program's region is anchored at the
+  top row, which every terminal still saves to history). Mouse-wheel,
+  Shift+PgUp, search, select, copy, clickable links, kitty images, OSC 52
+  clipboard and OSC 133 prompt jumps all work the way they do in a bare
   terminal.
-- **The server still emulates every session** (on [toe](https://github.com/1ay1/toe)),
-  so when you attach or switch it can rebuild the session in your terminal:
-  history streamed as ordinary lines into native scrollback, soft wraps kept
-  so your terminal can reflow them, then the screen, cursor and modes.
+- **The server still emulates every tab** (on [toe](https://github.com/1ay1/toe)),
+  so when you open a window or switch tabs it can rebuild the tab in your
+  terminal: history streamed as ordinary lines into native scrollback, soft
+  wraps kept so your terminal can reflow them, then the screen, cursor and
+  modes.
 - **Queries are answered once.** Escape sequences that ask the terminal
   something (DA, cursor position, colour queries, XTVERSION, …) are taken
-  out of the stream and answered by the server's emulator. Ten attached
-  terminals don't put ten replies into your program's input.
-- **No status bar and no borders.** The window title says where you are
-  (`[work] vim`). Background events arrive as desktop notifications (OSC
-  9/99/777): a bell, or *"`cargo build` finished in api after 2m14s"*.
+  out of the stream and answered by the server's emulator.
+- **Background events** arrive as desktop notifications (OSC 9/99/777): a
+  bell, or *"`cargo build` finished in work · api after 2m14s"*.
 
 ## Keys
 
-The prefix is **Ctrl+B**. Change it with `--prefix a` or `ZERO_PREFIX=a`.
-It still works when a program has turned on the kitty keyboard protocol.
+You never need them (everything is on the bar), but the prefix is
+**Ctrl+B**: press it alone and the bar shows the keys as clickable chips.
+Change it with `--prefix a` or `ZERO_PREFIX=a`.
 
-| keys     | does                                               |
-|----------|----------------------------------------------------|
-| `^b s`   | session switcher: fuzzy find, live preview, create |
-| `^b d`   | detach                                             |
-| `^b c`   | new session in the current directory               |
-| `^b n/p` | next / previous session                            |
-| `^b l`   | last session                                       |
-| `^b ,`   | rename                                             |
-| `^b x`   | kill                                               |
-| `^b ?`   | help                                               |
-| `^b ^b`  | send Ctrl+B to the program                         |
-
-Overlays (switcher, help, prompts) are drawn on the alternate screen, so when
-they close your primary screen and its scrollback are exactly as they were.
-In the switcher, type to filter. Enter switches, or creates a session with the
-name you typed. `^x` kills, `^r` renames.
+| keys       | does                                          |
+|------------|-----------------------------------------------|
+| `^b c`     | new tab                                       |
+| `^b n/p`   | next / previous tab                           |
+| `^b 1-9`   | go to that tab                                |
+| `^b l`     | last tab                                      |
+| `^b ,`     | rename this tab                               |
+| `^b x`     | close this tab                                |
+| `^b s`     | every window and tab                          |
+| `^b d`     | detach (the window keeps running)             |
+| `^b ?`     | help                                          |
+| `^b ^b`    | send Ctrl+B to the program                    |
 
 ## Commands
 
 ```
-zero [attach] [name]         attach (-x: don't create)
-zero new [name] [-d] [-- cmd] new session (-d: leave it detached)
-zero ls                       list sessions
-zero kill <name>              end a session
-zero rename <from> <to>
-zero ssh [user@]host [name]   remote attach, auto-installs zero over the same ssh connection
+zero [open] [name]            open a window here (-x: don't create)
+zero new [name] [-d] [-- cmd] a new window (-d: keep it in the background)
+zero ls                       windows and their tabs
+zero close <name>             close a window and all its tabs
+zero rename <from> <to>       rename a window
+zero ssh [user@]host [name]   remote window, auto-installs zero over the same ssh connection
 zero kill-server
 ```
 
@@ -92,7 +107,7 @@ correct:
   Effects (`to_client`, `to_pty`, `spawn`, `write_tty`, …) are typed data
   that a host interprets. A program that returns an effect its host can't
   perform fails to compile.
-- **Strong ids** (`SessionId` ≠ `ClientId`), an owning `Fd`,
+- **Strong ids** (`TabId` ≠ `WindowId` ≠ `ClientId`), an owning `Fd`,
   `std::expected` everywhere, and overlay state as a closed sum type.
 - **The UI is [maya](https://github.com/1ay1/maya)**, in Catppuccin Mocha,
   kept in a single translation unit so it never slows down rebuilds of
@@ -102,7 +117,7 @@ Performance (debug build, this machine): keystroke echo round trip through
 client → server → pty → server → client is **~60 µs p50**. The passthrough
 filter runs at ~145 MB/s, and a full resync of 5000 history rows takes
 **20 ms**. When a slow client falls behind, the server stops reading that
-session's pty, the same backpressure a real terminal applies, so memory never
+tab's pty, the same backpressure a real terminal applies, so memory never
 balloons.
 
 ## Build
@@ -121,8 +136,8 @@ static binary that `zero ssh` can copy to any Linux host of the same arch.
 `tests/e2e.cpp` runs the real binary on a pty, with a toe terminal model
 playing the part of *your* terminal. That lets it check what a user would
 actually get: that 300 lines of output end up in the outer terminal's own
-scrollback, that re-attach replays them, that switching sessions swaps
-scrollback, and that overlays and full-screen programs leave it untouched.
+scrollback, that re-attach replays them, that switching tabs swaps
+scrollback, and that the tab bar and panel and full-screen programs leave it untouched.
 `tests/snapshot_test.cpp` checks resync fidelity the same way: render
 terminal A, fold the result into a fresh terminal B, and compare them cell
 for cell.

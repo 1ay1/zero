@@ -33,7 +33,7 @@ static_assert(wire::fingerprint<proto::ClientMsg>() == wire::fingerprint<proto::
 TEST("wire: hello roundtrip, byte-at-a-time") {
     proto::Hello h{.mode = proto::HelloMode::query,
                    .size = {211, 57},
-                   .session = "wörk",
+                   .window = "wörk",
                    .create = false,
                    .cwd = "/tmp",
                    .term = "xterm-kitty",
@@ -45,29 +45,34 @@ TEST("wire: hello roundtrip, byte-at-a-time") {
     if (!p) return;
     CHECK(p->mode == proto::HelloMode::query);
     CHECK(p->size == h.size);
-    CHECK(p->session == "wörk");
+    CHECK(p->window == "wörk");
     CHECK(!p->create);
     CHECK(p->history == 1234u);
     CHECK(p->colorterm == "truecolor");
 }
 
 TEST("wire: nested vectors and variants") {
-    proto::Sessions s;
+    proto::Windows s;
+    proto::WindowInfo w;
+    w.name = "work";
     for (int i = 0; i < 3; ++i) {
-        proto::SessionInfo si;
-        si.id = static_cast<std::uint32_t>(i + 1);
-        si.name = "s" + std::to_string(i);
-        si.bell = i == 1;
-        si.preview = {"a", "bb", std::string(1000, 'x')};
-        s.list.push_back(si);
+        proto::TabInfo ti;
+        ti.id = static_cast<std::uint32_t>(i + 1);
+        ti.label = "s" + std::to_string(i);
+        ti.bell = i == 1;
+        ti.preview = {"a", "bb", std::string(1000, 'x')};
+        w.tabs.push_back(ti);
     }
+    s.list.push_back(w);
     auto back = roundtrip(proto::ServerMsg{s});
-    auto* p = std::get_if<proto::Sessions>(&back);
-    CHECK(p && p->list.size() == 3);
-    if (!p || p->list.size() != 3) return;
-    CHECK(p->list[1].bell && !p->list[0].bell);
-    CHECK(p->list[2].name == "s2");
-    CHECK(p->list[2].preview.at(2).size() == 1000);
+    auto* p = std::get_if<proto::Windows>(&back);
+    CHECK(p && p->list.size() == 1 && p->list[0].tabs.size() == 3);
+    if (!p || p->list.size() != 1 || p->list[0].tabs.size() != 3) return;
+    const auto& tabs = p->list[0].tabs;
+    CHECK(p->list[0].name == "work");
+    CHECK(tabs[1].bell && !tabs[0].bell);
+    CHECK(tabs[2].label == "s2");
+    CHECK(tabs[2].preview.at(2).size() == 1000);
 }
 
 TEST("wire: corrupt input is an error, never UB") {

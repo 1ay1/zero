@@ -53,14 +53,14 @@ struct bind {
 };
 
 enum class Action : std::uint8_t {
-    switcher  [[= bind("s w", "sessions: switch, preview, create")]],
-    detach    [[= bind("d", "detach: the session keeps running")]],
-    create    [[= bind("c", "new session in the current directory")]],
-    next      [[= bind("n )", "next session")]],
-    previous  [[= bind("p (", "previous session")]],
-    last      [[= bind("l", "last session you were in")]],
-    rename    [[= bind(",", "rename this session")]],
-    kill      [[= bind("x", "close this session")]],
+    switcher  [[= bind("s w", "windows: every window and tab, preview, open")]],
+    detach    [[= bind("d", "detach: the window keeps running")]],
+    create    [[= bind("c t", "new tab in the current directory")]],
+    next      [[= bind("n )", "next tab")]],
+    previous  [[= bind("p (", "previous tab")]],
+    last      [[= bind("l", "last tab you were in")]],
+    rename    [[= bind(",", "rename this tab")]],
+    kill      [[= bind("x", "close this tab")]],
     redraw    [[= bind("r", "redraw the screen")]],
     help      [[= bind("?", "help: keys and mouse")]],
 };

@@ -1,4 +1,4 @@
-// `zero ssh host [session]`.
+// `zero ssh host [window]`.
 //
 // Because zero streams a program's bytes to your terminal untouched, running
 // it over ssh is already native: `ssh -t host zero` just works, scrollback and
@@ -64,10 +64,10 @@ int run_ssh(const std::vector<std::string>& args, int in_fd, std::string* out) {
 
 int ssh(const std::string& host, const std::string& name, const std::string& prefix, bool install) {
     if (host.empty()) {
-        std::fprintf(stderr, "zero: usage: zero ssh [user@]host [session]\n");
+        std::fprintf(stderr, "zero: usage: zero ssh [user@]host [window]\n");
         return 1;
     }
-    // Reuse one connection for the probe, the copy and the session.
+    // Reuse one connection for the probe, the copy and the window.
     const std::string ctl = "-oControlPath=/tmp/zero-ssh-%C";
     const std::vector<std::string> mux = {"-oControlMaster=auto", ctl, "-oControlPersist=60"};
 
@@ -102,7 +102,7 @@ int ssh(const std::string& host, const std::string& name, const std::string& pre
         where = "~/.local/bin/zero";
     }
 
-    // 3. attach, with the remote end owning the session
+    // 3. attach, with the remote end owning the window
     std::string cmd = (where.starts_with("~") ? where : quote(where)) + " attach";
     if (!name.empty()) cmd += " " + quote(name);
     if (!prefix.empty()) cmd += " --prefix " + quote(prefix);

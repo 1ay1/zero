@@ -4,7 +4,7 @@
 // zero's whole trick: the outer terminal is NOT a canvas zero repaints (that
 // is what breaks scrollback in tmux/screen). Live output goes to it verbatim,
 // so lines scroll into the terminal's OWN scrollback. These functions are only
-// for re-synchronising a terminal with a session: attach, switch, a client
+// for re-synchronising a terminal with a tab: attach, switch, a client
 // that fell behind. They stream history as ordinary lines (so it lands in
 // native scrollback, soft wraps intact so the terminal can reflow it), then
 // the live screen, then the modes the program had set.
@@ -24,8 +24,8 @@ struct Pen;
 namespace zero::term {
 
 struct SnapshotOptions {
-    /// Wipe the terminal's screen AND scrollback first (a session switch:
-    /// the scrollback should be the new session's). Off for a first attach,
+    /// Wipe the terminal's screen AND scrollback first (a tab switch:
+    /// the scrollback should be the new tab's). Off for a first attach,
     /// so whatever was in the terminal before stays above.
     bool clear_scrollback = false;
     /// History rows to replay; 0 = all of it.
@@ -81,7 +81,7 @@ void append_utf8(std::string& out, char32_t cp);
 ///     queries, DECRQSS, XTGETTCAP, window reports) are dropped: the server's
 ///     emulator answers them, and N attached terminals answering too would
 ///     put N replies in the program's input;
-///   - OSC 0/2 titles get the session prefix, so the window says where you are.
+///   - OSC 0/2 titles get the window prefix, so the window says where you are.
 /// Escape sequences split across reads are held until complete.
 class PassFilter {
 public:
