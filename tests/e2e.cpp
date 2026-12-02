@@ -753,6 +753,17 @@ int main() {
             r.type(kPrefix);
             r.type("d");
             EXPECT(r.until([&] { return r.exited(); }), "detach should end zero ssh, not reconnect");
+
+            // `zero ssh` with no host: the machines you've been to
+            Term p({zero_bin(), "ssh"});
+            EXPECT(p.until([&] { return p.screen_has("where to?") && p.screen_has("box"); }), "no machine picker");
+            if (std::getenv("ZERO_E2E_DEBUG")) p.dump();
+            p.type("\r");
+            EXPECT(p.until([&] { return p.bar().find("⚡ far") != std::string::npos; }, 8000),
+                   "picking box didn't resume its window: '%s'", p.bar().c_str());
+            p.type(kPrefix);
+            p.type("d");
+            EXPECT(p.until([&] { return p.exited(); }), "detach should end it");
             setenv_for_terms.clear();
         }
     }

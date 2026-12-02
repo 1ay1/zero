@@ -11,7 +11,25 @@ scrolling, search, selection, links, images and reflow all stay native.
 $ zero            # a window here: the one you left, or a new one
 $ zero work       # the window called "work" (created if needed)
 $ zero ssh box    # the same on another machine (installs zero there if needed)
+$ zero ssh        # pick from the machines you've been to
 ```
+
+## From anywhere
+
+Your windows live on the machine that runs them; ssh is how you reach them
+from anywhere, and zero makes it pleasant:
+
+- **`zero ssh host`** finds zero over there (or copies itself over) and
+  opens your window. `zero ssh` alone lists the machines you've been to,
+  newest first, with the window you used: ↵ or a click and you're back.
+- **Connections drop; your work doesn't.** When wifi changes or the laptop
+  sleeps, zero puts your terminal back in order, shows
+  `⚡ work@box ⠋ connection lost · reconnecting in 3s`, and keeps trying
+  (↵ now, esc to stop). When the host answers, you land in the same
+  window and the same tab you were in -- even if you switched tabs after
+  connecting. The window never stopped running.
+- From a phone: any ssh app (Blink, Termius) and `zero` gets you the same
+  windows; the menu works by touch as it does by mouse.
 
 ## Windows and tabs
 

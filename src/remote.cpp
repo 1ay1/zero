@@ -12,9 +12,15 @@
 //     host answers again reopens the very window you were in, under its
 //     last screen of output. The window kept running the whole time.
 
+#include <algorithm>
+#include <charconv>
 #include <chrono>
 #include <cstdio>
+#include <fstream>
+#include <optional>
+#include <sys/stat.h>
 #include <cstdlib>
+#include <cstring>
 #include <fcntl.h>
 #include <poll.h>
 #include <random>
@@ -146,6 +152,169 @@ void status(const std::string& where, const std::string& what, std::uint32_t col
     out(line);
 }
 
+// ── the machines you've been to ───────────────────────────────────────────
+
+struct Known {
+    std::string host;
+    std::int64_t last_ms = 0;
+    std::string window;  // the window you asked for, if any
+};
+
+std::string hosts_path() {
+    if (const char* s = std::getenv("ZERO_SOCKET"); s && *s) return std::string(s) + ".hosts";
+    if (const char* x = std::getenv("XDG_STATE_HOME"); x && *x) return std::string(x) + "/zero/hosts";
+    if (const char* h = std::getenv("HOME"); h && *h) return std::string(h) + "/.local/state/zero/hosts";
+    return {};
+}
+
+std::vector<Known> load_hosts() {
+    std::vector<Known> out;
+    std::ifstream f(hosts_path());
+    std::string line;
+    while (std::getline(f, line)) {
+        const auto a = line.find('\t'), b = line.find('\t', a == line.npos ? a : a + 1);
+        if (a == line.npos || b == line.npos) continue;
+        Known k{line.substr(0, a), 0, line.substr(b + 1)};
+        std::from_chars(line.data() + a + 1, line.data() + b, k.last_ms);
+        if (!k.host.empty()) out.push_back(std::move(k));
+    }
+    std::ranges::sort(out, [](const Known& x, const Known& y) { return x.last_ms > y.last_ms; });
+    return out;
+}
+
+void remember_host(const std::string& host, const std::string& window) {
+    const std::string p = hosts_path();
+    if (p.empty()) return;
+    auto hosts = load_hosts();
+    std::erase_if(hosts, [&](const Known& k) { return k.host == host; });
+    const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+    hosts.insert(hosts.begin(), {host, now, window});
+    if (hosts.size() > 30) hosts.resize(30);
+    for (std::size_t i = 1; i < p.size(); ++i)
+        if (p[i] == '/') ::mkdir(p.substr(0, i).c_str(), 0700);
+    std::ofstream f(p + ".tmp", std::ios::trunc);
+    for (const auto& k : hosts) f << k.host << '\t' << k.last_ms << '\t' << k.window << '\n';
+    f.close();
+    std::rename((p + ".tmp").c_str(), p.c_str());
+}
+
+std::string ago(std::int64_t then) {
+    const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+    const auto s = (now - then) / 1000;
+    if (s < 60) return "just now";
+    if (s < 3600) return std::to_string(s / 60) + "m ago";
+    if (s < 86400) return std::to_string(s / 3600) + "h ago";
+    return std::to_string(s / 86400) + "d ago";
+}
+
+/// `zero ssh` with no host: where to? The machines you've been to, newest
+/// first; ↑↓ / click to pick, or type to filter -- or to name a new host.
+/// Drawn inline, under your prompt, and gone when you've chosen.
+std::optional<Known> pick_host() {
+    const auto hosts = load_hosts();
+    sys::RawMode raw{0};
+    if (!raw.active()) return std::nullopt;
+    std::string typed;
+    int sel = 0, drawn = 0;
+    out("\x1b[?25l\x1b[?1000h\x1b[?1006h");
+    const auto rgb = [](std::uint32_t c, bool fg) {
+        return std::string("\x1b[") + (fg ? "38" : "48") + ";2;" + std::to_string(c >> 16) + ";" +
+               std::to_string((c >> 8) & 255) + ";" + std::to_string(c & 255) + "m";
+    };
+    std::vector<Known> shown;
+    int top_row = 0;  // the screen row (1-based) of the first list line, for clicks
+    bool asked = false;
+    for (;;) {
+        shown.clear();
+        for (const auto& k : hosts)
+            if (typed.empty() || k.host.find(typed) != std::string::npos) shown.push_back(k);
+        const int n = static_cast<int>(shown.size()) + (typed.empty() ? 0 : 1);  // + "connect to <typed>"
+        sel = std::clamp(sel, 0, std::max(0, n - 1));
+        // redraw in place
+        std::string s;
+        if (drawn) s += "\x1b[" + std::to_string(drawn) + "F";
+        s += "\r\x1b[J";
+        s += rgb(0x11111b, true) + rgb(0xcba6f7, false) + "\x1b[1m ⚡ zero ssh \x1b[0m  ";
+        s += "\x1b[1m" + (typed.empty() ? std::string("\x1b[2mwhere to? type a host, or pick one") : typed + "▏") + "\x1b[0m\r\n";
+        int lines = 1;
+        for (int i = 0; i < n; ++i) {
+            const bool on = i == sel;
+            s += on ? rgb(0x313244, false) + rgb(0xcba6f7, true) + "▌" : std::string(" ");
+            if (i < static_cast<int>(shown.size())) {
+                const auto& k = shown[static_cast<std::size_t>(i)];
+                s += rgb(on ? 0xcdd6f4 : 0xbac2de, true) + (on ? "\x1b[1m" : "") + " " + k.host + "\x1b[22m";
+                s += rgb(0x6c7086, true) + "   " + (k.window.empty() ? "" : k.window + " · ") + ago(k.last_ms);
+            } else {
+                s += rgb(0xa6e3a1, true) + " ＋ connect to " + typed;
+            }
+            s += "\x1b[K\x1b[0m\r\n";
+            ++lines;
+        }
+        if (n == 0) {
+            s += "\x1b[2m  no machines yet: type one ([user@]host)\x1b[0m\r\n";
+            ++lines;
+        }
+        s += "\x1b[2m  ↑↓ pick · ↵ connect · esc cancel\x1b[0m";
+        out(s);
+        drawn = lines;
+        if (!asked) {  // where the list starts, for mouse clicks; the reply comes with the keys
+            out("\x1b[6n");
+            asked = true;
+        }
+
+        char buf[128];
+        const ssize_t r = ::read(0, buf, sizeof buf - 1);
+        if (r <= 0) break;
+        std::string got(buf, static_cast<std::size_t>(r));
+        // a cursor report (ours) mixed in with what you typed: take it out
+        if (const auto at = got.find("\x1b["); at != got.npos) {
+            const auto end = got.find('R', at);
+            if (end != got.npos && got.find_first_not_of("0123456789;", at + 2) == end) {
+                int row = 0;
+                std::from_chars(got.data() + at + 2, got.data() + end, row);
+                top_row = row - drawn + 1;
+                got.erase(at, end - at + 1);
+            }
+        }
+        if (got.empty()) continue;
+        std::memcpy(buf, got.data(), got.size());
+        buf[got.size()] = 0;
+        const std::string_view in(buf, got.size());
+        const auto finish = [&](std::optional<Known> k) {
+            out("\x1b[" + std::to_string(drawn - 1) + "F\r\x1b[J\x1b[?1000l\x1b[?1006l\x1b[?25h");
+            return k;
+        };
+        const auto choose = [&](int i) -> std::optional<Known> {
+            if (i < static_cast<int>(shown.size())) return shown[static_cast<std::size_t>(i)];
+            if (!typed.empty()) return Known{typed, 0, {}};
+            return std::nullopt;
+        };
+        if (in.starts_with("\x1b[<")) {  // a click on a row
+            int b = 0, x = 0, y = 0;
+            if (std::sscanf(buf, "\x1b[<%d;%d;%d", &b, &x, &y) == 3 && in.back() == 'M' && (b & 3) == 0) {
+                const int i = y - top_row;
+                if (i >= 0 && i < n) return finish(choose(i));
+            }
+            continue;
+        }
+        if (in == "\x1b" || in == "\x03") return finish(std::nullopt);
+        if (in == "\x1b[A" || in == "\x1bOA" || in == "\x10") --sel;
+        else if (in == "\x1b[B" || in == "\x1bOB" || in == "\x0e" || in == "\t") ++sel;
+        else if (in == "\r" || in == "\n") {
+            if (n > 0) return finish(choose(sel));
+        } else if (in == "\x7f" || in == "\x08") {
+            if (!typed.empty()) typed.pop_back();
+            sel = 0;
+        } else if (in[0] != 0x1b) {
+            for (char c : in)
+                if (static_cast<unsigned char>(c) > 0x20 && c != 0x7f) typed += c;
+            sel = 0;
+        }
+    }
+    out("\x1b[?1000l\x1b[?1006l\x1b[?25h\r\n");
+    return std::nullopt;
+}
+
 enum class Wait { retry, now, stop };
 
 /// Wait `ms` for a key: ↵ retries now, esc / q / ⌃C stops. The status line
@@ -171,10 +340,17 @@ Wait wait_keys(int ms, const std::string& where, const std::string& what_prefix,
 
 }  // namespace
 
-int ssh(const std::string& host, const std::string& name, const std::string& prefix, bool install) {
+int ssh(const std::string& host_arg, const std::string& name_arg, const std::string& prefix, bool install) {
+    std::string host = host_arg, name = name_arg;
     if (host.empty()) {
-        std::fprintf(stderr, "zero: usage: zero ssh [user@]host [window]\n");
-        return 1;
+        if (!::isatty(0) || !::isatty(1)) {
+            std::fprintf(stderr, "zero: usage: zero ssh [user@]host [window]\n");
+            return 1;
+        }
+        auto k = pick_host();
+        if (!k) return 0;
+        host = k->host;
+        if (name.empty()) name = k->window;
     }
     // Reuse one connection for the probe and the copy.
     const std::string ctl = "-oControlPath=/tmp/zero-ssh-%C";
@@ -213,6 +389,8 @@ int ssh(const std::string& host, const std::string& name, const std::string& pre
         }
         where = "~/.local/bin/zero";
     }
+
+    remember_host(host, name);
 
     // 3. the session, resumed until you leave it
     const std::string token = new_token();
