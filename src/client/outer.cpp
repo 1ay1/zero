@@ -191,7 +191,7 @@ int Outer::want_bar_row() const {
     const int last = full_.rows - 1;
     if (!m_ || last <= 0) return last;
     const auto& s = m_->screen;
-    if (s.on_alt_screen()) return last;  // full-screen programs: the bar goes to the bottom
+    if (s.on_alt_screen() || pinned_) return last;  // full-screen programs (or the setting): the bar goes to the bottom
     int low = s.cursor().row.get();
     for (int r = program_size().rows - 1; r > low; --r) {
         bool content = false;

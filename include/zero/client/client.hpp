@@ -19,6 +19,7 @@
 #include <jaal/jaal.hpp>
 
 #include "zero/client/outer.hpp"
+#include "zero/client/settings.hpp"
 #include "zero/proto/protocol.hpp"
 #include "zero/ui/inline.hpp"
 
@@ -32,7 +33,7 @@ struct ServerLost { std::string why; };
 struct EscTimeout {};
 struct Tick       { std::int64_t now_ms = 0; };
 struct Recapture  { std::uint64_t gen = 0; };  // lend-the-mouse timer ran out
-struct Pulse      { std::int64_t now_ms = 0; }; // animation frame (panel opening)
+struct Pulse      { std::int64_t now_ms = 0; }; // the clock's minute
 
 // ── program → host ────────────────────────────────────────────────────────
 struct WriteTty { std::string bytes; };
@@ -46,6 +47,8 @@ using farewell  = jaal::pure_fx<Farewell, "farewell">;
 struct Client {
     struct Model {
         Outer outer;
+        Settings settings;            // ⚙: loaded at start, saved on every change
+        bool prefix_forced = false;   // --prefix / ZERO_PREFIX given: the setting can't override it
         proto::Windows windows;       // every window and its tabs
         std::uint32_t window = 0;     // this terminal's window
         std::string window_name;
@@ -82,6 +85,8 @@ struct Client {
         int last_click_x = -1, last_click_y = -1, clicks = 0;
         std::uint64_t lend_gen = 0;      // which lend the Recapture timer belongs to
         int anim = 0;                    // panel-open animation step, 0 = done
+        bool clock_started = false;
+        bool welcome = false;            // bare `zero`: offer the other windows on the first listing
     };
 
     using Msg = std::variant<Stdin, FromServer, Winch, ServerLost, EscTimeout, Tick, Recapture, Pulse>;
@@ -106,7 +111,7 @@ struct Client {
 struct AttachOptions {
     std::string window;
     bool create = true;
-    char prefix = 'b';
+    char prefix = 0;  // 0: from settings
     std::uint32_t history = 0;
     std::vector<std::string> command;
 };

@@ -308,6 +308,7 @@ void end_tab(Model& m, TabId tid, std::string_view why, Fx& fx) {
             each_client_of(m, wid, [&](Client& c) {
                 fx.send(c, proto::Bye{"window " + name + " closed", true});
                 fx.cmds.emplace_back(DropClient{c.id});
+                c.attach_mode = false;  // gone from the server's point of view
                 c.window = {};
                 c.tab = {};
             });
@@ -500,6 +501,11 @@ struct OnClient {
         const Window* w = window();
         fx.send(c, proto::Bye{w ? "detached; window " + w->name + " keeps running" : "detached", false});
         fx.cmds.emplace_back(DropClient{c.id});
+        // The window is nobody's now (its terminal is leaving): a bare `zero`
+        // may bring it back, and the panel stops calling it "open elsewhere".
+        c.attach_mode = false;
+        c.window = {};
+        c.tab = {};
     }
 
     void operator()(const proto::List&) { fx.send(c, listing(m)); }

@@ -25,8 +25,8 @@ char prefix_from(const std::string& opt) {
     if (p.size() == 1 && ((p[0] >= 'a' && p[0] <= 'z') || p[0] == '\\' || p[0] == ']' || p[0] == '^' || p[0] == '_'))
         return p[0];
     if (p.size() == 1 && p[0] >= 'A' && p[0] <= 'Z') return static_cast<char>(p[0] + 32);
-    if (!p.empty()) std::fprintf(stderr, "zero: prefix must be one letter (ctrl + it); using ctrl+b\n");
-    return 'b';
+    if (!p.empty()) std::fprintf(stderr, "zero: prefix must be one letter (ctrl + it); using your setting\n");
+    return 0;  // none given: the ⚙ setting decides
 }
 
 std::string cwd() {

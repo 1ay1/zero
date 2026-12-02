@@ -33,6 +33,9 @@ constexpr std::uint32_t crust = 0x11111b, mantle = 0x181825, base = 0x1e1e2e, su
                         green = 0xa6e3a1, yellow = 0xf9e2af, peach = 0xfab387, red = 0xf38ba8, pink = 0xf5c2e7;
 }  // namespace c
 
+// The accent (a setting): set at the top of bar() / panel().
+thread_local std::uint32_t acc = c::mauve, acc2 = c::pink;
+
 m::Color col(std::uint32_t rgb) {
     return m::Color::rgb(static_cast<std::uint8_t>(rgb >> 16), static_cast<std::uint8_t>(rgb >> 8),
                          static_cast<std::uint8_t>(rgb));
@@ -166,6 +169,8 @@ std::string prefix_label(char prefix) { return std::string("⌃") + static_cast<
 //  ⚡ zero   1 work •   2 api ·nvim   3 logs !   ＋              ⌃B  menu
 //
 Canvas bar(const BarView& v, int width) {
+    acc = v.accent;
+    acc2 = v.accent2;
     const auto hov = [&](Target t) { return v.hover == t; };
     if (v.armed) {
         // ⌃B pressed: the bar becomes the keys, each a clickable chip
@@ -178,18 +183,19 @@ Canvas bar(const BarView& v, int width) {
             const char key = b.keys[0];
             std::string what{b.help};
             if (const auto cut = what.find(':'); cut != what.npos) what = what.substr(0, cut);
-            if (what.ends_with(" in the current directory")) what.resize(what.size() - 25);
+            if (const auto p = what.find(" ("); p != what.npos) what.resize(p);
             if (what.ends_with(" you were in")) what.resize(what.size() - 12);
             if (what.ends_with(" this tab")) what.resize(what.size() - 9);
             if (what.ends_with(" tab")) what.resize(what.size() - 4);
             if (what.ends_with(" the screen")) what.resize(what.size() - 11);
             if (what == "new") what = "new tab";
+            if (what == "redraw") continue;  // (rarely needed: keep the strip short)
             while (!what.empty() && what.back() == ' ') what.pop_back();
             const Target t{Hit::action, idx++};
             const int w = 3 + text_width(what) + 3;
             if (used + w > width - 12) break;
             const bool h = hov(t);
-            row.push_back(span(std::string(" ") + key + " ", ink(c::crust, h ? c::pink : c::mauve, true), t));
+            row.push_back(span(std::string(" ") + key + " ", ink(c::crust, h ? acc2 : acc, true), t));
             row.push_back(span(" " + what + " ", ink(h ? c::text : c::subtext0, h ? c::surface1 : c::surface0), t));
             row.push_back(span(" ", ink(c::text, c::mantle)));
             used += w;
@@ -227,7 +233,7 @@ Canvas bar(const BarView& v, int width) {
         add_right(" close ", ink(c::overlay1, c::mantle));
     } else {
         const bool h = hov(menu);
-        add_right(" " + prefix_label(v.prefix) + " ", ink(h ? c::crust : c::text, h ? c::mauve : c::surface1, true), menu);
+        add_right(" " + prefix_label(v.prefix) + " ", ink(h ? c::crust : c::text, h ? acc : c::surface1, true), menu);
         add_right(" menu ", ink(h ? c::text : c::overlay1, h ? c::surface0 : c::mantle, h), menu);
     }
     if (!v.clock.empty()) add_right("  " + std::string(v.clock) + " ", ink(c::overlay0, c::mantle));
@@ -238,7 +244,7 @@ Canvas bar(const BarView& v, int width) {
     const std::string wname = v.window ? fit(v.window->name, 16) : std::string("zero");
     const std::string logo_s = v.active ? " ⚡ " + wname + " ✕ " : " ⚡ " + wname + " ▾ ";
     const int logo_w = text_width(logo_s);
-    left.push_back(span(logo_s, ink(c::crust, c::mauve, true), logo));
+    left.push_back(span(logo_s, ink(c::crust, acc, true), logo));
     left.push_back(span(" ", ink(c::text, c::mantle)));
 
     struct Tab {
@@ -298,7 +304,7 @@ Canvas bar(const BarView& v, int width) {
             const bool hc = hov(close);
             kids.push_back(span(pad("✕", text_width(t.num)), ink(hc ? c::crust : c::red, hc ? c::red : bg, true), close));
         } else {
-            kids.push_back(span(t.num, ink(is_cur ? c::mauve : c::overlay0, bg, true)));
+            kids.push_back(span(t.num, ink(is_cur ? acc : c::overlay0, bg, true)));
         }
         kids.push_back(span(" ", ink(c::text, bg)));
         kids.push_back(span(t.name, ink(is_cur ? c::text : h ? c::subtext1 : c::subtext0, bg, is_cur)));
@@ -317,8 +323,8 @@ Canvas bar(const BarView& v, int width) {
     const Element root = hstack().width(m::Dimension::fixed(width)).height(m::Dimension::fixed(1)).bg(col(c::mantle))(std::move(row));
     Canvas cv = raster(root, width, 1, c::subtext0, c::mantle);
     // the logo pill: a mauve → pink sheen (brighter under the pointer)
-    if (hov(logo) || v.active) cv.tint_bg(0, 0, logo_w, c::pink, c::peach);
-    else cv.tint_bg(0, 0, logo_w, c::mauve, c::pink);
+    if (hov(logo) || v.active) cv.tint_bg(0, 0, logo_w, acc2, c::peach);
+    else cv.tint_bg(0, 0, logo_w, acc, acc2);
     return cv;
 }
 
@@ -362,7 +368,7 @@ Element keys_view(const PanelView& v, int inner_w, int rows) {
     };
     const auto key_line = [&](std::string k, std::string_view what) {
         std::vector<Element> ks;
-        ks.push_back(chip(pk, c::crust, c::mauve));
+        ks.push_back(chip(pk, c::crust, acc));
         ks.push_back(span(" ", ink(c::text, c::base)));
         ks.push_back(chip(std::move(k), c::text, c::surface1));
         line(std::move(ks), what);
@@ -373,10 +379,11 @@ Element keys_view(const PanelView& v, int inner_w, int rows) {
         line(std::move(ks), what);
     };
     mouse_line("click", "a tab to switch · ＋ for a new tab · ⚡ for windows");
-    mouse_line("hover a tab", "its ✕ closes it (asks first)");
+    mouse_line("hover a tab", "its ✕ closes it (asks first if something runs: ⚙)");
     mouse_line("wheel", "scrolls your terminal's own scrollback (over the tabs: switch)");
     mouse_line("drag · 2× · 3×", "select text, a word, a line: copied to the clipboard");
     mouse_line("shift + drag", "your terminal's own selection, as always");
+    mouse_line("⚙ Settings", "colours, prefix key, bar position, clock, mouse, notifications");
     for (const auto& b : keys::bindings()) {
         std::string ks;
         for (char k : b.keys) {
@@ -398,7 +405,7 @@ Element input_row(int list_w, std::string_view glyph, std::uint32_t accent, std:
     k.push_back(span("▌", ink(accent, c::surface0)));
     k.push_back(span(std::string(static_cast<std::size_t>(indent), ' ') + " " + std::string(glyph) + " ", ink(accent, c::surface0, true)));
     k.push_back(span(fit(input, list_w - 8 - indent - text_width(hint)), ink(c::text, c::surface0, true), Target{Hit::input, -1}));
-    k.push_back(span("▏", ink(c::mauve, c::surface0)));
+    k.push_back(span("▏", ink(acc, c::surface0)));
     k.push_back(spacer(c::surface0));
     k.push_back(span(std::string(hint), ink(c::overlay1, c::surface0)));
     return cell_box(list_w, c::surface0, std::move(k));
@@ -407,6 +414,8 @@ Element input_row(int list_w, std::string_view glyph, std::uint32_t accent, std:
 }  // namespace
 
 Canvas panel(const PanelView& v, int width, int height) {
+    acc = v.accent;
+    acc2 = v.accent2;
     static const proto::Windows empty;
     const proto::Windows& ws = v.windows ? *v.windows : empty;
     const std::vector<Item> items = panel_items(ws);
@@ -424,6 +433,50 @@ Canvas panel(const PanelView& v, int width, int height) {
     Element body;
     if (v.mode == PanelMode::keys) {
         body = keys_view(v, inner_w, rows);
+    } else if (v.mode == PanelMode::settings) {
+        // One row per setting: its name, its choices as chips (click to
+        // pick, applied and saved at once), and what it does underneath
+        // the selected row.
+        static const std::vector<SettingRow> none;
+        const auto& rs = v.settings ? *v.settings : none;
+        std::vector<Element> lines;
+        const int label_w = 20;
+        for (int i = v.scroll; i < static_cast<int>(rs.size()) && static_cast<int>(lines.size()) < rows; ++i) {
+            const auto& r = rs[static_cast<std::size_t>(i)];
+            const bool sel = i == v.selected;
+            const bool hv = hov(Target{Hit::setting, i});
+            const std::uint32_t rb = sel ? c::surface0 : hv ? c::mantle : c::base;
+            std::vector<Element> k;
+            k.push_back(span(sel ? "▌" : " ", ink(acc, rb)));
+            k.push_back(cell_box(label_w, rb, {span(" " + r.label, ink(sel ? c::text : c::subtext1, rb, sel))}));
+            for (int ci = 0; ci < static_cast<int>(r.choices.size()); ++ci) {
+                const Target t{Hit::setting_choice, i * 64 + ci};
+                const bool on = ci == r.picked, h = hov(t);
+                if (!r.swatches.empty()) {
+                    // colours: a swatch, ringed when chosen
+                    const std::uint32_t sw = r.swatches[static_cast<std::size_t>(ci)];
+                    k.push_back(span(on ? "[" : " ", ink(c::text, rb, true), t));
+                    k.push_back(span(" ● ", ink(sw, h ? c::surface1 : rb, true), t));
+                    k.push_back(span(on ? "]" : " ", ink(c::text, rb, true), t));
+                    continue;
+                }
+                k.push_back(span(" " + r.choices[static_cast<std::size_t>(ci)] + " ",
+                                 ink(on ? c::crust : h ? c::text : c::subtext0, on ? acc : h ? c::surface1 : c::surface0, on), t));
+                k.push_back(span(" ", ink(c::text, rb)));
+            }
+            if (!r.swatches.empty()) k.push_back(span("  " + r.choices[static_cast<std::size_t>(r.picked)], ink(c::overlay1, rb)));
+            k.push_back(spacer(rb));
+            lines.push_back(cell_box(inner_w, rb, std::move(k), Target{Hit::setting, i}));
+            if (sel && static_cast<int>(lines.size()) < rows)
+                lines.push_back(cell_box(inner_w, c::base, {span(std::string(static_cast<std::size_t>(label_w + 1), ' ') +
+                                                                     fit(r.help, inner_w - label_w - 2),
+                                                                 ink(c::overlay1, c::base).with_italic())}));
+        }
+        while (static_cast<int>(lines.size()) < rows - 1) lines.push_back(cell_box(inner_w, c::base, {}));
+        // (the panel's last list row: where the file lives)
+        if (static_cast<int>(lines.size()) < rows)
+            lines.push_back(cell_box(inner_w, c::base, {span(" saved to " + std::string(v.settings_path), ink(c::surface2, c::base))}));
+        body = vstack().grow(1).bg(col(c::base))(std::move(lines));
     } else {
         const int name_w = std::clamp(list_w / 4, 8, 22), act_w = std::clamp(list_w / 7, 6, 12), age_w = 4;
 
@@ -442,7 +495,7 @@ Canvas panel(const PanelView& v, int width, int height) {
                     lrows.push_back(input_row(list_w, "＋", c::green, v.input, "name it, or just ↵   esc cancel "));
                 } else {
                     const std::uint32_t rb = sel ? c::surface0 : hov(t) ? c::mantle : c::base;
-                    k.push_back(span(sel ? "▌" : " ", ink(c::mauve, rb)));
+                    k.push_back(span(sel ? "▌" : " ", ink(acc, rb)));
                     k.push_back(span(" ＋ ", ink(c::green, rb, true)));
                     k.push_back(span("New window", ink(sel || hov(t) ? c::text : c::subtext0, rb)));
                     k.push_back(spacer(rb));
@@ -484,7 +537,7 @@ Canvas panel(const PanelView& v, int width, int height) {
 
             const bool tools = sel || hv;
             const int tools_w = 7;  // always reserved: hovering doesn't shift the columns
-            k.push_back(span(sel ? "▌" : " ", ink(c::mauve, rb)));
+            k.push_back(span(sel ? "▌" : " ", ink(acc, rb)));
             if (!is_tab) {
                 // a window: ▣ when it's this terminal's, ▢ otherwise
                 const bool shown = w.clients > 0;
@@ -503,7 +556,7 @@ Canvas panel(const PanelView& v, int width, int height) {
                 const int cwd_w = std::max(0, list_w - (7 + 3 + name_w + 1 + act_w + 1) - 2 - age_w - 1 - tools_w);
                 const std::string age = ago(tab->active_ms, v.now_ms);
                 k.push_back(span(last ? "   ╰ " : "   │ ", ink(c::surface2, rb)));
-                k.push_back(span(std::to_string(it.tab + 1) + " ", ink(cur ? c::mauve : c::overlay0, rb, true)));
+                k.push_back(span(std::to_string(it.tab + 1) + " ", ink(cur ? acc : c::overlay0, rb, true)));
                 k.push_back(cell_box(name_w + 1, rb, {span(fit(tab->label, name_w), ink(cur ? c::green : c::text, rb, cur))}));
                 k.push_back(cell_box(act_w + 1, rb, {span(fit(tab->bell ? "! bell" : activity(*tab), act_w), ink(tab->bell ? c::yellow : ac, rb))}));
                 k.push_back(cell_box(cwd_w + 2, rb, {span(fit(pretty_cwd(tab->cwd), cwd_w), ink(c::blue, rb))}));
@@ -582,7 +635,8 @@ Canvas panel(const PanelView& v, int width, int height) {
                              {"＋ Window", Hit::btn_window, c::teal},
                              {"✎ Rename", Hit::btn_rename, c::blue},
                              {"⏏ Detach", Hit::btn_detach, c::peach},
-                             {v.mode == PanelMode::keys ? "☰ Windows" : "⌨ Keys", Hit::btn_keys, c::lavender}};
+                             {v.mode == PanelMode::keys ? "☰ Windows" : "⌨ Keys", Hit::btn_keys, c::lavender},
+                             {v.mode == PanelMode::settings ? "☰ Windows" : "⚙ Settings", Hit::btn_settings, c::yellow}};
         int used = 0;
         for (const auto& b : buttons) {
             const Target t{b.h, -1};
@@ -591,7 +645,9 @@ Canvas panel(const PanelView& v, int width, int height) {
             used += text_width(b.label) + 3;
         }
         foot.push_back(spacer(c::base));
-        const std::string hint = v.mode == PanelMode::keys ? "esc back " : "↑↓ move  ↵ open  esc close ";
+        const std::string hint = v.mode == PanelMode::keys       ? "esc back "
+                                 : v.mode == PanelMode::settings ? "↑↓ ←→ change  esc back "
+                                                                 : "↑↓ move  ↵ open  esc close ";
         if (used + text_width(hint) + 2 < inner_w) foot.push_back(span(hint, ink(c::overlay0, c::base)));
     }
 
@@ -604,9 +660,13 @@ Canvas panel(const PanelView& v, int width, int height) {
     Canvas cv = raster(root, W, H, c::text, c::base);
 
     // ── title and the close button, set into the top border
-    int tx = cv.text(2, 0, " ⚡ zero ", Style{c::crust, c::mauve, true});
-    cv.tint_bg(2, 0, tx - 2, c::mauve, c::pink);
-    tx = cv.text(tx, 0, v.mode == PanelMode::keys ? " keys & mouse " : " windows ", Style{c::subtext1, c::base, true});
+    int tx = cv.text(2, 0, " ⚡ zero ", Style{c::crust, acc, true});
+    cv.tint_bg(2, 0, tx - 2, acc, acc2);
+    tx = cv.text(tx, 0,
+                 v.mode == PanelMode::keys       ? " keys & mouse "
+                 : v.mode == PanelMode::settings ? " settings "
+                                                 : " windows ",
+                 Style{c::subtext1, c::base, true});
     {
         const int nw = static_cast<int>(ws.list.size());
         const std::string info = " " + std::to_string(nw) + (nw == 1 ? " window" : " windows") + " · " +
@@ -617,7 +677,7 @@ Canvas panel(const PanelView& v, int width, int height) {
         cv.text(W - 2 - cw, 0, "  ✕  ", Style{hov(close) ? c::crust : c::overlay1, hov(close) ? c::red : c::base, true}, close);
     }
     // scroll hints on the list's right edge
-    if (v.mode != PanelMode::keys) {
+    if (v.mode != PanelMode::keys && v.mode != PanelMode::settings) {
         if (v.scroll > 0) cv.text(list_w - 1, 1, "▲", Style{c::overlay0, c::base});
         if (v.scroll + rows < n + 1) cv.text(list_w - 1, rows, "▼", Style{c::overlay0, c::base});
     }

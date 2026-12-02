@@ -32,6 +32,9 @@ enum class Hit : std::uint8_t {
     list,        // background of the list (for the wheel)
     action,      // a key-binding chip on the armed bar, index = keys::Action
     btn_window,  // ＋ Window
+    btn_settings,   // ⚙ Settings
+    setting,        // a settings row, index = row
+    setting_choice, // one of its choices, index = row * 64 + choice
 };
 struct Target {
     Hit hit = Hit::none;
@@ -101,11 +104,20 @@ struct BarView {
     std::string_view toast;        // a passing message, shown on the right
     bool lent = false;             // the mouse is lent to the terminal (native scrollback)
     bool armed = false;            // the prefix was pressed: the bar shows what keys do
+    std::uint32_t accent = 0xcba6f7, accent2 = 0xf5c2e7;
 };
 [[nodiscard]] Canvas bar(const BarView& v, int width);
 
 // ── the panel ─────────────────────────────────────────────────────────────
-enum class PanelMode : std::uint8_t { list, input_new, input_rename, confirm_close, keys };
+enum class PanelMode : std::uint8_t { list, input_new, input_rename, confirm_close, keys, settings };
+
+/// One row of the ⚙ page.
+struct SettingRow {
+    std::string label, help;
+    std::vector<std::string> choices;
+    int picked = 0;
+    std::vector<std::uint32_t> swatches;  // per choice, for colour options
+};
 
 struct PanelView {
     const proto::Windows* windows = nullptr;
@@ -118,6 +130,9 @@ struct PanelView {
     std::string_view input;        // the text field
     char prefix = 'b';
     std::int64_t now_ms = 0;
+    std::uint32_t accent = 0xcba6f7, accent2 = 0xf5c2e7;
+    const std::vector<SettingRow>* settings = nullptr;
+    std::string_view settings_path;
 };
 /// Rows the panel wants for this many list items, given the program's rows.
 [[nodiscard]] int panel_height(int items, int program_rows);

@@ -200,14 +200,18 @@ int attach(const AttachOptions& opt) {
     }
 
     Client::Model model;
-    model.prefix = opt.prefix;
+    model.settings = Settings::load();
+    model.prefix_forced = opt.prefix != 0;  // --prefix / ZERO_PREFIX beat the setting
+    model.prefix = opt.prefix ? opt.prefix : model.settings.prefix();
+    model.welcome = opt.window.empty() && opt.command.empty();
     proto::Size full = sys::tty_size(1);
     if (full.rows < 4) full.rows = 24;
     {
         // Take the terminal: the last row becomes zero's bar, the program
         // gets the rows above it.
         std::string setup = model.outer.attach(full, cursor_row(full));
-        setup += model.outer.set_capture(true);  // the bar is clickable from the start
+        model.outer.set_pinned(model.settings.pinned());
+        if (model.settings.mouse()) setup += model.outer.set_capture(true);  // the bar is clickable from the start
         sys::write_all(1, setup.data(), setup.size());
     }
 

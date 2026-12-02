@@ -114,6 +114,8 @@ public:
     [[nodiscard]] int want_bar_row() const;
     /// The bar floats above the last row.
     [[nodiscard]] bool bar_floating() const noexcept { return bar_ >= 0 && bar_ < full_.rows - 1; }
+    /// Setting: keep the bar on the last row always, instead of inline.
+    void set_pinned(bool p) noexcept { pinned_ = p; }
 
     [[nodiscard]] proto::Size full() const noexcept { return full_; }
     [[nodiscard]] proto::Size program_size() const noexcept {
@@ -134,6 +136,7 @@ private:
     std::uint64_t bar_ver_ = 0;
     int bar_ = -1;  // row the bar is drawn on, -1: not on screen
     bool capture_ = false;
+    bool pinned_ = false;
 };
 
 }  // namespace zero::client

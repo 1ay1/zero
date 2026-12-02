@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <ctime>
 
 #include <toe/term/update.hpp>
 
@@ -103,6 +104,66 @@ std::string osc_notify(const Model& m, std::string_view title, std::string_view 
 
 // ── drawing ─────────────────────────────────────────────────────────────────
 
+/// The ⚙ page's rows, from the settings table.
+std::vector<ui::SettingRow> setting_rows(const Model& m) {
+    std::vector<ui::SettingRow> out;
+    const auto& opts = options();
+    for (std::size_t o = 0; o < opts.size(); ++o) {
+        ui::SettingRow r;
+        r.label = opts[o].label;
+        r.help = opts[o].help;
+        for (const auto& c : opts[o].choices) r.choices.emplace_back(c.label);
+        r.picked = m.settings.get(static_cast<Opt>(o));
+        if (static_cast<Opt>(o) == Opt::accent) {
+            Settings probe;
+            for (std::size_t c = 0; c < opts[o].choices.size(); ++c) {
+                probe.set(Opt::accent, static_cast<int>(c));
+                r.swatches.push_back(probe.accent());
+            }
+        }
+        if (static_cast<Opt>(o) == Opt::prefix && m.prefix_forced) r.help += "  (overridden by --prefix / ZERO_PREFIX)";
+        out.push_back(std::move(r));
+    }
+    return out;
+}
+
+proto::NewTab new_tab(const Model& m) {
+    proto::NewTab nt;
+    if (m.settings.new_tab_home())
+        if (const char* h = std::getenv("HOME")) nt.cwd = h;
+    return nt;
+}
+
+void draw(Model& m, Fx& fx);
+void toast(Model& m, std::string text, Fx& fx);
+
+/// Wake on the next minute while the clock shows.
+void schedule_clock(const Model& m, Fx& fx) {
+    if (!m.settings.clock()) return;
+    const auto now = std::chrono::system_clock::now().time_since_epoch();
+    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(now).count();
+    fx.cmds.push_back(Cmd::after("clock", std::chrono::milliseconds(60'000 - ms % 60'000 + 20), Pulse{}));
+}
+
+/// Pick choice `i` of setting `o`: apply it now, save it, say so.
+void change_setting(Model& m, Opt o, int i, Fx& fx) {
+    m.settings.set(o, i);
+    switch (o) {
+        case Opt::prefix:
+            if (!m.prefix_forced) m.prefix = m.settings.prefix();
+            break;
+        case Opt::bar: m.outer.set_pinned(m.settings.pinned()); break;
+        case Opt::clock: schedule_clock(m, fx); break;
+        default: break;
+    }
+    const bool saved = m.settings.save();
+    const auto& opt = options()[static_cast<std::size_t>(o)];
+    toast(m, std::string(opt.label) + ": " + opt.choices[static_cast<std::size_t>(m.settings.get(o))].label +
+                 (saved ? " · saved" : " · couldn't save"),
+          fx);
+    draw(m, fx);
+}
+
 void draw_bar(Model& m, Fx& fx) {
     ui::BarView v;
     proto::WindowInfo fallback;  // before the first listing: just the name
@@ -114,7 +175,17 @@ void draw_bar(Model& m, Fx& fx) {
     v.seen = &m.seen;
     v.prefix = m.prefix;
     v.toast = m.toast;
-    v.lent = !m.outer.captured();
+    v.lent = !m.outer.captured() && m.settings.mouse();
+    v.accent = m.settings.accent();
+    v.accent2 = m.settings.accent2();
+    char clock[8] = "";
+    if (m.settings.clock()) {
+        const std::time_t now = std::time(nullptr);
+        std::tm tm{};
+        ::localtime_r(&now, &tm);
+        std::strftime(clock, sizeof clock, "%H:%M", &tm);
+    }
+    v.clock = clock;
     v.armed = m.armed && !m.open;
     m.bar_cv = ui::bar(v, m.outer.full().cols);
     fx.out += m.outer.ui_begin();
@@ -140,7 +211,9 @@ void draw_panel(Model& m, Fx& fx) {
     const int bar = m.outer.bar_row();
     const int below = m.outer.full().rows - 1 - bar, above = bar;
     int want = ui::panel_height(item_count(m), pr);
-    if (m.mode == PanelMode::keys) want = std::min(std::max(want, 21), std::max(8, pr - 1));  // 5 mouse + 12 key lines
+    if (m.mode == PanelMode::keys) want = std::min(std::max(want, 25), std::max(8, pr - 1));  // 6 mouse + 13 key lines + chrome
+    if (m.mode == PanelMode::settings)
+        want = std::min(std::max(want, static_cast<int>(options().size()) + 6), std::max(8, pr - 1));
     int top, h;
     if (below >= want) top = bar + 1, h = want;
     else if (above >= want || above >= below) h = std::min(want, above), top = bar - h;
@@ -164,6 +237,12 @@ void draw_panel(Model& m, Fx& fx) {
     v.input = m.input;
     v.prefix = m.prefix;
     v.now_ms = m.now_ms;
+    v.accent = m.settings.accent();
+    v.accent2 = m.settings.accent2();
+    const std::vector<ui::SettingRow> rows = setting_rows(m);
+    const std::string spath = Settings::path();
+    v.settings = &rows;
+    v.settings_path = spath;
     m.panel_cv = ui::panel(v, m.outer.full().cols, m.panel_h);
     fx.out += m.panel_cv.render(m.panel_top);
 }
@@ -254,6 +333,7 @@ void close_panel(Model& m, Fx& fx) {
     fx.out += m.outer.restore_rows(m.panel_top, m.panel_top + m.panel_h - 1);
     fx.out += m.outer.ui_end();
     m.panel_h = 0;
+    if (!m.settings.mouse()) fx.out += m.outer.set_capture(false);  // the terminal keeps the mouse
     // What the program wrote meanwhile, now that its rows are uncovered.
     if (!m.held_output.empty()) {
         fx.out += m.outer.program(m.held_output);
@@ -332,7 +412,7 @@ void activate(Model& m, ui::Target t, Fx& fx) {
         case Hit::add:
         case Hit::btn_new:  // a new tab, right away (no questions: name it later if you like)
             close_panel(m, fx);
-            fx.send(proto::NewTab{});
+            fx.send(new_tab(m));
             break;
         case Hit::btn_window:
             if (!m.open) open_panel(m, fx);
@@ -357,7 +437,8 @@ void activate(Model& m, ui::Target t, Fx& fx) {
         case Hit::tab_close: {  // the ✕ on a bar tab
             const auto* tab = tab_at(m, t.index);
             if (!tab) break;
-            if (!tab_is_busy(*tab)) {
+            const auto policy = m.settings.confirm();
+            if (policy == "never" || (policy == "busy" && !tab_is_busy(*tab))) {
                 fx.send(proto::Close{tab->id, {}});
                 fx.send(proto::List{});
                 m.bar_hover = {};
@@ -388,6 +469,26 @@ void activate(Model& m, ui::Target t, Fx& fx) {
         case Hit::btn_keys:
             m.mode = m.mode == PanelMode::keys ? PanelMode::list : PanelMode::keys;
             draw(m, fx);
+            break;
+        case Hit::btn_settings:
+            if (!m.open) open_panel(m, fx);
+            if (m.mode == PanelMode::settings) {
+                m.mode = PanelMode::list;
+                m.selected = current_item(m);
+            } else {
+                m.mode = PanelMode::settings;
+                m.selected = 0;
+            }
+            m.scroll = 0;
+            draw(m, fx);
+            break;
+        case Hit::setting:
+            m.selected = t.index;
+            draw(m, fx);
+            break;
+        case Hit::setting_choice:
+            m.selected = t.index / 64;
+            change_setting(m, static_cast<Opt>(t.index / 64), t.index % 64, fx);
             break;
         case Hit::btn_close: close_panel(m, fx); break;
         default: break;
@@ -449,7 +550,22 @@ void panel_key(Model& m, const Key& k, Fx& fx) {
         if (k.cp == U'y' || k.special == Special::enter) return activate(m, {Hit::confirm_yes, m.target}, fx);
         return activate(m, {Hit::confirm_no, m.target}, fx);
     }
-    if (esc) return m.mode == PanelMode::keys ? activate(m, {Hit::btn_keys, -1}, fx) : close_panel(m, fx);
+    if (esc) {
+        if (m.mode == PanelMode::keys) return activate(m, {Hit::btn_keys, -1}, fx);
+        if (m.mode == PanelMode::settings) return activate(m, {Hit::btn_settings, -1}, fx);
+        return close_panel(m, fx);
+    }
+    if (m.mode == PanelMode::settings) {
+        const int n = static_cast<int>(options().size());
+        m.hover = {};
+        if (k.special == Special::up || k.cp == U'k') m.selected = (m.selected + n - 1) % n;
+        else if (k.special == Special::down || k.special == Special::tab || k.cp == U'j') m.selected = (m.selected + 1) % n;
+        else if (k.special == Special::left || k.cp == U'h')
+            return change_setting(m, static_cast<Opt>(m.selected), m.settings.get(static_cast<Opt>(m.selected)) - 1, fx);
+        else if (k.special == Special::right || k.special == Special::enter || k.cp == U'l' || k.cp == U' ')
+            return change_setting(m, static_cast<Opt>(m.selected), m.settings.get(static_cast<Opt>(m.selected)) + 1, fx);
+        return draw(m, fx);
+    }
 
     const int n = item_count(m);
     const int rows = ui::panel_list_rows(m.panel_h);
@@ -478,6 +594,8 @@ void panel_key(Model& m, const Key& k, Fx& fx) {
         return select_tab(m, static_cast<int>(k.cp - U'1'), fx);
     } else if (k.cp == U'n' || k.cp == U'c' || k.cp == U't' || k.cp == U'+') {
         return activate(m, {Hit::btn_new, -1}, fx);
+    } else if (k.cp == U'o') {
+        return activate(m, {Hit::btn_settings, -1}, fx);
     } else if (k.cp == U'w' || k.cp == U'N') {
         return activate(m, {Hit::btn_window, -1}, fx);
     } else if (k.cp == U'r' || k.cp == U',') {
@@ -603,7 +721,7 @@ void run_action(Model& m, keys::Action a, Fx& fx) {
     switch (a) {
         case A::switcher: open_panel(m, fx); break;
         case A::detach: fx.send(proto::Detach{}); break;
-        case A::create: fx.send(proto::NewTab{}); break;
+        case A::create: fx.send(new_tab(m)); break;
         case A::next: fx.send(proto::Cycle{1}); break;
         case A::previous: fx.send(proto::Cycle{-1}); break;
         case A::last: fx.send(proto::Cycle{0}); break;
@@ -620,6 +738,11 @@ void run_action(Model& m, keys::Action a, Fx& fx) {
             draw_bar(m, fx);
             break;
         case A::help: open_panel(m, fx, PanelMode::keys); break;
+        case A::settings:
+            open_panel(m, fx, PanelMode::settings);
+            m.selected = 0;
+            draw(m, fx);
+            break;
     }
 }
 
@@ -647,7 +770,7 @@ void lend_mouse(Model& m, Fx& fx) {
 }
 
 void take_mouse(Model& m, Fx& fx) {
-    if (m.outer.captured()) return;
+    if (m.outer.captured() || !m.settings.mouse()) return;
     fx.out += m.outer.set_capture(true);
     draw_bar(m, fx);
 }
@@ -933,12 +1056,14 @@ Cmd Client::update(Model& m, Recapture r) {
     return fx.done(m);
 }
 
+/// The clock: redraw the bar on the minute.
 Cmd Client::update(Model& m, Pulse) {
     Fx fx;
-    if (!m.open || m.anim <= 0) return Cmd::none();
-    --m.anim;
-    draw(m, fx);
-    if (m.anim > 0) fx.cmds.push_back(Cmd::after("pulse", std::chrono::milliseconds(16), Pulse{}));
+    if (m.settings.clock()) {
+        draw_bar(m, fx);
+        if (m.open) fx.out += "\x1b[?25l";
+        schedule_clock(m, fx);
+    }
     return fx.done(m);
 }
 
@@ -955,6 +1080,10 @@ Cmd Client::update(Model& m, FromServer f) {
                 m.window_name = msg.name;
                 m.tab = msg.tab;
                 m.outer.reset_tab();
+                if (!m.clock_started) {
+                    m.clock_started = true;
+                    schedule_clock(m, fx);
+                }
                 if (other_window) toast(m, "window " + msg.name, fx);
                 else draw_bar(m, fx);
             } else if constexpr (std::is_same_v<T, proto::Windows>) {
@@ -963,9 +1092,20 @@ Cmd Client::update(Model& m, FromServer f) {
                     for (const auto& t : w->tabs)
                         if (t.id == m.tab) m.seen[t.id] = t.active_ms;
                 if (m.open && m.windows.list.empty()) close_panel(m, fx);
+                if (m.welcome && m.window) {
+                    m.welcome = false;
+                    // A bare `zero` resumed (or made) one window; if others are
+                    // waiting in the background, show them: pick one, or carry on.
+                    int waiting = 0;
+                    for (const auto& w : m.windows.list) waiting += w.id != m.window && w.clients == 0;
+                    if (waiting > 0 && !m.open) {
+                        open_panel(m, fx);
+                        toast(m, std::to_string(waiting) + (waiting == 1 ? " more window waiting" : " more windows waiting"), fx);
+                    }
+                }
                 draw(m, fx);
             } else if constexpr (std::is_same_v<T, proto::Notice>) {
-                if (msg.level != proto::Level::info)
+                if (msg.level != proto::Level::info && m.settings.notify())
                     fx.out += osc_notify(m, msg.where.empty() ? "zero" : "zero · " + msg.where, msg.text);
                 toast(m, msg.text, fx);
             } else if constexpr (std::is_same_v<T, proto::Bye>) {

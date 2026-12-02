@@ -171,7 +171,7 @@ public:
             int k = col;
             for (const auto& d : model_.screen.row(toe::Row{r}).subspan(static_cast<std::size_t>(col))) {
                 if (!d.spacer()) term::append_utf8(rest, d.cp);
-                if (++k - col > 40) break;
+                if (++k - col > 80) break;
             }
             if (rest.starts_with(s)) return col + 1;
             ++col;
@@ -487,6 +487,41 @@ int main() {
             if (!c.exited()) c.dump();
         }
 
+        section("⚙ settings: everything by mouse, applied live, saved");
+        {
+            b.type(kPrefix);
+            b.type("s");
+            EXPECT(b.until([&] { return b.screen_has("⚙ Settings") && b.screen_has("New window"); }), "no Settings button");
+            b.drain(150);
+            const int r = b.find_row("⚙ Settings");
+            const int sc = b.column_of(r, "⚙ Settings");
+            EXPECT(sc > 0, "Settings button not found on row %d: '%s'", r, b.row(r).c_str());
+            b.click(sc + 1, r + 1);
+            b.drain(300);
+            if (std::getenv("ZERO_E2E_DEBUG")) b.dump();
+            EXPECT(b.until([&] { return b.screen_has("Prefix key") && b.screen_has("Closing a tab"); }), "settings page not shown");
+            if (std::getenv("ZERO_E2E_DEBUG")) b.dump();
+            // the clock: click "on"
+            const int cr = b.find_row("Clock");
+            const int col = b.column_of(cr, " on ");
+            EXPECT(col > 0, "no clock choices");
+            b.click(col + 1, cr + 1);
+            EXPECT(b.until([&] { return b.screen_has("Clock: on · saved"); }), "change not confirmed");
+            std::string conf;
+            if (FILE* f = std::fopen((sock_dir + "/.config/zero/settings").c_str(), "r")) {
+                char buf[4096];
+                conf.assign(buf, std::fread(buf, 1, sizeof buf, f));
+                std::fclose(f);
+            }
+            EXPECT(conf.find("clock = on") != std::string::npos, "settings file not written:\n%s", conf.c_str());
+            // keyboard too: down to "Tab bar" and flip it with →
+            b.type("\x1b");  // back to windows
+            EXPECT(b.until([&] { return b.screen_has("New window"); }), "esc didn't go back to the windows list");
+            b.type("\x1b");
+            b.drain();
+            EXPECT(b.until([&] { return b.bar().find(":") != std::string::npos; }), "no clock on the bar: '%s'", b.bar().c_str());
+        }
+
         section("keys panel");
         b.type(kPrefix);
         b.type("?");
@@ -512,6 +547,19 @@ int main() {
         run_zero({"new", "-d", "bg", "--", "sh", "-c", "echo hi; sleep 30"});
         run_zero({"ls"}, &out);
         EXPECT(out.find("bg") != std::string::npos, "detached new missing:\n%s", out.c_str());
+
+        section("a bare `zero` with windows waiting offers them to resume");
+        {
+            Term w({zero_bin()});
+            EXPECT(w.until([&] { return w.screen_has("waiting") && w.screen_has("New window"); }),
+                   "no resume picker for the waiting windows");
+            if (std::getenv("ZERO_E2E_DEBUG")) w.dump();
+            w.type("\x1b");
+            EXPECT(w.until([&] { return !w.screen_has("New window"); }), "esc didn't dismiss the picker");
+            w.type(kPrefix);
+            w.type("d");
+            w.until([&] { return w.exited(); });
+        }
         run_zero({"close", "bg"});
         run_zero({"ls"}, &out);
         EXPECT(out.find(" bg ") == std::string::npos, "kill didn't remove:\n%s", out.c_str());
