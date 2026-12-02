@@ -152,6 +152,13 @@ void Canvas::fade(int x, int y, int w, int h, std::uint32_t into, bool left, boo
     }
 }
 
+void Canvas::recolor(int x, int y, std::uint32_t fg, std::uint32_t bg) {
+    if (x < 0 || y < 0 || x >= w_ || y >= h_) return;
+    auto& st = cells_[static_cast<std::size_t>(y * w_ + x)].st;
+    st.fg = fg;
+    st.bg = bg;
+}
+
 char32_t Canvas::cp_at(int x, int y) const {
     if (x < 0 || y < 0 || x >= w_ || y >= h_) return 0;
     return cells_[static_cast<std::size_t>(y * w_ + x)].cp;

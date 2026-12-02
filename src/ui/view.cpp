@@ -1024,7 +1024,7 @@ Canvas panel(const PanelView& v, int width, int height) {
     return cv;
 }
 
-Canvas history(const proto::HistoryView& hv, int width, int height, std::uint32_t accent) {
+Canvas history(const proto::HistoryView& hv, int width, int height, std::uint32_t accent, std::string_view query, bool typing) {
     constexpr std::uint32_t D = proto::kDefaultColor;
     Canvas cv(width, height, Style{D, D});
     for (int r = 0; r < std::min(height, static_cast<int>(hv.shot.rows.size())); ++r) {
@@ -1048,12 +1048,23 @@ Canvas history(const proto::HistoryView& hv, int width, int height, std::uint32_
             }
         }
     }
-    // where you are, top right: ↑ 120 of 4000 lines · wheel ↓ / esc: back to live
+    // the search's matches: all of them lit, the one you're on brighter
+    for (const auto& mk : hv.marks)
+        for (int x = mk.col; x < std::min<int>(mk.col + mk.len, width); ++x)
+            if (mk.row < height) cv.recolor(x, mk.row, c::crust, mk.current ? c::peach : c::yellow);
+
+    // the pill, top right: where you are, the search, how to get back
     const int pct = hv.total ? hv.offset * 100 / hv.total : 0;
-    const std::string where = " ↑ " + std::to_string(hv.offset) + " lines up · " + std::to_string(pct) + "% ";
-    const std::string how = " esc back to live ";
-    const int x = std::max(0, width - text_width(where) - text_width(how) - 1);
+    std::string where = hv.offset ? " ↑ " + std::to_string(hv.offset) + " lines up · " + std::to_string(pct) + "% " : " the screen ";
+    std::string how = " / search  esc back to live ";
+    std::string q;
+    if (typing || !query.empty()) {
+        q = " / " + std::string(query) + (typing ? "▏" : "") + " ";
+        how = hv.missed ? " no more · n/N  esc " : typing ? " ↵ keep  esc " : " n older  N newer  esc ";
+    }
+    const int x = std::max(0, width - text_width(where) - text_width(q) - text_width(how) - 1);
     int e = cv.text(x, 0, where, Style{c::crust, accent, true});
+    if (!q.empty()) e = cv.text(e, 0, q, Style{hv.missed ? c::red : c::text, c::surface0, true});
     cv.text(e, 0, how, Style{c::text, c::surface1});
     return cv;
 }

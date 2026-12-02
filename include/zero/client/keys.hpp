@@ -62,6 +62,7 @@ enum class Action : std::uint8_t {
     last      [[= bind("l", "last tab you were in")]],
     rename    [[= bind(",", "rename this tab")]],
     kill      [[= bind("x", "close this tab")]],
+    history   [[= bind("h", "search this tab's history: every match lit, n/N")]],
     settings  [[= bind("o", "settings: colours, prefix, bar, mouse, …")]],
     redraw    [[= bind("r", "redraw the screen")]],
     help      [[= bind("?", "help: keys and mouse")]],

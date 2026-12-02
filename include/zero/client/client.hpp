@@ -75,6 +75,10 @@ struct Client {
         int panel_top = 0, panel_h = 0;  // rows the panel covers
         bool zoom = false;               // the preview fills the panel
         int scroll_off = 0, scroll_total = 0;
+        bool history = false;            // the tab's history is shown (scrolled, or searching)
+        std::string find;                // searching the history for this
+        bool find_typing = false;        // ...and it's being typed
+        std::int64_t find_at = -1;       // the row of the match we're on
         std::optional<std::string> nested_held;  // a prefix held for a zero inside this tab (is a second coming?)  // fullscreen: looking at history, this many rows up (0: live)
         std::vector<ui::Found> found;    // search: the results, best first
 

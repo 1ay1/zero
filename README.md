@@ -89,7 +89,8 @@ Pick in ✦ Settings → Mode (it switches live):
   row. Leaving gives the terminal back exactly as it was. The terminal has
   no scrollback in this mode -- so the wheel (or Shift+PgUp) scrolls the
   tab's own history, drawn by zero; typing or esc returns to live. No copy
-  mode to learn. Programs can't wipe your terminal's scrollback either.
+  mode to learn. `/` (or ⌃B h, in either mode) searches it as you type:
+  every match in view lit, n / N for older and newer. Programs can't wipe your terminal's scrollback either.
 
 ## What it fixes about tmux and zellij
 
@@ -150,6 +151,7 @@ Change it with `--prefix a` or `ZERO_PREFIX=a`.
 | `^b x`     | close this tab                                |
 | `^b s`     | every window and tab                          |
 | `^b /`     | find anything                                 |
+| `^b h`     | search this tab's history                     |
 | `^b d`     | detach (the window keeps running)             |
 | `^b o`     | settings                                      |
 | `^b ?`     | help                                          |

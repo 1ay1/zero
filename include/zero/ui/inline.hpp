@@ -71,6 +71,7 @@ public:
     /// goes on past the rect.
     void fade(int x, int y, int w, int h, std::uint32_t into, bool left, bool right, bool top, bool bottom);
     [[nodiscard]] char32_t cp_at(int x, int y) const;
+    void recolor(int x, int y, std::uint32_t fg, std::uint32_t bg);
     [[nodiscard]] Target hit(int x, int y) const;
     /// Bytes that draw the canvas with its top-left at screen row `row0`
     /// (0-based), column 0. Assumes origin mode off and a plain state.
@@ -180,6 +181,8 @@ struct PanelLayout {
 /// Fullscreen scrolling: a tab's history (`hv`), `width` x `height`, in its
 /// own colours on the terminal's default ones, with a pill saying where you
 /// are and how to get back.
-[[nodiscard]] Canvas history(const proto::HistoryView& hv, int width, int height, std::uint32_t accent);
+/// `query` is the search being typed (`typing`), else the last one.
+[[nodiscard]] Canvas history(const proto::HistoryView& hv, int width, int height, std::uint32_t accent, std::string_view query = {},
+                             bool typing = false);
 
 }  // namespace zero::ui

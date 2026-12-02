@@ -62,6 +62,16 @@ struct SnapshotOptions {
 /// of history there are (the most `offset` can be).
 [[nodiscard]] proto::ScreenShot history_shot(const toe::term::Model& m, int& offset, int rows, int max_cols, int& total);
 
+/// Search the tab's history and screen for `needle` (case-insensitive
+/// unless it has a capital), from absolute row `from` (-1: the last row)
+/// towards older rows (dir > 0) or newer ones (dir < 0); `inclusive`:
+/// `from` itself counts. The row it's on, or -1; `col` gets the column.
+[[nodiscard]] std::int64_t find_row(const toe::term::Model& m, std::string_view needle, std::int64_t from, int dir, bool inclusive, int& col);
+/// Every occurrence of `needle` in absolute rows [first, first + n).
+[[nodiscard]] std::vector<proto::Mark> find_marks(const toe::term::Model& m, std::string_view needle, std::int64_t first, int n);
+/// Absolute row of the top of the live screen (0 on the alternate screen).
+[[nodiscard]] std::int64_t live_top(const toe::term::Model& m);
+
 /// A tab's output as plain terminal lines (SGR colours kept, no cursor
 /// moves, no modes): its last `max_lines` of history and screen, trailing
 /// blank lines dropped. Feeding it to a fresh terminal shows the same text,

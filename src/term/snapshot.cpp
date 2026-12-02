@@ -494,6 +494,75 @@ proto::ScreenShot screen_shot(const toe::term::Model& m, int max_rows, int max_c
     return out;
 }
 
+namespace {
+/// A row's text, and the column of each byte of it.
+std::string row_text(const Screen& s, std::span<const Cell> row, std::vector<std::uint16_t>& col_of) {
+    std::string t;
+    col_of.clear();
+    for (std::size_t c = 0; c < row.size(); ++c) {
+        if (row[c].spacer()) continue;
+        const std::size_t before = t.size();
+        append_utf8(t, row[c].cp < 0x20 ? U' ' : row[c].cp);
+        for (char32_t mk : s.marks_of(row[c])) append_utf8(t, mk);
+        col_of.insert(col_of.end(), t.size() - before, static_cast<std::uint16_t>(c));
+    }
+    col_of.push_back(static_cast<std::uint16_t>(row.size()));
+    return t;
+}
+
+/// Byte offsets of `needle` in `hay`; smart case.
+std::vector<std::size_t> occurrences(std::string_view hay, std::string_view needle) {
+    std::vector<std::size_t> out;
+    if (needle.empty() || hay.size() < needle.size()) return out;
+    const bool exact = std::ranges::any_of(needle, [](char ch) { return ch >= 'A' && ch <= 'Z'; });
+    const auto low = [](char ch) { return ch >= 'A' && ch <= 'Z' ? static_cast<char>(ch + 32) : ch; };
+    for (std::size_t i = 0; i + needle.size() <= hay.size(); ++i) {
+        std::size_t k = 0;
+        while (k < needle.size() && (exact ? hay[i + k] == needle[k] : low(hay[i + k]) == low(needle[k]))) ++k;
+        if (k == needle.size()) out.push_back(i);
+    }
+    return out;
+}
+
+std::span<const Cell> abs_row(const Screen& s, std::int64_t a) {
+    return s.on_alt_screen() ? s.row(toe::Row{static_cast<int>(a)}) : s.abs_row_cells(a);
+}
+}  // namespace
+
+std::int64_t live_top(const toe::term::Model& m) { return m.screen.on_alt_screen() ? 0 : m.screen.viewport_to_abs(0); }
+
+std::int64_t find_row(const toe::term::Model& m, std::string_view needle, std::int64_t from, int dir, bool inclusive, int& col) {
+    const Screen& s = m.screen;
+    const std::int64_t end = live_top(m) + s.size().rows;  // exclusive
+    if (needle.empty() || end <= 0) return -1;
+    std::int64_t a = from < 0 || from >= end ? end - 1 : from;
+    if (!inclusive) a += dir > 0 ? -1 : 1;
+    std::vector<std::uint16_t> cols;
+    for (; a >= 0 && a < end; a += dir > 0 ? -1 : 1) {
+        const std::string t = row_text(s, abs_row(s, a), cols);
+        if (const auto hits = occurrences(t, needle); !hits.empty()) {
+            col = cols[hits.front()];
+            return a;
+        }
+    }
+    return -1;
+}
+
+std::vector<proto::Mark> find_marks(const toe::term::Model& m, std::string_view needle, std::int64_t first, int n) {
+    const Screen& s = m.screen;
+    const std::int64_t end = live_top(m) + s.size().rows;
+    std::vector<proto::Mark> out;
+    std::vector<std::uint16_t> cols;
+    for (std::int64_t a = std::max<std::int64_t>(first, 0); a < std::min(first + n, end); ++a) {
+        const std::string t = row_text(s, abs_row(s, a), cols);
+        for (const std::size_t h : occurrences(t, needle)) {
+            const std::size_t last = std::min(h + needle.size(), cols.size() - 1);
+            out.push_back({static_cast<std::uint16_t>(a - first), cols[h], static_cast<std::uint16_t>(std::max(1, cols[last] - cols[h])), false});
+        }
+    }
+    return out;
+}
+
 proto::ScreenShot history_shot(const toe::term::Model& m, int& offset, int rows, int max_cols, int& total) {
     const Screen& s = m.screen;
     proto::ScreenShot out;

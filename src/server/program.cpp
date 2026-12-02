@@ -528,9 +528,30 @@ struct OnClient {
     void operator()(const proto::Scroll& sc) {
         Tab* t = current();
         if (!t) return;
+        const auto& tm = *t->term;
+        const int rows = std::clamp<int>(sc.rows, 1, 500);
         proto::HistoryView hv;
         hv.offset = sc.offset;
-        hv.shot = term::history_shot(*t->term, hv.offset, std::clamp<int>(sc.rows, 1, 500), c.size.cols, hv.total);
+        hv.find = sc.find;
+        if (!sc.find.empty() && sc.dir != 0) {
+            // jump: the next match, put a third of the way down the view
+            int col = 0;
+            const std::int64_t at = term::find_row(tm, sc.find, sc.from, sc.dir, sc.from < 0, col);
+            if (at >= 0) {
+                hv.match = at;
+                hv.offset = static_cast<std::int32_t>(term::live_top(tm) - (at - rows / 3));
+            } else {
+                hv.missed = true;
+                hv.match = sc.from;
+            }
+        }
+        hv.shot = term::history_shot(tm, hv.offset, rows, c.size.cols, hv.total);
+        if (!sc.find.empty()) {
+            const std::int64_t first = term::live_top(tm) - hv.offset;
+            hv.marks = term::find_marks(tm, sc.find, first, rows);
+            const std::int64_t cur = hv.match >= 0 ? hv.match : sc.from;
+            for (auto& mk : hv.marks) mk.current = first + mk.row == cur;
+        }
         fx.send(c, std::move(hv));
     }
 

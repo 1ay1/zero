@@ -165,6 +165,7 @@ void draw_bar(Model& m, Fx& fx);
 void toast(Model& m, std::string text, Fx& fx);
 void close_panel(Model& m, Fx& fx);
 void end_scroll(Model& m, Fx& fx);
+void begin_find(Model& m, Fx& fx);
 void open_panel(Model& m, Fx& fx, PanelMode mode = PanelMode::list);
 
 /// Wake on the next minute while the clock shows.
@@ -718,6 +719,7 @@ void refresh_found(Model& m) {
     if (here >= 0) act("Rename this window", m.window_name, {Hit::row_rename, here});
     act("Close this tab", "", key(A::kill));
     act("Detach", "leave; this window keeps running", {Hit::btn_detach, -1});
+    act("Search this tab's history", "every match lit, n/N to jump", key(A::history));
     act("Keys & mouse", "what everything does", {Hit::btn_keys, -1});
     act("Settings", "colours, prefix, bar, mouse, …", {Hit::btn_settings, -1});
     act("Redraw", "repaint the screen", key(A::redraw));
@@ -1069,6 +1071,10 @@ void run_action(Model& m, keys::Action a, Fx& fx) {
             draw_bar(m, fx);
             break;
         case A::help: open_panel(m, fx, PanelMode::keys); break;
+        case A::history:
+            close_panel(m, fx);
+            begin_find(m, fx);
+            break;
         case A::find:
             open_panel(m, fx);
             begin_search(m, fx);
@@ -1158,8 +1164,12 @@ void finish_selection(Model& m, Fx& fx) {
 // Shift+drag selects it, as the terminal always does.
 
 void end_scroll(Model& m, Fx& fx) {
-    if (m.scroll_off == 0) return;
+    if (!m.history) return;
+    m.history = false;
     m.scroll_off = 0;
+    m.find.clear();
+    m.find_typing = false;
+    m.find_at = -1;
     fx.out += m.outer.ui_begin() + m.outer.restore_rows(0, m.outer.program_size().rows - 1) + m.outer.ui_end();
     if (!m.held_output.empty() && !m.open) {
         fx.out += m.outer.program(m.held_output);
@@ -1168,22 +1178,43 @@ void end_scroll(Model& m, Fx& fx) {
     draw_bar(m, fx);
 }
 
+std::uint16_t view_rows(const Model& m) { return static_cast<std::uint16_t>(m.outer.program_size().rows); }
+
+/// Ask for the view again (at the current place, with the search lit).
+void refresh_history(Model& m, Fx& fx) { fx.send(proto::Scroll{m.scroll_off, view_rows(m), m.find, 0, m.find_at}); }
+
 void scroll_by(Model& m, int delta, Fx& fx) {
     const int want = std::max(0, m.scroll_off + delta);
-    if (m.scroll_total > 0) {
-        if (want > m.scroll_total && m.scroll_off == m.scroll_total) return;
-    }
-    if (want == 0) return end_scroll(m, fx);
+    if (m.history && m.scroll_total > 0 && want > m.scroll_total && m.scroll_off == m.scroll_total) return;
+    if (want == 0 && m.find.empty() && !m.find_typing) return end_scroll(m, fx);  // the bottom: live again
+    m.history = true;
     m.scroll_off = m.scroll_total > 0 ? std::min(want, m.scroll_total) : want;
-    fx.send(proto::Scroll{m.scroll_off, static_cast<std::uint16_t>(m.outer.program_size().rows)});
+    refresh_history(m, fx);
 }
 
-/// Input while scrolled: ↑↓ PgUp PgDn g G and the wheel move; esc / q go
-/// back; anything else goes back AND goes to the program.
+/// Jump to the next match: older (+1) or newer (-1) than the one we're on;
+/// from the bottom when there isn't one yet (search as you type).
+void find_next(Model& m, int dir, Fx& fx) {
+    if (m.find.empty()) return;
+    fx.send(proto::Scroll{m.scroll_off, view_rows(m), m.find, static_cast<std::int8_t>(dir), m.find_typing ? -1 : m.find_at});
+}
+
+/// ⌃B h (or / while scrolled): search the tab's history.
+void begin_find(Model& m, Fx& fx) {
+    m.history = true;
+    m.find_typing = true;
+    m.find.clear();
+    m.find_at = -1;
+    refresh_history(m, fx);
+}
+
+/// Input while the history is shown: ↑↓ PgUp PgDn g G and the wheel move;
+/// / searches, n/N jump; esc / q go back; anything else goes back AND goes
+/// to the program.
 void scroll_input(Model& m, std::string_view in, Fx& fx, std::string& rest) {
     const int page = std::max(1, m.outer.program_size().rows - 2);
     std::size_t i = 0;
-    while (i < in.size() && m.scroll_off > 0) {
+    while (i < in.size() && m.history) {
         const std::string_view r = in.substr(i);
         if (r.starts_with("\x1b[<")) {
             const auto end = r.find_first_of("Mm", 3);
@@ -1199,6 +1230,40 @@ void scroll_input(Model& m, std::string_view in, Fx& fx, std::string& rest) {
             i += end + 1;
             continue;
         }
+        if (m.find_typing) {  // the search field has the keys, one at a time
+            std::string tail;
+            if (keys::decode(r, tail, true).empty()) break;
+            std::size_t len = r.size() - tail.size();  // just the first key's bytes
+            for (std::size_t l = 1; l <= r.size(); ++l) {
+                std::string t2;
+                if (keys::decode(r.substr(0, l), t2, true).size() == 1 && t2.empty()) {
+                    len = l;
+                    break;
+                }
+            }
+            i += len;
+            for (const Key& k : keys::decode(r.substr(0, len), tail, true)) {
+                if (k.special == Special::escape) {
+                    m.find_typing = false;
+                    if (m.find.empty() && m.scroll_off == 0) return end_scroll(m, fx);
+                    m.find.clear();
+                    m.find_at = -1;
+                    refresh_history(m, fx);
+                } else if (k.special == Special::enter) {
+                    m.find_typing = false;
+                    refresh_history(m, fx);
+                } else {
+                    const std::string before = m.find;
+                    edit_line(m.find, k);
+                    if (m.find != before) {
+                        m.find_at = -1;
+                        if (m.find.empty()) refresh_history(m, fx);
+                        else find_next(m, 1, fx);  // as you type: the newest match
+                    }
+                }
+            }
+            continue;
+        }
         const auto key = [&](std::string_view seq, int delta) {
             if (!r.starts_with(seq)) return false;
             if (delta == 0) end_scroll(m, fx);
@@ -1206,6 +1271,19 @@ void scroll_input(Model& m, std::string_view in, Fx& fx, std::string& rest) {
             i += seq.size();
             return true;
         };
+        if (r.starts_with("/")) {
+            ++i;
+            m.find_typing = true;
+            m.find.clear();
+            m.find_at = -1;
+            refresh_history(m, fx);
+            continue;
+        }
+        if (!m.find.empty() && (r.starts_with("n") || r.starts_with("N"))) {
+            find_next(m, r[0] == 'n' ? 1 : -1, fx);
+            ++i;
+            continue;
+        }
         if (key("\x1b[A", 1) || key("\x1bOA", 1) || key("k", 1) || key("\x1b[B", -1) || key("\x1bOB", -1) || key("j", -1) ||
             key("\x1b[5;2~", page) || key("\x1b[6;2~", -page) || key("\x1b[5~", page) || key("\x1b[6~", -page) ||
             key(" ", -page) || key("g", 1 << 30) || key("G", 0) || key("q", 0))
@@ -1403,6 +1481,12 @@ void live_input(Model& m, std::string_view input, Fx& fx) {
                 open_panel(m, fx);  // an unknown key: show what there is
             }
             if (m.open) return panel_input(m, in.substr(i), fx);
+            if (m.history) {  // ⌃B h: what follows is the search
+                std::string tail;
+                scroll_input(m, in.substr(i), fx, tail);
+                if (!tail.empty()) live_input(m, tail, fx);
+                return;
+            }
             continue;
         }
         const std::string_view rest = in.substr(i);
@@ -1439,7 +1523,7 @@ void live_input(Model& m, std::string_view input, Fx& fx) {
             if (!out.empty()) fx.send(proto::Input{std::exchange(out, {})});
             i += 6;
             scroll_by(m, std::max(1, m.outer.program_size().rows - 2), fx);
-            if (m.scroll_off > 0) {
+            if (m.history) {
                 std::string tail;
                 scroll_input(m, in.substr(i), fx, tail);
                 if (!tail.empty()) live_input(m, tail, fx);
@@ -1501,14 +1585,14 @@ void live_input(Model& m, std::string_view input, Fx& fx) {
 void program_output(Model& m, std::string_view bytes, Fx& fx) {
     // Mid-frame (the program began a synchronized update and hasn't ended
     // it): let it finish, or the terminal would sit frozen behind the menu.
-    if ((m.open || m.scroll_off > 0) && m.outer.screen().sync_active()) {
+    if ((m.open || m.history) && m.outer.screen().sync_active()) {
         fx.out += m.outer.program(bytes);
         if (!m.outer.screen().sync_active()) {  // done: the menu goes back on top
             if (m.open) draw(m, fx);
         }
         return;
     }
-    if (m.open || m.scroll_off > 0) {  // the program's rows are covered: keep it for later
+    if (m.open || m.history) {  // the program's rows are covered: keep it for later
         m.held_output.append(bytes);
         if (m.held_output.size() > kMaxHeld) close_panel(m, fx);  // don't sit on megabytes
         return;
@@ -1531,7 +1615,7 @@ Cmd Client::update(Model& m, Stdin s) {
     Fx fx;
     if (m.open) {
         panel_input(m, s.bytes, fx);
-    } else if (m.scroll_off > 0) {
+    } else if (m.history) {
         std::string rest;
         scroll_input(m, s.bytes, fx, rest);
         if (!rest.empty()) live_input(m, rest, fx);
@@ -1653,12 +1737,13 @@ Cmd Client::update(Model& m, FromServer f) {
                     fx.out += osc_notify(m, msg.where.empty() ? "zero" : "zero · " + msg.where, msg.text);
                 toast(m, msg.text, fx);
             } else if constexpr (std::is_same_v<T, proto::HistoryView>) {
-                if (m.scroll_off == 0 || m.open) return;  // back to live meanwhile
+                if (!m.history || m.open) return;  // back to live meanwhile
                 m.scroll_total = msg.total;
                 m.scroll_off = msg.offset;
-                if (m.scroll_off == 0) return end_scroll(m, fx);
+                if (msg.match >= 0 && !msg.missed) m.find_at = msg.match;
+                if (m.scroll_off == 0 && m.find.empty() && !m.find_typing) return end_scroll(m, fx);
                 const int pr = m.outer.program_size().rows;
-                const ui::Canvas cv = ui::history(msg, m.outer.full().cols, pr, m.settings.accent());
+                const ui::Canvas cv = ui::history(msg, m.outer.full().cols, pr, m.settings.accent(), m.find, m.find_typing);
                 fx.out += m.outer.ui_begin() + cv.render(0) + m.outer.ui_end() + "\x1b[?25l";
             } else if constexpr (std::is_same_v<T, proto::Bye>) {
                 if (m.open) close_panel(m, fx);

@@ -170,6 +170,11 @@ public:
         return out;
     }
     int model_cursor_row() const { return model_.screen.cursor().row.get(); }
+    std::uint32_t bg_at(int r, int c) const {
+        const auto& cell = model_.screen.row(toe::Row{r})[static_cast<std::size_t>(c)];
+        if (auto t = cell.pen.bg.as<toe::term::TrueColor>()) return (std::uint32_t{t->rgb.r} << 16) | (std::uint32_t{t->rgb.g} << 8) | t->rgb.b;
+        return 0;
+    }
     /// Foreground of the cell at (row, col), 0-based, as 0xRRGGBB (0 if not true colour).
     std::uint32_t fg_at(int r, int c) const {
         const auto& cell = model_.screen.row(toe::Row{r})[static_cast<std::size_t>(c)];
@@ -747,6 +752,35 @@ int main() {
         EXPECT(f.until([&] { return f.screen_has("lines up"); }), "shift+pgup didn't scroll");
         f.type("\x1b");
         EXPECT(f.until([&] { return !f.screen_has("lines up"); }), "esc didn't return to live");
+        // search the history: as you type it finds the newest match, n the next older
+        f.type("\x1b[5;2~");
+        EXPECT(f.until([&] { return f.screen_has("lines up"); }), "shift+pgup didn't scroll");
+        f.type("/hist12");
+        const auto lit = [&](std::string_view what, std::uint32_t colour) {
+            const int r = f.find_row(std::string(what) + (what.size() < 7 ? "" : ""));
+            for (int y = 0; y < f.rows(); ++y)
+                if (f.row(y) == what) return f.bg_at(y, 0) == colour;
+            (void)r;
+            return false;
+        };
+        EXPECT(f.until([&] { return f.screen_has("/ hist12") && lit("hist129", 0xfab387); }), "typing didn't find the newest match (hist129)");
+        EXPECT(lit("hist128", 0xf9e2af), "the other matches in view aren't lit");
+        f.type("\r");
+        f.type("n");
+        EXPECT(f.until([&] { return lit("hist128", 0xfab387); }), "n didn't move to the next older match");
+        f.type("N");
+        EXPECT(f.until([&] { return lit("hist129", 0xfab387); }), "N didn't move back");
+        if (std::getenv("ZERO_E2E_DEBUG")) f.dump();
+        f.type("\x1b");
+        EXPECT(f.until([&] { return !f.screen_has("lines up") && !f.screen_has("/ hist12"); }), "esc didn't return to live");
+        // ⌃B h from live: straight into a search
+        f.type(kPrefix);
+        f.type("h");
+        f.type("hist7");
+        EXPECT(f.until([&] { return f.screen_has("/ hist7") && lit("hist79", 0xfab387); }), "⌃B h didn't search");
+        f.type("\x1b");
+        f.type("\x1b");
+        EXPECT(f.until([&] { return !f.screen_has("/ hist7"); }), "esc esc didn't return to live");
         // a full-screen program inside still works: its switch is a repaint
         f.type("printf '\\033[?1049h\\033[2J\\033[HINNER-ALT'; read x; printf '\\033[?1049l'\r");
         EXPECT(f.until([&] { return f.row(0) == "INNER-ALT"; }), "the program's alternate screen didn't show");

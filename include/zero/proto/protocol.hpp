@@ -52,7 +52,10 @@ struct Shutdown {};
 struct Watch   { bool on = false; };                    // the panel is open: send live previews
 struct MoveTab { std::uint32_t tab = 0; std::uint32_t to = 0; };  // reorder: tab to position `to` in its window
 struct SetHistory { std::uint32_t rows = 0; };          // history to replay on tab switches (0: all)
-struct Scroll  { std::int32_t offset = 0; std::uint16_t rows = 0; };  // show the tab's history, `offset` rows up
+// Show the tab's history, `offset` rows up. With `find`: highlight it in
+// view, and with dir +1 (older) / -1 (newer) jump to the next match from
+// row `from` (-1: from the bottom of the view, inclusive -- search as you type).
+struct Scroll  { std::int32_t offset = 0; std::uint16_t rows = 0; std::string find; std::int8_t dir = 0; std::int64_t from = -1; };
 
 using ClientMsg = std::variant<Hello, Input, Resize, SelectTab, NewTab, NewWindow, Open, Rename, Close, Cycle,
                                Detach, List, Redraw, Shutdown, Watch, MoveTab, SetHistory, Scroll>;
@@ -117,7 +120,16 @@ struct Notice   { Level level = Level::info; std::string where; std::string text
 struct Bye      { std::string reason; bool ended = false; };
 /// The tab's history, for zero's own scrolling (fullscreen mode): rows
 /// starting `offset` rows above the live screen, and how many there are.
-struct HistoryView { ScreenShot shot; std::int32_t offset = 0; std::int32_t total = 0; };
+struct Mark { std::uint16_t row = 0, col = 0, len = 0; bool current = false; };
+struct HistoryView {
+    ScreenShot shot;
+    std::int32_t offset = 0;
+    std::int32_t total = 0;
+    std::string find;              // the search, echoed
+    std::vector<Mark> marks;       // its matches in view
+    std::int64_t match = -1;       // the row of the match jumped to (send it back as `from`)
+    bool missed = false;           // a jump was asked for and found nothing
+};
 
 using ServerMsg = std::variant<Attached, Output, Windows, Notice, Bye, HistoryView>;
 
