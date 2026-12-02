@@ -60,7 +60,7 @@ TEST("wire: nested vectors and variants") {
         ti.id = static_cast<std::uint32_t>(i + 1);
         ti.label = "s" + std::to_string(i);
         ti.bell = i == 1;
-        ti.preview = {"a", "bb", std::string(1000, 'x')};
+        ti.screen.rows = {{{"a", 0x112233, proto::kDefaultColor, proto::run_bold}}, {}, {{std::string(1000, 'x')}}};
         w.tabs.push_back(ti);
     }
     s.list.push_back(w);
@@ -72,7 +72,8 @@ TEST("wire: nested vectors and variants") {
     CHECK(p->list[0].name == "work");
     CHECK(tabs[1].bell && !tabs[0].bell);
     CHECK(tabs[2].label == "s2");
-    CHECK(tabs[2].preview.at(2).size() == 1000);
+    CHECK(tabs[2].screen.rows.at(2).at(0).text.size() == 1000);
+    CHECK(tabs[0].screen.rows.at(0).at(0).fg == 0x112233 && tabs[0].screen.rows[0][0].attr == proto::run_bold);
 }
 
 TEST("wire: corrupt input is an error, never UB") {

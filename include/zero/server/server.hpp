@@ -97,6 +97,7 @@ struct Client {
     bool synced = false;         // outer terminal mirrors the tab: pass bytes through
     bool primary_valid = false;  // its primary screen holds the tab's (not true if attached on alt)
     bool dirty = false;          // a mirror client owes a repaint
+    bool watching = false;       // its panel is open: listings carry live screen previews
     std::uint32_t history = 0;
     std::string term, colorterm;
     std::shared_ptr<term::PassFilter> filter = std::make_shared<term::PassFilter>();

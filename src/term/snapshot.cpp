@@ -379,6 +379,86 @@ std::vector<std::string> plain_tail(const toe::term::Model& m, int n, int max_co
     return lines;
 }
 
+namespace {
+
+std::uint32_t rgb_of(const Color& c) {
+    if (auto t = c.as<toe::term::TrueColor>()) return (std::uint32_t{t->rgb.r} << 16) | (std::uint32_t{t->rgb.g} << 8) | t->rgb.b;
+    if (auto ix = c.as<toe::term::IndexedColor>()) {
+        // 0-15: Catppuccin Mocha's terminal colours (what zero's UI is drawn in)
+        static constexpr std::uint32_t ansi[16] = {0x45475a, 0xf38ba8, 0xa6e3a1, 0xf9e2af, 0x89b4fa, 0xf5c2e7,
+                                                   0x94e2d5, 0xbac2de, 0x585b70, 0xf38ba8, 0xa6e3a1, 0xf9e2af,
+                                                   0x89b4fa, 0xf5c2e7, 0x94e2d5, 0xa6adc8};
+        const int i = ix->index;
+        if (i < 16) return ansi[i];
+        if (i < 232) {
+            static constexpr int lv[6] = {0, 95, 135, 175, 215, 255};
+            const int k = i - 16;
+            return (std::uint32_t(lv[k / 36]) << 16) | (std::uint32_t(lv[k / 6 % 6]) << 8) | std::uint32_t(lv[k % 6]);
+        }
+        const std::uint32_t g = static_cast<std::uint32_t>(8 + (i - 232) * 10);
+        return (g << 16) | (g << 8) | g;
+    }
+    return proto::kDefaultColor;
+}
+
+std::uint8_t attr_of(const Pen& p) {
+    std::uint8_t a = 0;
+    if (has(p.attr, Attr::Bold)) a |= proto::run_bold;
+    if (has(p.attr, Attr::Faint)) a |= proto::run_dim;
+    if (has(p.attr, Attr::Italic)) a |= proto::run_italic;
+    if (has(p.attr, Attr::Underline)) a |= proto::run_underline;
+    if (has(p.attr, Attr::Strike)) a |= proto::run_strike;
+    if (has(p.attr, Attr::Reverse)) a |= proto::run_reverse;
+    return a;
+}
+
+}  // namespace
+
+proto::ScreenShot screen_shot(const toe::term::Model& m, int max_rows, int max_cols) {
+    const Screen& s = m.screen;
+    proto::ScreenShot out;
+    out.cols = static_cast<std::uint16_t>(s.size().cols);
+    const auto cur = s.cursor();
+    out.cursor = s.cursor_shown();
+    const int rows = s.size().rows;
+    const auto blank_row = [&](int r) {
+        for (const Cell& c : s.row(toe::Row{r}))
+            if (!c.blank()) return false;
+        return true;
+    };
+    // Rows that show something: drop blank rows below both the content and
+    // the cursor (a shell's screen is mostly empty below its prompt).
+    int last = rows - 1;
+    while (last > cur.row.v && last > 0 && blank_row(last)) --last;
+    int first = 0;
+    if (last - first + 1 > max_rows) first = std::clamp(cur.row.v - max_rows * 2 / 3, 0, last - max_rows + 1);
+    if (last - first + 1 > max_rows) last = first + max_rows - 1;
+    out.cursor_row = static_cast<std::uint16_t>(std::max(0, cur.row.v - first));
+    out.cursor_col = static_cast<std::uint16_t>(cur.col.v);
+    if (cur.row.v < first || cur.row.v > last) out.cursor = false;
+
+    for (int r = first; r <= last; ++r) {
+        const auto row = s.row(toe::Row{r});
+        // the end of what's drawn: the last cell that isn't a default blank
+        int end = static_cast<int>(row.size());
+        while (end > 0 && row[static_cast<std::size_t>(end - 1)].blank()) --end;
+        end = std::min(end, max_cols);
+        std::vector<proto::Run> runs;
+        for (int c = 0; c < end; ++c) {
+            const Cell& cell = row[static_cast<std::size_t>(c)];
+            if (cell.spacer()) continue;
+            const std::uint32_t fg = rgb_of(cell.pen.fg), bg = rgb_of(cell.pen.bg);
+            const std::uint8_t at = attr_of(cell.pen);
+            if (runs.empty() || runs.back().fg != fg || runs.back().bg != bg || runs.back().attr != at)
+                runs.push_back({{}, fg, bg, at});
+            append_utf8(runs.back().text, cell.cp < 0x20 ? U' ' : cell.cp);
+            for (char32_t mk : s.marks_of(cell)) append_utf8(runs.back().text, mk);
+        }
+        out.rows.push_back(std::move(runs));
+    }
+    return out;
+}
+
 // ── PassFilter ────────────────────────────────────────────────────────────
 
 namespace {

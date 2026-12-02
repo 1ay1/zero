@@ -64,6 +64,9 @@ public:
     /// Recolour foregrounds / backgrounds along a horizontal gradient.
     void tint_fg(int x, int y, int w, std::uint32_t from, std::uint32_t to);
     void tint_bg(int x, int y, int w, std::uint32_t from, std::uint32_t to);
+    /// Fade the rect's chosen edges into `into` (3 cells deep): where content
+    /// goes on past the rect.
+    void fade(int x, int y, int w, int h, std::uint32_t into, bool left, bool right, bool top, bool bottom);
     [[nodiscard]] char32_t cp_at(int x, int y) const;
     [[nodiscard]] Target hit(int x, int y) const;
     /// Bytes that draw the canvas with its top-left at screen row `row0`
@@ -134,10 +137,19 @@ struct PanelView {
     const std::vector<SettingRow>* settings = nullptr;
     std::string_view settings_path;
 };
-/// Rows the panel wants for this many list items, given the program's rows.
-[[nodiscard]] int panel_height(int items, int program_rows);
-/// How many list rows a panel of `height` shows.
-[[nodiscard]] int panel_list_rows(int height);
+/// Where things go in a panel of `width` x `height`, at any width: wide,
+/// the list on the left and a live preview of the screen beside it; narrow,
+/// the preview under the list; too small, the list alone.
+struct PanelLayout {
+    int list_w = 0, list_rows = 0;   // list: columns, rows (from row 1)
+    int pv_x = 0, pv_y = 0, pv_w = 0, pv_h = 0;  // the screen preview (0 x 0: none)
+    bool stacked = false;            // preview under the list
+};
+[[nodiscard]] PanelLayout panel_layout(int width, int height, int items);
+/// Rows the panel wants for this many list items, given the space.
+[[nodiscard]] int panel_height(int items, int program_rows, int width);
+/// How many list rows a panel of `width` x `height` shows.
+[[nodiscard]] int panel_list_rows(int height, int width = 0, int items = 0);
 [[nodiscard]] Canvas panel(const PanelView& v, int width, int height);
 
 }  // namespace zero::ui

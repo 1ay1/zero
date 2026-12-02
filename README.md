@@ -30,7 +30,7 @@ once the screen is full. Everything works with the mouse:
 - click the ⚡ window name (or ⌃B menu) for every window and tab, with live
   previews, rename, close, new window, detach
 - the wheel scrolls your terminal's own scrollback; drag selects and copies
-- **⚙ Settings** (in the menu): accent colour, prefix key, inline or bottom
+- **✦ Settings** (in the menu): accent colour, prefix key, inline or bottom
   bar, clock, who owns the mouse, notifications, when closing a tab asks,
   where new tabs start. Click a choice and it applies at once; it's saved
   to `~/.config/zero/settings` (plain `key = value`, edit it by hand if you

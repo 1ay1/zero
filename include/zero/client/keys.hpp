@@ -55,7 +55,7 @@ struct bind {
 enum class Action : std::uint8_t {
     switcher  [[= bind("s w", "windows: every window and tab, preview, open")]],
     detach    [[= bind("d", "detach: the window keeps running")]],
-    create    [[= bind("c t", "new tab (here, or home: ⚙)")]],
+    create    [[= bind("c t", "new tab (here, or home: ✦)")]],
     next      [[= bind("n )", "next tab")]],
     previous  [[= bind("p (", "previous tab")]],
     last      [[= bind("l", "last tab you were in")]],

@@ -131,6 +131,26 @@ void Canvas::tint_bg(int x, int y, int w, std::uint32_t from, std::uint32_t to) 
         cells_[static_cast<std::size_t>(y * w_ + i)].st.bg = mix(from, to, w > 1 ? static_cast<float>(i - x) / static_cast<float>(w - 1) : 0.f);
 }
 
+void Canvas::fade(int x, int y, int w, int h, std::uint32_t into, bool left, bool right, bool top, bool bottom) {
+    constexpr float amt[3] = {0.7f, 0.45f, 0.2f};  // outermost first
+    const auto blend_cell = [&](int cx, int cy, float t) {
+        if (cx < 0 || cy < 0 || cx >= w_ || cy >= h_) return;
+        auto& st = cells_[static_cast<std::size_t>(cy * w_ + cx)].st;
+        st.fg = mix(st.fg, into, t);
+        st.bg = mix(st.bg, into, t);
+    };
+    for (int k = 0; k < 3; ++k) {
+        for (int r = y; r < y + h; ++r) {
+            if (left && k < w) blend_cell(x + k, r, amt[k]);
+            if (right && k < w) blend_cell(x + w - 1 - k, r, amt[k]);
+        }
+        for (int c = x; c < x + w; ++c) {
+            if (top && k < h) blend_cell(c, y + k, amt[k] * 0.8f);
+            if (bottom && k < h) blend_cell(c, y + h - 1 - k, amt[k] * 0.8f);
+        }
+    }
+}
+
 char32_t Canvas::cp_at(int x, int y) const {
     if (x < 0 || y < 0 || x >= w_ || y >= h_) return 0;
     return cells_[static_cast<std::size_t>(y * w_ + x)].cp;

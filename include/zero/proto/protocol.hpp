@@ -49,11 +49,30 @@ struct Detach  {};
 struct List    {};
 struct Redraw  {};                                      // repaint my screen in place
 struct Shutdown {};
+struct Watch   { bool on = false; };                    // the panel is open: send live previews
 
 using ClientMsg = std::variant<Hello, Input, Resize, SelectTab, NewTab, NewWindow, Open, Rename, Close, Cycle,
-                               Detach, List, Redraw, Shutdown>;
+                               Detach, List, Redraw, Shutdown, Watch>;
 
 // ── server → client ───────────────────────────────────────────────────────
+
+/// A run of cells in one style, for previews. Colours are 0xRRGGBB, or
+/// kDefaultColor for the terminal's own default (the viewer picks it).
+inline constexpr std::uint32_t kDefaultColor = 0x1000000;
+enum RunAttr : std::uint8_t { run_bold = 1, run_dim = 2, run_italic = 4, run_underline = 8, run_strike = 16, run_reverse = 32 };
+struct Run {
+    std::string text;
+    std::uint32_t fg = kDefaultColor, bg = kDefaultColor;
+    std::uint8_t attr = 0;
+};
+/// What a tab's screen shows right now: its rows (trailing blanks trimmed)
+/// and where the cursor is. Sent only to terminals with the panel open.
+struct ScreenShot {
+    std::vector<std::vector<Run>> rows;
+    std::uint16_t cols = 0;          // the tab's width
+    std::uint16_t cursor_row = 0, cursor_col = 0;
+    bool cursor = false;             // shown
+};
 
 struct TabInfo {
     std::uint32_t id = 0;
@@ -68,7 +87,7 @@ struct TabInfo {
     bool alt_screen = false;     // a full-screen program is running
     bool running = false;        // a command is running (OSC 133)
     std::string program;         // the pty's foreground process ("vim", "cargo")
-    std::vector<std::string> preview;  // last screen lines, plain text
+    ScreenShot screen;           // empty unless this terminal is watching
 };
 
 struct WindowInfo {

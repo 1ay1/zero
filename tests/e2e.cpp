@@ -162,6 +162,12 @@ public:
         return out;
     }
     int model_cursor_row() const { return model_.screen.cursor().row.get(); }
+    /// Foreground of the cell at (row, col), 0-based, as 0xRRGGBB (0 if not true colour).
+    std::uint32_t fg_at(int r, int c) const {
+        const auto& cell = model_.screen.row(toe::Row{r})[static_cast<std::size_t>(c)];
+        if (auto t = cell.pen.fg.as<toe::term::TrueColor>()) return (std::uint32_t{t->rgb.r} << 16) | (std::uint32_t{t->rgb.g} << 8) | t->rgb.b;
+        return 0;
+    }
     /// Column (1-based) where `s` starts on screen row `r` (0-based), or 0.
     int column_of(int r, std::string_view s) const {
         int col = 0;
@@ -486,7 +492,7 @@ int main() {
         b.drain();
         b.type(kPrefix);
         b.type("s");
-        EXPECT(b.until([&] { return b.screen_has("⏏ Detach"); }), "panel not shown");
+        EXPECT(b.until([&] { return b.screen_has("↩ Detach"); }), "panel not shown");
         if (const int r = b.find_row("✎ Rename"); r >= 0) {
             b.click(b.column_of(r, "✎ Rename") + 1, r + 1);
             b.drain(200);
@@ -512,14 +518,14 @@ int main() {
             if (!c.exited()) c.dump();
         }
 
-        section("⚙ settings: everything by mouse, applied live, saved");
+        section("✦ settings: everything by mouse, applied live, saved");
         {
             b.type(kPrefix);
             b.type("s");
-            EXPECT(b.until([&] { return b.screen_has("⚙ Settings") && b.screen_has("New window"); }), "no Settings button");
+            EXPECT(b.until([&] { return b.screen_has("✦ Settings") && b.screen_has("New window"); }), "no Settings button");
             b.drain(150);
-            const int r = b.find_row("⚙ Settings");
-            const int sc = b.column_of(r, "⚙ Settings");
+            const int r = b.find_row("✦ Settings");
+            const int sc = b.column_of(r, "✦ Settings");
             EXPECT(sc > 0, "Settings button not found on row %d: '%s'", r, b.row(r).c_str());
             b.click(sc + 1, r + 1);
             b.drain(300);
@@ -545,6 +551,32 @@ int main() {
             b.type("\x1b");
             b.drain();
             EXPECT(b.until([&] { return b.bar().find(":") != std::string::npos; }), "no clock on the bar: '%s'", b.bar().c_str());
+        }
+
+        section("live previews: the tab's real screen, in colour; under the list when narrow");
+        {
+            Term n({zero_bin(), "open", "narrow"}, 72, 30);
+            EXPECT(n.wait_text("$"), "no prompt");
+            n.type("printf '\\033[38;2;255;0;0mRED-TEXT\\033[0m\\n'\r");
+            EXPECT(n.until([&] { return n.count_rows("RED-TEXT") >= 2; }), "the red line didn't print");
+            n.drain();
+            n.type(kPrefix);
+            n.type("s");
+            // the panel opens; the preview (under the list, it's narrow) shows the screen
+            EXPECT(n.until([&] { return n.screen_has("New window") && n.count_rows("RED-TEXT") >= 3; }),
+                   "no live preview of the screen");
+            if (std::getenv("ZERO_E2E_DEBUG")) n.dump();
+            int pr = -1;
+            for (int r = n.rows() - 1; r >= 0 && pr < 0; --r)
+                if (n.row(r).find("RED-TEXT") != std::string::npos && n.row(r).find("│") != std::string::npos) pr = r;
+            const int pc = pr >= 0 ? n.column_of(pr, "RED-TEXT") : 0;
+            EXPECT(pr > n.find_row("New window") && pc > 0, "the preview should sit under the list when narrow");
+            EXPECT(pc > 0 && n.fg_at(pr, pc - 1) == 0xff0000, "the preview lost the colour (fg %06x)", pc > 0 ? n.fg_at(pr, pc - 1) : 0);
+            n.type("\x1b");
+            EXPECT(n.until([&] { return !n.screen_has("New window"); }), "esc didn't close the panel");
+            n.type(kPrefix);
+            n.type("x");
+            EXPECT(n.until([&] { return n.exited(); }), "closing the only tab should close the window");
         }
 
         section("keys panel");

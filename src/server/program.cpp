@@ -8,6 +8,7 @@
 // they follow each other's tab, like a mirrored screen.
 
 #include <algorithm>
+#include <optional>
 #include <cstdlib>
 #include <toe/term/update.hpp>
 
@@ -254,7 +255,7 @@ Window& create_window(Model& m, std::string name, std::string_view cwd, std::int
     return m.windows.emplace(id, std::move(w)).first->second;
 }
 
-proto::Windows listing(const Model& m) {
+proto::Windows listing(const Model& m, bool previews) {
     proto::Windows out;
     for (const auto& [wid, w] : m.windows) {
         proto::WindowInfo wi;
@@ -280,7 +281,7 @@ proto::Windows listing(const Model& m) {
             i.alt_screen = t.term->screen.on_alt_screen();
             i.running = t.term->commands.in_progress() != nullptr;
             i.program = t.program;
-            i.preview = term::plain_tail(*t.term, 14, 160);
+            if (previews) i.screen = term::screen_shot(*t.term, 60, 220);
             wi.active_ms = std::max(wi.active_ms, t.active_ms);
             wi.tabs.push_back(std::move(i));
         }
@@ -508,7 +509,9 @@ struct OnClient {
         c.tab = {};
     }
 
-    void operator()(const proto::List&) { fx.send(c, listing(m)); }
+    void operator()(const proto::List&) { fx.send(c, listing(m, c.watching)); }
+
+    void operator()(const proto::Watch& w) { c.watching = w.on; }
 
     void operator()(const proto::Redraw&) {
         if (Tab* t = current()) fx.output(c, term::render_viewport(*t->term, c.size));
@@ -546,7 +549,8 @@ Cmd Server::update(Model& m, FromClient f) {
     std::visit(OnClient{m, it->second, fx, f.now_ms}, f.msg);
     // Anything but typing, resizing and queries can change what the tab bar shows.
     if (!std::holds_alternative<proto::Input>(f.msg) && !std::holds_alternative<proto::Resize>(f.msg) &&
-        !std::holds_alternative<proto::List>(f.msg) && !std::holds_alternative<proto::Redraw>(f.msg))
+        !std::holds_alternative<proto::List>(f.msg) && !std::holds_alternative<proto::Redraw>(f.msg) &&
+        !std::holds_alternative<proto::Watch>(f.msg))
         m.dirty = true;
     return fx.done();
 }
@@ -576,8 +580,11 @@ Cmd Server::update(Model& m, PtyData d) {
                 if (c.attach_mode) fx.notice(c, proto::Level::warning, where(m, *t), "🔔 bell in " + where(m, *t));
         }
     }
-    // Background activity and title changes show on the tab bar.
-    if (!watched || tm.title != title_before) m.dirty = true;
+    // Background activity and title changes show on the tab bar; an open
+    // panel shows every screen live.
+    bool previews = false;
+    for (const auto& [_, c] : m.clients) previews = previews || (c.attach_mode && c.watching);
+    if (!watched || tm.title != title_before || previews) m.dirty = true;
 
     // A command finished while nobody was watching: say so, wherever they are.
     if (const auto* b = tm.commands.last_completed(); b && b->id != t->seen_command) {
@@ -655,9 +662,13 @@ Cmd Server::update(Model& m, Push) {
     if (!m.dirty) return Cmd::none();
     m.dirty = false;
     Fx fx;
-    const proto::Windows list = listing(m);
-    for (auto& [_, c] : m.clients)
-        if (c.attach_mode && c.hello) fx.send(c, list);
+    std::optional<proto::Windows> plain, live;  // built only if someone needs them
+    for (auto& [_, c] : m.clients) {
+        if (!c.attach_mode || !c.hello) continue;
+        auto& l = c.watching ? live : plain;
+        if (!l) l = listing(m, c.watching);
+        fx.send(c, *l);
+    }
     return fx.done();
 }
 

@@ -198,7 +198,7 @@ void draw_bar(Model& m, Fx& fx) {
 void clamp_selection(Model& m) {
     const int n = item_count(m);
     m.selected = std::clamp(m.selected, 0, n);  // n = the "new window" row
-    const int rows = ui::panel_list_rows(m.panel_h);
+    const int rows = ui::panel_list_rows(m.panel_h, m.outer.full().cols, item_count(m));
     if (m.selected < m.scroll) m.scroll = m.selected;
     if (m.selected >= m.scroll + rows) m.scroll = m.selected - rows + 1;
     m.scroll = std::clamp(m.scroll, 0, std::max(0, n + 1 - rows));
@@ -210,7 +210,7 @@ void draw_panel(Model& m, Fx& fx) {
     const int pr = m.outer.program_size().rows;
     const int bar = m.outer.bar_row();
     const int below = m.outer.full().rows - 1 - bar, above = bar;
-    int want = ui::panel_height(item_count(m), pr);
+    int want = ui::panel_height(item_count(m), pr, m.outer.full().cols);
     if (m.mode == PanelMode::keys) want = std::min(std::max(want, 25), std::max(8, pr - 1));  // 6 mouse + 13 key lines + chrome
     if (m.mode == PanelMode::settings)
         want = std::min(std::max(want, static_cast<int>(options().size()) + 6), std::max(8, pr - 1));
@@ -314,7 +314,8 @@ void open_panel(Model& m, Fx& fx, PanelMode mode = PanelMode::list) {
         fx.out += clear_selection(m);
         fx.out += m.outer.ui_begin() + m.outer.place_bar() + m.outer.ui_end();  // settle the bar first
         fx.out += m.outer.set_capture(true);
-        fx.send(proto::List{});  // fresh previews
+        fx.send(proto::Watch{true});  // live screen previews while the panel is open
+        fx.send(proto::List{});
     }
     m.mode = mode;
     m.key_rest.clear();
@@ -333,6 +334,9 @@ void close_panel(Model& m, Fx& fx) {
     fx.out += m.outer.restore_rows(m.panel_top, m.panel_top + m.panel_h - 1);
     fx.out += m.outer.ui_end();
     m.panel_h = 0;
+    fx.send(proto::Watch{false});
+    for (auto& w : m.windows.list)  // the previews are stale now: drop them
+        for (auto& t : w.tabs) t.screen = {};
     if (!m.settings.mouse()) fx.out += m.outer.set_capture(false);  // the terminal keeps the mouse
     // What the program wrote meanwhile, now that its rows are uncovered.
     if (!m.held_output.empty()) {
@@ -568,7 +572,7 @@ void panel_key(Model& m, const Key& k, Fx& fx) {
     }
 
     const int n = item_count(m);
-    const int rows = ui::panel_list_rows(m.panel_h);
+    const int rows = ui::panel_list_rows(m.panel_h, m.outer.full().cols, item_count(m));
     m.hover = {};
     if (k.special == Special::up || k.special == Special::backtab || (k.ctrl && (k.cp == U'p' || k.cp == U'k')) || k.cp == U'k') {
         m.selected = (m.selected + n) % (n + 1);

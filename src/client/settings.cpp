@@ -102,7 +102,7 @@ bool Settings::save() const {
     for (std::size_t i = 1; i < p.size(); ++i)
         if (p[i] == '/') ::mkdir(p.substr(0, i).c_str(), 0700);
     std::ostringstream out;
-    out << "# zero settings: change them from the menu (⚡ → ⚙ Settings), or here.\n";
+    out << "# zero settings: change them from the menu (⚡ → ✦ Settings), or here.\n";
     const auto& opts = options();
     for (std::size_t o = 0; o < opts.size(); ++o) {
         out << "# " << opts[o].label << ": ";

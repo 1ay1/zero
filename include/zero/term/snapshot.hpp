@@ -51,6 +51,12 @@ struct SnapshotOptions {
 /// The last `n` non-blank lines of the screen as plain text, for previews.
 [[nodiscard]] std::vector<std::string> plain_tail(const toe::term::Model& m, int n, int max_cols);
 
+/// The visible screen as styled runs, for live previews: at most `max_rows`
+/// rows (those around the cursor when there are more), `max_cols` columns,
+/// trailing blank rows and cells dropped. Palette colours are resolved
+/// (Catppuccin Mocha for 0-15, the xterm cube and greys above).
+[[nodiscard]] proto::ScreenShot screen_shot(const toe::term::Model& m, int max_rows, int max_cols);
+
 /// Repaint live rows [first, last] (0-based, inclusive) exactly as the model
 /// holds them, with absolute positioning (origin mode must be off). Leaves
 /// the pen at default. For putting back rows a UI was drawn over.
