@@ -1309,7 +1309,7 @@ void scroll_input(Model& m, std::string_view in, Fx& fx, std::string& rest) {
             std::size_t len = r.size() - tail.size();  // just the first key's bytes
             for (std::size_t l = 1; l <= r.size(); ++l) {
                 std::string t2;
-                if (keys::decode(r.substr(0, l), t2, true).size() == 1 && t2.empty()) {
+                if (keys::decode(r.substr(0, l), t2, l == r.size()).size() == 1 && t2.empty()) {
                     len = l;
                     break;
                 }
@@ -1534,7 +1534,7 @@ void live_input(Model& m, std::string_view input, Fx& fx) {
             std::size_t used = in.size() - i - rest.size();
             for (std::size_t len = 1; len <= in.size() - i; ++len) {
                 std::string r2;
-                if (keys::decode(in.substr(i, len), r2, true).size() == 1 && r2.empty()) {
+                if (keys::decode(in.substr(i, len), r2, false).size() == 1 && r2.empty()) {  // (false: a lone ESC is the start of a sequence here)
                     used = len;
                     break;
                 }
@@ -1552,9 +1552,14 @@ void live_input(Model& m, std::string_view input, Fx& fx) {
             }
             if (!out.empty()) fx.send(proto::Input{std::exchange(out, {})});
             if (m.split && (k.special == Special::left || k.special == Special::right || k.special == Special::up ||
-                            k.special == Special::down)) {  // ⌃B ←→↑↓: the next pane that way
+                            k.special == Special::down)) {
                 const std::int8_t dir = k.special == Special::left ? 0 : k.special == Special::right ? 1 : k.special == Special::up ? 2 : 3;
-                fx.send(proto::FocusPane{dir});
+                if (k.shift) {  // ⌃B Shift+arrow: move the border; more Shift+arrows keep going
+                    fx.send(proto::ResizePane{dir});
+                    m.resize_until = m.now_ms + 800;
+                } else {        // ⌃B arrow: the next pane that way
+                    fx.send(proto::FocusPane{dir});
+                }
                 draw_bar(m, fx);
                 continue;
             }
@@ -1614,6 +1619,16 @@ void live_input(Model& m, std::string_view input, Fx& fx) {
                 if (!tail.empty()) live_input(m, tail, fx);
                 return;
             }
+            continue;
+        }
+        // Just resized a pane: Shift+arrows keep resizing for a moment.
+        if (m.split && m.now_ms < m.resize_until && rest.size() >= 6 && rest.starts_with("\x1b[1;2") &&
+            std::string_view("DCAB").find(rest[5]) != std::string_view::npos) {
+            if (!out.empty()) fx.send(proto::Input{std::exchange(out, {})});
+            const char f = rest[5];
+            fx.send(proto::ResizePane{static_cast<std::int8_t>(f == 'D' ? 0 : f == 'C' ? 1 : f == 'A' ? 2 : 3)});
+            m.resize_until = m.now_ms + 800;
+            i += 6;
             continue;
         }
         // Mouse reports are always zero's (it holds the mouse in SGR).

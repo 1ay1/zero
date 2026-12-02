@@ -837,6 +837,45 @@ int main() {
         EXPECT(p.until([&] { return p.column_of(5, "│") == bcol - 10; }), "dragging the border didn't move it (%d -> %d)", bcol,
                p.column_of(5, "│"));
         (void)border;
+        // the keyboard: ⌃B ⇧→ moves the border right, more ⇧→ keep going
+        {
+            const int before = p.column_of(5, "│");
+            p.click(5, 3);  // the top-left pane has the keys
+            p.drain(150);
+            p.type(kPrefix);
+            p.type("\x1b[1;2C");
+            EXPECT(p.until([&] { return p.column_of(5, "│") > before; }), "⌃B ⇧→ didn't move the border (%d)", p.column_of(5, "│"));
+            const int once = p.column_of(5, "│");
+            p.type("\x1b[1;2C");
+            EXPECT(p.until([&] { return p.column_of(5, "│") > once; }), "a second ⇧→ didn't keep resizing");
+            p.drain(200);
+            EXPECT(!p.screen_has("[1;2C") && !p.screen_has("1;2C"), "part of ⇧→ reached the shell");
+        }
+        // double-click the border: even again (the middle of 100 columns)
+        {
+            const int c = p.column_of(5, "│");
+            p.click(c, 6);
+            p.click(c, 6);
+            EXPECT(p.until([&] { return std::abs(p.column_of(5, "│") - 50) <= 1; }), "double-click didn't even the split (%d)", p.column_of(5, "│"));
+        }
+        // double-click a pane: it fills the tab; again: back
+        p.click(10, 3);
+        p.drain(450);
+        p.click(10, 3);
+        p.click(10, 3);
+        EXPECT(p.until([&] { return p.column_of(5, "│") == 0 && p.column_of(15, "│") == 0; }), "double-click didn't zoom the pane");
+        p.drain(450);
+        p.click(10, 3);
+        p.click(10, 3);
+        EXPECT(p.until([&] { return p.column_of(5, "│") > 0; }), "double-click again didn't unzoom");
+        // the menu previews a split tab whole: its panes and the border between them
+        p.type(kPrefix);
+        p.type("s");
+        EXPECT(p.until([&] { return p.screen_has("● live") || p.screen_has("panes ›"); }), "no preview");
+        p.drain(300);
+        if (std::getenv("ZERO_E2E_DEBUG")) p.dump();
+        p.type("\x1b");
+        EXPECT(p.until([&] { return !p.screen_has("New window"); }), "esc didn't close the menu");
         // the server dies with the tab split: it comes back split, three shells
         {
             bool on_disk = false;

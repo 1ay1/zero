@@ -327,6 +327,71 @@ std::string borders(const Tab& root, const Laid& l) {
     return out;
 }
 
+/// A split tab as one screen, for the menu's preview: every pane's rows in
+/// its rectangle, borders between them.
+proto::ScreenShot split_shot(const Model& m, const Tab& root) {
+    const Laid l = lay(root);
+    const int W = std::max<int>(root.area.cols, 1), H = std::max<int>(root.area.rows, 1);
+    // a grid of (codepoint, fg, bg, attr), then runs per row
+    struct C {
+        char32_t cp = U' ';
+        std::uint32_t fg = proto::kDefaultColor, bg = proto::kDefaultColor;
+        std::uint8_t attr = 0;
+    };
+    std::vector<C> g(static_cast<std::size_t>(W * H));
+    for (const auto& r : l.panes) {
+        const auto it = m.tabs.find(r.pane);
+        if (it == m.tabs.end()) continue;
+        const proto::ScreenShot ps = term::screen_shot(*it->second.term, r.h, r.w);
+        for (int y = 0; y < std::min<int>(r.h, static_cast<int>(ps.rows.size())); ++y) {
+            int x = 0;
+            for (const auto& run : ps.rows[static_cast<std::size_t>(y)]) {
+                for (std::size_t i = 0; i < run.text.size();) {
+                    const auto b = static_cast<unsigned char>(run.text[i]);
+                    std::size_t n = b < 0x80 ? 1 : (b >> 5) == 6 ? 2 : (b >> 4) == 14 ? 3 : 4;
+                    n = std::min(n, run.text.size() - i);
+                    char32_t cp = n == 1 ? b : b & (0x7f >> n);
+                    for (std::size_t k = 1; k < n; ++k) cp = (cp << 6) | (static_cast<unsigned char>(run.text[i + k]) & 0x3f);
+                    i += n;
+                    if (x < r.w) g[static_cast<std::size_t>((r.y + y) * W + r.x + x)] = {cp, run.fg, run.bg, run.attr};
+                    ++x;
+                }
+            }
+        }
+    }
+    for (const auto& b : l.borders)
+        for (int k = 0; k < b.len; ++k) {
+            const int x = b.vertical ? b.x : b.x + k, y = b.vertical ? b.y + k : b.y;
+            if (x >= 0 && x < W && y >= 0 && y < H) g[static_cast<std::size_t>(y * W + x)] = {b.vertical ? U'│' : U'─', 0x585b70, proto::kDefaultColor, 0};
+        }
+    proto::ScreenShot out;
+    out.cols = static_cast<std::uint16_t>(W);
+    for (int y = 0; y < H; ++y) {
+        std::vector<proto::Run> runs;
+        int end = W;
+        while (end > 0 && g[static_cast<std::size_t>(y * W + end - 1)].cp == U' ' &&
+               g[static_cast<std::size_t>(y * W + end - 1)].bg == proto::kDefaultColor)
+            --end;
+        for (int x = 0; x < end; ++x) {
+            const C& cell = g[static_cast<std::size_t>(y * W + x)];
+            if (runs.empty() || runs.back().fg != cell.fg || runs.back().bg != cell.bg || runs.back().attr != cell.attr)
+                runs.push_back({{}, cell.fg, cell.bg, cell.attr});
+            term::append_utf8(runs.back().text, cell.cp);
+        }
+        out.rows.push_back(std::move(runs));
+    }
+    while (!out.rows.empty() && out.rows.back().empty()) out.rows.pop_back();
+    // the focused pane's cursor: the preview centres on where you're working
+    if (const PaneRect* fr = rect_of(l, root.focus))
+        if (const auto it = m.tabs.find(root.focus); it != m.tabs.end()) {
+            const auto cur = it->second.term->screen.cursor();
+            out.cursor = it->second.term->screen.cursor_shown();
+            out.cursor_row = static_cast<std::uint16_t>(fr->y + std::min<int>(cur.row.v, fr->h - 1));
+            out.cursor_col = static_cast<std::uint16_t>(fr->x + std::min<int>(cur.col.v, fr->w - 1));
+        }
+    return out;
+}
+
 /// The whole split tab, for a terminal that needs it all.
 std::string composed(Model& m, Tab& root, Client& c) {
     const Laid l = lay(root);
@@ -517,7 +582,7 @@ proto::Windows listing(const Model& m, bool previews) {
             i.alt_screen = lead->term->screen.on_alt_screen();
             i.running = lead->term->commands.in_progress() != nullptr;
             i.program = lead->program;
-            if (previews) i.screen = term::screen_shot(*lead->term, 60, 220);
+            if (previews) i.screen = is_split(t) ? split_shot(m, t) : term::screen_shot(*lead->term, 60, 220);
             wi.active_ms = std::max(wi.active_ms, t.active_ms);
             wi.tabs.push_back(std::move(i));
         }
@@ -929,6 +994,35 @@ struct OnClient {
         end_tab(m, p, "was closed", fx);
     }
 
+    void operator()(const proto::ResizePane& rp) {
+        // the nearest split around the focused pane that runs this way moves
+        // its border this way, 5% at a time
+        Tab* root = current();
+        if (!root || !is_split(*root) || root->zoom) return;
+        auto& L = root->layout;
+        std::vector<int> parent(L.size(), -1);
+        for (int i = 0; i < static_cast<int>(L.size()); ++i)
+            if (!L[static_cast<std::size_t>(i)].pane) {
+                parent[static_cast<std::size_t>(L[static_cast<std::size_t>(i)].a)] = i;
+                parent[static_cast<std::size_t>(L[static_cast<std::size_t>(i)].b)] = i;
+            }
+        const bool across = rp.dir <= 1;
+        for (int n = leaf_index(L, root->focus); n >= 0;) {
+            const int up = parent[static_cast<std::size_t>(n)];
+            if (up < 0) return;
+            PaneNode& nd = L[static_cast<std::size_t>(up)];
+            if (nd.across == across) {
+                const int step = (rp.dir == 1 || rp.dir == 3) ? 5 : -5;
+                nd.pct = std::clamp(nd.pct + step, 5, 95);
+                apply_layout(m, *root, fx);
+                repaint(m, *root, fx);
+                m.layout_dirty = true;
+                return;
+            }
+            n = up;
+        }
+    }
+
     void operator()(const proto::ZoomPane&) {
         Tab* root = current();
         if (!root || !is_split(*root)) return;
@@ -963,9 +1057,24 @@ struct OnClient {
             m.layout_dirty = true;
             return;
         }
+        // a second left press in the same spot within 400 ms: a double click
+        bool twice = false;
+        if (press && (pm.b & 3) == 0) {
+            twice = now - c.press_ms < 400 && std::abs(x0 - c.press_x) <= 1 && y0 == c.press_y;
+            c.press_ms = twice ? 0 : now;
+            c.press_x = x0;
+            c.press_y = y0;
+        }
         if (press && (pm.b & 3) == 0)
             for (const auto& b : l.borders)
                 if (b.vertical ? (x0 == b.x && y0 >= b.y && y0 < b.y + b.len) : (y0 == b.y && x0 >= b.x && x0 < b.x + b.len)) {
+                    if (twice) {  // double click on a border: even it out
+                        root->layout[static_cast<std::size_t>(b.node)].pct = 50;
+                        apply_layout(m, *root, fx);
+                        repaint(m, *root, fx);
+                        m.layout_dirty = true;
+                        return;
+                    }
                     c.drag_node = b.node;
                     return;
                 }
@@ -975,6 +1084,14 @@ struct OnClient {
         if (!r) return;
         Tab* p = find_tab(m, r->pane);
         if (!p) return;
+        if (twice && r->pane == root->focus && p->term->screen.mouse_mode() == toe::term::Screen::MouseMode::off) {
+            // double click on a pane whose program doesn't use the mouse: zoom it (again: back)
+            root->zoom = !root->zoom;
+            apply_layout(m, *root, fx);
+            repaint(m, *root, fx);
+            m.dirty = true;
+            return;
+        }
         if (press && r->pane != root->focus) {  // a click on another pane: it gets the keys
             root->focus = r->pane;
             repaint(m, *root, fx);
@@ -1054,7 +1171,8 @@ Cmd Server::update(Model& m, FromClient f) {
     if (!std::holds_alternative<proto::Input>(f.msg) && !std::holds_alternative<proto::Resize>(f.msg) &&
         !std::holds_alternative<proto::List>(f.msg) && !std::holds_alternative<proto::Redraw>(f.msg) &&
         !std::holds_alternative<proto::Watch>(f.msg) && !std::holds_alternative<proto::Scroll>(f.msg) &&
-        !std::holds_alternative<proto::SetHistory>(f.msg) && !std::holds_alternative<proto::PaneMouse>(f.msg))
+        !std::holds_alternative<proto::SetHistory>(f.msg) && !std::holds_alternative<proto::PaneMouse>(f.msg) &&
+        !std::holds_alternative<proto::ResizePane>(f.msg))
         m.dirty = m.layout_dirty = true;
     return fx.done();
 }

@@ -122,6 +122,8 @@ struct Client {
     bool watching = false;       // its panel is open: listings carry live screen previews
     std::map<TabId, std::vector<std::uint64_t>> pane_rows;  // split tab: pane rows already on its terminal
     int drag_node = -1;          // dragging a pane border (a layout node)
+    std::int64_t press_ms = 0;   // the last press on a split tab: when and where (double clicks)
+    int press_x = -1, press_y = -1;
     std::uint32_t history = 0;
     std::string term, colorterm;
     std::shared_ptr<term::PassFilter> filter = std::make_shared<term::PassFilter>();

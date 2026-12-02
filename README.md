@@ -99,8 +99,10 @@ Pick in ✦ Settings → Mode (it switches live):
 
 `⌃B |` splits the tab side by side, `⌃B -` top and bottom (or find "split"
 with `/`). Each pane is a shell of its own. Click a pane to type in it
-(or `⌃B ←→↑↓`), drag a border to resize, `⌃B z` zooms a pane to fill the
-tab, `⌃B x` closes it. The bar shows a split tab as `zero ⊞3`. The wheel
+(or `⌃B ←→↑↓`), drag a border to resize (`⌃B ⇧←→` from the keyboard,
+double-click a border to even it out), `⌃B z` or a double-click zooms a
+pane to fill the tab, `⌃B x` closes it. The menu's preview of a split tab
+shows all its panes. The bar shows a split tab as `zero ⊞3`. The wheel
 scrolls the pane under it -- its program if it uses the mouse, else its
 history. Panes need the whole window, so a split tab is shown fullscreen
 (and goes back to inline when it's one pane again). They're saved like
@@ -166,6 +168,7 @@ Change it with `--prefix a` or `ZERO_PREFIX=a`.
 | `^b \|` `-`| split side by side / top and bottom           |
 | `^b ←→↑↓`  | the pane that way                             |
 | `^b z`     | zoom a pane (again: back)                     |
+| `^b ⇧←→↑↓` | resize the pane (keep pressing ⇧ arrows)       |
 | `^b x`     | close this tab                                |
 | `^b s`     | every window and tab                          |
 | `^b /`     | find anything                                 |

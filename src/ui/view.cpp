@@ -448,7 +448,7 @@ Element keys_view(const PanelView& v, int inner_w, int rows) {
     mouse_line("wheel", "scrollback (fullscreen: the tab's history) · over the tabs: switch");
     mouse_line("the preview", "click (or space) to see it big; ↑↓ flips through every tab");
     mouse_line("drag · 2× · 3×", "select text, a word, a line: copied · shift+drag: your terminal's");
-    mouse_line("panes", "click one to type in it · drag a border to resize");
+    mouse_line("panes", "click: type in it · 2×: zoom · drag a border to resize, 2× on it: even");
     mouse_line("✦ Settings", "inline or fullscreen, colours, prefix, clock, mouse, shell …");
     for (const auto& b : keys::bindings()) {
         if (b.name == "redraw") continue;  // rarely needed; it's in find

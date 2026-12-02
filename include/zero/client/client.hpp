@@ -81,6 +81,7 @@ struct Client {
         int scroll_off = 0, scroll_total = 0;
         bool history = false;            // the tab's history is shown (scrolled, or searching)
         bool split = false;              // the tab shown is split into panes (fullscreen while it is)
+        std::int64_t resize_until = 0;   // ⌃B Shift+arrow: more Shift+arrows until then keep resizing
         std::string find;                // searching the history for this
         bool find_typing = false;        // ...and it's being typed
         std::int64_t find_at = -1;       // the row of the match we're on

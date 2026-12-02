@@ -57,6 +57,7 @@ struct Split     { bool down = false; std::vector<std::string> command; };  // a
 struct FocusPane { std::int8_t dir = 0; };              // 0 left, 1 right, 2 up, 3 down
 struct ClosePane {};
 struct ZoomPane  {};                                     // the focused pane fills the tab (again: back)
+struct ResizePane { std::int8_t dir = 0; };             // the focused pane's border that way moves that way (0 ← 1 → 2 ↑ 3 ↓)
 struct PaneMouse { std::int32_t b = 0, x = 0, y = 0; bool release = false; };  // SGR, 1-based, in my tab's area
 // Show the tab's history, `offset` rows up. With `find`: highlight it in
 // view, and with dir +1 (older) / -1 (newer) jump to the next match from
@@ -65,7 +66,7 @@ struct Scroll  { std::int32_t offset = 0; std::uint16_t rows = 0; std::string fi
 
 using ClientMsg = std::variant<Hello, Input, Resize, SelectTab, NewTab, NewWindow, Open, Rename, Close, Cycle,
                                Detach, List, Redraw, Shutdown, Watch, MoveTab, SetHistory, Scroll, Split, FocusPane,
-                               ClosePane, ZoomPane, PaneMouse>;
+                               ClosePane, ZoomPane, PaneMouse, ResizePane>;
 
 // ── server → client ───────────────────────────────────────────────────────
 
