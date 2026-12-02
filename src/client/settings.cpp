@@ -5,9 +5,33 @@
 #include <cstdlib>
 #include <fstream>
 #include <sstream>
+#include <set>
 #include <sys/stat.h>
+#include <unistd.h>
 
 namespace zero::client {
+
+namespace {
+/// The shells installed here (from /etc/shells), as choices.
+std::vector<Choice> shell_choices() {
+    static std::vector<std::string> keep;  // owns the strings the choices point at
+    std::vector<Choice> out{{"your login shell", "login"}};
+    std::ifstream f("/etc/shells");
+    std::set<std::string> seen;
+    std::string line;
+    while (std::getline(f, line)) {
+        if (line.empty() || line[0] != '/' || ::access(line.c_str(), X_OK) != 0) continue;
+        const std::string name = line.substr(line.rfind('/') + 1);
+        // real interactive shells only: not sh/rbash, not helpers like
+        // git-shell, nologin or systemd-home-fallback-shell
+        if (name == "sh" || name == "rbash" || name.find('-') != name.npos || name == "nologin" || !seen.insert(name).second)
+            continue;
+        keep.push_back(name);
+    }
+    for (const auto& n : keep) out.push_back({n.c_str(), n.c_str()});
+    return out;
+}
+}  // namespace
 
 const std::vector<Option>& options() {
     static const std::vector<Option> opts = {
@@ -27,6 +51,7 @@ const std::vector<Option>& options() {
          {{"ask if busy", "busy"}, {"always ask", "always"}, {"never ask", "never"}}},
         {"new_tab", "New tabs open in", "the directory a new tab starts in",
          {{"this tab's folder", "here"}, {"home", "home"}}},
+        {"shell", "Shell", "what new tabs and windows run (tabs already open keep theirs)", shell_choices()},
     };
     return opts;
 }
@@ -62,6 +87,15 @@ const Accent& accent_of(std::string_view v) {
 std::uint32_t Settings::accent() const { return accent_of(value(Opt::accent)).a; }
 std::uint32_t Settings::accent2() const { return accent_of(value(Opt::accent)).b; }
 char Settings::prefix() const { return value(Opt::prefix)[0]; }
+
+std::vector<std::string> Settings::shell_command() const {
+    if (value(Opt::shell) == "login") return {};
+    std::ifstream f("/etc/shells");
+    std::string line;
+    while (std::getline(f, line))  // the full path of the chosen shell
+        if (line.ends_with("/" + std::string(value(Opt::shell))) && ::access(line.c_str(), X_OK) == 0) return {line, "-l"};
+    return {};
+}
 
 std::string Settings::path() {
     std::string dir;

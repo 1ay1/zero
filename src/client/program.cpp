@@ -131,6 +131,7 @@ std::vector<ui::SettingRow> setting_rows(const Model& m) {
 
 proto::NewTab new_tab(const Model& m) {
     proto::NewTab nt;
+    nt.command = m.settings.shell_command();
     if (m.settings.new_tab_home())
         if (const char* h = std::getenv("HOME")) nt.cwd = h;
     return nt;
@@ -687,7 +688,7 @@ void run_found(Model& m, int i, Fx& fx) {
         // nothing matched: a new window called that
         const std::string name = m.input;
         close_panel(m, fx);
-        fx.send(proto::NewWindow{name, "", {}});
+        fx.send(proto::NewWindow{name, "", m.settings.shell_command()});
         return;
     }
     const ui::Found f = m.found[static_cast<std::size_t>(i)];
@@ -708,7 +709,7 @@ void commit_input(Model& m, Fx& fx) {
     while (!name.empty() && name.back() == ' ') name.pop_back();
     if (m.mode == PanelMode::input_new) {  // a new window, shown here
         close_panel(m, fx);
-        fx.send(proto::NewWindow{name, "", {}});
+        fx.send(proto::NewWindow{name, "", m.settings.shell_command()});
         return;
     }
     if (m.mode == PanelMode::input_rename) {

@@ -221,7 +221,7 @@ int attach(const AttachOptions& opt) {
     hello.window = opt.window;
     hello.create = opt.create;
     hello.history = opt.history;
-    hello.command = opt.command;
+    hello.command = opt.command.empty() ? model.settings.shell_command() : opt.command;
     if (char cwd[PATH_MAX]; ::getcwd(cwd, sizeof cwd)) hello.cwd = cwd;
     if (const char* t = std::getenv("TERM")) hello.term = t;
     if (const char* t = std::getenv("COLORTERM")) hello.colorterm = t;

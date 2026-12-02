@@ -25,7 +25,7 @@ struct Option {
     std::vector<Choice> choices;  // the first is the default
 };
 
-enum class Opt : int { accent, prefix, bar, clock, mouse, notify, confirm, new_tab, count };
+enum class Opt : int { accent, prefix, bar, clock, mouse, notify, confirm, new_tab, shell, count };
 
 /// Every option, in the order the page shows them.
 [[nodiscard]] const std::vector<Option>& options();
@@ -46,6 +46,8 @@ struct Settings {
     [[nodiscard]] bool notify() const { return value(Opt::notify) == "on"; }
     [[nodiscard]] std::string_view confirm() const { return value(Opt::confirm); }  // busy | always | never
     [[nodiscard]] bool new_tab_home() const { return value(Opt::new_tab) == "home"; }
+    /// The shell new tabs run; empty: your login shell.
+    [[nodiscard]] std::vector<std::string> shell_command() const;
 
     [[nodiscard]] static std::string path();
     [[nodiscard]] static Settings load();

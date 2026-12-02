@@ -40,7 +40,7 @@ once the screen is full. Everything works with the mouse:
 - the wheel scrolls your terminal's own scrollback; drag selects and copies
 - **✦ Settings** (in the menu): accent colour, prefix key, inline or bottom
   bar, clock, who owns the mouse, notifications, when closing a tab asks,
-  where new tabs start. Click a choice and it applies at once; it's saved
+  where new tabs start, which shell they run. Click a choice and it applies at once; it's saved
   to `~/.config/zero/settings` (plain `key = value`, edit it by hand if you
   like)
 
