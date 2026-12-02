@@ -15,6 +15,7 @@
 #include <filesystem>
 #include <poll.h>
 #include <string>
+#include <sys/ioctl.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -194,6 +195,14 @@ public:
     const std::string& raw() const { return raw_; }
     void clear_raw() { raw_.clear(); }
     bool on_alt() const { return model_.screen.on_alt_screen(); }
+    /// The window was resized: the terminal reflows, the program gets SIGWINCH.
+    void resize(int cols, int rows) {
+        toe::term::resize(model_, toe::Extent{cols, rows});
+        winsize ws{};
+        ws.ws_col = static_cast<unsigned short>(cols);
+        ws.ws_row = static_cast<unsigned short>(rows);
+        ::ioctl(fd_.get(), TIOCSWINSZ, &ws);
+    }
     bool exited() const { return exited_; }
     void dump() const {
         if (const char* p = std::getenv("ZERO_E2E_RAW")) {
@@ -607,6 +616,13 @@ int main() {
             EXPECT(n.until([&] { return n.screen_text() != first && n.screen_has("‹ "); }), "↓ didn't flip to another tab");
             n.type(" ");
             EXPECT(n.until([&] { return n.screen_has("New window"); }), "space didn't go back to the list");
+            // resizing with the menu open keeps it open, laid out for the new width
+            n.resize(110, 30);
+            EXPECT(n.until([&] { return n.screen_has("New window") && n.row(n.find_row("New window")).find("│ ") != std::string::npos; }),
+                   "after a resize the menu should still be open, now with the preview beside the list");
+            n.drain(150);
+            EXPECT(n.count_rows("╰─") == 1, "pieces of the old panel left on screen after the resize");
+            if (std::getenv("ZERO_E2E_DEBUG")) n.dump();
             n.type("\x1b");
             EXPECT(n.until([&] { return !n.screen_has("New window"); }), "esc didn't close the panel");
             n.type(kPrefix);

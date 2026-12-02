@@ -1403,21 +1403,28 @@ Cmd Client::update(Model& m, Winch w) {
     if (w.size == m.outer.full() || w.size.cols < 10 || w.size.rows < 4) return Cmd::none();
     Fx fx;
     const bool was_open = m.open;
-    if (was_open) {
-        m.open = false;  // the server repaints the program rows; no restore needed
-        m.panel_h = 0;
-        m.anim = 0;
-    }
+    if (was_open) m.panel_h = 0;  // the terminal reflowed: the rows it covered are gone, nothing to restore
     m.selected_any = m.selecting = false;
     m.bar_hover = {};
+    m.hover = {};
     fx.out += m.outer.resize(w.size);
-    if (!m.held_output.empty()) {
+    if (!m.held_output.empty() && !was_open) {
         fx.out += m.outer.program(m.held_output);
         m.held_output.clear();
     }
     fx.send(proto::Resize{m.outer.program_size()});
     fx.send(proto::Redraw{});
-    draw_bar(m, fx);
+    if (was_open) {
+        // The menu stays: settle the bar for the new size, then lay the
+        // panel out again (its layout follows the width). The program's
+        // repaint waits, like any output while the menu is open.
+        // The reflow left pieces of the old panel around: put every row back
+        // as the program has it first.
+        fx.out += m.outer.ui_begin() + m.outer.restore_rows(0, m.outer.full().rows - 1) + m.outer.place_bar() + m.outer.ui_end();
+        draw(m, fx);
+    } else {
+        draw_bar(m, fx);
+    }
     return fx.done(m);
 }
 
