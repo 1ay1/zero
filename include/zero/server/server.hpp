@@ -64,8 +64,23 @@ using spawn       = jaal::pure_fx<Spawn, "spawn">;
 using hangup      = jaal::pure_fx<Hangup, "hangup">;
 using persist     = jaal::pure_fx<Persist, "persist">;
 
+/// A split tab's layout: a tree of splits (stored flat, root at 0) whose
+/// leaves are panes -- each pane a Tab of its own (a shell), not listed in
+/// the window but owned by the tab that holds the layout.
+struct PaneNode {
+    TabId pane{};        // a leaf: this pane
+    bool across = false; // a split: side by side (else one above the other)
+    int pct = 50;        // the first child's share
+    int a = -1, b = -1;  // children
+};
+
 struct Tab {
     TabId id;
+    TabId split_of{};                // a pane of that tab (not listed in the window)
+    std::vector<PaneNode> layout;    // split into panes (empty: just this shell)
+    TabId focus{};                   // the pane keys go to
+    bool zoom = false;               // the focused pane fills the tab
+    proto::Size area{};              // a split tab: the space its panes share
     WindowId window;
     std::string name;                // set by the user; empty: automatic label
     std::shared_ptr<toe::term::Model> term;  // shared_ptr: Model copies stay cheap
@@ -105,6 +120,8 @@ struct Client {
     bool primary_valid = false;  // its primary screen holds the tab's (not true if attached on alt)
     bool dirty = false;          // a mirror client owes a repaint
     bool watching = false;       // its panel is open: listings carry live screen previews
+    std::map<TabId, std::vector<std::uint64_t>> pane_rows;  // split tab: pane rows already on its terminal
+    int drag_node = -1;          // dragging a pane border (a layout node)
     std::uint32_t history = 0;
     std::string term, colorterm;
     std::shared_ptr<term::PassFilter> filter = std::make_shared<term::PassFilter>();

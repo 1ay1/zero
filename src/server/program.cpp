@@ -8,6 +8,7 @@
 // they follow each other's tab, like a mirrored screen.
 
 #include <algorithm>
+#include <array>
 #include <optional>
 #include <cstdlib>
 #include <cstring>
@@ -153,12 +154,225 @@ std::string title_prefix(const Model& m, const Tab& t) {
     return it == m.windows.end() ? std::string{} : "[" + it->second.name + "] ";
 }
 
+// ── split panes ───────────────────────────────────────────────────────────
+//
+// A tab can be split into panes, each a shell (a Tab of its own, owned by
+// the split tab, not listed in the window). The server draws them: each
+// pane's screen painted into its rectangle (only the rows that changed),
+// borders between them -- the focused pane's in the accent -- and the
+// focused pane's cursor and modes. Fullscreen only: the client switches
+// to it for as long as a tab is split.
+
+bool is_split(const Tab& t) { return !t.layout.empty(); }
+
+Tab* root_of(Model& m, Tab& t) { return t.split_of ? find_tab(m, t.split_of) : &t; }
+
+Tab* focused(Model& m, Tab& root) {
+    if (!is_split(root)) return &root;
+    Tab* f = find_tab(m, root.focus);
+    return f ? f : &root;
+}
+
+void leaves_of(const std::vector<PaneNode>& L, int n, std::vector<TabId>& out) {
+    if (n < 0 || n >= static_cast<int>(L.size())) return;
+    if (L[static_cast<std::size_t>(n)].pane) return out.push_back(L[static_cast<std::size_t>(n)].pane);
+    leaves_of(L, L[static_cast<std::size_t>(n)].a, out);
+    leaves_of(L, L[static_cast<std::size_t>(n)].b, out);
+}
+
+std::vector<TabId> panes_of(const Tab& root) {
+    if (!is_split(root)) return {root.id};
+    std::vector<TabId> out;
+    leaves_of(root.layout, 0, out);
+    return out;
+}
+
+int leaf_index(const std::vector<PaneNode>& L, TabId id) {
+    for (int i = 0; i < static_cast<int>(L.size()); ++i)
+        if (L[static_cast<std::size_t>(i)].pane == id) return i;
+    return -1;
+}
+
+/// The tree again, without the nodes nothing points at.
+void compact(std::vector<PaneNode>& L) {
+    std::vector<PaneNode> out;
+    const auto copy = [&](auto&& self, int n) -> int {
+        const PaneNode src = L[static_cast<std::size_t>(n)];
+        const int at = static_cast<int>(out.size());
+        out.push_back(src);
+        if (!src.pane) {
+            const int a = self(self, src.a);
+            const int b = self(self, src.b);
+            out[static_cast<std::size_t>(at)].a = a;
+            out[static_cast<std::size_t>(at)].b = b;
+        }
+        return at;
+    };
+    if (!L.empty()) copy(copy, 0);
+    L = std::move(out);
+}
+
+void remove_leaf(std::vector<PaneNode>& L, TabId id) {
+    const int li = leaf_index(L, id);
+    if (li < 0) return;
+    if (li == 0) return L.clear();
+    for (auto& n : L)
+        if (!n.pane && (n.a == li || n.b == li)) {
+            const int sib = n.a == li ? n.b : n.a;
+            n = L[static_cast<std::size_t>(sib)];
+            break;
+        }
+    compact(L);
+}
+
+struct PaneRect {
+    TabId pane;
+    int x, y, w, h;
+};
+struct Border {
+    int x, y, len;
+    bool vertical;
+    int node;
+};
+struct Laid {
+    std::vector<PaneRect> panes;
+    std::vector<Border> borders;
+    std::vector<std::array<int, 4>> area;  // per node: x, y, w, h
+};
+
+void lay_node(const std::vector<PaneNode>& L, int n, int x, int y, int w, int h, Laid& out) {
+    out.area[static_cast<std::size_t>(n)] = {x, y, w, h};
+    const PaneNode& nd = L[static_cast<std::size_t>(n)];
+    if (nd.pane) return out.panes.push_back({nd.pane, x, y, std::max(w, 1), std::max(h, 1)});
+    if (nd.across) {
+        const int first = w < 3 ? std::max(w - 1, 1) : std::clamp((w - 1) * nd.pct / 100, 1, w - 2);
+        out.borders.push_back({x + first, y, h, true, n});
+        lay_node(L, nd.a, x, y, first, h, out);
+        lay_node(L, nd.b, x + first + 1, y, std::max(w - first - 1, 1), h, out);
+    } else {
+        const int first = h < 3 ? std::max(h - 1, 1) : std::clamp((h - 1) * nd.pct / 100, 1, h - 2);
+        out.borders.push_back({x, y + first, w, false, n});
+        lay_node(L, nd.a, x, y, w, first, out);
+        lay_node(L, nd.b, x, y + first + 1, w, std::max(h - first - 1, 1), out);
+    }
+}
+
+Laid lay(const Tab& root) {
+    Laid out;
+    const int w = std::max<int>(root.area.cols, 1), h = std::max<int>(root.area.rows, 1);
+    if (root.zoom) {  // the focused pane alone
+        out.panes.push_back({root.focus, 0, 0, w, h});
+        return out;
+    }
+    out.area.resize(root.layout.size());
+    if (!root.layout.empty()) lay_node(root.layout, 0, 0, 0, w, h, out);
+    return out;
+}
+
+const PaneRect* rect_of(const Laid& l, TabId id) {
+    for (const auto& r : l.panes)
+        if (r.pane == id) return &r;
+    return nullptr;
+}
+
+/// Each pane takes the size of its rectangle (its program is told).
+void apply_layout(Model& m, Tab& root, Fx& fx) {
+    for (const auto& r : lay(root).panes) {
+        Tab* p = find_tab(m, r.pane);
+        const proto::Size size{static_cast<std::uint16_t>(r.w), static_cast<std::uint16_t>(r.h)};
+        if (!p || p->size == size) continue;
+        toe::term::resize(*p->term, toe::Extent{size.cols, size.rows});
+        p->size = size;
+        fx.cmds.emplace_back(SizePty{p->id, size});
+    }
+}
+
+void at(std::string& out, int row, int col) { out += "\x1b[" + std::to_string(row + 1) + ";" + std::to_string(col + 1) + "H"; }
+
+/// The borders, with proper joints; those around the focused pane lit.
+std::string borders(const Tab& root, const Laid& l) {
+    const int W = root.area.cols, H = root.area.rows;
+    if (l.borders.empty() || W <= 0 || H <= 0) return {};
+    std::vector<std::uint8_t> g(static_cast<std::size_t>(W * H), 0);  // 1: vertical, 2: horizontal
+    const auto cell = [&](int x, int y) -> std::uint8_t& { return g[static_cast<std::size_t>(y * W + x)]; };
+    for (const auto& b : l.borders)
+        for (int k = 0; k < b.len; ++k) {
+            const int x = b.vertical ? b.x : b.x + k, y = b.vertical ? b.y + k : b.y;
+            if (x >= 0 && x < W && y >= 0 && y < H) cell(x, y) |= b.vertical ? 1 : 2;
+        }
+    const PaneRect* f = rect_of(l, root.focus);
+    std::string out;
+    int pen = -1;
+    for (int y = 0; y < H; ++y)
+        for (int x = 0; x < W; ++x) {
+            if (!cell(x, y)) continue;
+            const bool u = y > 0 && (cell(x, y - 1) & 1), d = y + 1 < H && (cell(x, y + 1) & 1);
+            const bool lt = x > 0 && (cell(x - 1, y) & 2), rt = x + 1 < W && (cell(x + 1, y) & 2);
+            const bool v = (cell(x, y) & 1) || u || d, hz = (cell(x, y) & 2) || lt || rt;
+            const char* ch = "│";
+            if (v && hz) {
+                ch = u && d && lt && rt ? "┼" : u && d && rt ? "├" : u && d && lt ? "┤" : d && lt && rt ? "┬" : u && lt && rt ? "┴" : (cell(x, y) & 1) ? "│" : "─";
+            } else if (hz) {
+                ch = "─";
+            }
+            const bool lit = f && x >= f->x - 1 && x <= f->x + f->w && y >= f->y - 1 && y <= f->y + f->h;
+            if (pen != lit) {
+                out += lit ? "\x1b[0;38;2;203;166;247m" : "\x1b[0;38;2;69;71;90m";
+                pen = lit;
+            }
+            at(out, y, x);
+            out += ch;
+        }
+    out += "\x1b[0m";
+    return out;
+}
+
+/// The whole split tab, for a terminal that needs it all.
+std::string composed(Model& m, Tab& root, Client& c) {
+    const Laid l = lay(root);
+    std::string out = "\x1b[?2026h\x1b[?25l\x1b[0m\x1b[H\x1b[2J";
+    c.pane_rows.clear();
+    out += borders(root, l);
+    for (const auto& r : l.panes)
+        if (Tab* p = find_tab(m, r.pane)) out += term::paint_region(*p->term, r.x, r.y, r.w, r.h, &c.pane_rows[r.pane]);
+    Tab* f = focused(m, root);
+    if (const PaneRect* fr = rect_of(l, f->id)) out += term::pane_focus(*f->term, fr->x, fr->y, title_prefix(m, root));
+    out += "\x1b[?2026l";
+    return out;
+}
+
+/// One pane printed something: just its changed rows, then the cursor
+/// back where the focused pane has it.
+std::string pane_update(Model& m, Tab& root, Tab& pane, Client& c) {
+    const Laid l = lay(root);
+    const PaneRect* r = rect_of(l, pane.id);
+    if (!r) return {};  // hidden (another pane is zoomed)
+    std::string body = term::paint_region(*pane.term, r->x, r->y, r->w, r->h, &c.pane_rows[pane.id]);
+    Tab* f = focused(m, root);
+    const PaneRect* fr = rect_of(l, f->id);
+    if (body.empty() && f != &pane) return {};
+    std::string out = "\x1b[?2026h\x1b[?25l" + body;
+    if (fr) out += term::pane_focus(*f->term, fr->x, fr->y, title_prefix(m, root));
+    out += "\x1b[?2026l";
+    return out;
+}
+
 // ── tabs and the terminals showing them ───────────────────────────────────
 
 /// The tab takes `size`. Viewers of that size keep passthrough (their
 /// terminal reflowed natively, just like the program's view did); the rest
 /// become mirrors until they're the active one again.
 void resize_tab(Model& m, Tab& t, proto::Size size, Fx& fx) {
+    if (is_split(t)) {  // the panes share the new space
+        if (size.cols < 2 || size.rows < 2 || t.area == size) return;
+        t.area = size;
+        apply_layout(m, t, fx);
+        each_viewer(m, t.id, [&](Client& c) {
+            c.synced = false;
+            c.dirty = true;
+        });
+        return;
+    }
     if (size.cols < 2 || size.rows < 2 || t.size == size) return;
     toe::term::resize(*t.term, toe::Extent{size.cols, size.rows});
     t.size = size;
@@ -173,7 +387,15 @@ void resize_tab(Model& m, Tab& t, proto::Size size, Fx& fx) {
 
 /// Bring a client's terminal in line with a tab: history into native
 /// scrollback, then the screen, the modes and the cursor.
-void resync(const Model& m, Client& c, Tab& t, bool clear, Fx& fx) {
+void resync(Model& m, Client& c, Tab& t, bool clear, Fx& fx) {
+    if (is_split(t)) {
+        c.filter->reset();
+        fx.output(c, composed(m, t, c));
+        c.synced = true;
+        c.dirty = false;
+        c.primary_valid = true;
+        return;
+    }
     const std::string tp = title_prefix(m, t);
     c.filter->reset();
     c.filter->set_title_prefix(tp);
@@ -192,7 +414,7 @@ void show(Model& m, Client& c, Tab& t, bool clear, Fx& fx) {
     t.done = 0;
     resize_tab(m, t, c.size, fx);  // the terminal that looks is the one in charge
     const Window* w = find_window(m, t.window);
-    fx.send(c, proto::Attached{t.window.v, w ? w->name : std::string{}, t.id.v});
+    fx.send(c, proto::Attached{t.window.v, w ? w->name : std::string{}, t.id.v, is_split(t)});
     resync(m, c, t, clear, fx);
 }
 
@@ -210,7 +432,7 @@ void select_tab(Model& m, Window& w, Tab& t, Fx& fx) {
 }
 
 Tab& create_tab(Model& m, Window& w, proto::Size size, std::string cwd, std::vector<std::string> command,
-                const Client& who, std::int64_t now, Fx& fx) {
+                const Client& who, std::int64_t now, Fx& fx, bool listed = true) {
     const TabId id{m.next_tab++};
     if (size.cols < 2 || size.rows < 2) size = {80, 24};
     toe::term::Config cfg;
@@ -242,9 +464,11 @@ Tab& create_tab(Model& m, Window& w, proto::Size size, std::string cwd, std::vec
     if (!who.colorterm.empty()) spec.env.push_back("COLORTERM=" + who.colorterm);
     fx.cmds.emplace_back(Spawn{id, std::move(spec)});
     // a new tab opens right after the one you're on (as browsers do)
-    auto at = std::ranges::find(w.tabs, w.active);
-    w.tabs.insert(at == w.tabs.end() ? w.tabs.end() : at + 1, id);
-    if (!w.active) w.active = id;
+    if (listed) {
+        auto where_ = std::ranges::find(w.tabs, w.active);
+        w.tabs.insert(where_ == w.tabs.end() ? w.tabs.end() : where_ + 1, id);
+        if (!w.active) w.active = id;
+    }
     m.dirty = m.layout_dirty = true;
     return m.tabs.emplace(id, std::move(t)).first->second;
 }
@@ -273,22 +497,27 @@ proto::Windows listing(const Model& m, bool previews) {
             const auto it = m.tabs.find(tid);
             if (it == m.tabs.end()) continue;
             const Tab& t = it->second;
+            const Tab* lead = &t;  // a split tab: its focused pane speaks for it
+            if (is_split(t))
+                if (const auto f = m.tabs.find(t.focus); f != m.tabs.end()) lead = &f->second;
             proto::TabInfo i;
             i.id = tid.v;
             i.name = t.name;
-            i.label = label_of(t);
-            i.title = t.term->title;
-            i.cwd = tab_cwd(t);
-            i.size = t.size;
+            i.label = t.name.empty() ? label_of(*lead) : t.name;
+            i.title = lead->term->title;
+            i.cwd = tab_cwd(*lead);
+            i.size = is_split(t) ? t.area : t.size;
+            i.panes = static_cast<std::uint8_t>(std::min<std::size_t>(panes_of(t).size(), 255));
+            i.zoomed = t.zoom;
             i.created_ms = t.created_ms;
             i.active_ms = t.active_ms;
             i.bell = t.bell;
             i.done = t.done;
             i.nested = t.nested;
-            i.alt_screen = t.term->screen.on_alt_screen();
-            i.running = t.term->commands.in_progress() != nullptr;
-            i.program = t.program;
-            if (previews) i.screen = term::screen_shot(*t.term, 60, 220);
+            i.alt_screen = lead->term->screen.on_alt_screen();
+            i.running = lead->term->commands.in_progress() != nullptr;
+            i.program = lead->program;
+            if (previews) i.screen = term::screen_shot(*lead->term, 60, 220);
             wi.active_ms = std::max(wi.active_ms, t.active_ms);
             wi.tabs.push_back(std::move(i));
         }
@@ -299,9 +528,79 @@ proto::Windows listing(const Model& m, bool previews) {
 
 /// A tab is gone (its shell exited, or it was closed). Its window shows a
 /// neighbour; a window with no tabs left closes, and its terminals are told.
+void repaint(Model& m, Tab& root, Fx& fx) {
+    each_viewer(m, root.id, [&](Client& o) {
+        if (o.synced) resync(m, o, root, true, fx);
+        else o.dirty = true;
+    });
+}
+
+/// A split tab became one pane again: its shell takes the whole space.
+void unsplit(Model& m, Tab& root, Fx& fx) {
+    root.layout.clear();
+    root.focus = {};
+    root.zoom = false;
+    if (root.area.cols >= 2 && root.area.rows >= 2 && root.size != root.area) {
+        toe::term::resize(*root.term, toe::Extent{root.area.cols, root.area.rows});
+        root.size = root.area;
+        fx.cmds.emplace_back(SizePty{root.id, root.size});
+    }
+}
+
 void end_tab(Model& m, TabId tid, std::string_view why, Fx& fx) {
     auto it = m.tabs.find(tid);
     if (it == m.tabs.end()) return;
+    if (it->second.split_of) {  // a pane closed: its neighbours take the space
+        Tab* root = find_tab(m, it->second.split_of);
+        m.tabs.erase(it);
+        m.dirty = m.layout_dirty = true;
+        if (!root) return;
+        remove_leaf(root->layout, tid);
+        const auto left = panes_of(*root);
+        if (root->focus == tid || !find_tab(m, root->focus)) root->focus = left.empty() ? root->id : left.front();
+        if (root->layout.size() <= 1) unsplit(m, *root, fx);
+        else apply_layout(m, *root, fx);
+        root->zoom = root->zoom && is_split(*root);
+        repaint(m, *root, fx);
+        return;
+    }
+    if (is_split(it->second)) {
+        // the tab's own shell ended, but its other panes live on: one of
+        // them becomes the tab
+        Tab& t = it->second;
+        TabId heir{};
+        for (const TabId p : panes_of(t))
+            if (p != tid) heir = heir ? heir : p;
+        if (Tab* h = heir ? find_tab(m, heir) : nullptr) {
+            h->layout = t.layout;
+            remove_leaf(h->layout, tid);
+            h->focus = t.focus == tid ? heir : t.focus;
+            h->area = t.area;
+            h->zoom = t.zoom;
+            h->split_of = {};
+            h->name = t.name;
+            for (const TabId p : panes_of(*h))
+                if (p != heir)
+                    if (Tab* o = find_tab(m, p)) o->split_of = heir;
+            if (Window* w = find_window(m, t.window)) {
+                std::ranges::replace(w->tabs, tid, heir);
+                if (w->active == tid) w->active = heir;
+                if (w->previous == tid) w->previous = heir;
+            }
+            const std::string wname = find_window(m, t.window) ? find_window(m, t.window)->name : std::string{};
+            for (auto& [_, c] : m.clients)
+                if (c.attach_mode && c.tab == tid) {
+                    c.tab = heir;
+                    fx.send(c, proto::Attached{h->window.v, wname, heir.v, is_split(*h)});
+                }
+            m.tabs.erase(it);
+            if (h->layout.size() <= 1) unsplit(m, *h, fx);
+            else apply_layout(m, *h, fx);
+            repaint(m, *h, fx);
+            m.dirty = m.layout_dirty = true;
+            return;
+        }
+    }
     const WindowId wid = it->second.window;
     const std::string label = where(m, it->second);
     m.tabs.erase(it);
@@ -338,7 +637,7 @@ void end_tab(Model& m, TabId tid, std::string_view why, Fx& fx) {
 
 /// The client typed or attached with a size: it's now the one in charge.
 void make_active(Model& m, Client& c, Tab& t, Fx& fx) {
-    if (c.synced && c.size == t.size) return;
+    if (c.synced && c.size == (is_split(t) ? t.area : t.size)) return;
     resize_tab(m, t, c.size, fx);
     resync(m, c, t, true, fx);
 }
@@ -354,6 +653,16 @@ std::string human_ms(std::int64_t ms) {
     if (ms < 60'000) return std::to_string(ms / 1000) + "s";
     if (ms < 3'600'000) return std::to_string(ms / 60'000) + "m" + std::to_string(ms / 1000 % 60) + "s";
     return std::to_string(ms / 3'600'000) + "h" + std::to_string(ms / 60'000 % 60) + "m";
+}
+
+/// Close a split tab's other panes (the tab itself is about to go).
+void drop_panes(Model& m, Tab& root, Fx& fx) {
+    for (const TabId p : panes_of(root))
+        if (p != root.id) {
+            fx.cmds.emplace_back(Hangup{p});
+            m.tabs.erase(p);
+        }
+    root.layout.clear();
 }
 
 // ── client messages ───────────────────────────────────────────────────────
@@ -401,7 +710,7 @@ struct OnClient {
         Tab* t = current();
         if (!t || in.bytes.empty()) return;
         make_active(m, c, *t, fx);
-        fx.cmds.emplace_back(ToPty{t->id, in.bytes});
+        fx.cmds.emplace_back(ToPty{focused(m, *t)->id, in.bytes});
     }
 
     void operator()(const proto::Resize& r) {
@@ -471,14 +780,17 @@ struct OnClient {
                 o.filter->set_title_prefix(title_prefix(m, *t));
                 fx.output(o, "\x1b]2;" + title_prefix(m, *t) + t->term->title + "\x1b\\");
             }
-            fx.send(o, proto::Attached{w->id.v, w->name, o.tab.v});
+            const Tab* ot = find_tab(m, o.tab);
+            fx.send(o, proto::Attached{w->id.v, w->name, o.tab.v, ot && is_split(*ot)});
         });
         if (!c.attach_mode) fx.notice(c, proto::Level::success, w->name, "renamed to " + w->name);
     }
 
     void operator()(const proto::Close& cl) {
         if (cl.tab) {
-            if (!find_tab(m, TabId{cl.tab})) return fx.notice(c, proto::Level::error, "", "no such tab");
+            Tab* t = find_tab(m, TabId{cl.tab});
+            if (!t) return fx.notice(c, proto::Level::error, "", "no such tab");
+            drop_panes(m, *t, fx);  // a split tab goes with all its panes
             fx.cmds.emplace_back(Hangup{TabId{cl.tab}});
             end_tab(m, TabId{cl.tab}, "was closed", fx);
             return;
@@ -487,6 +799,7 @@ struct OnClient {
         if (!w) return fx.notice(c, proto::Level::error, cl.window, "no window named '" + cl.window + "'");
         const std::vector<TabId> tabs = w->tabs;
         for (const TabId t : tabs) {
+            if (Tab* tp = find_tab(m, t)) drop_panes(m, *tp, fx);
             fx.cmds.emplace_back(Hangup{t});
             end_tab(m, t, "was closed", fx);
         }
@@ -528,7 +841,7 @@ struct OnClient {
     void operator()(const proto::Scroll& sc) {
         Tab* t = current();
         if (!t) return;
-        const auto& tm = *t->term;
+        const auto& tm = *focused(m, *t)->term;
         const int rows = std::clamp<int>(sc.rows, 1, 500);
         proto::HistoryView hv;
         hv.offset = sc.offset;
@@ -555,6 +868,138 @@ struct OnClient {
         fx.send(c, std::move(hv));
     }
 
+    // ── panes ──
+
+    void operator()(const proto::Split& sp) {
+        Tab* root = current();
+        Window* w = window();
+        if (!root || !w) return;
+        Tab* f = focused(m, *root);
+        if (!is_split(*root)) {
+            root->layout = {PaneNode{root->id}};
+            root->focus = root->id;
+            root->area = c.size;
+        }
+        const int li = leaf_index(root->layout, f->id);
+        if (li < 0) return;
+        Tab& p = create_tab(m, *w, f->size, tab_cwd(*f), sp.command, c, now, fx, false);
+        p.split_of = root->id;
+        auto& L = root->layout;
+        const PaneNode old = L[static_cast<std::size_t>(li)];
+        L.push_back(old);
+        L.push_back(PaneNode{p.id});
+        L[static_cast<std::size_t>(li)] = PaneNode{{}, !sp.down, 50, static_cast<int>(L.size()) - 2, static_cast<int>(L.size()) - 1};
+        root->focus = p.id;
+        root->zoom = false;
+        apply_layout(m, *root, fx);
+        repaint(m, *root, fx);
+        m.dirty = m.layout_dirty = true;
+    }
+
+    void operator()(const proto::FocusPane& fp) {
+        Tab* root = current();
+        if (!root || !is_split(*root)) return;
+        root->zoom = false;
+        const Laid l = lay(*root);
+        const PaneRect* f = rect_of(l, root->focus);
+        if (!f) return;
+        const PaneRect* best = nullptr;
+        int best_d = 1 << 30;
+        for (const auto& r : l.panes) {
+            if (r.pane == f->pane) continue;
+            const bool rows_meet = r.y < f->y + f->h && f->y < r.y + r.h, cols_meet = r.x < f->x + f->w && f->x < r.x + r.w;
+            int d = -1;
+            if (fp.dir == 0 && rows_meet && r.x + r.w <= f->x) d = f->x - (r.x + r.w);
+            if (fp.dir == 1 && rows_meet && r.x >= f->x + f->w) d = r.x - (f->x + f->w);
+            if (fp.dir == 2 && cols_meet && r.y + r.h <= f->y) d = f->y - (r.y + r.h);
+            if (fp.dir == 3 && cols_meet && r.y >= f->y + f->h) d = r.y - (f->y + f->h);
+            if (d >= 0 && d < best_d) best_d = d, best = &r;
+        }
+        if (best) root->focus = best->pane;
+        apply_layout(m, *root, fx);
+        repaint(m, *root, fx);
+        m.dirty = true;
+    }
+
+    void operator()(const proto::ClosePane&) {
+        Tab* root = current();
+        if (!root) return;
+        const TabId p = focused(m, *root)->id;
+        fx.cmds.emplace_back(Hangup{p});
+        end_tab(m, p, "was closed", fx);
+    }
+
+    void operator()(const proto::ZoomPane&) {
+        Tab* root = current();
+        if (!root || !is_split(*root)) return;
+        root->zoom = !root->zoom;
+        apply_layout(m, *root, fx);
+        repaint(m, *root, fx);
+        m.dirty = true;
+    }
+
+    void operator()(const proto::PaneMouse& pm) {
+        Tab* root = current();
+        if (!root || !is_split(*root)) return;
+        const Laid l = lay(*root);
+        const int x0 = pm.x - 1, y0 = pm.y - 1;
+        const bool motion = pm.b & 32, wheel = (pm.b & 64) && !(pm.b & 128), press = !pm.release && !motion && !wheel;
+        if (c.drag_node >= 0) {  // dragging a border: the split follows the mouse
+            if (pm.release) {
+                c.drag_node = -1;
+                return;
+            }
+            if (!motion || c.drag_node >= static_cast<int>(l.area.size())) return;
+            PaneNode& nd = root->layout[static_cast<std::size_t>(c.drag_node)];
+            const auto& a = l.area[static_cast<std::size_t>(c.drag_node)];
+            const int span = nd.across ? a[2] : a[3], off = nd.across ? x0 - a[0] : y0 - a[1];
+            // the share that puts the border right under the mouse (rounded up:
+            // the layout rounds down)
+            const int pct = std::clamp(span > 1 ? (off * 100 + span - 2) / (span - 1) : 50, 5, 95);
+            if (pct == nd.pct) return;
+            nd.pct = pct;
+            apply_layout(m, *root, fx);
+            repaint(m, *root, fx);
+            m.layout_dirty = true;
+            return;
+        }
+        if (press && (pm.b & 3) == 0)
+            for (const auto& b : l.borders)
+                if (b.vertical ? (x0 == b.x && y0 >= b.y && y0 < b.y + b.len) : (y0 == b.y && x0 >= b.x && x0 < b.x + b.len)) {
+                    c.drag_node = b.node;
+                    return;
+                }
+        const PaneRect* r = nullptr;
+        for (const auto& pr : l.panes)
+            if (x0 >= pr.x && x0 < pr.x + pr.w && y0 >= pr.y && y0 < pr.y + pr.h) r = &pr;
+        if (!r) return;
+        Tab* p = find_tab(m, r->pane);
+        if (!p) return;
+        if (press && r->pane != root->focus) {  // a click on another pane: it gets the keys
+            root->focus = r->pane;
+            repaint(m, *root, fx);
+            m.dirty = true;
+            return;
+        }
+        std::string bytes = term::mouse_bytes(*p->term, pm.b, x0 - r->x + 1, y0 - r->y + 1, pm.release);
+        if (bytes.empty() && wheel && p->term->screen.on_alt_screen()) {  // less, man: the wheel is arrows
+            const bool app = p->term->screen.app_cursor_keys();
+            const std::string key = (pm.b & 1) ? (app ? "\x1bOB" : "\x1b[B") : (app ? "\x1bOA" : "\x1b[A");
+            for (int k = 0; k < 3; ++k) bytes += key;
+        }
+        if (!bytes.empty()) {
+            fx.cmds.emplace_back(ToPty{p->id, std::move(bytes)});
+            return;
+        }
+        if (wheel) {  // a shell: scroll this pane's history (it takes the focus)
+            if (root->focus != r->pane) {
+                root->focus = r->pane;
+                repaint(m, *root, fx);
+            }
+            fx.send(c, proto::Wheel{(pm.b & 1) ? -3 : 3});
+        }
+    }
+
     void operator()(const proto::MoveTab& mv) {
         Tab* t = find_tab(m, TabId{mv.tab});
         Window* w = t ? find_window(m, t->window) : nullptr;
@@ -568,7 +1013,10 @@ struct OnClient {
     }
 
     void operator()(const proto::Redraw&) {
-        if (Tab* t = current()) fx.output(c, term::render_viewport(*t->term, c.size));
+        if (Tab* t = current()) {
+            if (is_split(*t)) fx.output(c, composed(m, *t, c));
+            else fx.output(c, term::render_viewport(*t->term, c.size));
+        }
     }
 
     void operator()(const proto::Shutdown&) {
@@ -606,7 +1054,7 @@ Cmd Server::update(Model& m, FromClient f) {
     if (!std::holds_alternative<proto::Input>(f.msg) && !std::holds_alternative<proto::Resize>(f.msg) &&
         !std::holds_alternative<proto::List>(f.msg) && !std::holds_alternative<proto::Redraw>(f.msg) &&
         !std::holds_alternative<proto::Watch>(f.msg) && !std::holds_alternative<proto::Scroll>(f.msg) &&
-        !std::holds_alternative<proto::SetHistory>(f.msg))
+        !std::holds_alternative<proto::SetHistory>(f.msg) && !std::holds_alternative<proto::PaneMouse>(f.msg))
         m.dirty = m.layout_dirty = true;
     return fx.done();
 }
@@ -625,21 +1073,24 @@ Cmd Server::update(Model& m, PtyData d) {
     toe::term::Model& tm = *t->term;
     const std::string title_before = tm.title;
 
-    const bool watched = viewers_of(m, t->id) > 0;
+    Tab* root = root_of(m, *t);
+    if (!root) root = t;
+    root->active_ms = d.now_ms;
+    const bool watched = viewers_of(m, root->id) > 0;
     // a zero inside this tab (over ssh, say) says hello and goodbye
     if (d.bytes.find("\x1b]7777;zero;") != std::string::npos) {
         const auto on_at = d.bytes.rfind("\x1b]7777;zero;on"), off_at = d.bytes.rfind("\x1b]7777;zero;off");
         const bool on = on_at != std::string::npos && (off_at == std::string::npos || on_at > off_at);  // the last word wins
-        if (on != t->nested) {
-            t->nested = on;
+        if (on != root->nested) {
+            root->nested = on;
             m.dirty = true;
         }
     }
     for (auto& cmd : toe::term::feed_output(tm, d.bytes, d.now_ms)) {
         if (auto* w = std::get_if<toe::WriteChild>(&cmd)) {
             fx.cmds.emplace_back(ToPty{t->id, std::move(w->bytes)});
-        } else if (std::holds_alternative<toe::RingBell>(cmd) && !watched && !t->bell) {
-            t->bell = true;
+        } else if (std::holds_alternative<toe::RingBell>(cmd) && !watched && !root->bell) {
+            root->bell = true;
             m.dirty = m.layout_dirty = true;
             for (auto& [_, c] : m.clients)
                 if (c.attach_mode) fx.notice(c, proto::Level::warning, where(m, *t), "🔔 bell in " + where(m, *t));
@@ -656,7 +1107,7 @@ Cmd Server::update(Model& m, PtyData d) {
     if (const auto* b = tm.commands.last_completed(); b && b->id != t->seen_command) {
         t->seen_command = b->id;
         if (!watched) {  // the tab's ✓ / ✗ on the bar
-            t->done = b->succeeded() ? 1 : 2;
+            root->done = b->succeeded() ? 1 : 2;
             m.dirty = true;
         }
         if (!watched && b->duration_ms() >= 3000) {
@@ -671,6 +1122,13 @@ Cmd Server::update(Model& m, PtyData d) {
     }
 
     const bool alt = tm.screen.on_alt_screen();
+    if (is_split(*root)) {  // a pane: the rows it changed, in its rectangle
+        each_viewer(m, root->id, [&](Client& c) {
+            if (!c.synced) c.dirty = true;
+            else fx.output(c, pane_update(m, *root, *t, c));
+        });
+        return fx.done();
+    }
     each_viewer(m, t->id, [&](Client& c) {
         if (!c.synced) {
             c.dirty = true;
@@ -723,7 +1181,14 @@ Cmd Server::update(Model& m, Tick) {
     for (auto& [_, c] : m.clients) {
         if (!c.dirty) continue;
         c.dirty = false;
-        if (Tab* t = find_tab(m, c.tab)) fx.output(c, term::render_viewport(*t->term, c.size));
+        if (Tab* t = find_tab(m, c.tab)) {
+            if (is_split(*t)) {
+                resize_tab(m, *t, c.size, fx);
+                fx.output(c, composed(m, *t, c));
+            } else {
+                fx.output(c, term::render_viewport(*t->term, c.size));
+            }
+        }
     }
     return fx.done();
 }
@@ -765,16 +1230,46 @@ std::string Server::save(const Model& m, std::int64_t now_ms) {
             const Tab& t = it->second;
             if (t.id == w.active) sw.active = static_cast<std::uint32_t>(sw.tabs.size());
             if (sw.term.empty()) sw.term = t.term_name, sw.colorterm = t.colorterm;
-            proto::SavedTab stab;
-            stab.name = t.name;
-            // where the shell is now (a shell without OSC 7 never told us
-            // about its last `cd`); what we know, if it's gone
-            stab.cwd = t.term->working_dir.empty() ? sys::process_cwd(t.pid) : tab_cwd(t);
-            if (stab.cwd.empty()) stab.cwd = tab_cwd(t);
-            stab.command = t.command;
-            stab.size = t.size;
-            stab.screen = term::transcript(*t.term, kSavedLines);
-            sw.tabs.push_back(std::move(stab));
+            const auto saved = [&](const Tab& x, std::int32_t pane_of) {
+                proto::SavedTab stab;
+                stab.pane_of = pane_of;
+                stab.name = x.name;
+                // where the shell is now (a shell without OSC 7 never told us
+                // about its last `cd`); what we know, if it's gone
+                stab.cwd = x.term->working_dir.empty() ? sys::process_cwd(x.pid) : tab_cwd(x);
+                if (stab.cwd.empty()) stab.cwd = tab_cwd(x);
+                stab.command = x.command;
+                stab.size = x.size;
+                stab.screen = term::transcript(*x.term, kSavedLines);
+                return stab;
+            };
+            const std::int32_t at = static_cast<std::int32_t>(sw.tabs.size());
+            sw.tabs.push_back(saved(t, -1));
+            if (is_split(t)) {
+                // its panes follow it; the layout names them by their place in the list
+                std::map<TabId, int> index{{t.id, at}};
+                for (const TabId p : panes_of(t))
+                    if (p != t.id)
+                        if (const auto pit = m.tabs.find(p); pit != m.tabs.end()) {
+                            index[p] = static_cast<int>(sw.tabs.size());
+                            sw.tabs.push_back(saved(pit->second, at));
+                        }
+                std::string lay;
+                const auto enc = [&](auto&& self, int n) -> void {
+                    const PaneNode& nd = t.layout[static_cast<std::size_t>(n)];
+                    if (nd.pane) {
+                        lay += "#" + std::to_string(index.contains(nd.pane) ? index[nd.pane] : at);
+                        return;
+                    }
+                    lay += std::string(nd.across ? "|" : "-") + std::to_string(nd.pct) + "(";
+                    self(self, nd.a);
+                    lay += ",";
+                    self(self, nd.b);
+                    lay += ")";
+                };
+                enc(enc, 0);
+                sw.tabs[static_cast<std::size_t>(at)].layout = lay;
+            }
         }
         if (!sw.tabs.empty()) st.windows.push_back(std::move(sw));
     }
@@ -805,17 +1300,65 @@ std::pair<Server::Model, Server::Cmd> Server::restore(std::string_view bytes, st
         who.term = sw.term;
         who.colorterm = sw.colorterm;
         std::vector<TabId> order;
-        for (const auto& stab : sw.tabs) {
-            Tab& t = create_tab(m, w, stab.size, stab.cwd, stab.command, who, now_ms, fx);
+        std::vector<TabId> made;  // by place in the saved list
+        std::uint32_t active_at = 0;
+        for (std::size_t k = 0; k < sw.tabs.size(); ++k) {
+            const auto& stab = sw.tabs[k];
+            const bool pane = stab.pane_of >= 0 && stab.pane_of < static_cast<std::int32_t>(made.size());
+            Tab& t = create_tab(m, w, stab.size, stab.cwd, stab.command, who, now_ms, fx, !pane);
             t.name = stab.name;
+            if (pane) t.split_of = made[static_cast<std::size_t>(stab.pane_of)];
             // its old output, then a quiet line saying what happened; the
             // new shell's prompt comes up under it
             (void)toe::term::feed_output(*t.term, stab.screen);
             (void)toe::term::feed_output(*t.term, "\x1b[2m── zero restarted · a new shell, same folder ──\x1b[0m\r\n");
-            order.push_back(t.id);
+            made.push_back(t.id);
+            if (!pane) {
+                if (k <= sw.active) active_at = static_cast<std::uint32_t>(order.size());
+                order.push_back(t.id);
+            }
+        }
+        // split tabs: their layouts, the panes named by their place in the list
+        for (std::size_t k = 0; k < sw.tabs.size(); ++k) {
+            const std::string& lay = sw.tabs[k].layout;
+            if (lay.empty()) continue;
+            Tab* root = find_tab(m, made[k]);
+            if (!root) continue;
+            std::size_t pos = 0;
+            bool ok = true;
+            const auto parse = [&](auto&& self) -> int {
+                if (pos >= lay.size()) return ok = false, -1;
+                const int at = static_cast<int>(root->layout.size());
+                root->layout.emplace_back();
+                if (lay[pos] == '#') {
+                    ++pos;
+                    std::size_t idx = 0;
+                    while (pos < lay.size() && lay[pos] >= '0' && lay[pos] <= '9') idx = idx * 10 + static_cast<std::size_t>(lay[pos++] - '0');
+                    if (idx >= made.size()) return ok = false, -1;
+                    root->layout[static_cast<std::size_t>(at)].pane = made[idx];
+                    return at;
+                }
+                const bool across = lay[pos++] == '|';
+                int pct = 0;
+                while (pos < lay.size() && lay[pos] >= '0' && lay[pos] <= '9') pct = pct * 10 + (lay[pos++] - '0');
+                if (pos >= lay.size() || lay[pos++] != '(') return ok = false, -1;
+                const int a = self(self);
+                if (pos >= lay.size() || lay[pos++] != ',') return ok = false, -1;
+                const int b = self(self);
+                if (pos >= lay.size() || lay[pos++] != ')') return ok = false, -1;
+                root->layout[static_cast<std::size_t>(at)] = PaneNode{{}, across, std::clamp(pct, 5, 95), a, b};
+                return at;
+            };
+            parse(parse);
+            if (!ok || root->layout.size() < 3) {
+                root->layout.clear();
+                continue;
+            }
+            root->focus = root->id;
+            root->area = {};  // laid out when a terminal shows it
         }
         w.tabs = order;  // as they were (create_tab inserts after the active tab)
-        w.active = order[std::min<std::size_t>(sw.active, order.size() - 1)];
+        w.active = order[std::min<std::size_t>(active_at, order.size() - 1)];
         w.previous = {};
     }
     m.dirty = false;

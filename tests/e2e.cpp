@@ -654,7 +654,7 @@ int main() {
             b.type("keys");
             EXPECT(b.until([&] { return b.screen_has("Keys & mouse"); }), "no action result");
             b.type("\r");
-            EXPECT(b.until([&] { return b.screen_has("keys & mouse") && b.screen_has("go to that tab"); }), "↵ didn't run the action");
+            EXPECT(b.until([&] { return b.screen_has("keys & mouse") && b.screen_has("detach: the window"); }), "↵ didn't run the action");
             b.type("\x1b");
             b.type("\x1b");
             b.drain();
@@ -710,7 +710,7 @@ int main() {
         if (std::getenv("ZERO_E2E_DEBUG")) b.dump();
         b.type("\x1b");
         b.type("\x1b");
-        EXPECT(b.until([&] { return !b.screen_has("go to that tab"); }), "keys didn't close");
+        EXPECT(b.until([&] { return !b.screen_has("keys & mouse"); }), "keys didn't close");
         b.drain();
         b.type(kPrefix);
         b.type("d");
@@ -795,6 +795,81 @@ int main() {
         EXPECT(f.screen_has("BEFORE-ZERO"), "the terminal wasn't given back as it was");
         // back to inline for the rest
         if (FILE* fp = std::fopen((sock_dir + "/.config/zero/settings").c_str(), "w")) std::fclose(fp);
+    }
+
+    {
+        section("split panes: ⌃B | and ⌃B -, each a shell; click to focus, drag a border, ⌃B x closes one");
+        Term p({zero_bin(), "open", "panes"}, 100, 30);
+        EXPECT(p.wait_text("$"), "no prompt");
+        p.type("echo LEFT-PANE\r");
+        EXPECT(p.until([&] { return p.count_rows("LEFT-PANE") >= 2; }), "no output");
+        p.type(kPrefix);
+        p.type("|");
+        // fullscreen now (panes need the window), a vertical border down the middle
+        EXPECT(p.until([&] { return p.on_alt() && p.row(5).find("│") != std::string::npos; }), "no split: %s", p.row(5).c_str());
+        EXPECT(p.until([&] { return p.bar().find("⊞2") != std::string::npos; }), "the bar should show the tab has 2 panes: '%s'", p.bar().c_str());
+        p.drain(300);
+        p.type("echo RIGHT-PANE\r");
+        EXPECT(p.until([&] { return p.count_rows("RIGHT-PANE") >= 2; }), "the new pane doesn't type");
+        const int border = static_cast<int>(p.row(5).find("│"));
+        {
+            const int r = p.find_row("RIGHT-PANE");
+            EXPECT(p.column_of(r, "RIGHT-PANE") > 40, "the new pane should be on the right");
+            EXPECT(p.row(p.find_row("LEFT-PANE")).find("LEFT-PANE") < 40, "the first pane should stay on the left");
+        }
+        if (std::getenv("ZERO_E2E_DEBUG")) p.dump();
+        // click the left pane: it gets the keys
+        p.click(5, 10);
+        p.drain(200);
+        p.type("echo BACK-LEFT\r");
+        EXPECT(p.until([&] { const int r = p.find_row("BACK-LEFT"); return r >= 0 && p.column_of(r, "BACK-LEFT") < 40; }),
+               "a click didn't move the keys to the left pane");
+        // ⌃B - in the left pane: it splits top and bottom
+        p.type(kPrefix);
+        p.type("-");
+        EXPECT(p.until([&] { for (int y = 8; y < 22; ++y) if (p.row(y).starts_with("──")) return true; return false; }), "no horizontal split");
+        EXPECT(p.until([&] { return p.bar().find("⊞3") != std::string::npos; }), "3 panes on the bar: '%s'", p.bar().c_str());
+        // drag the vertical border left by 10 columns (its 1-based column is the byte index of "│" counted in cells)
+        const int bcol = p.column_of(5, "│");
+        p.type("\x1b[<0;" + std::to_string(bcol) + ";6M");
+        p.type("\x1b[<32;" + std::to_string(bcol - 10) + ";6M");
+        p.type("\x1b[<0;" + std::to_string(bcol - 10) + ";6m");
+        EXPECT(p.until([&] { return p.column_of(5, "│") == bcol - 10; }), "dragging the border didn't move it (%d -> %d)", bcol,
+               p.column_of(5, "│"));
+        (void)border;
+        // the server dies with the tab split: it comes back split, three shells
+        {
+            bool on_disk = false;
+            for (int i = 0; i < 100 && !on_disk; ++i) {
+                std::string st;
+                if (FILE* f = std::fopen((sock_dir + "/sock.state").c_str(), "rb")) {
+                    char buf[65536];
+                    for (std::size_t n; (n = std::fread(buf, 1, sizeof buf, f)) > 0;) st.append(buf, n);
+                    std::fclose(f);
+                }
+                on_disk = st.find("RIGHT-PANE") != std::string::npos && st.find("(#") != std::string::npos;
+                if (!on_disk) p.pump(50);
+            }
+            EXPECT(on_disk, "the split was never saved");
+            EXPECT(kill_server_hard(), "couldn't find the server to kill");
+            EXPECT(p.until([&] { return p.count_rows("zero restarted") >= 3 && p.bar().find("⊞3") != std::string::npos; }, 10000),
+                   "the split tab didn't come back as it was: '%s'", p.bar().c_str());
+            p.type("echo AFTER-CRASH\r");
+            EXPECT(p.until([&] { return p.count_rows("AFTER-CRASH") >= 2; }), "the restored panes don't type");
+            if (std::getenv("ZERO_E2E_DEBUG")) p.dump();
+        }
+        // ⌃B x closes the focused pane; back to 2
+        p.type(kPrefix);
+        p.type("x");
+        EXPECT(p.until([&] { return p.bar().find("⊞2") != std::string::npos; }), "⌃B x didn't close a pane: '%s'", p.bar().c_str());
+        p.type(kPrefix);
+        p.type("x");
+        EXPECT(p.until([&] { return p.bar().find("⊞") == std::string::npos; }), "the last split didn't go: '%s'", p.bar().c_str());
+        EXPECT(p.until([&] { return !p.on_alt(); }), "one pane again: back to inline");
+        if (std::getenv("ZERO_E2E_DEBUG")) p.dump();
+        p.type(kPrefix);
+        p.type("x");
+        p.until([&] { return p.exited(); });
     }
 
     {

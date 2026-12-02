@@ -292,6 +292,74 @@ std::string render_viewport(const toe::term::Model& m, proto::Size size) {
     return out;
 }
 
+std::string paint_region(const toe::term::Model& m, int x, int y, int w, int h, std::vector<std::uint64_t>* seen) {
+    const Screen& s = m.screen;
+    std::string out;
+    if (w <= 0 || h <= 0) return out;
+    RowWriter wr{out, s};
+    if (seen) seen->resize(static_cast<std::size_t>(h), 0);
+    for (int r = 0; r < h; ++r) {
+        const bool have = r < s.size().rows;
+        if (seen && have) {
+            const std::uint64_t v = s.row_version(r);
+            if (v != 0 && (*seen)[static_cast<std::size_t>(r)] == v) continue;  // already there
+            (*seen)[static_cast<std::size_t>(r)] = v;
+        }
+        cup(out, y + r, x);
+        const int printed = have ? wr.write(s.row(toe::Row{r}), w, false) : 0;
+        wr.plain();
+        if (printed < w) {  // the rest of the pane's row, and nothing past it
+            out += "\x1b[";
+            num(out, w - printed);
+            out += 'X';
+        }
+    }
+    wr.plain();
+    return out;
+}
+
+std::string pane_focus(const toe::term::Model& m, int x, int y, std::string_view title_prefix) {
+    std::string out;
+    modes(out, m, title_prefix);
+    const auto c = m.screen.cursor();
+    cup(out, y + std::min<int>(c.row.v, m.screen.size().rows - 1), x + std::min<int>(c.col.v, m.screen.size().cols - 1));
+    return out;
+}
+
+std::string mouse_bytes(const toe::term::Model& m, int b, int x, int y, bool release) {
+    using MM = Screen::MouseMode;
+    const Screen& s = m.screen;
+    const MM mode = s.mouse_mode();
+    if (mode == MM::off) return {};
+    const bool motion = b & 32, wheel = (b & 64) && !(b & 128);
+    const bool held = (b & 3) != 3;
+    if (motion && !wheel) {
+        if (mode == MM::button && !held) return {};
+        if (mode != MM::any && mode != MM::button) return {};
+    }
+    if (mode == MM::x10 && (release || wheel)) return {};
+    if (mode == MM::x10) b &= 3;
+    std::string out;
+    switch (s.mouse_encoding()) {
+        case 1006:
+        case 1016:
+            out = "\x1b[<" + std::to_string(b) + ";" + std::to_string(x) + ";" + std::to_string(y) + (release ? "m" : "M");
+            return out;
+        case 1015:
+            return "\x1b[" + std::to_string(32 + (release ? 3 : b)) + ";" + std::to_string(x) + ";" + std::to_string(y) + "M";
+        default: {
+            out = "\x1b[M";
+            out += static_cast<char>(32 + (release && !wheel ? (b & ~3) | 3 : b));
+            for (int v : {x, y}) {
+                v += 32;
+                if (s.mouse_encoding() == 1005) append_utf8(out, static_cast<char32_t>(v));
+                else out += static_cast<char>(std::min(v, 255));
+            }
+            return out;
+        }
+    }
+}
+
 std::string paint_rows(const toe::term::Model& m, int first, int last) {
     const Screen& s = m.screen;
     first = std::max(first, 0);

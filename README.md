@@ -95,6 +95,18 @@ Pick in ✦ Settings → Mode (it switches live):
   mode to learn. `/` (or ⌃B h, in either mode) searches it as you type:
   every match in view lit, n / N for older and newer. Programs can't wipe your terminal's scrollback either.
 
+## Split panes
+
+`⌃B |` splits the tab side by side, `⌃B -` top and bottom (or find "split"
+with `/`). Each pane is a shell of its own. Click a pane to type in it
+(or `⌃B ←→↑↓`), drag a border to resize, `⌃B z` zooms a pane to fill the
+tab, `⌃B x` closes it. The bar shows a split tab as `zero ⊞3`. The wheel
+scrolls the pane under it -- its program if it uses the mouse, else its
+history. Panes need the whole window, so a split tab is shown fullscreen
+(and goes back to inline when it's one pane again). They're saved like
+everything else: after a reboot the tab comes back split, every pane a
+fresh shell in its folder.
+
 ## What it fixes about tmux and zellij
 
 - **Scrollback that works.** tmux and zellij replace it with their own
@@ -151,6 +163,9 @@ Change it with `--prefix a` or `ZERO_PREFIX=a`.
 | `^b 1-9`   | go to that tab                                |
 | `^b l`     | last tab                                      |
 | `^b ,`     | rename this tab                               |
+| `^b \|` `-`| split side by side / top and bottom           |
+| `^b ←→↑↓`  | the pane that way                             |
+| `^b z`     | zoom a pane (again: back)                     |
 | `^b x`     | close this tab                                |
 | `^b s`     | every window and tab                          |
 | `^b /`     | find anything                                 |

@@ -126,6 +126,7 @@ struct BarView {
     bool armed = false;            // the prefix was pressed: the bar shows what keys do
     int drag_from = -1, drag_to = -1;  // a tab being dragged: from its index to a position
     bool nested = false;           // a zero runs in the current tab: the prefix is its
+    bool split_only_hidden = true; // the current tab isn't split: hide pane-only keys
     std::uint32_t accent = 0xcba6f7, accent2 = 0xf5c2e7;
 };
 [[nodiscard]] Canvas bar(const BarView& v, int width);

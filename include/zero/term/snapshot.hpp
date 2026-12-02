@@ -78,6 +78,22 @@ struct SnapshotOptions {
 /// ready for a new prompt under it -- how a tab comes back after a restart.
 [[nodiscard]] std::string transcript(const toe::term::Model& m, int max_lines);
 
+// ── split panes: a pane's screen painted into a rectangle of the terminal ──
+
+/// Paint the model's screen into the rectangle at (x, y), w x h cells
+/// (0-based), clipped to it, never touching a cell outside (ECH, not EL).
+/// `seen`: per-row versions already on the terminal; rows that haven't
+/// changed are skipped, and it's updated (null: paint every row).
+[[nodiscard]] std::string paint_region(const toe::term::Model& m, int x, int y, int w, int h,
+                                       std::vector<std::uint64_t>* seen = nullptr);
+/// The model's modes (keys, paste, mouse, cursor shape, title) and its
+/// cursor, placed at (x, y) + its position: what the focused pane needs.
+[[nodiscard]] std::string pane_focus(const toe::term::Model& m, int x, int y, std::string_view title_prefix);
+/// A mouse event (SGR button code, 1-based x/y within the pane) encoded as
+/// the model's program asked for it, or "" when its mouse mode doesn't
+/// report this kind of event.
+[[nodiscard]] std::string mouse_bytes(const toe::term::Model& m, int b, int x, int y, bool release);
+
 /// Repaint live rows [first, last] (0-based, inclusive) exactly as the model
 /// holds them, with absolute positioning (origin mode must be off). Leaves
 /// the pen at default. For putting back rows a UI was drawn over.

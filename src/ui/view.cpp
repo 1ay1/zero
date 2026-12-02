@@ -180,6 +180,7 @@ Canvas bar(const BarView& v, int width) {
         int used = text_width(prefix_label(v.prefix)) + 3;
         int idx = 0;
         for (const auto& b : keys::bindings()) {
+            const int action = idx++;  // its place in the enum, whether shown or not
             const char key = b.keys[0];
             std::string what{b.help};
             if (const auto cut = what.find(':'); cut != what.npos) what = what.substr(0, cut);
@@ -190,8 +191,9 @@ Canvas bar(const BarView& v, int width) {
             if (what.ends_with(" the screen")) what.resize(what.size() - 11);
             if (what == "new") what = "new tab";
             if (what == "redraw") continue;  // (rarely needed: keep the strip short)
+            if (v.split_only_hidden && (what == "zoom pane")) continue;  // (only when split)
             while (!what.empty() && what.back() == ' ') what.pop_back();
-            const Target t{Hit::action, idx++};
+            const Target t{Hit::action, action};
             const int w = 3 + text_width(what) + 3;
             if (used + w > width - 12) break;
             const bool h = hov(t);
@@ -261,7 +263,7 @@ Canvas bar(const BarView& v, int width) {
     std::vector<Tab> tabs;
     for (int i = 0; i < n; ++i) {
         const auto& s = list[static_cast<std::size_t>(i)];
-        Tab t{i, std::to_string(i + 1), fit(s.label, 18), "", c::overlay1, 0};
+        Tab t{i, std::to_string(i + 1), fit(s.label, 18) + (s.panes > 1 ? " ⊞" + std::to_string(s.panes) : ""), "", c::overlay1, 0};
         const bool unseen = v.seen && i != cur &&
                             (!v.seen->contains(s.id) || v.seen->at(s.id) < s.active_ms);
         if (s.bell && i != cur) t.extra = " !", t.extra_fg = c::red;
@@ -446,8 +448,10 @@ Element keys_view(const PanelView& v, int inner_w, int rows) {
     mouse_line("wheel", "scrollback (fullscreen: the tab's history) · over the tabs: switch");
     mouse_line("the preview", "click (or space) to see it big; ↑↓ flips through every tab");
     mouse_line("drag · 2× · 3×", "select text, a word, a line: copied · shift+drag: your terminal's");
+    mouse_line("panes", "click one to type in it · drag a border to resize");
     mouse_line("✦ Settings", "inline or fullscreen, colours, prefix, clock, mouse, shell …");
     for (const auto& b : keys::bindings()) {
+        if (b.name == "redraw") continue;  // rarely needed; it's in find
         std::string ks;
         for (char k : b.keys) {
             if (k == ' ') continue;

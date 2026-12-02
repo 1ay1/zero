@@ -190,6 +190,21 @@ void end_scroll(Model& m, Fx& fx);
 void begin_find(Model& m, Fx& fx);
 void open_panel(Model& m, Fx& fx, PanelMode mode = PanelMode::list);
 
+/// Inline or fullscreen: the setting, or fullscreen while the tab shown is
+/// split (panes need the whole window). Switches the terminal over now.
+void ensure_mode(Model& m, Fx& fx) {
+    const bool want = m.settings.fullscreen() || m.split;
+    m.outer.set_pinned(want || m.settings.pinned());
+    if (m.outer.fullscreen() == want) return;
+    end_scroll(m, fx);
+    fx.out += m.outer.set_fullscreen(want);
+    // inline keeps a terminal's worth of history in native scrollback;
+    // fullscreen has none to keep (the server has it all)
+    fx.send(proto::SetHistory{want ? 1u : 0u});
+    fx.send(proto::Redraw{});
+    draw_bar(m, fx);
+}
+
 /// Wake on the next minute while the clock shows.
 void schedule_clock(const Model& m, Fx& fx) {
     if (!m.settings.clock()) return;
@@ -210,13 +225,7 @@ void change_setting(Model& m, Opt o, int i, Fx& fx) {
             // switch now: the panel off, the terminal over, the bar redrawn
             const bool was_open = m.open;
             close_panel(m, fx);
-            end_scroll(m, fx);
-            fx.out += m.outer.set_fullscreen(m.settings.fullscreen());
-            m.outer.set_pinned(m.settings.pinned());
-            // inline keeps a terminal's worth of history in native scrollback;
-            // fullscreen has none to keep (the server has it all)
-            fx.send(proto::SetHistory{m.settings.fullscreen() ? 1u : 0u});
-            draw_bar(m, fx);
+            ensure_mode(m, fx);
             if (was_open) open_panel(m, fx, PanelMode::settings);
             break;
         }
@@ -255,6 +264,7 @@ void draw_bar(Model& m, Fx& fx) {
     v.clock = clock;
     v.armed = m.armed && !m.open;
     v.nested = current_tab(m) && current_tab(m)->nested;
+    v.split_only_hidden = !m.split;
     v.drag_from = m.tab_drag;
     v.drag_to = m.tab_drop;
     m.bar_cv = ui::bar(v, m.outer.full().cols);
@@ -293,7 +303,7 @@ void draw_panel(Model& m, Fx& fx) {
     const int bar = m.outer.bar_row();
     const int below = m.outer.full().rows - 1 - bar, above = bar;
     int want = ui::panel_height(item_count(m), pr, m.outer.full().cols);
-    if (m.mode == PanelMode::keys) want = std::min(std::max(want, 26), std::max(8, pr - 1));  // 6 mouse + 14 key lines + chrome
+    if (m.mode == PanelMode::keys) want = std::min(std::max(want, 29), std::max(8, pr - 1));  // 6 mouse + 17 key lines + chrome
     if (m.mode == PanelMode::settings)
         want = std::min(std::max(want, static_cast<int>(options().size()) + 6), std::max(8, pr - 1));
     if (m.zoom && m.mode == PanelMode::list) want = std::max(8, pr - 1);  // zoomed: as big as the screen allows
@@ -764,6 +774,9 @@ void refresh_found(Model& m) {
     act("Rename this tab", "", {Hit::btn_rename, -1});
     if (here >= 0) act("Rename this window", m.window_name, {Hit::row_rename, here});
     act("Close this tab", "", key(A::kill));
+    act("Split right", "a new pane beside this one", key(A::split_right));
+    act("Split down", "a new pane below this one", key(A::split_down));
+    if (m.split) act("Zoom this pane", "fill the tab with it; again: back", key(A::zoom_pane));
     act("Detach", "leave; this window keeps running", {Hit::btn_detach, -1});
     act("Search this tab's history", "every match lit, n/N to jump", key(A::history));
     act("Keys & mouse", "what everything does", {Hit::btn_keys, -1});
@@ -1105,7 +1118,21 @@ void run_action(Model& m, keys::Action a, Fx& fx) {
         case A::previous: fx.send(proto::Cycle{-1}); break;
         case A::last: fx.send(proto::Cycle{0}); break;
         case A::rename: activate(m, {Hit::btn_rename, -1}, fx); break;
+        case A::split_right:
+        case A::split_down:
+            close_panel(m, fx);
+            m.split = true;
+            ensure_mode(m, fx);  // fullscreen first: the panes arrive on the whole window
+            fx.send(proto::Split{a == A::split_down, m.settings.shell_command()});
+            break;
+        case A::zoom_pane:
+            if (m.split) fx.send(proto::ZoomPane{});
+            break;
         case A::kill: {
+            if (m.split) {  // split: just this pane
+                fx.send(proto::ClosePane{});
+                break;
+            }
             bool found = false;
             for (int i = 0; i < tab_count(m); ++i)
                 if (tab_at(m, i)->id == m.tab) activate(m, {Hit::tab_close, i}, fx), found = true;
@@ -1435,6 +1462,11 @@ void live_mouse(Model& m, const Mouse& ev, std::string& out, Fx& fx) {
         draw_bar(m, fx);
     }
     if (y0 >= m.outer.program_size().rows) return;  // below a floating bar: nothing there
+    if (m.split) {  // panes: the server knows which is where (focus, borders, each one's mouse)
+        fx.out += clear_selection(m);
+        fx.send(proto::PaneMouse{ev.b, ev.x, ev.y, ev.release});
+        return;
+    }
 
     if (ev.wheel()) {
         if (program) {
@@ -1519,6 +1551,13 @@ void live_input(Model& m, std::string_view input, Fx& fx) {
                 continue;
             }
             if (!out.empty()) fx.send(proto::Input{std::exchange(out, {})});
+            if (m.split && (k.special == Special::left || k.special == Special::right || k.special == Special::up ||
+                            k.special == Special::down)) {  // ⌃B ←→↑↓: the next pane that way
+                const std::int8_t dir = k.special == Special::left ? 0 : k.special == Special::right ? 1 : k.special == Special::up ? 2 : 3;
+                fx.send(proto::FocusPane{dir});
+                draw_bar(m, fx);
+                continue;
+            }
             if (k.cp >= U'1' && k.cp <= U'9' && !k.ctrl) {
                 select_tab(m, static_cast<int>(k.cp - U'1'), fx);
             } else if (auto a = keys::lookup(k.cp)) {
@@ -1774,6 +1813,8 @@ Cmd Client::update(Model& m, FromServer f) {
                 m.window = msg.window;
                 m.window_name = msg.name;
                 m.tab = msg.tab;
+                m.split = msg.split;
+                ensure_mode(m, fx);  // before its screen arrives
                 if (!m.handle_path.empty()) fx.cmds.emplace_back(Remember{m.handle_path, msg.name});
                 ::unsetenv("ZERO_RECONNECTS");  // connected: a later loss gets fresh tries
                 if (!m.key_rest.empty() && !m.open) live_input(m, "", fx);  // keys typed while we connected
@@ -1790,12 +1831,18 @@ Cmd Client::update(Model& m, FromServer f) {
                     for (const auto& t : w->tabs)
                         if (t.id == m.tab) m.seen[t.id] = t.active_ms;
                 if (m.open && m.windows.list.empty()) close_panel(m, fx);
+                if (const auto* t = current_tab(m); t && (t->panes > 1) != m.split) {  // split or joined meanwhile
+                    m.split = t->panes > 1;
+                    ensure_mode(m, fx);
+                }
                 if (m.welcome && m.window && m.painted) offer_waiting(m, fx);
                 draw(m, fx);
             } else if constexpr (std::is_same_v<T, proto::Notice>) {
                 if (msg.level != proto::Level::info && m.settings.notify())
                     fx.out += osc_notify(m, msg.where.empty() ? "zero" : "zero · " + msg.where, msg.text);
                 toast(m, msg.text, fx);
+            } else if constexpr (std::is_same_v<T, proto::Wheel>) {
+                if (m.outer.fullscreen() && !m.open) scroll_by(m, msg.delta, fx);
             } else if constexpr (std::is_same_v<T, proto::HistoryView>) {
                 if (!m.history || m.open) return;  // back to live meanwhile
                 m.scroll_total = msg.total;

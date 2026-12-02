@@ -52,13 +52,20 @@ struct Shutdown {};
 struct Watch   { bool on = false; };                    // the panel is open: send live previews
 struct MoveTab { std::uint32_t tab = 0; std::uint32_t to = 0; };  // reorder: tab to position `to` in its window
 struct SetHistory { std::uint32_t rows = 0; };          // history to replay on tab switches (0: all)
+// Split panes (fullscreen): in my tab, the focused pane.
+struct Split     { bool down = false; std::vector<std::string> command; };  // a new pane beside (or below) it
+struct FocusPane { std::int8_t dir = 0; };              // 0 left, 1 right, 2 up, 3 down
+struct ClosePane {};
+struct ZoomPane  {};                                     // the focused pane fills the tab (again: back)
+struct PaneMouse { std::int32_t b = 0, x = 0, y = 0; bool release = false; };  // SGR, 1-based, in my tab's area
 // Show the tab's history, `offset` rows up. With `find`: highlight it in
 // view, and with dir +1 (older) / -1 (newer) jump to the next match from
 // row `from` (-1: from the bottom of the view, inclusive -- search as you type).
 struct Scroll  { std::int32_t offset = 0; std::uint16_t rows = 0; std::string find; std::int8_t dir = 0; std::int64_t from = -1; };
 
 using ClientMsg = std::variant<Hello, Input, Resize, SelectTab, NewTab, NewWindow, Open, Rename, Close, Cycle,
-                               Detach, List, Redraw, Shutdown, Watch, MoveTab, SetHistory, Scroll>;
+                               Detach, List, Redraw, Shutdown, Watch, MoveTab, SetHistory, Scroll, Split, FocusPane,
+                               ClosePane, ZoomPane, PaneMouse>;
 
 // ── server → client ───────────────────────────────────────────────────────
 
@@ -92,6 +99,8 @@ struct TabInfo {
     bool bell = false;           // rang while nobody was looking
     std::uint8_t done = 0;       // a command finished while nobody was looking: 1 ok, 2 failed
     bool nested = false;         // a zero runs in it (zero ssh box): its keys go there
+    std::uint8_t panes = 1;      // split into this many panes
+    bool zoomed = false;         // ...one of them filling the tab
     bool alt_screen = false;     // a full-screen program is running
     bool running = false;        // a command is running (OSC 133)
     std::string program;         // the pty's foreground process ("vim", "cargo")
@@ -112,6 +121,7 @@ struct Attached {
     std::uint32_t window = 0;
     std::string name;            // the window's
     std::uint32_t tab = 0;
+    bool split = false;          // the tab is split into panes (they need the whole window)
 };
 struct Output   { std::string bytes; };  // write these to the terminal, verbatim
 struct Windows  { std::vector<WindowInfo> list; };
@@ -131,7 +141,11 @@ struct HistoryView {
     bool missed = false;           // a jump was asked for and found nothing
 };
 
-using ServerMsg = std::variant<Attached, Output, Windows, Notice, Bye, HistoryView>;
+/// The wheel over a pane whose program doesn't use the mouse: scroll its
+/// history (the pane is focused already).
+struct Wheel { std::int32_t delta = 0; };
+
+using ServerMsg = std::variant<Attached, Output, Windows, Notice, Bye, HistoryView, Wheel>;
 
 // ── saved state ───────────────────────────────────────────────────────────
 // What survives the server: written as it changes, read when it starts, so
@@ -139,6 +153,8 @@ using ServerMsg = std::variant<Attached, Output, Windows, Notice, Bye, HistoryVi
 // the same folder, its old output still there above the prompt.
 
 struct SavedTab {
+    std::int32_t pane_of = -1;         // a pane of that tab (index in the window's list); -1: a tab
+    std::string layout;                // a split tab's panes: "|50(#0,-50(#1,#2))", #k = index in the list
     std::string name;                  // as the user named it
     std::string cwd;
     std::vector<std::string> command;  // what it was started with (empty: login shell)
