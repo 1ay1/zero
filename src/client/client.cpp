@@ -136,6 +136,7 @@ public:
     void handle(Farewell f) {
         farewell_ = std::move(f.text);
         if (!f.restore.empty()) restore_ = std::move(f.restore);
+        exec_ = std::move(f.exec);
         done_ = true;
     }
 
@@ -160,6 +161,12 @@ private:
     wire::FrameReader<proto::ServerMsg> frames_;
     std::string farewell_;
     std::string restore_;  // the program's own goodbye bytes, if it sent any
+    std::vector<std::string> exec_;  // run this in the terminal next (going to another machine)
+
+public:
+    [[nodiscard]] const std::vector<std::string>& exec() const noexcept { return exec_; }
+
+private:
     bool done_ = false;
 };
 
@@ -274,7 +281,16 @@ int attach(const AttachOptions& opt) {
     ro.default_signal_exit = true;
     jaal::durable<Client> d;
     d.resume = std::move(model);
-    return jaal::run<Client>(host, std::move(ro), std::move(d));
+    const int rc = jaal::run<Client>(host, std::move(ro), std::move(d));
+    if (!host.exec().empty()) {  // on to another machine, in this same terminal
+        std::vector<char*> argv;
+        for (const auto& a : host.exec()) argv.push_back(const_cast<char*>(a.c_str()));
+        argv.push_back(nullptr);
+        ::execv(argv[0], argv.data());
+        std::perror("zero: exec");
+        return 1;
+    }
+    return rc;
 }
 
 }  // namespace zero::client

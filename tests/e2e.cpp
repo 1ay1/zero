@@ -764,6 +764,25 @@ int main() {
             p.type(kPrefix);
             p.type("d");
             EXPECT(p.until([&] { return p.exited(); }), "detach should end it");
+
+            // machines are in the menu too: ⌃B s shows ⇄ box; find it, ↵, and you're in its window
+            Term h({zero_bin(), "open", "home"});
+            EXPECT(h.wait_text("$"), "no local prompt");
+            h.type(kPrefix);
+            h.type("s");
+            EXPECT(h.until([&] { return h.screen_has("⇄ box"); }), "no machine in the menu");
+            if (std::getenv("ZERO_E2E_DEBUG")) h.dump();
+            h.type("/box");
+            EXPECT(h.until([&] { return h.screen_has(" find ") && h.screen_has("⇄ box"); }), "find doesn't offer the machine");
+            h.type("\r");
+            EXPECT(h.until([&] { return h.bar().find("⚡ far") != std::string::npos; }, 8000),
+                   "↵ on the machine didn't take you to its window: '%s'", h.bar().c_str());
+            h.type(kPrefix);
+            h.type("d");
+            EXPECT(h.until([&] { return h.exited(); }), "detach should end it");
+            std::string ls;
+            run_zero({"ls"}, &ls);
+            EXPECT(ls.find("home") != std::string::npos, "the local window should still be running:\n%s", ls.c_str());
             setenv_for_terms.clear();
         }
     }
@@ -846,6 +865,14 @@ int main() {
             run_zero({"ls"}, &out);
             EXPECT(out.find("work") != std::string::npos && out.find("keep") != std::string::npos,
                    "every window should be back:\n%s", out.c_str());
+            // and while you're attached: the server dies, your terminal comes back by itself
+            EXPECT(kill_server_hard(), "couldn't find the server to kill");
+            EXPECT(r.until([&] { return r.screen_has("bringing keep back"); }), "no word of the server going");
+            EXPECT(r.until([&] { return r.bar().find("⚡ keep") != std::string::npos; }, 8000),
+                   "the window didn't come back by itself: '%s'", r.bar().c_str());
+            r.type("echo AFTER-RESPAWN\r");
+            EXPECT(r.until([&] { return r.count_rows("AFTER-RESPAWN") >= 2; }), "the reopened window doesn't type");
+            EXPECT(!r.exited(), "the terminal shouldn't be dropped");
             r.type(kPrefix);
             r.type("d");
             r.until([&] { return r.exited(); });

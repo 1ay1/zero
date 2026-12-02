@@ -95,8 +95,13 @@ private:
 struct Item {
     int window = -1;  // index into Windows::list
     int tab = -1;     // index into that window's tabs; -1: the window's own row
+    int machine = -1; // a machine you reach with zero ssh (index into the machines), after the windows
 };
-[[nodiscard]] std::vector<Item> panel_items(const proto::Windows& w);
+/// The machines of the menu: where `zero ssh` has taken you.
+struct Machine {
+    std::string host, window, when;
+};
+[[nodiscard]] std::vector<Item> panel_items(const proto::Windows& w, int machines = 0);
 
 // ── the bar ───────────────────────────────────────────────────────────────
 struct BarView {
@@ -121,7 +126,7 @@ enum class PanelMode : std::uint8_t { list, input_new, input_rename, confirm_clo
 /// One search result: a window, a tab, an action or a setting -- with what
 /// clicking it (or ↵) does, so every kind runs through the same path.
 struct Found {
-    enum class Kind : std::uint8_t { window, tab, action, setting } kind = Kind::action;
+    enum class Kind : std::uint8_t { window, tab, action, setting, machine } kind = Kind::action;
     std::string title, detail;
     std::string about;                // longer, for the preview side (settings: what it does)
     std::vector<std::uint16_t> hits;  // byte offsets in `title` that matched
@@ -154,6 +159,7 @@ struct PanelView {
     std::string_view settings_path;
     bool zoom = false;             // the preview fills the panel
     const std::vector<Found>* found = nullptr;  // search mode: the results
+    const std::vector<Machine>* machines = nullptr;
 };
 /// Where things go in a panel of `width` x `height`, at any width: wide,
 /// the list on the left and a live preview of the screen beside it; narrow,

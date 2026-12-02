@@ -28,6 +28,14 @@ from anywhere, and zero makes it pleasant:
   (↵ now, esc to stop). When the host answers, you land in the same
   window and the same tab you were in -- even if you switched tabs after
   connecting. The window never stopped running.
+- **Machines are in the menu.** Next to your windows the ⚡ menu lists the
+  machines you've been to (`⇄ box  far · 2h ago`); click one, or find it
+  with `/`, and this terminal goes there -- into the window you were in.
+  Your windows here keep running; `zero` brings you back. `zero ls` shows
+  them too.
+- **Even the server crashing is a non-event.** If zero's server dies while
+  you're attached, your terminal restarts it, which brings every window
+  back from what it saved, and you're in the same window again.
 - From a phone: any ssh app (Blink, Termius) and `zero` gets you the same
   windows; the menu works by touch as it does by mouse.
 

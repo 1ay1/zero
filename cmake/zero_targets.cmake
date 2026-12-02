@@ -10,6 +10,7 @@ target_link_libraries(zero_server PUBLIC zero_core)
 add_library(zero_client STATIC
     src/client/keys.cpp
     src/client/settings.cpp
+    src/client/hosts.cpp
     src/client/outer.cpp
     src/client/program.cpp
     src/client/client.cpp

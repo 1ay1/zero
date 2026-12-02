@@ -30,6 +30,7 @@
 #include <unistd.h>
 #include <vector>
 
+#include "zero/client/hosts.hpp"
 #include "zero/oneshot.hpp"
 #include "zero/sys/sys.hpp"
 
@@ -152,60 +153,13 @@ void status(const std::string& where, const std::string& what, std::uint32_t col
     out(line);
 }
 
-// ── the machines you've been to ───────────────────────────────────────────
+// ── the machines you've been to (zero/client/hosts) ───────────────────────────────────────────
 
-struct Known {
-    std::string host;
-    std::int64_t last_ms = 0;
-    std::string window;  // the window you asked for, if any
-};
+using client::Known;
+using client::load_hosts;
+using client::remember_host;
 
-std::string hosts_path() {
-    if (const char* s = std::getenv("ZERO_SOCKET"); s && *s) return std::string(s) + ".hosts";
-    if (const char* x = std::getenv("XDG_STATE_HOME"); x && *x) return std::string(x) + "/zero/hosts";
-    if (const char* h = std::getenv("HOME"); h && *h) return std::string(h) + "/.local/state/zero/hosts";
-    return {};
-}
-
-std::vector<Known> load_hosts() {
-    std::vector<Known> out;
-    std::ifstream f(hosts_path());
-    std::string line;
-    while (std::getline(f, line)) {
-        const auto a = line.find('\t'), b = line.find('\t', a == line.npos ? a : a + 1);
-        if (a == line.npos || b == line.npos) continue;
-        Known k{line.substr(0, a), 0, line.substr(b + 1)};
-        std::from_chars(line.data() + a + 1, line.data() + b, k.last_ms);
-        if (!k.host.empty()) out.push_back(std::move(k));
-    }
-    std::ranges::sort(out, [](const Known& x, const Known& y) { return x.last_ms > y.last_ms; });
-    return out;
-}
-
-void remember_host(const std::string& host, const std::string& window) {
-    const std::string p = hosts_path();
-    if (p.empty()) return;
-    auto hosts = load_hosts();
-    std::erase_if(hosts, [&](const Known& k) { return k.host == host; });
-    const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
-    hosts.insert(hosts.begin(), {host, now, window});
-    if (hosts.size() > 30) hosts.resize(30);
-    for (std::size_t i = 1; i < p.size(); ++i)
-        if (p[i] == '/') ::mkdir(p.substr(0, i).c_str(), 0700);
-    std::ofstream f(p + ".tmp", std::ios::trunc);
-    for (const auto& k : hosts) f << k.host << '\t' << k.last_ms << '\t' << k.window << '\n';
-    f.close();
-    std::rename((p + ".tmp").c_str(), p.c_str());
-}
-
-std::string ago(std::int64_t then) {
-    const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
-    const auto s = (now - then) / 1000;
-    if (s < 60) return "just now";
-    if (s < 3600) return std::to_string(s / 60) + "m ago";
-    if (s < 86400) return std::to_string(s / 3600) + "h ago";
-    return std::to_string(s / 86400) + "d ago";
-}
+std::string ago(std::int64_t then) { return client::ago_text(then); }
 
 /// `zero ssh` with no host: where to? The machines you've been to, newest
 /// first; ↑↓ / click to pick, or type to filter -- or to name a new host.

@@ -58,12 +58,13 @@ std::uint32_t mix(std::uint32_t a, std::uint32_t b, float t) {
 
 }  // namespace
 
-std::vector<Item> panel_items(const proto::Windows& ws) {
+std::vector<Item> panel_items(const proto::Windows& ws, int machines) {
     std::vector<Item> out;
     for (int w = 0; w < static_cast<int>(ws.list.size()); ++w) {
         out.push_back({w, -1});
         for (int t = 0; t < static_cast<int>(ws.list[static_cast<std::size_t>(w)].tabs.size()); ++t) out.push_back({w, t});
     }
+    for (int k = 0; k < machines; ++k) out.push_back({-1, -1, k});
     return out;
 }
 

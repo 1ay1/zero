@@ -2,8 +2,11 @@
 
 #include <algorithm>
 #include <charconv>
+#include <cstdlib>
 #include <ctime>
 
+#include "zero/client/hosts.hpp"
+#include "zero/sys/sys.hpp"
 #include "zero/ui/fuzzy.hpp"
 
 #include <toe/term/update.hpp>
@@ -59,13 +62,21 @@ const proto::TabInfo* tab_at(const Model& m, int i) {
 }
 
 /// The panel's rows: each window, its tabs under it.
-std::vector<ui::Item> items(const Model& m) { return ui::panel_items(m.windows); }
+std::vector<ui::Item> items(const Model& m) { return ui::panel_items(m.windows, static_cast<int>(m.machines.size())); }
+
+/// The menu's machines, as the view shows them.
+std::vector<ui::Machine> machine_rows(const Model& m) {
+    std::vector<ui::Machine> out;
+    for (const auto& k : m.machines) out.push_back({k.host, k.window, ago_text(k.last_ms)});
+    return out;
+}
 int item_count(const Model& m) { return static_cast<int>(items(m).size()); }
 
 /// The panel row of this terminal's tab.
 int current_item(const Model& m) {
     const auto its = items(m);
     for (int i = 0; i < static_cast<int>(its.size()); ++i) {
+        if (its[static_cast<std::size_t>(i)].machine >= 0) continue;
         const auto& w = m.windows.list[static_cast<std::size_t>(its[static_cast<std::size_t>(i)].window)];
         const int t = its[static_cast<std::size_t>(i)].tab;
         if (w.id == m.window && t >= 0 && w.tabs[static_cast<std::size_t>(t)].id == m.tab) return i;
@@ -78,6 +89,7 @@ int item_of_tab(const Model& m, int i) {
     const auto* tab = tab_at(m, i);
     const auto its = items(m);
     for (int k = 0; k < static_cast<int>(its.size()); ++k) {
+        if (its[static_cast<std::size_t>(k)].machine >= 0) continue;
         const auto& w = m.windows.list[static_cast<std::size_t>(its[static_cast<std::size_t>(k)].window)];
         const int t = its[static_cast<std::size_t>(k)].tab;
         if (tab && t >= 0 && w.tabs[static_cast<std::size_t>(t)].id == tab->id) return k;
@@ -88,11 +100,13 @@ int item_of_tab(const Model& m, int i) {
 struct Resolved {
     const proto::WindowInfo* window = nullptr;
     const proto::TabInfo* tab = nullptr;  // null: the window's own row
+    const Known* machine = nullptr;       // a machine row
 };
 Resolved resolve(const Model& m, int item) {
     const auto its = items(m);
     if (item < 0 || item >= static_cast<int>(its.size())) return {};
     const auto& it = its[static_cast<std::size_t>(item)];
+    if (it.machine >= 0) return {nullptr, nullptr, &m.machines[static_cast<std::size_t>(it.machine)]};
     const auto* w = &m.windows.list[static_cast<std::size_t>(it.window)];
     return {w, it.tab >= 0 ? &w->tabs[static_cast<std::size_t>(it.tab)] : nullptr};
 }
@@ -257,6 +271,8 @@ void draw_panel(Model& m, Fx& fx) {
     v.now_ms = m.now_ms;
     v.zoom = m.zoom;
     v.found = &m.found;
+    const std::vector<ui::Machine> mrows = machine_rows(m);
+    v.machines = &mrows;
     v.accent = m.settings.accent();
     v.accent2 = m.settings.accent2();
     const std::vector<ui::SettingRow> rows = setting_rows(m);
@@ -334,6 +350,7 @@ void open_panel(Model& m, Fx& fx, PanelMode mode = PanelMode::list) {
         fx.out += clear_selection(m);
         fx.out += m.outer.ui_begin() + m.outer.place_bar() + m.outer.ui_end();  // settle the bar first
         fx.out += m.outer.set_capture(true);
+        m.machines = load_hosts();     // where zero ssh has taken you, freshly
         fx.send(proto::Watch{true});  // live screen previews while the panel is open
         fx.send(proto::List{});
     }
@@ -383,12 +400,27 @@ void select_tab(Model& m, int i, Fx& fx) {
 }
 
 /// Open a panel row: a tab (of any window) or a window.
+void go_to_machine(Model& m, const Known& k, Fx& fx);
+
 void open_item(Model& m, int item, Fx& fx) {
     const auto r = resolve(m, item);
+    if (r.machine) return go_to_machine(m, *r.machine, fx);
     if (!r.window) return;
     close_panel(m, fx);
     if (r.window->id != m.window) fx.send(proto::Open{r.window->name});
     if (r.tab && r.tab->id != m.tab) fx.send(proto::SelectTab{r.tab->id});
+}
+
+/// ↵ on a machine: hand this terminal to `zero ssh` there -- into the
+/// window you were in. Your windows here keep running; come back with `zero`.
+void go_to_machine(Model& m, const Known& k, Fx& fx) {
+    const std::string host = k.host, window = k.window;
+    close_panel(m, fx);
+    std::string bye = fx.out.empty() ? std::string{} : m.outer.frame(std::exchange(fx.out, {}));
+    std::vector<std::string> argv = {sys::self_exe(), "ssh", host};
+    if (!window.empty()) argv.push_back(window);
+    fx.cmds.emplace_back(Farewell{"→ " + host + " · your windows here keep running", bye + m.outer.detach(), std::move(argv)});
+    fx.cmds.push_back(Cmd::quit(0));
 }
 
 /// Zoomed: move the selection to the next (dir +1) / previous tab row,
@@ -408,9 +440,16 @@ void step_tab(Model& m, int dir) {
 /// Close a panel row's tab or window (after the confirm).
 void close_item(Model& m, int item, Fx& fx) {
     const auto r = resolve(m, item);
-    if (!r.window) return;
     m.mode = PanelMode::list;
     m.target = -1;
+    if (r.machine) {  // ✕ on a machine: forget it
+        const std::string host = r.machine->host;
+        forget_host(host);
+        m.machines = load_hosts();
+        toast(m, "forgot " + host, fx);
+        return draw(m, fx);
+    }
+    if (!r.window) return;
     if (r.tab) {
         const std::string what = r.tab->label;
         fx.send(proto::Close{r.tab->id, {}});
@@ -589,6 +628,7 @@ void refresh_found(Model& m) {
     for (int pass = 0; pass < 2; ++pass)
         for (int i = 0; i < static_cast<int>(its.size()); ++i) {
             const auto& it = its[static_cast<std::size_t>(i)];
+            if (it.machine >= 0) continue;
             const auto& w = m.windows.list[static_cast<std::size_t>(it.window)];
             if ((w.id == m.window) != (pass == 0) || it.tab < 0) continue;
             const auto& t = w.tabs[static_cast<std::size_t>(it.tab)];
@@ -603,6 +643,17 @@ void refresh_found(Model& m) {
         }
     for (int i = 0; i < static_cast<int>(its.size()); ++i) {
         const auto& it = its[static_cast<std::size_t>(i)];
+        if (it.machine >= 0) {  // a machine: by its name, or the window you used there
+            const Known& k = m.machines[static_cast<std::size_t>(it.machine)];
+            ui::Found f;
+            f.kind = K::machine;
+            f.title = k.host;
+            f.detail = (k.window.empty() ? std::string{} : k.window + " · ") + ago_text(k.last_ms);
+            f.target = {Hit::row, i};
+            f.item = i;
+            best_of(std::move(f), {k.window, "ssh"});
+            continue;
+        }
         if (it.tab >= 0) continue;
         const auto& w = m.windows.list[static_cast<std::size_t>(it.window)];
         ui::Found f;
@@ -618,7 +669,7 @@ void refresh_found(Model& m) {
     // actions
     int here = -1;  // this window's row, for "rename this window"
     for (int i = 0; i < static_cast<int>(its.size()); ++i)
-        if (its[static_cast<std::size_t>(i)].tab < 0 && m.windows.list[static_cast<std::size_t>(its[static_cast<std::size_t>(i)].window)].id == m.window)
+        if (its[static_cast<std::size_t>(i)].machine < 0 && its[static_cast<std::size_t>(i)].tab < 0 && m.windows.list[static_cast<std::size_t>(its[static_cast<std::size_t>(i)].window)].id == m.window)
             here = i;
     const auto act = [&](std::string title, std::string detail, ui::Target t) {
         ui::Found f;
@@ -1406,6 +1457,7 @@ Cmd Client::update(Model& m, FromServer f) {
                 m.window_name = msg.name;
                 m.tab = msg.tab;
                 if (!m.handle_path.empty()) fx.cmds.emplace_back(Remember{m.handle_path, msg.name});
+                ::unsetenv("ZERO_RECONNECTS");  // connected: a later loss gets fresh tries
                 if (!m.key_rest.empty() && !m.open) live_input(m, "", fx);  // keys typed while we connected
                 m.outer.reset_tab();
                 if (!m.clock_started) {
@@ -1476,10 +1528,25 @@ Cmd Client::update(Model& m, Winch w) {
     return fx.done(m);
 }
 
+/// The server went away without saying goodbye (a crash, a kill -9): start
+/// it again -- it brings every window back from what it saved -- and reopen
+/// this window, right here. A few tries, then give up and say why.
 Cmd Client::update(Model& m, ServerLost l) {
     Fx fx;
     if (m.open) close_panel(m, fx);
     std::string bye = fx.out.empty() ? std::string{} : m.outer.frame(std::exchange(fx.out, {}));
+    int tries = 0;
+    if (const char* t = std::getenv("ZERO_RECONNECTS")) tries = std::atoi(t);
+    if (tries < 3 && !m.window_name.empty()) {
+        ::setenv("ZERO_RECONNECTS", std::to_string(tries + 1).c_str(), 1);
+        std::vector<std::string> argv = {sys::self_exe(), "open", m.window_name, "--history", "200"};
+        if (m.prefix_forced) argv.insert(argv.end(), {"--prefix", std::string(1, m.prefix)});
+        if (!m.handle_path.empty()) argv.insert(argv.end(), {"--handle", m.handle_path.substr(m.handle_path.rfind('/') + 1)});
+        fx.cmds.emplace_back(Farewell{"the server stopped (" + l.why + ") · bringing " + m.window_name + " back",
+                                      bye + m.outer.detach(), std::move(argv)});
+        fx.cmds.push_back(Cmd::quit(1));
+        return fx.done(m);
+    }
     fx.cmds.emplace_back(Farewell{"lost the server: " + l.why, bye + m.outer.detach()});
     fx.cmds.push_back(Cmd::quit(1));
     return fx.done(m);

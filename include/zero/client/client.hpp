@@ -18,6 +18,7 @@
 
 #include <jaal/jaal.hpp>
 
+#include "zero/client/hosts.hpp"
 #include "zero/client/outer.hpp"
 #include "zero/client/settings.hpp"
 #include "zero/proto/protocol.hpp"
@@ -38,7 +39,8 @@ struct Pulse      { std::int64_t now_ms = 0; }; // the clock's minute
 // ── program → host ────────────────────────────────────────────────────────
 struct WriteTty { std::string bytes; };
 struct Send     { proto::ClientMsg msg; };
-struct Farewell { std::string text; std::string restore = {}; };  // restore: bytes that give the tty back
+// restore: bytes that give the tty back; exec: what to run in this terminal next (zero ssh host)
+struct Farewell { std::string text; std::string restore = {}; std::vector<std::string> exec = {}; };
 struct Remember { std::string path; std::string text; };          // write a small file (the resume token's window)
 
 using write_tty = jaal::pure_fx<WriteTty, "write_tty">;
@@ -52,6 +54,7 @@ struct Client {
         Settings settings;            // ⚙: loaded at start, saved on every change
         bool prefix_forced = false;   // --prefix / ZERO_PREFIX given: the setting can't override it
         proto::Windows windows;       // every window and its tabs
+        std::vector<Known> machines;  // where zero ssh has taken you (loaded when the menu opens)
         std::uint32_t window = 0;     // this terminal's window
         std::string window_name;
         std::uint32_t tab = 0;        // the tab it shows

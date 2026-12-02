@@ -483,6 +483,8 @@ std::size_t next_cp(std::string_view s, std::size_t i, char32_t& cp) {
     return n;
 }
 
+const std::vector<Machine>* g_machines = nullptr;  // set by panel() for the preview
+
 void paint_preview(Canvas& cv, const PanelLayout& L, const proto::Windows& ws, const std::vector<Item>& items, int show,
                    std::int64_t now_ms, bool zoom) {
     const int n = static_cast<int>(items.size());
@@ -495,6 +497,22 @@ void paint_preview(Canvas& cv, const PanelLayout& L, const proto::Windows& ws, c
         return;
     }
     const Item it = items[static_cast<std::size_t>(show)];
+    if (it.machine >= 0) {  // a machine: where ↵ takes you
+        if (!g_machines || it.machine >= static_cast<int>(g_machines->size())) return;
+        const Machine& mc = (*g_machines)[static_cast<std::size_t>(it.machine)];
+        int y = y0;
+        cv.text(x0, y++, "⇄ " + mc.host, Style{c::teal, c::base, true}, {}, x0 + pw);
+        cv.text(x0, y++, "your windows on " + mc.host + ", over ssh", Style{c::overlay1, c::base}, {}, x0 + pw);
+        ++y;
+        if (!mc.window.empty()) cv.text(x0, y++, "you were in: " + mc.window + " · " + mc.when, Style{c::subtext0, c::base}, {}, x0 + pw);
+        else cv.text(x0, y++, "last there: " + mc.when, Style{c::subtext0, c::base}, {}, x0 + pw);
+        ++y;
+        cv.text(x0, y++, "↵  go there: the same window, the same tab", Style{c::green, c::base}, {}, x0 + pw);
+        cv.text(x0, y++, "   your windows here keep running", Style{c::overlay0, c::base}, {}, x0 + pw);
+        cv.text(x0, y++, "   a dropped connection reconnects by itself", Style{c::overlay0, c::base}, {}, x0 + pw);
+        cv.text(x0, y++, "✕  forget this machine", Style{c::overlay0, c::base}, {}, x0 + pw);
+        return;
+    }
     const auto& w = ws.list[static_cast<std::size_t>(it.window)];
     const proto::TabInfo* t = nullptr;  // a window previews the tab it shows
     if (it.tab >= 0) t = &w.tabs[static_cast<std::size_t>(it.tab)];
@@ -609,8 +627,11 @@ Canvas panel(const PanelView& v, int width, int height) {
     acc = v.accent;
     acc2 = v.accent2;
     static const proto::Windows empty;
+    static const std::vector<Machine> no_machines;
     const proto::Windows& ws = v.windows ? *v.windows : empty;
-    const std::vector<Item> items = panel_items(ws);
+    const auto& machines = v.machines ? *v.machines : no_machines;
+    g_machines = &machines;
+    const std::vector<Item> items = panel_items(ws, static_cast<int>(machines.size()));
     const int n = static_cast<int>(items.size());
     int ntabs = 0;
     for (const auto& w : ws.list) ntabs += static_cast<int>(w.tabs.size());
@@ -710,6 +731,7 @@ Canvas panel(const PanelView& v, int width, int height) {
                 case Found::Kind::tab: glyph = "❯", gc = c::green; break;
                 case Found::Kind::action: glyph = "⚡", gc = acc; break;
                 case Found::Kind::setting: glyph = "✦", gc = c::yellow; break;
+                case Found::Kind::machine: glyph = "⇄", gc = c::teal; break;
             }
             std::vector<Element> k;
             k.push_back(span(sel ? "▌" : " ", ink(acc, rb)));
@@ -767,6 +789,36 @@ Canvas panel(const PanelView& v, int width, int height) {
                 continue;
             }
             const Item it = items[static_cast<std::size_t>(i)];
+            if (it.machine >= 0) {
+                const Machine& mc = machines[static_cast<std::size_t>(it.machine)];
+                const Target t{Hit::row, i}, cl{Hit::row_close, i};
+                const bool hv = hov(t) || hov(cl);
+                const std::uint32_t rb = sel ? c::surface0 : hv ? c::mantle : c::base;
+                std::vector<Element> k;
+                if (v.mode == PanelMode::confirm_close && v.target == i) {
+                    const Target yes{Hit::confirm_yes, i}, no{Hit::confirm_no, i};
+                    k.push_back(span("▌", ink(c::red, c::surface0)));
+                    k.push_back(span(" Forget " + mc.host + "?  ", ink(c::red, c::surface0, true)));
+                    k.push_back(button("Forget", c::red, yes, hov(yes)));
+                    k.push_back(span(" ", ink(c::text, c::surface0)));
+                    k.push_back(button("Keep", c::text, no, hov(no)));
+                    k.push_back(spacer(c::surface0));
+                    lrows.push_back(cell_box(list_w, c::surface0, std::move(k)));
+                    continue;
+                }
+                k.push_back(span(sel ? "▌" : " ", ink(acc, rb)));
+                k.push_back(span(" ⇄ ", ink(c::teal, rb, true)));
+                const std::string host = fit(mc.host, list_w / 2);
+                k.push_back(span(host, ink(sel || hv ? c::text : c::subtext1, rb, true)));
+                k.push_back(span("  " + fit((mc.window.empty() ? "" : mc.window + " · ") + mc.when, std::max(0, list_w - text_width(host) - 14)),
+                                 ink(c::overlay0, rb)));
+                k.push_back(spacer(rb));
+                if (sel || hv) k.push_back(span(" ✕ ", ink(hov(cl) ? c::crust : c::red, hov(cl) ? c::red : rb, true), cl));
+                else k.push_back(span("   ", ink(c::text, rb)));
+                k.push_back(span("   ", ink(c::text, rb)));
+                lrows.push_back(cell_box(list_w, rb, std::move(k), t));
+                continue;
+            }
             const auto& w = ws.list[static_cast<std::size_t>(it.window)];
             const bool this_window = w.id == v.current_window;
             const Target t{Hit::row, i};
