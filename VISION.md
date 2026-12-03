@@ -1,6 +1,7 @@
 # zero — vision
 
-> **Resume your work from anywhere, any time.**
+> **Resume your work from anywhere, any time — in your own terminal, as if
+> zero weren't there.**
 > Two things to learn — *windows* and *tabs* — and nothing else in the way.
 
 This document is the yardstick. A feature, a default, a message or a key
@@ -25,10 +26,79 @@ Five words carry it:
 | **Resume**   | the exact place: window, tab, folder, output, running program |
 | **Simple**   | windows and tabs; one key (⌃B) and the mouse; no config required |
 | **Yours**    | your terminal stays your terminal: its scrollback, keys, mouse, look |
+| **Native**   | inline, it *feels* like no multiplexer is running at all |
+
+Every multiplexer so far makes you choose. tmux, screen and zellij give you
+tabs and persistence but repaint your programs into a grid of their own:
+your terminal's scrollback, search, selection, reflow and images stop being
+yours. dtach, abduco and shpool keep the terminal native but give you no
+tabs, no overview and nothing to come back to on screen. zero refuses the
+trade: **persistence and tabs, with the terminal left completely native.**
+That is the product. Everything else is in service of it.
 
 ---
 
-## 2. The model: windows and tabs. That's all.
+## 2. Inline: your terminal, with tabs that never die
+
+Inline is the default and the point. The bar for it is simple to state and
+hard to meet:
+
+> **The invisible test.** Take a screenshot of a terminal where you worked
+> in zero, and one where you did the same work without it. Remove zero's
+> one-line tab bar. The two must be indistinguishable — on screen, in the
+> scrollback, in what selection copies, in what search finds, after a
+> resize, after you leave.
+
+What that means, precisely:
+
+1. **Bytes go straight through.** A program's output reaches your terminal
+   as the program wrote it. zero holds back only what would break the
+   promise — modes that change what keys and the mouse send, queries the
+   server already answered, and moves that would land on the bar row — and
+   never re-renders, re-wraps or re-colours a program's output.
+2. **The scrollback is the terminal's, and it's the real thing.** Output
+   scrolls into your terminal's own history: native wheel, native search,
+   native selection and copy, clickable links, inline images, ligatures,
+   your font. Resize and the terminal reflows it itself. There is no "copy
+   mode" to learn, because there is nothing to copy *out of*.
+3. **One line of footprint.** zero's whole inline presence is the tab bar,
+   right under your prompt like a status line in a shell. It follows the
+   output down and pins to the bottom row when the screen is full. It
+   never enters the scrollback. Nothing else of zero's is on screen unless
+   you ask for it (⌃B, a click).
+4. **Nothing is ever cleared.** Not the screen you had before zero, not a
+   line of scrollback — not on start, not on a tab switch, not on a resize,
+   not on leaving. zero only ever adds.
+5. **Your scrollback reads like your day.** Switching tabs continues the
+   terminal's history with the other tab's screen under a quiet divider
+   (`── api ──`), so scrolling up is a faithful journal of what you saw, in
+   the order you saw it — and the tab you came from is still there to
+   scroll back to, natively.
+6. **Leaving looks like you were never in anything.** Detach, and the
+   prompt of your own shell appears right under the last output, the bar
+   gone, the scrollback intact. Come back, and the tab's screen is there
+   again under it, continuing the same scrollback.
+7. **Full-screen programs are native too.** vim, htop, less use the
+   terminal's own alternate screen; leaving them gives back the shell's
+   screen and scrollback exactly as the terminal would without zero.
+8. **The mouse and keyboard are the terminal's.** The wheel scrolls the
+   terminal's history and a drag selects as it always does, on every
+   terminal, with no configuration. zero takes the mouse only while you use
+   zero, and only the prefix key is ever zero's.
+9. **No added latency you can feel.** Passthrough is a copy, not a frame:
+   typing and output are as immediate as without zero, and a burst of
+   output (`cat` of a big file, a build) streams at the terminal's speed.
+
+Where a terminal can't give zero something it needs, zero degrades to
+something still native — never to a repainted grid.
+
+Fullscreen mode exists for those who want tmux's model (zero owns the whole
+window, and gives it back exactly as it was on leaving). It is a choice,
+never a fallback, and nothing in inline mode may get worse to serve it.
+
+---
+
+## 3. The model: windows and tabs. That's all.
 
 - A **window** is what you see in one terminal. Run `zero` in another
   terminal and you get another window — like a browser's "new window".
@@ -45,7 +115,7 @@ must say what happened in those terms instead.
 
 ---
 
-## 3. Laws
+## 4. Laws
 
 These are non-negotiable. Each has an automated test that proves it, and a
 change that breaks one is reverted, not argued.
@@ -85,12 +155,14 @@ requests are tracked in a mirror, per screen; the terminal is only ever told
 the *state in effect now* (never a stack push it would have to pop), and is
 reset on every way out — including fatal signals.
 
-### Law 3 — Native first
+### Law 3 — Inline is native
 
-Inline (the default), program output goes straight to your terminal. Your
-terminal's scrollback, search, selection, links, images, ligatures and
-reflow stay native. zero draws one line — the tab bar — and only takes the
-whole window when you ask (zooming a preview, fullscreen mode, panes).
+Inline passes the invisible test (§2). Program output goes straight to your
+terminal; its scrollback, search, selection, links, images, ligatures and
+reflow stay native. zero draws one line — the tab bar — never puts it in
+the scrollback, never clears anything, and only takes the whole window when
+you ask (zooming a preview, fullscreen mode, panes), giving it back exactly
+as it was.
 
 Out of the box, with no configuration, on every terminal: the wheel scrolls
 the terminal's own scrollback, selection is the terminal's own, and zero
@@ -122,15 +194,17 @@ round trip over ssh. zero never makes you wait for it.
 
 ---
 
-## 4. The experience, moment by moment
+## 5. The experience, moment by moment
 
 **Starting.** `zero` → the window you last used here, or a new one. `zero
 work` → the window called *work* (made if needed). A bare `zero` with other
 windows waiting offers them.
 
-**Working.** You are in your terminal, with a one-line bar under your
+**Working.** You are in your terminal — the same one, scrolling and
+selecting and searching as it always has — with a one-line bar under your
 prompt: `⚡ work ▾  1 api  2 logs •  ＋`. Tabs say what they run and how it
-went (✓ ✗ ◌ !). Click, drag, middle-click like a browser.
+went (✓ ✗ ◌ !). Click, drag, middle-click like a browser. Scroll up and
+you are in your terminal's own history, not zero's.
 
 **Finding.** ⌃B (or a click on ⚡) drops the menu from the bar: every window
 and tab, with live previews. `/` finds anything — a window, a tab by name,
@@ -152,7 +226,7 @@ back, each tab a fresh shell in its folder under its old output.
 
 ---
 
-## 5. Taste
+## 6. Taste
 
 - **Calm.** One line inline. Colour carries meaning (state, focus), not
   decoration. Motion is short and can be turned off.
@@ -165,8 +239,10 @@ back, each tab a fresh shell in its folder under its old output.
 
 ---
 
-## 6. Not zero
+## 7. Not zero
 
+- A screen inside your screen. Inline, zero never repaints your programs
+  into a box of its own.
 - A tiling window manager. Panes exist; layouts as a hobby don't.
 - A scripting platform. Plain commands (`zero ls`, `zero new -d`, `zero
   close`) cover automation; there is no plugin API to learn.
@@ -176,11 +252,15 @@ back, each tab a fresh shell in its folder under its old output.
 
 ---
 
-## 7. How we keep it true
+## 8. How we keep it true
 
 - Every law above has e2e tests that drive the real binary in a pty against
   a real terminal model (`tests/e2e.cpp`) — including killing programs,
   killing zero, killing the server, and checking the terminal afterwards.
+- The invisible test is a test: inline sections check the terminal's own
+  scrollback holds the output (and never the bar), that opening the menu,
+  switching tabs, resizing and leaving clear nothing, and that the mouse
+  and keys are the terminal's when zero isn't in use.
 - A bug report that breaks a law is the top priority, ahead of features.
 - New features answer, in their PR: *which part of the promise does this
   serve, and which law could it break?*
