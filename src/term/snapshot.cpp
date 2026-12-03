@@ -384,6 +384,7 @@ std::string paint_rows(const toe::term::Model& m, int first, int last) {
 namespace {
 bool selected(const Selection& s, int r, int c) {
     if (r < s.r0 || r > s.r1) return false;
+    if (s.right >= 0 && (c < s.left || c > s.right)) return false;
     if (s.block) return c >= std::min(s.c0, s.c1) && c <= std::max(s.c0, s.c1);
     if (r == s.r0 && c < s.c0) return false;
     if (r == s.r1 && c > s.c1) return false;
@@ -430,16 +431,18 @@ std::string selection_text(const toe::term::Model& m, const Selection& sel) {
     for (int r = std::max(sel.r0, 0); r <= std::min(sel.r1, s.size().rows - 1); ++r) {
         const auto row = s.row(toe::Row{r});
         const int last = static_cast<int>(row.size()) - 1;
-        const int from = sel.block ? std::min(sel.c0, sel.c1) : r == sel.r0 ? sel.c0 : 0;
-        const int to = sel.block ? std::min(std::max(sel.c0, sel.c1), last) : r == sel.r1 ? std::min(sel.c1, last) : last;
+        const bool clip = sel.right >= 0;
+        const int lo = clip ? std::max(sel.left, 0) : 0, hi = clip ? std::min(sel.right, last) : last;
+        const int from = sel.block ? std::min(sel.c0, sel.c1) : r == sel.r0 ? sel.c0 : lo;
+        const int to = sel.block ? std::min(std::max(sel.c0, sel.c1), hi) : r == sel.r1 ? std::min(sel.c1, hi) : hi;
         std::string line;
-        for (int c = std::max(from, 0); c <= to; ++c) {
+        for (int c = std::max(from, lo); c <= to; ++c) {
             const Cell& cell = row[static_cast<std::size_t>(c)];
             if (cell.spacer()) continue;
             append_utf8(line, cell.cp < 0x20 ? U' ' : cell.cp);
             for (char32_t mk : s.marks_of(cell)) append_utf8(line, mk);
         }
-        const bool soft = !sel.block && r < sel.r1 && s.wrapped_abs(s.viewport_to_abs(r)) && to == last;
+        const bool soft = !clip && !sel.block && r < sel.r1 && s.wrapped_abs(s.viewport_to_abs(r)) && to == last;
         if (!soft)
             while (!line.empty() && line.back() == ' ') line.pop_back();
         out += line;

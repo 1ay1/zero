@@ -2018,12 +2018,16 @@ void live_mouse(Model& m, const Mouse& ev, std::string& out, Fx& fx) {
     }
     if (m.selecting) {
         if (ev.motion() && !ev.buttons_up()) {
-            const int r = std::clamp(y0, 0, sel_last_row(m)), c = std::clamp(x0, 0, cols - 1);
             const Outer::Span& a = m.sel_anchor;
+            const bool pane = a.right >= 0;  // inside one pane: its rows and columns
+            const int r = pane ? std::clamp(y0, m.pane_top, m.pane_bottom) : std::clamp(y0, 0, sel_last_row(m));
+            const int c = pane ? std::clamp(x0, a.left, a.right) : std::clamp(x0, 0, cols - 1);
             if (!m.sel_moved && m.clicks == 1 && r == a.r0 && c == a.c0) return;  // a click until it leaves its cell
             m.sel_moved = true;
-            const Outer::Span next = a.block ? Outer::Span{std::min(a.r0, r), a.c0, std::max(a.r0, r), c, true}
-                                             : ordered(unit_at(m, a.r0, a.c0), unit_at(m, r, c));
+            Outer::Span next = a.block ? Outer::Span{std::min(a.r0, r), a.c0, std::max(a.r0, r), c, true}
+                                       : ordered(unit_at(m, a.r0, a.c0), unit_at(m, r, c));
+            next.left = a.left;
+            next.right = a.right;
             if (!m.selected_any || !(next == m.sel)) paint_sel(m, next, fx);
             return;
         }
@@ -2115,6 +2119,17 @@ void live_mouse(Model& m, const Mouse& ev, std::string& out, Fx& fx) {
     if (m.split) {  // panes: the server knows which is where (focus, borders, each one's mouse)
         set_pointer(m, "default", fx);
         if (ev.press()) fx.out += clear_selection(m);
+        // a left press may become a selection (the server answers PaneSelect): note where
+        if (ev.press() && ev.button() == 0) {
+            m.pane_down = true;
+            m.pane_px = m.pane_lx = x0;
+            m.pane_py = m.pane_ly = y0;
+            m.sel_anchor.block = ev.alt();
+        } else if (ev.motion() && !ev.buttons_up()) {
+            m.pane_lx = x0, m.pane_ly = y0;
+        } else if (ev.release || ev.buttons_up()) {
+            m.pane_down = false;
+        }
         fx.send(proto::PaneMouse{ev.b, ev.x, ev.y, ev.release});
         return;
     }
@@ -2685,6 +2700,27 @@ Cmd Client::update(Model& m, FromServer f) {
                 toast(m, msg.text, fx);
             } else if constexpr (std::is_same_v<T, proto::Wheel>) {
                 if (m.outer.fullscreen() && !m.open) scroll_by(m, msg.delta, fx);
+            } else if constexpr (std::is_same_v<T, proto::PaneSelect>) {
+                // the press in that pane selects: from where it was, to where the pointer is now
+                if (!m.split || m.open || m.history || !m.pane_down || msg.w <= 0 || msg.h <= 0) return;
+                const int right = msg.x + msg.w - 1;
+                m.pane_top = msg.y;
+                m.pane_bottom = std::min(msg.y + msg.h - 1, m.outer.program_size().rows - 1);
+                const int r = std::clamp(m.pane_py, m.pane_top, m.pane_bottom), c = std::clamp(m.pane_px, msg.x, right);
+                m.clicks = 1;
+                m.sel_anchor = {r, c, r, c, m.sel_anchor.block, msg.x, right};
+                m.sel_pushed = m.outer.pushed_rows();
+                m.selecting = true;
+                m.sel_moved = false;
+                m.pane_down = false;
+                if (m.pane_lx != m.pane_px || m.pane_ly != m.pane_py) {  // it moved meanwhile: catch up
+                    Mouse ev;
+                    ev.b = 32;
+                    ev.x = m.pane_lx + 1;
+                    ev.y = m.pane_ly + 1;
+                    std::string none;
+                    live_mouse(m, ev, none, fx);
+                }
             } else if constexpr (std::is_same_v<T, proto::HistoryView>) {
                 if (!m.history || m.open) return;  // back to live meanwhile
                 m.hist_inflight = false;

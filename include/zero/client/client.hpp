@@ -119,6 +119,11 @@ struct Client {
         std::string sel_text;            // what the painted selection says (it stays while the text does)
         std::uint64_t sel_pushed = 0;    // Outer::pushed_rows() when sel was placed: output moves it up
         bool sel_moved = false;          // this press has become a drag (one cell isn't a selection)
+        // panes: the server says where a press may select (PaneSelect); until it does, where it went
+        bool pane_down = false;          // the left button is held (in split mode)
+        int pane_px = -1, pane_py = -1;  // where it was pressed (0-based)
+        int pane_lx = -1, pane_ly = -1;  // where the pointer is now
+        int pane_top = 0, pane_bottom = 0;  // the selecting pane's rows
         std::string clip;                // the last text zero copied: a middle click pastes it
         std::optional<Outer::Link> link; // the link under the pointer, underlined
         // the same over the history view (fullscreen scrolling). Its rows are

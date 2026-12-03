@@ -101,6 +101,7 @@ public:
     struct Span {
         int r0 = 0, c0 = 0, r1 = 0, c1 = 0;
         bool block = false;  // a rectangle (alt+drag), not a stream of text
+        int left = 0, right = -1;  // only these columns (a pane's); right < 0: whole rows
         constexpr bool operator==(const Span&) const = default;
     };
     [[nodiscard]] std::string paint_selection(Span s) const;

@@ -617,10 +617,10 @@ std::string Outer::mouse_for_program(int b, int x, int y, bool release) const {
 }
 
 std::string Outer::paint_selection(Span s) const {
-    return term::paint_selection(*m_, {s.r0, s.c0, std::min(s.r1, program_size().rows - 1), s.c1, s.block});
+    return term::paint_selection(*m_, {s.r0, s.c0, std::min(s.r1, program_size().rows - 1), s.c1, s.block, s.left, s.right});
 }
 std::string Outer::selection_text(Span s) const {
-    return term::selection_text(*m_, {s.r0, s.c0, std::min(s.r1, program_size().rows - 1), s.c1, s.block});
+    return term::selection_text(*m_, {s.r0, s.c0, std::min(s.r1, program_size().rows - 1), s.c1, s.block, s.left, s.right});
 }
 Outer::Span Outer::word_at(int row, int col) const {
     const auto w = term::word_at(*m_, row, col);

@@ -154,8 +154,11 @@ struct HistoryView {
 /// The wheel over a pane whose program doesn't use the mouse: scroll its
 /// history (the pane is focused already).
 struct Wheel { std::int32_t delta = 0; };
+/// A left press in a pane whose program doesn't use the mouse (or with
+/// shift): select there, within the pane's rectangle (0-based, in the tab's area).
+struct PaneSelect { std::int32_t x = 0, y = 0, w = 0, h = 0; };
 
-using ServerMsg = std::variant<Attached, Output, Windows, Notice, Bye, HistoryView, Wheel>;
+using ServerMsg = std::variant<Attached, Output, Windows, Notice, Bye, HistoryView, Wheel, PaneSelect>;
 
 // ── saved state ───────────────────────────────────────────────────────────
 // What survives the server: written as it changes, read when it starts, so

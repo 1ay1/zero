@@ -104,6 +104,7 @@ struct SnapshotOptions {
 struct Selection {
     int r0 = 0, c0 = 0, r1 = 0, c1 = 0;
     bool block = false;  // the rectangle r0..r1 x c0..c1, not a stream
+    int left = 0, right = -1;  // only these columns (a pane's); right < 0: the whole row
 };
 /// paint_rows over the selection's rows, its cells drawn highlighted.
 [[nodiscard]] std::string paint_selection(const toe::term::Model& m, const Selection& s);

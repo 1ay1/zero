@@ -1155,6 +1155,21 @@ int main() {
         p.type("echo BACK-LEFT\r");
         EXPECT(p.until([&] { const int r = p.find_row("BACK-LEFT"); return r >= 0 && p.column_of(r, "BACK-LEFT") < 40; }),
                "a click didn't move the keys to the left pane");
+        {  // drag across the left pane's row, past the border: it selects only the left pane's text
+            p.drain(200);
+            const int r = p.find_row("LEFT-PANE");
+            p.clear_raw();
+            p.type("\x1b[<0;1;" + std::to_string(r + 1) + "M");
+            p.drain(150);  // (the server says it's a selection)
+            p.type("\x1b[<32;30;" + std::to_string(r + 1) + "M");
+            p.type("\x1b[<32;95;" + std::to_string(r + 1) + "M");  // over the border, into the right pane
+            p.type("\x1b[<0;95;" + std::to_string(r + 1) + "m");
+            EXPECT(p.until([&] { return p.raw().find("\x1b]52;c;") != std::string::npos; }), "dragging in a pane didn't copy");
+            const auto at = p.raw().rfind("\x1b]52;c;") + 7;
+            const std::string b64 = p.raw().substr(at, p.raw().find_first_of("\x1b\a", at) - at);
+            // the left pane's row is "$ echo LEFT-PANE" (or the output LEFT-PANE): never the right pane's text
+            EXPECT(b64 == "JCBlY2hvIExFRlQtUEFORQ==" || b64 == "TEVGVC1QQU5F", "copied more than the left pane: %s", b64.c_str());
+        }
         // ⌃B - in the left pane: it splits top and bottom
         p.type(kPrefix);
         p.type("-");

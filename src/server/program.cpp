@@ -1130,10 +1130,19 @@ struct OnClient {
             m.dirty = true;
             return;
         }
+        // a left press where the program doesn't take the mouse (or with shift): the
+        // client selects there, inside this pane (it gets the keys too)
+        const bool left_press = press && (pm.b & 3) == 0;
+        const bool selects = left_press && (p->term->screen.mouse_mode() == toe::term::Screen::MouseMode::off || (pm.b & 4));
         if (press && r->pane != root->focus) {  // a click on another pane: it gets the keys
             root->focus = r->pane;
             repaint(m, *root, fx);
             m.dirty = true;
+            if (selects) fx.send(c, proto::PaneSelect{r->x, r->y, r->w, r->h});
+            return;
+        }
+        if (selects) {
+            fx.send(c, proto::PaneSelect{r->x, r->y, r->w, r->h});
             return;
         }
         std::string bytes = term::mouse_bytes(*p->term, pm.b, x0 - r->x + 1, y0 - r->y + 1, pm.release);
