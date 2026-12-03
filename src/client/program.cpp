@@ -273,6 +273,7 @@ void change_setting(Model& m, Opt o, int i, Fx& fx) {
 }
 
 void draw_bar(Model& m, Fx& fx) {
+    repin(m);  // wherever it belongs now (history shown, menu staged, ...)
     ui::BarView v;
     proto::WindowInfo fallback;  // before the first listing: just the name
     fallback.name = m.window_name;
@@ -506,7 +507,7 @@ void open_panel(Model& m, Fx& fx, PanelMode mode) {
 /// Where the bar sits: on the last row while something takes the whole
 /// window (the stage, a zoomed tab, fullscreen mode, panes), else inline.
 void repin(Model& m) {
-    m.outer.set_pinned((m.open && (m.staged || m.zoom)) || m.settings.fullscreen() || m.split || m.settings.pinned());
+    m.outer.set_pinned((m.open && (m.staged || m.zoom)) || m.history || m.settings.fullscreen() || m.split || m.settings.pinned());
 }
 
 void close_panel(Model& m, Fx& fx) {
@@ -1340,7 +1341,15 @@ void run_action(Model& m, keys::Action a, Fx& fx) {
 //   - on the alternate screen (less, man) the wheel becomes arrow keys, the
 //     way terminals do it for programs that don't use the mouse.
 
-constexpr auto kLend = std::chrono::milliseconds(6000);
+// How long the terminal keeps the mouse after the wheel lends it: zero can't
+// see the wheel (or a click) meanwhile, so it takes it back soon -- a click
+// a moment after you stop scrolling is zero's again. A wheel turned right
+// after it came back means you were still scrolling: the next lend is longer.
+constexpr int kLendFirst = 1200, kLendMax = 6000, kStillScrolling = 800;
+
+std::int64_t steady_ms() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
 
 void lend_mouse(Model& m, Fx& fx);
 
@@ -1423,7 +1432,10 @@ void lend_mouse(Model& m, Fx& fx) {
     fx.out += unlink(m) + reset_pointer(m);
     fx.out += m.outer.set_capture(false);
     ++m.lend_gen;
-    fx.cmds.push_back(Cmd::after("lend", kLend, Recapture{m.lend_gen}));
+    const bool still = m.lend_back_ms > 0 && steady_ms() - m.lend_back_ms < kStillScrolling;
+    m.lend_ms = still ? std::min(std::max(m.lend_ms, kLendFirst) * 2, kLendMax) : kLendFirst;
+    m.lend_back_ms = 0;
+    fx.cmds.push_back(Cmd::after("lend", std::chrono::milliseconds(m.lend_ms), Recapture{m.lend_gen}));
     m.bar_hover = {};
     draw_bar(m, fx);
 }
@@ -1765,6 +1777,7 @@ void scroll_by(Model& m, int delta, Fx& fx) {
     m.history = true;
     m.scroll_off = m.scroll_total > 0 ? std::min(want, m.scroll_total) : want;
     refresh_history(m, fx);
+    draw_bar(m, fx);  // (inline: it goes to the last row while the history covers the rest)
 }
 
 /// Jump to the next match: older (+1) or newer (-1) than the one we're on;
@@ -1781,6 +1794,7 @@ void begin_find(Model& m, Fx& fx) {
     m.find.clear();
     m.find_at = -1;
     refresh_history(m, fx);
+    draw_bar(m, fx);
 }
 
 /// Input while the history is shown: ↑↓ PgUp PgDn g G and the wheel move;
@@ -2017,9 +2031,9 @@ void live_mouse(Model& m, const Mouse& ev, std::string& out, Fx& fx) {
             const bool app = m.outer.screen().app_cursor_keys();
             const std::string key = (ev.b & 1) ? (app ? "\x1bOB" : "\x1b[B") : (app ? "\x1bOA" : "\x1b[A");
             for (int k = 0; k < 3; ++k) out += key;
-        } else if (m.outer.fullscreen()) {
+        } else if (m.outer.fullscreen() || m.settings.wheel_zero()) {
             fx.out += unlink(m);
-            scroll_by(m, (ev.b & 1) ? -3 : 3, fx);  // the tab's own history (the alt screen has none)
+            scroll_by(m, (ev.b & 1) ? -3 : 3, fx);  // the tab's own history, shown by zero (clicks keep working)
         } else {
             lend_mouse(m, fx);  // the terminal's own scrollback takes it from here
         }
@@ -2410,7 +2424,10 @@ Cmd Client::update(Model& m, Recapture r) {
         if (m.nested_held && r.gen == ~0ull - (m.nested_gen & 0xffff)) fx.send(proto::Input{*std::exchange(m.nested_held, std::nullopt)});
         return fx.done(m);
     }
-    if (r.gen == m.lend_gen && !m.outer.captured() && !m.open) take_mouse(m, fx);
+    if (r.gen == m.lend_gen && !m.outer.captured() && !m.open) {
+        take_mouse(m, fx);
+        m.lend_back_ms = steady_ms();  // (a wheel right now: you're still scrolling)
+    }
     return fx.done(m);
 }
 
@@ -2561,7 +2578,10 @@ Cmd Client::update(Model& m, FromServer f) {
             } else if constexpr (std::is_same_v<T, proto::HistoryView>) {
                 if (!m.history || m.open) return;  // back to live meanwhile
                 m.scroll_total = msg.total;
-                m.scroll_off = msg.offset;
+                // the server decides the place only for a search jump, or at the top; otherwise
+                // this reply may be older than wheel turns since (their views are on the way)
+                if (msg.match >= 0 || msg.missed) m.scroll_off = msg.offset;
+                else m.scroll_off = std::min(m.scroll_off, msg.total);
                 if (msg.match >= 0 && !msg.missed) m.find_at = msg.match;
                 if (m.scroll_off == 0 && m.find.empty() && !m.find_typing) return end_scroll(m, fx);
                 m.hview = std::move(msg);

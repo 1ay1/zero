@@ -414,6 +414,15 @@ int main() {
             a.type("\x7f");
             EXPECT(a.until([&] { return a.mouse_on(); }), "typing should take the mouse back");
             a.drain();
+            // and without typing: a moment after the scrolling stops, the mouse is zero's again (clicks work)
+            a.type("\x1b[<64;10;1M");
+            EXPECT(a.until([&] { return !a.mouse_on(); }), "the wheel should lend the mouse again");
+            const auto lent_at = steady_clock::now();
+            EXPECT(a.until([&] { return a.mouse_on(); }, 4000), "the mouse never came back by itself");
+            const auto took = duration_cast<milliseconds>(steady_clock::now() - lent_at).count();
+            EXPECT(took < 2500, "the mouse took %lld ms to come back (clicks are lost meanwhile)", static_cast<long long>(took));
+            EXPECT(a.bar().find("scrollback") == std::string::npos, "the bar still says scrollback: '%s'", a.bar().c_str());
+            a.drain();
         }
 
         section("drag selects over the shell and copies (OSC 52)");
@@ -960,6 +969,44 @@ int main() {
         f.drain();
         EXPECT(f.screen_has("BEFORE-ZERO"), "the terminal wasn't given back as it was");
         // back to inline for the rest
+        if (FILE* fp = std::fopen((sock_dir + "/.config/zero/settings").c_str(), "w")) std::fclose(fp);
+    }
+
+    {
+        section("inline, Wheel = zero: the wheel shows zero's history, and clicks keep working there");
+        if (FILE* fp = std::fopen((sock_dir + "/.config/zero/settings").c_str(), "w")) {
+            std::fputs("wheel = zero\n", fp);
+            std::fclose(fp);
+        }
+        Term w({zero_bin(), "open", "wz"});
+        EXPECT(w.wait_text("$"), "no prompt");
+        w.type("for i in $(seq 1 80); do echo wz$i; done\r");
+        EXPECT(w.until([&] { return w.screen_has("wz80"); }), "no output");
+        w.drain();
+        for (int k = 0; k < 6; ++k) w.type("\x1b[<64;10;5M");  // wheel up
+        EXPECT(w.until([&] { return w.screen_has("lines up"); }), "the wheel didn't open zero's history");
+        EXPECT(w.until([&] { return w.screen_has("18 lines up"); }), "six quick wheel turns should be 18 rows up (some were lost)");
+        EXPECT(w.mouse_on(), "zero should keep the mouse (nothing lent)");
+        EXPECT(w.bar_row() == w.rows() - 1, "the bar should sit on the last row under the history");
+        if (std::getenv("ZERO_E2E_DEBUG")) w.dump();
+        int hr = -1;
+        for (int k = 1; k < w.rows() - 1 && hr < 0; ++k)
+            if (w.row(k).starts_with("wz")) hr = k;
+        EXPECT(hr > 0, "no history row");
+        w.clear_raw();
+        w.click(2, hr + 1);
+        w.click(2, hr + 1);
+        EXPECT(w.until([&] { return w.raw().find("\x1b]52;c;") != std::string::npos; }), "a double click in the history didn't copy");
+        // a click on the bar works straight away: back to live, and the click is the bar's
+        const int cm = w.column_of(w.bar_row(), "menu");
+        w.click(cm + 1, w.bar_row() + 1);
+        EXPECT(w.until([&] { return w.screen_has("Detach") && !w.screen_has("lines up"); }), "clicking the bar from the history didn't open the menu");
+        w.type("\x1b");
+        EXPECT(w.until([&] { return !w.screen_has("Detach"); }), "menu didn't close");
+        w.type(kPrefix);
+        w.type("d");
+        EXPECT(w.until([&] { return w.exited(); }), "detach should end it");
+        run_zero({"close", "wz"});
         if (FILE* fp = std::fopen((sock_dir + "/.config/zero/settings").c_str(), "w")) std::fclose(fp);
     }
 

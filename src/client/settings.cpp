@@ -59,6 +59,10 @@ const std::vector<Option>& options() {
         {"shell", "Shell", "what new tabs and windows run (tabs already open keep theirs)", shell_choices()},
         {"motion", "Motion", "a short fade as the menu opens and as you zoom · off: everything appears at once",
          {{"on", "on"}, {"off", "off"}}},
+        {"wheel", "Wheel (inline)",
+         "terminal: the wheel scrolls your terminal's own scrollback (zero lends it the mouse, and takes it back a moment "
+         "after you stop) · zero: zero shows the history over the screen, where clicks, selection and links keep working",
+         {{"terminal", "terminal"}, {"zero", "zero"}}},
     };
     return opts;
 }

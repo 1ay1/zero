@@ -131,6 +131,8 @@ struct Client {
         std::int64_t last_click_ms = 0;  // double / triple click
         int last_click_x = -1, last_click_y = -1, clicks = 0;
         std::uint64_t lend_gen = 0;      // which lend the Recapture timer belongs to
+        int lend_ms = 0;                 // how long the current lend lasts (grows while you keep scrolling)
+        std::int64_t lend_back_ms = 0;   // when the timer last took the mouse back (steady clock), 0 = not by the timer
         int anim = 0;                    // the menu's fade: steps still to go, 0 = done
         bool clock_started = false;
         std::string handle_path;         // zero ssh's resume token: where to note the window shown
