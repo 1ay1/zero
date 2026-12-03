@@ -145,6 +145,7 @@ struct Client {
         std::int64_t last_click_ms = 0;  // double / triple click
         int last_click_x = -1, last_click_y = -1, clicks = 0;
         std::uint64_t lend_gen = 0;      // which lend the Recapture timer belongs to
+        bool lent = false;               // zero holds the mouse, but lent it to the terminal for the wheel
         // Some terminals scroll their own scrollback on request, in band (so
         // through ssh too): kitty (remote control) and WezTerm (a user var its
         // config acts on). There zero keeps the mouse -- clicks keep working --

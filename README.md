@@ -125,8 +125,24 @@ once and carried over.)
 
 ## The mouse
 
-zero holds the mouse (unless a program asks for it, or you set Mouse =
-terminal) and does what your terminal would, plus a little:
+**Out of the box, inline, the mouse is your terminal's** -- on every
+terminal, nothing to set up. Mouse reporting is all or nothing (whoever
+takes clicks takes the wheel too), so zero doesn't hold the mouse when it
+has nothing to click: the wheel scrolls your terminal's own scrollback,
+drag selects with its own selection, links open as it opens them. zero
+takes the mouse only while you use it, and gives it straight back:
+
+- **⌃B** -- the bar turns into its keys, every one clickable
+- **the menu** (⌃B s) -- everything by mouse
+- **a program that asks for it** -- vim, htop, a TUI: it gets its clicks
+  and wheel through zero, until it lets go
+- **fullscreen, panes, zero's own history view** -- zero's screen, zero's mouse
+
+Settings → Mouse = **zero** holds it all the time instead (the bar
+clickable any time, zero's selection and links below); kitty and WezTerm
+can keep native scrolling even then (below). Mouse = **terminal** never
+takes it but for the open menu. When zero holds the mouse, it does what
+your terminal would, plus a little:
 
 - **select**: drag; double click a word, triple click a line (all of it,
   even where it wrapped); alt+drag a block; shift+click extends, and
@@ -163,12 +179,14 @@ uses its own alternate screen, so there's nothing of yours to keep.)
 Inline, every line goes to your terminal's own scrollback, so its
 scrollbar, Shift+PgUp, search and the wheel are all native.
 
-**The wheel and your terminal's own scrollback.** By default (Settings →
-Wheel = terminal) the wheel scrolls the terminal's native scrollback. No
-terminal lets a program take clicks and leave it the wheel -- mouse
-reporting is all or nothing; kitty, Ghostty, VTE, xterm, foot and
-Alacritty all swallow the wheel in every mouse mode -- so zero works with
-each terminal the best way it has:
+**The wheel and your terminal's own scrollback.** With the mouse your
+terminal's (the default), the wheel is simply native. When zero holds it
+(Mouse = zero, or a moment inside its UI), Settings → Wheel decides:
+terminal (the default) or zero's own view. No terminal lets a program
+take clicks and leave it the wheel -- mouse reporting is all or nothing;
+kitty, Ghostty, VTE, xterm, foot and Alacritty all swallow the wheel in
+every mouse mode -- so with Mouse = zero, zero does the best each
+terminal allows:
 
 - **kitty and WezTerm -- native, and clicks keep working.** Both can be
   told, in band (so over ssh too), to scroll their own view. zero keeps

@@ -418,12 +418,11 @@ int run_zero(std::vector<std::string> args, std::string* out = nullptr) {
 void set_config(const std::string& text) {
     std::filesystem::create_directories(sock_dir + "/.config/zero");
     const std::string p = sock_dir + "/.config/zero/zero.vibe";
-    if (text.empty()) {
-        std::remove(p.c_str());
-        return;
-    }
+    // the sections below click the bar any time: they run with Mouse = zero
+    // (the out-of-the-box Mouse = auto has its own section)
+    const std::string body = text.find("owner") != std::string::npos ? text : "mouse { owner zero }\n" + text;
     if (FILE* f = std::fopen(p.c_str(), "w")) {
-        std::fputs(text.c_str(), f);
+        std::fputs(body.c_str(), f);
         std::fclose(f);
     }
 }
@@ -522,9 +521,39 @@ int main() {
     }
 
     {
+        section("out of the box, inline: the terminal keeps the mouse (native wheel, selection, links); zero takes it only while it's used");
+        std::remove((sock_dir + "/.config/zero/zero.vibe").c_str());  // no config at all
+        Term o({zero_bin(), "open", "native"});
+        EXPECT(o.wait_text("$"), "no prompt");
+        o.drain(400);
+        EXPECT(!o.mouse_on(), "zero shouldn't hold the mouse: the terminal's wheel and selection are native");
+        o.type(kPrefix);  // ⌃B: the bar's keys, clickable
+        EXPECT(o.until([&] { return o.mouse_on(); }), "⌃B should take the mouse (the keys on the bar are clickable)");
+        o.type("\x1b");
+        EXPECT(o.until([&] { return !o.mouse_on(); }), "esc should give the mouse back to the terminal");
+        o.type(kPrefix);
+        o.type("s");
+        EXPECT(o.until([&] { return o.screen_has("Detach") && o.mouse_on(); }), "the menu should take the mouse");
+        const int r = o.find_row("✦ Settings");  // and clicks work in it
+        if (r >= 0) o.click(o.column_of(r, "✦ Settings") + 1, r + 1);
+        EXPECT(o.until([&] { return o.screen_has("Prefix key"); }), "a click in the menu didn't work");
+        o.type("\x1b");
+        o.type("\x1b");
+        EXPECT(o.until([&] { return !o.screen_has("Detach") && !o.mouse_on(); }), "closing the menu should give the mouse back");
+        // a program that wants the mouse gets it (through zero), and when it's done the terminal has it again
+        o.type("printf '\\033[?1000h'; echo WANTS-MOUSE; sleep 1; printf '\\033[?1000l'\r");
+        EXPECT(o.until([&] { return o.mouse_on(); }, 3000), "a program asking for the mouse didn't get it");
+        EXPECT(o.until([&] { return !o.mouse_on(); }, 4000), "when the program let go, the terminal should have the mouse again");
+        o.type(kPrefix);
+        o.type("d");
+        EXPECT(o.until([&] { return o.exited(); }), "detach should end it");
+        run_zero({"close", "native"});
+    }
+
+    {
         section("attach starts a server and a shell, the tab bar inline right under the prompt");
         {  // these tests scroll back in zero's own view (Settings → Wheel = zero); kitty's native one is tested below
-            set_config("mouse { wheel zero }\n");
+            set_config("mouse { owner zero wheel zero }\n");
         }
         Term a({zero_bin(), "attach", "work"});
         EXPECT(a.wait_text("$"), "no prompt");
@@ -1360,7 +1389,7 @@ int main() {
 
     {
         section("inline, Wheel = terminal (not kitty): the mouse is lent; typing, or a moment, takes it back");
-        set_config("mouse { wheel terminal }\n");
+        set_config("mouse { owner zero wheel terminal }\n");
         Term w({zero_bin(), "open", "wt"});
         EXPECT(w.wait_text("$"), "no prompt");
         w.drain();
@@ -1387,7 +1416,7 @@ int main() {
 
     {
         section("inline, Wheel = zero: the wheel shows zero's history, and clicks keep working there");
-        set_config("mouse { wheel zero }\n");
+        set_config("mouse { owner zero wheel zero }\n");
         Term w({zero_bin(), "open", "wz"});
         EXPECT(w.wait_text("$"), "no prompt");
         w.type("for i in $(seq 1 80); do echo wz$i; done; sleep 1.2; for i in $(seq 1 40); do echo late$i; done\r");

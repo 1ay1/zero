@@ -60,8 +60,10 @@ const std::vector<Option>& options() {
          {{"inline", "inline"}, {"bottom", "bottom"}}},
         {"bar", "clock", "clock", "Clock", "a clock at the right end of the tab bar", {{"off", "off"}, {"on", "on"}}},
         {"mouse", "owner", "mouse", "Mouse",
-         "zero: the bar is clickable, drag selects · terminal: your terminal keeps the mouse, ⌃B opens the menu",
-         {{"zero", "zero"}, {"terminal", "terminal"}}},
+         "auto: inline, your terminal keeps the mouse -- scrolling, selection and links are its own, on any terminal -- "
+         "and zero takes it while you use it (⌃B, the menu, a program that wants it) · zero: zero always holds it "
+         "(the bar is clickable any time) · terminal: never, except the open menu",
+         {{"auto", "auto"}, {"zero", "zero"}, {"terminal", "terminal"}}},
         {"mouse", "wheel", "wheel", "Wheel (inline)",
          "terminal: your terminal's own scrollback scrolls, and a click or a key brings you back -- natively on "
          "every terminal · zero: zero draws the history over the screen, where selection, links and search work",
@@ -147,8 +149,9 @@ Settings parse_legacy(std::string_view text) {
         };
         const std::string key = trim(line.substr(0, eq)), val = trim(line.substr(eq + 1));
         // (the old file saved every value, defaults too; the wheel's default
-        // changed meanwhile, so what it says there was never a choice)
-        if (key == "wheel") continue;
+        // changed meanwhile, so what it says there was never a choice -- nor
+        // the mouse's, which gained "auto")
+        if (key == "wheel" || key == "mouse") continue;
         const auto& opts = options();
         for (std::size_t o = 0; o < opts.size(); ++o)
             if (key == opts[o].legacy)
@@ -201,6 +204,9 @@ Settings Settings::parse(std::string_view text, const Settings& base, Report* re
         return base;  // the last good settings stay
     }
     Settings s = base;
+    // A file from before defaults were written commented out pinned every
+    // value -- the mouse's then-default included, which was never a choice.
+    const bool pinned_all = text.find("# zero -- settings. Every change") != std::string_view::npos;
     const auto& opts = options();
     // every key read, every key known: a typo is named, not silently ignored
     if (root->type == VIBE_TYPE_OBJECT) {
@@ -228,6 +234,7 @@ Settings Settings::parse(std::string_view text, const Settings& base, Report* re
                     r.problems.push_back(sec + "." + key + ": '" + val + "' isn't one of " + can);
                     continue;
                 }
+                if (pinned_all && sec == "mouse") continue;  // (see pinned_all)
                 s.pick[static_cast<std::size_t>(o - opts.begin())] = static_cast<int>(c - o->choices.begin());
             }
         }
@@ -256,9 +263,9 @@ Settings Settings::load(Report* report) {
 
 std::string Settings::render() const {
     std::ostringstream out;
-    out << "# zero -- settings. Every change in ✦ Settings is written here, and\n"
+    out << "# zero's settings. Every change in ✦ Settings is written here, and\n"
            "# what you write here is applied as soon as you save (no restart).\n"
-           "# The format is VIBE: https://github.com/1ay1/vibe\n";
+           "# A commented-out value is the default. The format is VIBE: https://github.com/1ay1/vibe\n";
     const auto& opts = options();
     for (const auto& sec : sections()) {
         bool any = false;

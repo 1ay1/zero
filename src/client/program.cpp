@@ -202,6 +202,7 @@ proto::NewTab new_tab(const Model& m) {
 
 void draw(Model& m, Fx& fx);
 void repin(Model& m);
+void sync_mouse(Model& m, Fx& fx);
 std::string unlink(Model& m);
 std::string goodbye(Model& m);
 std::string reset_pointer(Model& m);
@@ -281,7 +282,9 @@ void apply_setting(Model& m, Opt o, Fx& fx) {
         }
         case Opt::clock: schedule_clock(m, fx); break;
         case Opt::mouse:
-            if (!m.open) fx.out += m.outer.set_capture(m.settings.mouse());
+        case Opt::wheel:
+            m.lent = false;
+            sync_mouse(m, fx);
             break;
         default: break;
     }
@@ -303,6 +306,7 @@ void change_setting(Model& m, Opt o, int i, Fx& fx) {
 
 void draw_bar(Model& m, Fx& fx) {
     repin(m);  // wherever it belongs now (history shown, menu staged, ...)
+    sync_mouse(m, fx);
     ui::BarView v;
     proto::WindowInfo fallback;  // before the first listing: just the name
     fallback.name = m.window_name;
@@ -315,7 +319,7 @@ void draw_bar(Model& m, Fx& fx) {
     v.now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
     v.prefix = m.prefix;
     v.toast = m.toast;
-    v.lent = !m.outer.captured() && m.settings.mouse();
+    v.lent = m.lent && !m.outer.captured();
     v.accent = m.settings.accent();
     v.accent2 = m.settings.accent2();
     char clock[8] = "";
@@ -586,7 +590,7 @@ void close_panel(Model& m, Fx& fx) {
     fx.send(proto::Watch{false});
     for (auto& w : m.windows.list)  // the previews are stale now: drop them
         for (auto& t : w.tabs) t.screen = {};
-    if (!m.settings.mouse()) fx.out += reset_pointer(m) + m.outer.set_capture(false);  // the terminal keeps the mouse
+    if (!m.settings.mouse() && !m.settings.mouse_auto()) fx.out += reset_pointer(m) + m.outer.set_capture(false);  // the terminal keeps the mouse
     // What the program wrote meanwhile, now that its rows are uncovered
     // (unless the history view still covers them: it delivers it).
     if (!m.held_output.empty() && !m.history) {
@@ -1699,6 +1703,7 @@ void kitty_replies(Model& m, std::string& in) {
 }
 
 void lend_mouse(Model& m, Fx& fx) {
+    m.lent = true;
     fx.out += unlink(m) + reset_pointer(m);
     fx.out += m.outer.set_capture(false);
     fx.out += "\x1b[?1004h";  // focus reports: a click back into this window takes the mouse back (zero filters them)
@@ -1712,9 +1717,42 @@ void lend_mouse(Model& m, Fx& fx) {
 }
 
 void take_mouse(Model& m, Fx& fx) {
-    if (m.outer.captured() || !m.settings.mouse()) return;
-    fx.out += m.outer.set_capture(true);
+    if (!m.lent) return;
+    m.lent = false;
+    if (m.outer.captured()) return;
+    sync_mouse(m, fx);
     draw_bar(m, fx);
+}
+
+// ── who holds the mouse ──────────────────────────────────────────────────────────
+//
+// Mouse reporting is all or nothing in every terminal: whoever holds the
+// mouse gets the wheel too. So, by default (Mouse = auto), inline zero
+// holds it only while it needs it, and otherwise the terminal does --
+// scrolling, selection, copy, links and its own menus are native, on any
+// terminal, nothing to set up. zero takes it for its UI and gives it back
+// after: ⌃B (the bar's keys become clickable), the menu, its own history
+// view, panes and fullscreen (zero's screen), a program that asked for
+// the mouse (vim, htop: it gets its clicks through zero). And where the
+// terminal scrolls itself on request (kitty, WezTerm, set up), zero holds
+// it all along: clicks AND native scrolling. Wheel = zero means zero draws
+// the history, so it holds the mouse for that too.
+
+/// zero holds the mouse even with nothing of its own on screen.
+bool holds_mouse(const Model& m) {
+    if (m.settings.mouse()) return true;            // Mouse = zero
+    if (!m.settings.mouse_auto()) return false;     // Mouse = terminal
+    return m.outer.fullscreen() || m.split || m.settings.wheel_zero() || m.outer.program_wants_mouse() ||
+           m.kitty == Model::KittyRc::ok;
+}
+
+/// Hold the mouse or let the terminal have it, as things are now.
+void sync_mouse(Model& m, Fx& fx) {
+    const bool ui = m.open || m.armed || m.history || m.selecting || m.program_drag || m.tab_drag >= 0;
+    const bool want = ui || (holds_mouse(m) && !m.lent);
+    if (want == m.outer.captured()) return;
+    if (!want) fx.out += unlink(m) + reset_pointer(m);
+    fx.out += m.outer.set_capture(want);
 }
 
 int sel_last_row(const Model& m) {
@@ -2734,7 +2772,7 @@ void live_input(Model& m, std::string_view input, Fx& fx) {
         // alt-tab) is the moment to take the mouse back. The program gets
         // them only if it asked for them itself.
         if (!m.in_paste && (rest.starts_with("\x1b[I") || rest.starts_with("\x1b[O"))) {
-            if (rest[2] == 'I' && !m.outer.captured() && m.settings.mouse() && !m.open) {
+            if (rest[2] == 'I' && m.lent && !m.open) {
                 take_mouse(m, fx);
                 m.lend_back_ms = steady_ms();
             }
@@ -2867,6 +2905,7 @@ Cmd Client::update(Model& m, Stdin s) {
     } else {
         live_input(m, s.bytes, fx);
     }
+    sync_mouse(m, fx);  // (a drag ended, the menu closed, ⌃B came and went)
     if (!m.key_rest.empty()) {
         // A lone ESC is the Esc key unless more follows at once; a half
         // sequence (ESC [ 9...) is surely more on its way, over ssh too.
@@ -2941,7 +2980,7 @@ Cmd Client::update(Model& m, Recapture r) {
         if (m.nested_held && r.gen == ~0ull - (m.nested_gen & 0xffff)) fx.send(proto::Input{*std::exchange(m.nested_held, std::nullopt)});
         return fx.done(m);
     }
-    if (r.gen == m.lend_gen && !m.outer.captured() && !m.open) {
+    if (r.gen == m.lend_gen && m.lent && !m.open) {
         take_mouse(m, fx);
         m.lend_back_ms = steady_ms();  // (a wheel right now: you're still scrolling)
     }
@@ -3211,6 +3250,7 @@ Cmd Client::update(Model& m, FromServer f) {
             }
         },
         f.msg);
+    sync_mouse(m, fx);  // (a program asked for the mouse, or let it go)
     return fx.done(m);
 }
 

@@ -420,7 +420,7 @@ int attach(const AttachOptions& opt) {
         model.key_rest = typed;  // typed while we connected: it goes first
         if (!fs && !got_cpr) model.late_cpr_until = now_ms() + 5000;  // the reply may yet come: it isn't typing
         model.outer.set_pinned(model.settings.pinned());
-        if (model.settings.mouse()) setup += model.outer.set_capture(true);  // the bar is clickable from the start
+        if (model.settings.mouse()) setup += model.outer.set_capture(true);  // the bar is clickable from the start (auto: decided as the first bar draws)
         sys::write_all(1, setup.data(), setup.size());
     }
 
