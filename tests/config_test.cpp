@@ -59,7 +59,15 @@ TEST("config: a file from before defaults were marked keeps its choices, not its
     const Settings s = Settings::parse("# zero -- settings. Every change in ✦ Settings is written here, and\n"
                                        "look { accent teal }\nmouse { owner zero wheel zero }\n", Settings{}, &r);
     CHECK(s.value(Opt::accent) == "teal");
-    CHECK(s.mouse_auto() && !s.wheel_zero());
+    CHECK(s.mouse() && !s.wheel_zero());
+}
+
+TEST("config: an older file's mouse 'zero' is what auto does now -- no error") {
+    Settings::Report r;
+    const Settings s = Settings::parse("mouse { owner zero }\n", Settings{}, &r);
+    CHECK(r.ok && r.problems.empty());
+    CHECK(s.value(Opt::mouse) == "auto" && s.mouse());
+    CHECK(!Settings::parse("mouse { owner terminal }\n", Settings{}, &r).mouse());
 }
 
 TEST("config: booleans read as on / off") {

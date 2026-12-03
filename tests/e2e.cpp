@@ -426,9 +426,8 @@ int run_zero(std::vector<std::string> args, std::string* out = nullptr) {
 void set_config(const std::string& text) {
     std::filesystem::create_directories(sock_dir + "/.config/zero");
     const std::string p = sock_dir + "/.config/zero/zero.vibe";
-    // the sections below click the bar any time: they run with Mouse = zero
-    // (the out-of-the-box Mouse = auto has its own section)
-    const std::string body = text.find("owner") != std::string::npos ? text : "mouse { owner zero }\n" + text;
+    // the sections below click the bar any time (the default, Mouse = auto)
+    const std::string body = text;
     if (FILE* f = std::fopen(p.c_str(), "w")) {
         std::fputs(body.c_str(), f);
         std::fclose(f);
@@ -530,33 +529,79 @@ int main() {
     }
 
     {
-        section("out of the box, inline: the terminal keeps the mouse (native wheel, selection, links); zero takes it only while it's used");
+        section("out of the box, inline: the bar answers the mouse any time; the wheel is the terminal's own scrollback; the mouse always comes back");
         std::remove((sock_dir + "/.config/zero/zero.vibe").c_str());  // no config at all
         Term o({zero_bin(), "open", "native"});
         EXPECT(o.wait_text("$"), "no prompt");
-        o.drain(400);
-        EXPECT(!o.mouse_on(), "zero shouldn't hold the mouse: the terminal's wheel and selection are native");
-        o.type(kPrefix);  // ⌃B: the bar's keys, clickable
-        EXPECT(o.until([&] { return o.mouse_on(); }), "⌃B should take the mouse (the keys on the bar are clickable)");
-        o.type("\x1b");
-        EXPECT(o.until([&] { return !o.mouse_on(); }), "esc should give the mouse back to the terminal");
+        o.type("for i in $(seq 1 80); do echo nat$i; done\r");
+        EXPECT(o.until([&] { return o.screen_has("nat80"); }), "no output");
+        o.drain(300);
+        EXPECT(o.until([&] { return o.mouse_on() && o.mouse_sgr(); }), "idle, zero should hold the mouse: the bar must answer a click");
+        // a click on the bar works, with nothing pressed first
+        {
+            const int br = o.bar_row(), c = o.column_of(br, "＋");
+            EXPECT(c > 0, "no ＋ on the bar: '%s'", o.bar().c_str());
+            o.click(c + 1, br + 1);
+            EXPECT(o.until([&] { return o.bar().find("2 ") != std::string::npos; }), "a click on ＋ didn't open a tab: '%s'", o.bar().c_str());
+            o.type(kPrefix);
+            o.type("p");
+            EXPECT(o.until([&] { return o.screen_has("nat80"); }), "back to the first tab");
+            o.drain(200);
+        }
+        // the wheel: the terminal's own scrollback, natively (the mouse is handed over)
+        o.type("\x1b[<64;10;5M");
+        EXPECT(o.until([&] { return !o.mouse_on(); }), "the wheel should hand the mouse to the terminal's own scrollback");
+        EXPECT(!o.screen_has("lines up"), "the wheel should be the terminal's scrollback, not zero's view");
+        // ...and it always comes back: a key
+        o.type("x\x7f");
+        EXPECT(o.until([&] { return o.mouse_on(); }), "typing should take the mouse back");
+        // a click back into the window (focus)
+        o.type("\x1b[<65;10;5M");
+        EXPECT(o.until([&] { return !o.mouse_on(); }), "the wheel again");
+        o.type("\x1b[O\x1b[I");
+        EXPECT(o.until([&] { return o.mouse_on(); }), "focus coming back should take the mouse back");
+        // a pause in the scrolling
+        o.type("\x1b[<64;10;5M");
+        EXPECT(o.until([&] { return !o.mouse_on(); }), "the wheel once more");
+        EXPECT(o.until([&] { return o.mouse_on(); }, 6000), "a pause in the scrolling should take the mouse back");
+        // the menu: clicks work in it
         o.type(kPrefix);
         o.type("s");
-        EXPECT(o.until([&] { return o.screen_has("Detach") && o.mouse_on(); }), "the menu should take the mouse");
-        const int r = o.find_row("✦ Settings");  // and clicks work in it
+        EXPECT(o.until([&] { return o.screen_has("Detach") && o.mouse_on(); }), "the menu should hold the mouse");
+        const int r = o.find_row("✦ Settings");
         if (r >= 0) o.click(o.column_of(r, "✦ Settings") + 1, r + 1);
         EXPECT(o.until([&] { return o.screen_has("Prefix key"); }), "a click in the menu didn't work");
         o.type("\x1b");
         o.type("\x1b");
-        EXPECT(o.until([&] { return !o.screen_has("Detach") && !o.mouse_on(); }), "closing the menu should give the mouse back");
-        // a program that wants the mouse gets it (through zero), and when it's done the terminal has it again
+        EXPECT(o.until([&] { return !o.screen_has("Detach") && o.mouse_on(); }), "after the menu the bar should still answer the mouse");
+        // a program that wants the mouse gets its clicks, in its own encoding
         o.type("printf '\\033[?1000h'; echo WANTS-MOUSE; sleep 1; printf '\\033[?1000l'\r");
-        EXPECT(o.until([&] { return o.mouse_on(); }, 3000), "a program asking for the mouse didn't get it");
-        EXPECT(o.until([&] { return !o.mouse_on(); }, 4000), "when the program let go, the terminal should have the mouse again");
+        EXPECT(o.until([&] { return o.screen_has("WANTS-MOUSE"); }, 3000), "the program didn't run");
+        o.drain(1500);
+        // leaving: the terminal gets its mouse back
         o.type(kPrefix);
         o.type("d");
         EXPECT(o.until([&] { return o.exited(); }), "detach should end it");
+        EXPECT(!o.mouse_on(), "leaving should give the terminal its mouse back");
         run_zero({"close", "native"});
+    }
+
+    {
+        section("Mouse = terminal: the terminal keeps the mouse while zero is idle; zero takes it only while it's used");
+        set_config("mouse { owner terminal }\n");
+        Term o({zero_bin(), "open", "native2"});
+        EXPECT(o.wait_text("$"), "no prompt");
+        o.drain(400);
+        EXPECT(!o.mouse_on(), "Mouse = terminal: zero shouldn't hold the mouse idle");
+        o.type(kPrefix);
+        EXPECT(o.until([&] { return o.mouse_on(); }), "⌃B should take the mouse (the keys on the bar are clickable)");
+        o.type("\x1b");
+        EXPECT(o.until([&] { return !o.mouse_on(); }), "esc should give the mouse back to the terminal");
+        o.type(kPrefix);
+        o.type("d");
+        EXPECT(o.until([&] { return o.exited(); }), "detach should end it");
+        run_zero({"close", "native2"});
+        set_config("");
     }
 
     {

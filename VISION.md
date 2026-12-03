@@ -81,10 +81,13 @@ What that means, precisely:
 7. **Full-screen programs are native too.** vim, htop, less use the
    terminal's own alternate screen; leaving them gives back the shell's
    screen and scrollback exactly as the terminal would without zero.
-8. **The mouse and keyboard are the terminal's.** The wheel scrolls the
-   terminal's history and a drag selects as it always does, on every
-   terminal, with no configuration. zero takes the mouse only while you use
-   zero, and only the prefix key is ever zero's.
+8. **The mouse works like a native app's, and the wheel is the terminal's.**
+   The bar answers a click or a hover at any time, a drag selects and
+   copies, a program that wants the mouse gets it -- and the wheel scrolls
+   the terminal's own history on every terminal, with no configuration
+   (handed over natively, and taken back the moment you type, click back in
+   or stop). Shift+drag is always the terminal's own selection. Only the
+   prefix key is ever zero's.
 9. **No added latency you can feel.** Passthrough is a copy, not a frame:
    typing and output are as immediate as without zero, and a burst of
    output (`cat` of a big file, a build) streams at the terminal's speed.
@@ -164,10 +167,10 @@ the scrollback, never clears anything, and only takes the whole window when
 you ask (zooming a preview, fullscreen mode, panes), giving it back exactly
 as it was.
 
-Out of the box, with no configuration, on every terminal: the wheel scrolls
-the terminal's own scrollback, selection is the terminal's own, and zero
-takes the mouse only while you are using zero (⌃B, the menu, a program that
-asked for it).
+Out of the box, with no configuration, on every terminal: the bar is
+clickable at any time, the wheel scrolls the terminal's own scrollback, and
+the mouse is never stuck with either side -- a key, a click back into the
+window or a pause in scrolling always brings it back to zero.
 
 ### Law 4 — Never stuck, never surprised
 
@@ -261,8 +264,9 @@ back, each tab a fresh shell in its folder under its old output.
   terminal afterwards. CI runs them on every push.
 - The invisible test is a test: inline sections check the terminal's own
   scrollback holds the output (and never the bar), that opening the menu,
-  switching tabs, resizing and leaving clear nothing, that the mouse and
-  keys are the terminal's when zero isn't in use, that images reach the
+  switching tabs, resizing and leaving clear nothing, that the bar answers
+  the mouse with nothing pressed first, that the wheel hands the mouse to
+  the terminal and every way back returns it, that images reach the
   terminal untouched (answered once, by the terminal), that plain output
   passes byte for byte however it's split, and that a flood of output is no
   slower through zero than without it.

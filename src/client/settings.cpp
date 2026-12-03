@@ -77,10 +77,10 @@ const std::vector<Option>& options() {
          {{"inline", "inline"}, {"bottom", "bottom"}}},
         {"bar", "clock", "clock", "Clock", "a clock at the right end of the tab bar", {{"off", "off"}, {"on", "on"}}},
         {"mouse", "owner", "mouse", "Mouse",
-         "auto: inline, your terminal keeps the mouse -- scrolling, selection and links are its own, on any terminal -- "
-         "and zero takes it while you use it (⌃B, the menu, a program that wants it) · zero: zero always holds it "
-         "(the bar is clickable any time) · terminal: never, except the open menu",
-         {{"auto", "auto"}, {"zero", "zero"}, {"terminal", "terminal"}}},
+         "auto: the bar answers the mouse any time; the wheel hands it to your terminal's own scrollback (natively, "
+         "on any terminal) until you type, click back in or stop scrolling; shift+drag is your terminal's selection · "
+         "terminal: your terminal keeps the mouse while zero is idle; zero takes it only while you use it (⌃B, the menu)",
+         {{"auto", "auto"}, {"terminal", "terminal"}}},
         {"mouse", "wheel", "wheel", "Wheel (inline)",
          "terminal: your terminal's own scrollback scrolls, and a click or a key brings you back -- natively on "
          "every terminal · zero: zero draws the history over the screen, where selection, links and search work",
@@ -243,7 +243,9 @@ Settings Settings::parse(std::string_view text, const Settings& base, Report* re
                     r.problems.push_back(sec + "." + key + ": no such setting");
                     continue;
                 }
-                const auto c = std::ranges::find_if(o->choices, [&](const Choice& x) { return val == x.value; });
+                // (an older file's "zero": what auto does now)
+                const std::string v = sec == "mouse" && key == "owner" && val == "zero" ? std::string("auto") : val;
+                const auto c = std::ranges::find_if(o->choices, [&](const Choice& x) { return v == x.value; });
                 if (c == o->choices.end()) {
                     r.problems.push_back(sec + "." + key + ": '" + val + "' isn't one of " + choices_text(*o));
                     continue;

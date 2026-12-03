@@ -69,8 +69,10 @@ struct Settings {
     [[nodiscard]] char prefix() const { return value(Opt::prefix)[0]; }
     [[nodiscard]] bool pinned() const { return value(Opt::bar) == "bottom"; }
     [[nodiscard]] bool clock() const { return value(Opt::clock) == "on"; }
-    [[nodiscard]] bool mouse() const { return value(Opt::mouse) == "zero"; }        // zero always holds it
-    [[nodiscard]] bool mouse_auto() const { return value(Opt::mouse) == "auto"; }   // held while zero needs it
+    /// Inline, zero holds the mouse (the bar answers it any time; the wheel
+    /// hands it to the terminal's scrollback). False: the terminal keeps it
+    /// while zero is idle, and zero takes it only while it's used.
+    [[nodiscard]] bool mouse() const { return value(Opt::mouse) != "terminal"; }
     [[nodiscard]] bool notify() const { return value(Opt::notify) == "on"; }
     [[nodiscard]] std::string_view confirm() const { return value(Opt::confirm); }  // busy | always | never
     [[nodiscard]] bool new_tab_home() const { return value(Opt::new_tab) == "home"; }

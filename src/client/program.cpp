@@ -572,7 +572,7 @@ void draw_panel(Model& m, Fx& fx) {
     v.settings_path = spath;
     v.settings_problem = m.config_problem;
     v.term_name = m.term_name;
-    v.native_state = m.native == Model::Native::none || m.settings.mouse_auto() ? 0  // auto: nothing to set up, it's all native
+    v.native_state = m.native == Model::Native::none || !m.settings.mouse() ? 0
                      : m.kitty == Model::KittyRc::ok ? 3
                      : m.kitty == Model::KittyRc::asking ? 2
                                                          : 1;
@@ -720,7 +720,7 @@ void close_panel(Model& m, Fx& fx) {
     fx.send(proto::Watch{false});
     for (auto& w : m.windows.list)  // the previews are stale now: drop them
         for (auto& t : w.tabs) t.screen = {};
-    if (!m.settings.mouse() && !m.settings.mouse_auto()) fx.out += reset_pointer(m) + m.outer.set_capture(false);  // the terminal keeps the mouse
+    if (!m.settings.mouse()) fx.out += reset_pointer(m) + m.outer.set_capture(false);  // the terminal keeps the mouse
     // What the program wrote meanwhile, now that its rows are uncovered
     // (unless the history view still covers them: it delivers it).
     if (!m.held_output.empty() && !m.history) {
@@ -1282,7 +1282,7 @@ void refresh_found(Model& m) {
     act("Search this tab's history", "every match lit, n/N to jump", key(A::history));
     act("Keys & mouse", "what everything does", {Hit::btn_keys, -1});
     act("Settings", "colours, prefix, bar, mouse, …", {Hit::btn_settings, -1});
-    if (m.native != Model::Native::none && m.kitty != Model::KittyRc::ok && !m.settings.mouse_auto())
+    if (m.native != Model::Native::none && m.kitty != Model::KittyRc::ok && m.settings.mouse())
         act("Set up native scrolling", "the wheel scrolls " + m.term_name + "'s own scrollback, clicks keep working", {Hit::native_setup, -1});
     act("Redraw", "repaint the screen", key(A::redraw));
 
@@ -2049,23 +2049,21 @@ void take_mouse(Model& m, Fx& fx) {
 // ── who holds the mouse ──────────────────────────────────────────────────────────
 //
 // Mouse reporting is all or nothing in every terminal: whoever holds the
-// mouse gets the wheel too. So, by default (Mouse = auto), inline zero
-// holds it only while it needs it, and otherwise the terminal does --
-// scrolling, selection, copy, links and its own menus are native, on any
-// terminal, nothing to set up. zero takes it for its UI and gives it back
-// after: ⌃B (the bar's keys become clickable), the menu, its own history
-// view, panes and fullscreen (zero's screen), a program that asked for
-// the mouse (vim, htop: it gets its clicks through zero). And where the
-// terminal scrolls itself on request (kitty, WezTerm, set up), zero holds
-// it all along: clicks AND native scrolling. Wheel = zero means zero draws
-// the history, so it holds the mouse for that too.
+// mouse gets the wheel too. Inline, zero holds it (Mouse = auto): the bar
+// answers a click or a hover at any time, a drag selects (and copies), a
+// program that asked for the mouse gets it -- and the wheel is the
+// terminal's own scrollback anyway:
+//   - kitty / WezTerm, set up: zero scrolls their view in place and keeps
+//     the mouse (clicks work while scrolled);
+//   - everywhere else: the first tick lends the mouse to the terminal, so
+//     its own scrollback scrolls natively; a key, a click back into the
+//     window (focus) or a pause in the scrolling takes it back.
+// Shift+drag is always the terminal's own selection. Mouse = terminal: the
+// terminal keeps it while zero is idle, zero takes it only while it's used.
 
 /// zero holds the mouse even with nothing of its own on screen.
 bool holds_mouse(const Model& m) {
-    if (m.settings.mouse()) return true;            // Mouse = zero
-    if (!m.settings.mouse_auto()) return false;     // Mouse = terminal
-    // (not for kitty's native scroll either: idle, the wheel AND the drag are
-    // the terminal's own -- a held mouse would make selection zero's)
+    if (m.settings.mouse()) return true;  // Mouse = auto
     return m.outer.fullscreen() || m.split || m.settings.wheel_zero() || m.outer.program_wants_mouse();
 }
 
@@ -2831,7 +2829,7 @@ void live_mouse(Model& m, const Mouse& ev, std::string& out, Fx& fx) {
                     fx.cmds.push_back(Cmd::after("native-probe", std::chrono::milliseconds(1500), Pulse{0, false, false, true}));
             }
             if (m.native != Model::Native::none && m.kitty != Model::KittyRc::ok && !m.kitty_hint && m.native_asked_ms &&
-                !m.settings.mouse_auto()) {
+                m.settings.mouse()) {
                 m.kitty_hint = true;
                 toast(m, "✦ Settings › Set up native scrolling: clicks keep working while scrolled", fx);
             }

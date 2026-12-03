@@ -216,14 +216,16 @@ uses its own alternate screen, so there's nothing of yours to keep.)
 Inline, every line goes to your terminal's own scrollback, so its
 scrollbar, Shift+PgUp, search and the wheel are all native.
 
-**The wheel and your terminal's own scrollback.** With the mouse your
-terminal's (the default), the wheel is simply native. When zero holds it
-(Mouse = zero, or a moment inside its UI), Settings → Wheel decides:
-terminal (the default) or zero's own view. No terminal lets a program
-take clicks and leave it the wheel -- mouse reporting is all or nothing;
-kitty, Ghostty, VTE, xterm, foot and Alacritty all swallow the wheel in
-every mouse mode -- so with Mouse = zero, zero does the best each
-terminal allows:
+**The wheel and your terminal's own scrollback.** Out of the box zero
+holds the mouse inline, so the bar answers a click or a hover at any
+time, a drag selects and copies, and programs that want the mouse get it
+-- and the wheel is still your terminal's own scrollback. No terminal lets
+a program take clicks and leave it the wheel (mouse reporting is all or
+nothing; kitty, Ghostty, VTE, xterm, foot and Alacritty all swallow the
+wheel in every mouse mode), so zero does the best each terminal allows.
+Shift+drag is always your terminal's own selection. (Mouse = terminal
+instead leaves the terminal the mouse while zero is idle; the bar is then
+clickable after ⌃B.)
 
 - **kitty and WezTerm -- native, and clicks keep working.** Both can be
   told, in band (so over ssh too), to scroll their own view. zero keeps
