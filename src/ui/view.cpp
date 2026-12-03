@@ -1535,7 +1535,7 @@ Canvas staged(const PanelView& v, int W, int H) {
 }
 
 Canvas history(const proto::HistoryView& hv, int width, int height, std::uint32_t accent, std::string_view query, bool typing,
-               const std::function<void(Canvas&)>& mark) {
+               const std::function<void(Canvas&)>& mark, bool news) {
     constexpr std::uint32_t D = proto::kDefaultColor;
     Canvas cv(width, height, Style{D, D});
     for (int r = 0; r < std::min(height, static_cast<int>(hv.shot.rows.size())); ++r) {
@@ -1565,19 +1565,28 @@ Canvas history(const proto::HistoryView& hv, int width, int height, std::uint32_
             if (mk.row < height) cv.recolor(x, mk.row, c::crust, mk.current ? c::peach : c::yellow);
     if (mark) mark(cv);  // the selection, the link under the pointer
 
+    // an overlay scrollbar, as a native one: just the thumb, on the last column
+    if (hv.total > 0 && height >= 3 && width >= 10) {
+        const int all = hv.total + height;
+        const int size = std::clamp(height * height / all, 1, height);
+        const int top = (hv.total - std::min(hv.offset, hv.total)) * (height - size) / std::max(1, hv.total);
+        for (int y = top; y < top + size && y < height; ++y) cv.text(width - 1, y, "▐", Style{c::overlay1, c::surface0});
+    }
+
     // the pill, top right: where you are, the search, how to get back
-    const int pct = hv.total ? hv.offset * 100 / hv.total : 0;
-    std::string where = hv.offset ? " ↑ " + std::to_string(hv.offset) + " lines up · " + std::to_string(pct) + "% " : " the screen ";
-    std::string how = " / search  esc back to live ";
+    std::string where = hv.offset ? " ↑ " + std::to_string(hv.offset) + (hv.offset == 1 ? " line up " : " lines up ") : " the screen ";
+    std::string how = width >= 70 ? " type or click to return · / search " : " esc ";
     std::string q;
     if (typing || !query.empty()) {
         q = " / " + std::string(query) + (typing ? "▏" : "") + " ";
         how = hv.missed ? " no more · n/N  esc " : typing ? " ↵ keep  esc " : " n older  N newer  esc ";
     }
-    const int x = std::max(0, width - text_width(where) - text_width(q) - text_width(how) - 1);
+    const std::string fresh = news ? " ● new output ↓ " : "";
+    const int x = std::max(0, width - 1 - text_width(where) - text_width(q) - text_width(how) - text_width(fresh) - 1);
     int e = cv.text(x, 0, where, Style{c::crust, accent, true});
     if (!q.empty()) e = cv.text(e, 0, q, Style{hv.missed ? c::red : c::text, c::surface0, true});
-    cv.text(e, 0, how, Style{c::text, c::surface1});
+    if (!fresh.empty()) e = cv.text(e, 0, fresh, Style{c::green, c::surface0, true});
+    cv.text(e, 0, how, Style{c::subtext0, c::surface0});
     return cv;
 }
 

@@ -228,6 +228,6 @@ struct CardRect {
 /// are and how to get back.
 /// `query` is the search being typed (`typing`), else the last one.
 [[nodiscard]] Canvas history(const proto::HistoryView& hv, int width, int height, std::uint32_t accent, std::string_view query = {},
-                             bool typing = false, const std::function<void(Canvas&)>& mark = {});
+                             bool typing = false, const std::function<void(Canvas&)>& mark = {}, bool news = false);
 
 }  // namespace zero::ui

@@ -60,9 +60,9 @@ const std::vector<Option>& options() {
         {"motion", "Motion", "a short fade as the menu opens and as you zoom · off: everything appears at once",
          {{"on", "on"}, {"off", "off"}}},
         {"wheel", "Wheel (inline)",
-         "terminal: the wheel scrolls your terminal's own scrollback (zero lends it the mouse, and takes it back a moment "
-         "after you stop) · zero: zero shows the history over the screen, where clicks, selection and links keep working",
-         {{"terminal", "terminal"}, {"zero", "zero"}}},
+         "zero: the wheel scrolls back right where you are, and typing or a click returns you · terminal: your "
+         "terminal's own scrollback scrolls (zero lends it the mouse, and can't see clicks until a moment after you stop)",
+         {{"zero", "zero"}, {"terminal", "terminal"}}},
     };
     return opts;
 }

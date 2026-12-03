@@ -37,6 +37,7 @@ struct Recapture  { std::uint64_t gen = 0; };  // lend-the-mouse timer ran out
 struct Pulse      { std::int64_t now_ms = 0; bool menu = false; bool bar = false; }; // the clock's minute; menu: the menu's second; bar: a spinner to stop
 struct RemoteList { std::string host; std::string tsv; bool ok = false; };  // a machine answered (or didn't)
 struct Frame      {};  // the next step of the menu's fade
+struct ClickEnd   { std::uint64_t gen = 0; };  // a lone click on the history, not the start of a double one: back to live
 
 // ── program → host ────────────────────────────────────────────────────────
 struct WriteTty { std::string bytes; };
@@ -127,6 +128,7 @@ struct Client {
         bool hselecting = false, hselected = false, hmoved = false;
         Outer::Span hsel, hanchor;
         std::optional<Outer::Link> hlink;
+        std::uint64_t hclick_gen = 0;             // which lone click ClickEnd belongs to
         std::string pointer;             // the pointer shape zero asked for (OSC 22), "" = the terminal's
         std::int64_t last_click_ms = 0;  // double / triple click
         int last_click_x = -1, last_click_y = -1, clicks = 0;
@@ -140,7 +142,7 @@ struct Client {
         bool painted = false;            // the window's first repaint has arrived            // bare `zero`: offer the other windows on the first listing
     };
 
-    using Msg = std::variant<Stdin, FromServer, Winch, ServerLost, EscTimeout, Tick, Recapture, Pulse, RemoteList, Frame>;
+    using Msg = std::variant<Stdin, FromServer, Winch, ServerLost, EscTimeout, Tick, Recapture, Pulse, RemoteList, Frame, ClickEnd>;
     // jaal wants the effect row sorted by name.
     using Cmd = jaal::Cmd<Msg, farewell, open_url, probe, remember, to_server, write_tty>;
 
@@ -154,6 +156,7 @@ struct Client {
     static Cmd update(Model&, Pulse);
     static Cmd update(Model&, RemoteList);
     static Cmd update(Model&, Frame);
+    static Cmd update(Model&, ClickEnd);
 
     template <class E>
         requires std::constructible_from<Msg, E>

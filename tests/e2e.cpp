@@ -405,24 +405,28 @@ int main() {
             a.drain();
         }
 
-        section("the wheel over the shell lends the mouse to the terminal's scrollback; typing takes it back");
+        section("the wheel scrolls back right where you are; typing or a click comes back");
         {
-            a.type("\x1b[<65;10;1M");  // wheel down over the program
-            EXPECT(a.until([&] { return !a.mouse_on(); }), "the wheel should hand the mouse back to the terminal");
-            EXPECT(a.bar().find("scrollback") != std::string::npos, "the bar should say the mouse is lent: '%s'", a.bar().c_str());
-            a.type(" ");
+            a.type("for i in $(seq 1 60); do echo back$i; done\r");
+            EXPECT(a.until([&] { return a.screen_has("back60"); }), "no output");
+            a.drain();
+            for (int k = 0; k < 3; ++k) a.type("\x1b[<64;10;3M");  // wheel up over the program
+            EXPECT(a.until([&] { return a.screen_has("lines up"); }), "the wheel didn't scroll back");
+            EXPECT(a.mouse_on(), "zero keeps the mouse while scrolled back (so a click can return)");
+            EXPECT(a.bar_row() == a.rows() - 1, "scrolled back, the bar sits on the last row");
+            a.type(" ");  // typing: live again, and the key goes on to the shell
+            EXPECT(a.until([&] { return !a.screen_has("lines up"); }), "typing didn't return to live");
             a.type("\x7f");
-            EXPECT(a.until([&] { return a.mouse_on(); }), "typing should take the mouse back");
             a.drain();
-            // and without typing: a moment after the scrolling stops, the mouse is zero's again (clicks work)
-            a.type("\x1b[<64;10;1M");
-            EXPECT(a.until([&] { return !a.mouse_on(); }), "the wheel should lend the mouse again");
-            const auto lent_at = steady_clock::now();
-            EXPECT(a.until([&] { return a.mouse_on(); }, 4000), "the mouse never came back by itself");
-            const auto took = duration_cast<milliseconds>(steady_clock::now() - lent_at).count();
-            EXPECT(took < 2500, "the mouse took %lld ms to come back (clicks are lost meanwhile)", static_cast<long long>(took));
-            EXPECT(a.bar().find("scrollback") == std::string::npos, "the bar still says scrollback: '%s'", a.bar().c_str());
-            a.drain();
+            for (int k = 0; k < 3; ++k) a.type("\x1b[<64;10;3M");
+            EXPECT(a.until([&] { return a.screen_has("lines up"); }), "the wheel didn't scroll back again");
+            a.clear_raw();
+            a.click(20, 6);  // a plain click: live again
+            EXPECT(a.until([&] { return !a.screen_has("lines up"); }, 2000), "a click didn't return to live");
+            EXPECT(a.raw().find("\x1b]52;") == std::string::npos, "the click copied something");
+            a.type("clear\r");
+            a.drain(300);
+            EXPECT(a.until([&] { return a.bar_row() < a.rows() - 1; }), "back live (and cleared), the bar should float inline again");
         }
 
         section("drag selects over the shell and copies (OSC 52)");
@@ -969,6 +973,36 @@ int main() {
         f.drain();
         EXPECT(f.screen_has("BEFORE-ZERO"), "the terminal wasn't given back as it was");
         // back to inline for the rest
+        if (FILE* fp = std::fopen((sock_dir + "/.config/zero/settings").c_str(), "w")) std::fclose(fp);
+    }
+
+    {
+        section("inline, Wheel = terminal: the terminal's own scrollback; typing, or a moment, takes the mouse back");
+        if (FILE* fp = std::fopen((sock_dir + "/.config/zero/settings").c_str(), "w")) {
+            std::fputs("wheel = terminal\n", fp);
+            std::fclose(fp);
+        }
+        Term w({zero_bin(), "open", "wt"});
+        EXPECT(w.wait_text("$"), "no prompt");
+        w.drain();
+        w.type("\x1b[<65;10;1M");  // wheel over the program
+        EXPECT(w.until([&] { return !w.mouse_on(); }), "the wheel should hand the mouse to the terminal");
+        EXPECT(w.bar().find("scrollback") != std::string::npos, "the bar should say the mouse is lent: '%s'", w.bar().c_str());
+        w.type(" ");
+        w.type("\x7f");
+        EXPECT(w.until([&] { return w.mouse_on(); }), "typing should take the mouse back");
+        w.drain();
+        w.type("\x1b[<64;10;1M");
+        EXPECT(w.until([&] { return !w.mouse_on(); }), "the wheel should lend the mouse again");
+        const auto lent_at = steady_clock::now();
+        EXPECT(w.until([&] { return w.mouse_on(); }, 4000), "the mouse never came back by itself");
+        const auto took = duration_cast<milliseconds>(steady_clock::now() - lent_at).count();
+        EXPECT(took < 2500, "the mouse took %lld ms to come back (clicks are lost meanwhile)", static_cast<long long>(took));
+        EXPECT(w.bar().find("scrollback") == std::string::npos, "the bar still says scrollback: '%s'", w.bar().c_str());
+        w.type(kPrefix);
+        w.type("d");
+        EXPECT(w.until([&] { return w.exited(); }), "detach should end it");
+        run_zero({"close", "wt"});
         if (FILE* fp = std::fopen((sock_dir + "/.config/zero/settings").c_str(), "w")) std::fclose(fp);
     }
 

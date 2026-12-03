@@ -1681,18 +1681,20 @@ void draw_history(Model& m, Fx& fx, bool whole) {
                 if (m.hlink && hv_in(m.hlink->span, y - off, x)) cv.underline(x, y);
             }
     };
-    ui::Canvas cv = ui::history(*m.hview, W, H, m.settings.accent(), m.find, m.find_typing, mark);
+    ui::Canvas cv = ui::history(*m.hview, W, H, m.settings.accent(), m.find, m.find_typing, mark, !m.held_output.empty());
     fx.out += m.outer.ui_begin() + (whole ? cv.render(0) : cv.render_diff(m.hist_cv, 0)) + m.outer.ui_end() + "\x1b[?25l";
     m.hist_cv = std::move(cv);
 }
 
 void hist_mouse(Model& m, const Mouse& ev, Fx& fx) {
+    constexpr int kLoneClick = 300;  // a second click sooner is a double click
     if (!m.hview) {  // (the view hasn't come yet)
         if (ev.wheel() && !ev.hwheel()) scroll_by(m, (ev.b & 1) ? -3 : 3, fx);
         return;
     }
     const int W = m.outer.full().cols, H = m.outer.program_size().rows;
     const int x = std::clamp(ev.x - 1, 0, W - 1), y = std::clamp(ev.y - 1, 0, H - 1);
+    if (ev.press() || ev.wheel()) ++m.hclick_gen;  // (a lone click waiting to end it: it wasn't lone)
     const int off = m.hview->offset, r = y - off;
     const auto unit = [&](int row, int col) -> Outer::Span {  // row: stable
         if (m.clicks == 2) return hv_word(m, row + off, col);
@@ -1726,7 +1728,11 @@ void hist_mouse(Model& m, const Mouse& ev, Fx& fx) {
             return draw_history(m, fx, false);
         }
         if (ev.extra()) return;
+        // a click that stayed a click (no drag, no modifier): back to live, as
+        // typing does -- once it's clear it isn't the first of a double click
+        const bool lone = ev.release && !m.hmoved && m.clicks == 1 && !m.hanchor.block && !m.hselected;
         finish();
+        if (lone) fx.cmds.push_back(Cmd::after("click-end", std::chrono::milliseconds(kLoneClick), ClickEnd{m.hclick_gen}));
         if (ev.release) return;  // (else its release was lost: this event goes on)
     }
     if (ev.extra()) return;
@@ -2313,7 +2319,9 @@ void program_output(Model& m, std::string_view bytes, Fx& fx) {
         return;
     }
     if (m.open || m.history) {  // the program's rows are covered: keep it for later
+        const bool first = m.held_output.empty();
         m.held_output.append(bytes);
+        if (first && m.history && !m.open) draw_history(m, fx, false);  // "● new output ↓"
         if (m.held_output.size() > kMaxHeld) {  // don't sit on megabytes: back to live
             close_panel(m, fx);
             end_scroll(m, fx);
@@ -2428,6 +2436,13 @@ Cmd Client::update(Model& m, Recapture r) {
         take_mouse(m, fx);
         m.lend_back_ms = steady_ms();  // (a wheel right now: you're still scrolling)
     }
+    return fx.done(m);
+}
+
+/// A lone click on the history, and no second one followed: back to live.
+Cmd Client::update(Model& m, ClickEnd c) {
+    Fx fx;
+    if (c.gen == m.hclick_gen && m.history && !m.open && !m.find_typing) end_scroll(m, fx);
     return fx.done(m);
 }
 
