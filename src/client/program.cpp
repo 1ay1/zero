@@ -336,6 +336,17 @@ void clamp_selection(Model& m) {
     m.scroll = std::clamp(m.scroll, 0, std::max(0, n + 1 - rows));
 }
 
+/// The menu's fade: this many frames, one every kFadeFrame.
+constexpr int kFadeSteps = 4;
+constexpr auto kFadeFrame = std::chrono::milliseconds(16);
+
+/// Fade the menu in from the dark (the Motion setting allowing).
+void start_fade(Model& m, Fx& fx) {
+    if (!m.settings.motion()) return;
+    m.anim = kFadeSteps;
+    fx.cmds.push_back(Cmd::after("fade", kFadeFrame, Frame{}));  // (keyed: a new fade replaces one under way)
+}
+
 void draw_panel(Model& m, Fx& fx) {
     // Like a menu off the bar: drop down below it while the bar floats
     // under short content, open above it once the bar is pinned at the bottom.
@@ -388,6 +399,10 @@ void draw_panel(Model& m, Fx& fx) {
     if (m.staged) here = term::screen_shot(*m.outer.model(), m.outer.program_size().rows, m.outer.full().cols);
     v.here = &here;
     ui::Canvas cv = ui::panel(v, m.outer.full().cols, m.panel_h);
+    if (m.anim > 0) {  // fading in: from the dark, quickly at first, settling (ease-out)
+        const float f = static_cast<float>(m.anim) / static_cast<float>(kFadeSteps);
+        cv.shade(0, 0, cv.width(), cv.height(), 0x11111b, 0.8f * f * f);
+    }
     fx.out += fresh ? cv.render(m.panel_top) : cv.render_diff(m.panel_cv, m.panel_top);
     m.panel_cv = std::move(cv);
 }
@@ -481,6 +496,7 @@ void open_panel(Model& m, Fx& fx, PanelMode mode) {
         }
         fx.send(proto::Watch{true});  // live screen previews while the panel is open
         fx.send(proto::List{});
+        start_fade(m, fx);
     }
     m.mode = mode;
     settle_input(m, fx);
@@ -590,6 +606,7 @@ void set_zoom(Model& m, bool on, Fx& fx) {
     if (on)
         if (const auto its = items(m); m.selected >= static_cast<int>(its.size()) || its[static_cast<std::size_t>(m.selected)].tab < 0)
             step_tab(m, 1);  // a window's row (or "new window"): its first tab
+    if (on) start_fade(m, fx);  // the tab rises out of the dark
     draw(m, fx);  // (which moves the bar to the bottom, or back)
 }
 
@@ -2166,6 +2183,21 @@ Cmd Client::update(Model& m, Recapture r) {
         return fx.done(m);
     }
     if (r.gen == m.lend_gen && !m.outer.captured() && !m.open) take_mouse(m, fx);
+    return fx.done(m);
+}
+
+/// The menu's fade, one frame on: brighter, until it's done.
+Cmd Client::update(Model& m, Frame) {
+    Fx fx;
+    if (!m.open || m.anim <= 0) {
+        m.anim = 0;
+        return fx.done(m);
+    }
+    --m.anim;
+    if (m.anim > 0) fx.cmds.push_back(Cmd::after("fade", kFadeFrame, Frame{}));
+    fx.out += m.outer.ui_begin();
+    draw_panel(m, fx);  // (only the cells that changed colour go out)
+    fx.out += m.outer.ui_end() + "\x1b[?25l";
     return fx.done(m);
 }
 

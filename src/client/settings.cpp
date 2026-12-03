@@ -57,6 +57,8 @@ const std::vector<Option>& options() {
         {"new_tab", "New tabs open in", "the directory a new tab starts in",
          {{"this tab's folder", "here"}, {"home", "home"}}},
         {"shell", "Shell", "what new tabs and windows run (tabs already open keep theirs)", shell_choices()},
+        {"motion", "Motion", "a short fade as the menu opens and as you zoom · off: everything appears at once",
+         {{"on", "on"}, {"off", "off"}}},
     };
     return opts;
 }

@@ -36,6 +36,7 @@ struct Tick       { std::int64_t now_ms = 0; };
 struct Recapture  { std::uint64_t gen = 0; };  // lend-the-mouse timer ran out
 struct Pulse      { std::int64_t now_ms = 0; bool menu = false; bool bar = false; }; // the clock's minute; menu: the menu's second; bar: a spinner to stop
 struct RemoteList { std::string host; std::string tsv; bool ok = false; };  // a machine answered (or didn't)
+struct Frame      {};  // the next step of the menu's fade
 
 // ── program → host ────────────────────────────────────────────────────────
 struct WriteTty { std::string bytes; };
@@ -123,14 +124,14 @@ struct Client {
         std::int64_t last_click_ms = 0;  // double / triple click
         int last_click_x = -1, last_click_y = -1, clicks = 0;
         std::uint64_t lend_gen = 0;      // which lend the Recapture timer belongs to
-        int anim = 0;                    // panel-open animation step, 0 = done
+        int anim = 0;                    // the menu's fade: steps still to go, 0 = done
         bool clock_started = false;
         std::string handle_path;         // zero ssh's resume token: where to note the window shown
         bool welcome = false;
         bool painted = false;            // the window's first repaint has arrived            // bare `zero`: offer the other windows on the first listing
     };
 
-    using Msg = std::variant<Stdin, FromServer, Winch, ServerLost, EscTimeout, Tick, Recapture, Pulse, RemoteList>;
+    using Msg = std::variant<Stdin, FromServer, Winch, ServerLost, EscTimeout, Tick, Recapture, Pulse, RemoteList, Frame>;
     // jaal wants the effect row sorted by name.
     using Cmd = jaal::Cmd<Msg, farewell, open_url, probe, remember, to_server, write_tty>;
 
@@ -143,6 +144,7 @@ struct Client {
     static Cmd update(Model&, Recapture);
     static Cmd update(Model&, Pulse);
     static Cmd update(Model&, RemoteList);
+    static Cmd update(Model&, Frame);
 
     template <class E>
         requires std::constructible_from<Msg, E>

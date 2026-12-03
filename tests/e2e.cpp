@@ -807,7 +807,8 @@ int main() {
                 if (n.row(r).find("RED-TEXT") != std::string::npos && n.row(r).find("│") != std::string::npos) pr = r;
             const int pc = pr >= 0 ? n.column_of(pr, "RED-TEXT") : 0;
             EXPECT(pr > n.find_row("New window") && pc > 0, "the preview should sit under the list when narrow");
-            EXPECT(pc > 0 && n.fg_at(pr, pc - 1) == 0xff0000, "the preview lost the colour (fg %06x)", pc > 0 ? n.fg_at(pr, pc - 1) : 0);
+            EXPECT(pc > 0 && n.until([&] { return n.fg_at(pr, pc - 1) == 0xff0000; }, 1500),
+                   "the preview lost the colour, or the fade never settled (fg %06x)", pc > 0 ? n.fg_at(pr, pc - 1) : 0);
             // ␣ zooms: the tab takes the WHOLE window (even from this small menu), ↑↓ flips, ␣ goes back
             n.type(" ");
             EXPECT(n.until([&] { return n.screen_has("↵ open") && !n.screen_has("New window"); }),
