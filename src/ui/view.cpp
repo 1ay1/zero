@@ -934,7 +934,7 @@ Canvas panel(const PanelView& v, int width, int height) {
                 if (show_act)
                     k.push_back(cell_box(act_w + 1, rb, {span(fit(tab->bell ? "! bell" : tab->done == 2 ? "✗ failed" : tab->done == 1 ? "✓ done" : activity(*tab), act_w),
                                                                      ink(tab->bell ? c::yellow : tab->done == 2 ? c::red : tab->done == 1 ? c::green : ac, rb))}));
-                k.push_back(cell_box(cwd_w + 2, rb, {span(fit(pretty_cwd(tab->cwd), cwd_w), ink(c::blue, rb))}));
+                k.push_back(cell_box(cwd_w + 2, rb, {span(fit_path(pretty_cwd(tab->cwd), cwd_w), ink(c::blue, rb))}));
                 k.push_back(cell_box(age_w, rb, {spacer(rb), span(age, ink(c::overlay0, rb))}));
                 k.push_back(spacer(rb));
             }
@@ -959,22 +959,32 @@ Canvas panel(const PanelView& v, int width, int height) {
     std::vector<Element> foot;
     {
         struct B {
-            std::string label;
+            std::string label, mid, icon;  // as wide as it fits: "✦ Settings", "✦ Set", "✦"
             Hit h;
             std::uint32_t accent;
         };
-        const B buttons[] = {{"＋ Tab", Hit::btn_new, c::green},
-                             {"＋ Window", Hit::btn_window, c::teal},
-                             {"✎ Rename", Hit::btn_rename, c::blue},
-                             {"↩ Detach", Hit::btn_detach, c::peach},
-                             {v.mode == PanelMode::keys ? "☰ Windows" : "? Keys", Hit::btn_keys, c::lavender},
-                             {v.mode == PanelMode::settings ? "☰ Windows" : "✦ Settings", Hit::btn_settings, c::yellow}};
+        const bool keys_open = v.mode == PanelMode::keys, set_open = v.mode == PanelMode::settings;
+        const B buttons[] = {{"＋ Tab", "＋ Tab", "＋", Hit::btn_new, c::green},
+                             {"＋ Window", "＋ Win", "▢", Hit::btn_window, c::teal},
+                             {"✎ Rename", "✎ Name", "✎", Hit::btn_rename, c::blue},
+                             {"↩ Detach", "↩ Detach", "↩", Hit::btn_detach, c::peach},
+                             {keys_open ? "☰ Windows" : "? Keys", keys_open ? "☰ List" : "? Keys", keys_open ? "☰" : "?", Hit::btn_keys, c::lavender},
+                             {set_open ? "☰ Windows" : "✦ Settings", set_open ? "☰ List" : "✦ Set", set_open ? "☰" : "✦", Hit::btn_settings, c::yellow}};
+        const auto width_of = [&](auto pick) {
+            int w = 0;
+            for (const auto& b : buttons) w += text_width(pick(b)) + 3;
+            return w;
+        };
+        const auto full = [](const B& b) -> const std::string& { return b.label; };
+        const auto mid = [](const B& b) -> const std::string& { return b.mid; };
+        const int tier = width_of(full) <= inner_w ? 0 : width_of(mid) <= inner_w ? 1 : 2;
         int used = 0;
         for (const auto& b : buttons) {
             const Target t{b.h, -1};
-            foot.push_back(button(b.label, b.accent, t, hov(t)));
+            const std::string& label = tier == 0 ? b.label : tier == 1 ? b.mid : b.icon;
+            foot.push_back(button(label, b.accent, t, hov(t)));
             foot.push_back(span(" ", ink(c::text, c::base)));
-            used += text_width(b.label) + 3;
+            used += text_width(label) + 3;
         }
         foot.push_back(spacer(c::base));
         const std::string hint = v.mode == PanelMode::keys       ? "esc back "

@@ -81,6 +81,67 @@ int text_width(std::string_view s) {
     return w;
 }
 
+std::string fit_path(std::string_view path, int w) {
+    if (w <= 0) return {};
+    if (text_width(path) <= w) return std::string(path);
+    // its folders: the first ("~", or "" for /) and the last stay whole
+    std::vector<std::string> parts;
+    for (std::size_t i = 0;;) {
+        const auto j = path.find('/', i);
+        parts.emplace_back(path.substr(i, j == path.npos ? path.npos : j - i));
+        if (j == path.npos) break;
+        i = j + 1;
+    }
+    const auto join = [&](std::size_t from) {
+        std::string out = parts[0];
+        if (from > 1) out += "/…";
+        for (std::size_t k = from; k < parts.size(); ++k) out += "/" + parts[k];
+        return out;
+    };
+    if (parts.size() > 2) {
+        // Candidates: the first few folders between dropped ("~/…/zero"), the
+        // next few cut to a letter (two for .dotdirs: "~/.c/hypr"); the one
+        // that says the most -- the widest that fits -- wins.
+        const auto full = parts;
+        const auto initial = [](const std::string& p) {
+            const int keep = p.starts_with('.') ? 2 : 1;
+            std::size_t n = 0;
+            for (int got = 0; n < p.size() && got < keep; ++got) {
+                char32_t cp;
+                n += decode(p, n, cp);
+            }
+            return p.substr(0, n);
+        };
+        const std::size_t mid = parts.size() - 2;  // folders between the first and the last
+        std::string best;
+        int best_w = -1;
+        for (std::size_t drop = 0; drop <= mid; ++drop)
+            for (std::size_t cut = 0; cut + drop <= mid; ++cut) {
+                parts = full;
+                for (std::size_t k = 1 + drop; k < 1 + drop + cut; ++k) parts[k] = initial(parts[k]);
+                const std::string s = join(1 + drop);
+                if (const int sw = text_width(s); sw <= w && sw > best_w) best = s, best_w = sw;
+            }
+        if (best_w >= 0) return best;
+    }
+    // the end of the last folder
+    std::vector<std::size_t> starts;
+    for (std::size_t i = 0; i < path.size();) {
+        starts.push_back(i);
+        char32_t cp;
+        i += decode(path, i, cp);
+    }
+    int used = 0;
+    std::size_t from = path.size();
+    for (auto it = starts.rbegin(); it != starts.rend(); ++it) {
+        const int cw = text_width(path.substr(*it, from - *it));
+        if (used + cw > w - 1) break;
+        used += cw;
+        from = *it;
+    }
+    return "…" + std::string(path.substr(from));
+}
+
 Canvas::Canvas(int w, int h, Style fill)
     : w_{std::max(w, 0)}, h_{std::max(h, 0)},
       cells_(static_cast<std::size_t>(w_ * h_), Cell{U' ', 1, fill}),

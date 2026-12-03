@@ -100,6 +100,10 @@ private:
 /// Display width of UTF-8 text in cells.
 [[nodiscard]] int text_width(std::string_view s);
 
+/// A path in at most `w` cells, keeping what tells folders apart -- the
+/// end: "~/Projects/zero" → "~/P/zero" → "~/…/zero" → "…ero".
+[[nodiscard]] std::string fit_path(std::string_view path, int w);
+
 // ── windows and tabs, as the panel lists them ─────────────────────────────
 // One row per window, its tabs indented under it.
 struct Item {

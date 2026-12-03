@@ -10,6 +10,10 @@
 #include "zero/ui/overlay.hpp"
 
 namespace zero::ui {
+std::string fit_path(std::string_view path, int w);  // inline.hpp (its Style would clash with maya's here)
+}
+
+namespace zero::ui {
 
 using namespace maya;
 using namespace maya::dsl;
@@ -39,7 +43,6 @@ constexpr auto red      = Color::hex(0xf38ba8);
 }  // namespace c
 
 Style ink(Color col) { return Style{}.with_fg(col); }
-Style inkb(Color col, Color bg) { return Style{}.with_fg(col).with_bg(bg); }
 
 template <class N>
 Element el(N&& n) {
@@ -105,66 +108,6 @@ std::string activity(const proto::TabInfo& s) {
     return s.running ? "running" : (p.empty() ? "shell" : p);
 }
 
-/// `name` with fuzzy hits highlighted, padded to `w`.
-Element highlighted(std::string_view name, const std::vector<std::uint16_t>& hits, std::size_t w, Color base_fg,
-                    Color bg, bool bold) {
-    std::vector<Element> parts;
-    std::string run;
-    bool run_hit = false;
-    auto flush = [&] {
-        if (run.empty()) return;
-        Style st = inkb(run_hit ? c::pink : base_fg, bg);
-        if (run_hit || bold) st = st.with_bold();
-        if (run_hit) st = st.with_underline();
-        parts.push_back(el(text(run, st)));
-        run.clear();
-    };
-    const std::string shown = fit(name, w);
-    for (std::size_t i = 0; i < shown.size(); ++i) {
-        const bool hit = i < name.size() && std::ranges::find(hits, static_cast<std::uint16_t>(i)) != hits.end();
-        if (hit != run_hit) {
-            flush();
-            run_hit = hit;
-        }
-        run.push_back(shown[i]);
-    }
-    flush();
-    return el(h(std::move(parts)));
-}
-
-/// maya renders the card; we place it on the screen centred, row by row.
-std::string place(const Element& card, int width, proto::Size screen, bool clear_bg) {
-    const std::string body = render_to_string_ansi(card, width);
-    std::vector<std::string_view> lines;
-    for (std::size_t i = 0; i <= body.size();) {
-        const auto nl = body.find('\n', i);
-        const auto end = nl == std::string::npos ? body.size() : nl;
-        lines.emplace_back(std::string_view(body).substr(i, end - i));
-        if (nl == std::string::npos) break;
-        i = nl + 1;
-    }
-    const int top = std::max(0, (screen.rows - static_cast<int>(lines.size())) / 2);
-    const int left = std::max(0, (screen.cols - width) / 2);
-    std::string out = "\x1b[?2026h\x1b[?25l";
-    if (clear_bg) out += "\x1b[0m\x1b[48;2;17;17;27m\x1b[2J";  // crust backdrop
-    for (std::size_t i = 0; i < lines.size() && top + static_cast<int>(i) < screen.rows; ++i) {
-        out += "\x1b[" + std::to_string(top + i + 1) + ";" + std::to_string(left + 1) + "H";
-        out.append(lines[i]);
-    }
-    out += "\x1b[0m\x1b[?2026l";
-    return out;
-}
-
-Element key_hint(std::string_view key, std::string_view what) {
-    return el(h(text(" " + std::string(key) + " ", Style{}.with_fg(c::crust).with_bg(c::overlay1).with_bold()),
-                text(" " + std::string(what) + "  ", inkb(c::subtext0, c::base))));
-}
-
-Element title_bar(std::string_view right) {
-    return el(h(gradient(" ⚡ zero ", c::mauve, c::sapphire, Style{}.with_bold().with_bg(c::base)),
-                spacer(), text(std::string(right) + " ", inkb(c::overlay0, c::base))));
-}
-
 }  // namespace
 
 // ── zero ls ───────────────────────────────────────────────────────────────
@@ -193,7 +136,7 @@ std::string table(const proto::Windows& s, int width, std::int64_t now_ms) {
                                 text(std::to_string(i + 1) + " ", ink(shown ? c::mauve : c::overlay0).with_bold()),
                                 text(fit(t.label, name_w), ink(shown ? c::text : c::subtext0).with_bold(shown)),
                                 text(" " + fit(t.bell ? "! bell" : activity(t), act_w), ink(t.bell ? c::yellow : act_c)),
-                                text(" " + fit(pretty_cwd(t.cwd), static_cast<std::size_t>(cwd_w)), ink(c::blue)),
+                                text(" " + fit(fit_path(pretty_cwd(t.cwd), static_cast<int>(cwd_w)), static_cast<std::size_t>(cwd_w)), ink(c::blue)),
                                 text(" " + fit(ago(t.active_ms, now_ms), age_w), ink(c::overlay0)))));
         }
     }
