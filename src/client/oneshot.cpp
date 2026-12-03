@@ -7,9 +7,11 @@
 #include <unistd.h>
 
 #include "zero/client/hosts.hpp"
+#include "zero/client/settings.hpp"
 #include "zero/oneshot.hpp"
 #include "zero/sys/sys.hpp"
 #include "zero/ui/overlay.hpp"
+#include "zero/ui/theme.hpp"
 
 namespace zero::oneshot {
 
@@ -178,6 +180,7 @@ int list(bool tsv) {
     auto s = c->sync();
     if (!s) return fail(s.error());
     const auto w = sys::tty_size(1).cols;
+    ui::use_palette(ui::palette_of(client::Settings::load().theme()));  // (in your theme)
     std::fputs(ui::table(*s, ::isatty(1) ? w : 100, now_ms()).c_str(), stdout);
     print_machines();
     return 0;

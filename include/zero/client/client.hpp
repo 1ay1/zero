@@ -23,6 +23,7 @@
 #include "zero/client/settings.hpp"
 #include "zero/proto/protocol.hpp"
 #include "zero/ui/inline.hpp"
+#include "zero/ui/theme.hpp"
 
 namespace zero::client {
 
@@ -39,6 +40,7 @@ struct RemoteList { std::string host; std::string tsv; bool ok = false; };  // a
 struct Frame      {};  // the next step of the menu's fade
 struct ClickEnd   { std::uint64_t gen = 0; };  // a lone click on the history, not the start of a double one: back to live
 struct ConfigCheck {};  // look at the config file: saved since?
+struct ThemeStep {};    // the next frame of a theme's cross-fade
 
 // ── program → host ────────────────────────────────────────────────────────
 struct WriteTty { std::string bytes; };
@@ -166,13 +168,19 @@ struct Client {
         int lend_ms = 0;                 // how long the current lend lasts (grows while you keep scrolling)
         std::int64_t lend_back_ms = 0;   // when the timer last took the mouse back (steady clock), 0 = not by the timer
         int anim = 0;                    // the menu's fade: steps still to go, 0 = done
+        // the theme: the one shown (the gallery previews before it's kept), and
+        // the cross-fade into it -- every colour zero draws, blended frame by frame
+        int theme_shown = 0;
+        ui::Palette theme_from{}, theme_to{};
+        int theme_fade = 0;              // steps still to go
+        std::vector<int> theme_list;     // the gallery, as filtered (indices into ui::themes())
         bool clock_started = false;
         std::string handle_path;         // zero ssh's resume token: where to note the window shown
         bool welcome = false;
         bool painted = false;            // the window's first repaint has arrived            // bare `zero`: offer the other windows on the first listing
     };
 
-    using Msg = std::variant<Stdin, FromServer, Winch, ServerLost, EscTimeout, Tick, Recapture, Pulse, RemoteList, Frame, ClickEnd, ConfigCheck>;
+    using Msg = std::variant<Stdin, FromServer, Winch, ServerLost, EscTimeout, Tick, Recapture, Pulse, RemoteList, Frame, ClickEnd, ConfigCheck, ThemeStep>;
     // jaal wants the effect row sorted by name.
     using Cmd = jaal::Cmd<Msg, farewell, open_url, probe, remember, to_server, write_tty>;
 
@@ -188,6 +196,7 @@ struct Client {
     static Cmd update(Model&, Frame);
     static Cmd update(Model&, ClickEnd);
     static Cmd update(Model&, ConfigCheck);
+    static Cmd update(Model&, ThemeStep);
 
     template <class E>
         requires std::constructible_from<Msg, E>

@@ -186,6 +186,7 @@ std::vector<ui::SettingRow> setting_rows(const Model& m) {
                 r.swatches.push_back(probe.accent());
             }
         }
+        if (static_cast<Opt>(o) == Opt::theme) r.strip = ui::swatch_of(r.picked);
         if (static_cast<Opt>(o) == Opt::prefix && m.prefix_forced) r.help += "  (overridden by --prefix / ZERO_PREFIX)";
         out.push_back(std::move(r));
     }
@@ -213,6 +214,86 @@ void close_panel(Model& m, Fx& fx);
 void end_scroll(Model& m, Fx& fx);
 void begin_find(Model& m, Fx& fx);
 void open_panel(Model& m, Fx& fx, PanelMode mode = PanelMode::list);
+
+// ── the theme ─────────────────────────────────────────────────────────────
+//
+// Every colour zero draws comes from ui::pal(). A new theme isn't swapped
+// in: the palette slides from the old one to the new over a few frames, so
+// the bar and the menu change colour like a page turning, not a flash.
+
+constexpr int kThemeSteps = 8;
+constexpr auto kThemeFrame = std::chrono::milliseconds(22);
+
+/// Show theme `i` (the setting, or the gallery's preview): faded in with
+/// motion on, at once without.
+void show_theme(Model& m, int i, Fx& fx) {
+    if (i == m.theme_shown && m.theme_fade == 0) return;
+    m.theme_shown = i;
+    m.theme_to = ui::palette_of(i);
+    if (!m.settings.motion()) {
+        ui::use_palette(m.theme_to);
+        m.theme_fade = 0;
+        return draw(m, fx);
+    }
+    m.theme_from = ui::pal();  // (from wherever a fade under way had got to)
+    m.theme_fade = kThemeSteps;
+    fx.cmds.push_back(Cmd::after("theme", kThemeFrame, ThemeStep{}));
+}
+
+/// The gallery's list for what's typed: every theme whose name has it, in order.
+void filter_themes(Model& m) {
+    m.theme_list.clear();
+    const auto& all = ui::themes();
+    for (std::size_t i = 0; i < all.size(); ++i)
+        if (m.input.empty() || ui::fuzzy(all[i].name, m.input)) m.theme_list.push_back(static_cast<int>(i));
+    if (!m.input.empty())  // typed: best matches first (the order of the rest kept)
+        std::ranges::stable_sort(m.theme_list, [&](int a, int b) {
+            return ui::fuzzy(all[static_cast<std::size_t>(a)].name, m.input)->score > ui::fuzzy(all[static_cast<std::size_t>(b)].name, m.input)->score;
+        });
+}
+
+/// Gallery rows that fit (as the panel lays it out: less the filter line).
+int theme_rows(const Model& m) { return std::max(1, (m.staged ? std::min(m.panel_h - 1, 24) : m.panel_h) - 4); }
+
+void theme_select(Model& m, int sel, Fx& fx) {
+    const int n = static_cast<int>(m.theme_list.size());
+    m.selected = n ? std::clamp(sel, 0, n - 1) : 0;
+    const int rows = theme_rows(m);
+    if (m.selected < m.scroll) m.scroll = m.selected;
+    if (m.selected >= m.scroll + rows) m.scroll = m.selected - rows + 1;
+    m.scroll = std::clamp(m.scroll, 0, std::max(0, n - rows));
+    if (n) show_theme(m, m.theme_list[static_cast<std::size_t>(m.selected)], fx);  // try it on
+    draw(m, fx);
+}
+
+void open_themes(Model& m, Fx& fx) {
+    if (!m.open) open_panel(m, fx);
+    m.mode = PanelMode::themes;
+    m.input.clear();
+    m.hover = {};
+    filter_themes(m);
+    m.scroll = 0;
+    const auto it = std::ranges::find(m.theme_list, m.settings.theme());
+    theme_select(m, it == m.theme_list.end() ? 0 : static_cast<int>(it - m.theme_list.begin()), fx);
+    const int rows = theme_rows(m), n = static_cast<int>(m.theme_list.size());
+    m.scroll = std::clamp(m.selected - rows / 2, 0, std::max(0, n - rows));  // the current one in the middle
+    draw(m, fx);
+}
+
+void change_setting(Model& m, Opt o, int i, Fx& fx);
+
+/// Leave the gallery: `keep` the one tried on (saved), or go back to the saved one.
+void close_themes(Model& m, bool keep, Fx& fx) {
+    const int tried = m.theme_shown;
+    m.mode = PanelMode::settings;
+    m.input.clear();
+    m.hover = {};
+    m.selected = static_cast<int>(Opt::theme);
+    m.scroll = 0;
+    if (keep && tried != m.settings.theme()) return change_setting(m, Opt::theme, tried, fx);
+    show_theme(m, m.settings.theme(), fx);
+    draw(m, fx);
+}
 
 /// Input state that belongs to what was on screen: when that changes (the
 /// panel opens, another tab, a resize, leaving), a held prefix goes on to
@@ -281,6 +362,7 @@ void apply_setting(Model& m, Opt o, Fx& fx) {
             break;
         }
         case Opt::clock: schedule_clock(m, fx); break;
+        case Opt::theme: show_theme(m, m.settings.theme(), fx); break;
         case Opt::mouse:
         case Opt::wheel:
             m.lent = false;
@@ -410,6 +492,7 @@ void draw_panel(Model& m, Fx& fx) {
     if (m.mode == PanelMode::keys) want = std::min(std::max(want, 29), std::max(8, pr - 1));  // 6 mouse + 17 key lines + chrome
     if (m.mode == PanelMode::settings)
         want = std::min(std::max(want, static_cast<int>(options().size() + sections().size()) + 8), std::max(8, pr - 1));
+    if (m.mode == PanelMode::themes) want = std::min(std::max(want, 24), std::max(8, pr - 1));
     if (m.zoom && m.mode == PanelMode::list) want = std::max(8, pr - 1);  // zoomed: as big as the screen allows
     int top, h;
     if (m.staged || (m.zoom && m.mode == PanelMode::list)) top = 0, h = pr;  // the stage, or zoomed: every row above the bar
@@ -446,6 +529,8 @@ void draw_panel(Model& m, Fx& fx) {
     const std::vector<ui::SettingRow> rows = setting_rows(m);
     const std::string spath = Settings::path();
     v.settings = &rows;
+    v.themes = &m.theme_list;
+    v.theme_saved = m.settings.theme();
     v.settings_path = spath;
     v.settings_problem = m.config_problem;
     v.term_name = m.term_name;
@@ -460,7 +545,7 @@ void draw_panel(Model& m, Fx& fx) {
     ui::Canvas cv = ui::panel(v, m.outer.full().cols, m.panel_h);
     if (m.anim > 0) {  // fading in: from the dark, quickly at first, settling (ease-out)
         const float f = static_cast<float>(m.anim) / static_cast<float>(kFadeSteps);
-        cv.shade(0, 0, cv.width(), cv.height(), 0x11111b, 0.8f * f * f);
+        cv.shade(0, 0, cv.width(), cv.height(), ui::pal().crust, 0.8f * f * f);
     }
     fx.out += fresh ? cv.render(m.panel_top) : cv.render_diff(m.panel_cv, m.panel_top);
     m.panel_cv = std::move(cv);
@@ -840,10 +925,15 @@ void activate(Model& m, ui::Target t, Fx& fx) {
             draw(m, fx);
             break;
         case Hit::setting_choice:
-            m.selected = t.index / 64;
-            change_setting(m, static_cast<Opt>(t.index / 64), t.index % 64, fx);
+            m.selected = t.index / ui::kChoiceStride;
+            change_setting(m, static_cast<Opt>(t.index / ui::kChoiceStride), t.index % ui::kChoiceStride, fx);
             break;
         case Hit::native_setup: setup_native(m, fx); break;
+        case Hit::btn_theme: open_themes(m, fx); break;
+        case Hit::theme:  // a click in the gallery: that one, kept
+            theme_select(m, t.index, fx);
+            close_themes(m, true, fx);
+            break;
         case Hit::btn_close: close_panel(m, fx); break;
         case Hit::search:
             if (m.mode != PanelMode::search) begin_search(m, fx);
@@ -1010,7 +1100,7 @@ void refresh_found(Model& m) {
                 const bool now = m.settings.get(static_cast<Opt>(o)) == static_cast<int>(c);
                 f.detail = now ? "✓ now" : "setting";
                 f.about = opts[o].help;
-                f.target = {Hit::setting_choice, static_cast<int>(o) * 64 + static_cast<int>(c)};
+                f.target = {Hit::setting_choice, static_cast<int>(o) * ui::kChoiceStride + static_cast<int>(c)};
                 best_of(std::move(f), {opts[o].key, opts[o].choices[c].value});
             }
     }
@@ -1054,7 +1144,7 @@ void run_found(Model& m, int i, Fx& fx) {
     m.mode = PanelMode::list;
     m.input.clear();
     m.found.clear();
-    if (f.target.hit == Hit::setting_choice) m.selected = f.target.index / 64;
+    if (f.target.hit == Hit::setting_choice) m.selected = f.target.index / ui::kChoiceStride;
     activate(m, f.target, fx);
     if (m.open && f.target.hit == Hit::setting_choice) {
         m.selected = current_item(m);
@@ -1123,6 +1213,28 @@ void panel_key(Model& m, const Key& k, Fx& fx) {
         return draw(m, fx);
     }
 
+    if (m.mode == PanelMode::themes) {
+        // the gallery: type to filter, ↑↓ tries each on (zero wears it at once), ↵ keeps, esc goes back
+        m.hover = {};
+        const int rows = theme_rows(m);
+        if (esc) return close_themes(m, false, fx);
+        if (k.special == Special::enter) return close_themes(m, true, fx);
+        if (k.special == Special::up || k.special == Special::backtab || (k.ctrl && (k.cp == U'p' || k.cp == U'k'))) return theme_select(m, m.selected - 1, fx);
+        if (k.special == Special::down || k.special == Special::tab || (k.ctrl && (k.cp == U'n' || k.cp == U'j'))) return theme_select(m, m.selected + 1, fx);
+        if (k.special == Special::page_up) return theme_select(m, m.selected - rows, fx);
+        if (k.special == Special::page_down) return theme_select(m, m.selected + rows, fx);
+        if (k.special == Special::home) return theme_select(m, 0, fx);
+        if (k.special == Special::end) return theme_select(m, static_cast<int>(m.theme_list.size()) - 1, fx);
+        const std::string before = m.input;
+        edit_line(m.input, k);
+        if (m.input != before) {
+            filter_themes(m);
+            m.scroll = 0;
+            return theme_select(m, 0, fx);
+        }
+        return draw(m, fx);
+    }
+
     if (m.mode == PanelMode::input_new || m.mode == PanelMode::input_rename) {
         if (esc) {
             m.mode = PanelMode::list;
@@ -1154,6 +1266,7 @@ void panel_key(Model& m, const Key& k, Fx& fx) {
         else if (k.special == Special::left || k.cp == U'h')
             return change_setting(m, static_cast<Opt>(m.selected), m.settings.get(static_cast<Opt>(m.selected)) - 1, fx);
         else if (k.cp == U's' && !k.ctrl && !k.alt) return setup_native(m, fx);  // the page's ✦ Set up button
+        else if (static_cast<Opt>(m.selected) == Opt::theme && (k.special == Special::enter || k.cp == U' ')) return open_themes(m, fx);
         else if (k.special == Special::right || k.special == Special::enter || k.cp == U'l' || k.cp == U' ')
             return change_setting(m, static_cast<Opt>(m.selected), m.settings.get(static_cast<Opt>(m.selected)) + 1, fx);
         return draw(m, fx);
@@ -1265,6 +1378,7 @@ void panel_mouse(Model& m, const Mouse& ev, Fx& fx) {
             m.hover = {};
             draw(m, fx);
         }
+        if (in_panel && m.mode == PanelMode::themes) return theme_select(m, m.selected + ((ev.b & 1) ? 1 : -1), fx);
         if (in_panel && m.mode == PanelMode::list) {
             const int n = item_count(m);
             if (m.zoom) step_tab(m, (ev.b & 1) ? 1 : -1);
@@ -2016,7 +2130,7 @@ void draw_history(Model& m, Fx& fx, bool whole) {
             for (int x = 0; x < W; ++x) {
                 if (m.hselected && hv_in(m.hsel, y - off, x)) cv.invert(x, y);
                 if (m.hlink && hv_in(m.hlink->span, y - off, x)) cv.underline(x, y);
-                if (m.hkeys && y - off == m.hkey_r && x == m.hkey_c) cv.recolor(x, y, 0x11111b, m.settings.accent());  // the moving end
+                if (m.hkeys && y - off == m.hkey_r && x == m.hkey_c) cv.recolor(x, y, ui::pal().crust, m.settings.accent());  // the moving end
             }
     };
     ui::Canvas cv = ui::history(*m.hview, W, H, m.settings.accent(), m.find, m.find_typing, mark, !m.held_output.empty());
@@ -3028,6 +3142,18 @@ Cmd Client::update(Model& m, ConfigCheck) {
 Cmd Client::update(Model& m, ClickEnd c) {
     Fx fx;
     if (c.gen == m.hclick_gen && m.history && !m.open && !m.find_typing) end_scroll(m, fx);
+    return fx.done(m);
+}
+
+/// A theme's cross-fade, one frame on: the palette a step nearer the new one.
+Cmd Client::update(Model& m, ThemeStep) {
+    Fx fx;
+    if (m.theme_fade <= 0) return fx.done(m);
+    --m.theme_fade;
+    const float t = 1.f - static_cast<float>(m.theme_fade) / static_cast<float>(kThemeSteps);
+    ui::use_palette(ui::blend(m.theme_from, m.theme_to, 1.f - (1.f - t) * (1.f - t)));  // ease-out
+    if (m.theme_fade > 0) fx.cmds.push_back(Cmd::after("theme", kThemeFrame, ThemeStep{}));
+    draw(m, fx);  // (only the cells that changed go out)
     return fx.done(m);
 }
 

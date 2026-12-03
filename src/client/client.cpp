@@ -390,6 +390,8 @@ int attach(const AttachOptions& opt) {
 
     Client::Model model;
     model.settings = Settings::load();
+    model.theme_shown = model.settings.theme();  // zero wears its theme from the first frame
+    ui::use_palette(ui::palette_of(model.theme_shown));
     model.prefix_forced = opt.prefix != 0;  // --prefix / ZERO_PREFIX beat the setting
     model.prefix = opt.prefix ? opt.prefix : model.settings.prefix();
     // A resume token (zero ssh coming back after a drop): the window it last

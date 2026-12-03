@@ -4,7 +4,7 @@
 // result is rasterized into a ui::Canvas -- cells plus a hit map -- which
 // zero places at whatever terminal row the bar currently sits on.
 //
-// Catppuccin Mocha throughout.
+// In the theme you pick (✦ Settings → Theme); Catppuccin Mocha by default.
 
 #include <algorithm>
 #include <cstdlib>
@@ -14,6 +14,7 @@
 
 #include "zero/client/keys.hpp"
 #include "zero/ui/inline.hpp"
+#include "zero/ui/theme.hpp"
 
 namespace zero::ui {
 
@@ -25,12 +26,16 @@ using m::dsl::hstack;
 using m::dsl::vstack;
 
 // ── palette ───────────────────────────────────────────────────────────────
+// The live theme's colours (theme.hpp), by Catppuccin's names: each is a
+// reference into the palette in use, so a theme change -- or a frame of the
+// cross-fade between two -- is what the next draw paints with.
 namespace c {
-constexpr std::uint32_t crust = 0x11111b, mantle = 0x181825, base = 0x1e1e2e, surface0 = 0x313244,
-                        surface1 = 0x45475a, surface2 = 0x585b70, overlay0 = 0x6c7086, overlay1 = 0x7f849c,
-                        subtext0 = 0xa6adc8, subtext1 = 0xbac2de, text = 0xcdd6f4, mauve = 0xcba6f7,
-                        lavender = 0xb4befe, blue = 0x89b4fa, sapphire = 0x74c7ec, teal = 0x94e2d5,
-                        green = 0xa6e3a1, yellow = 0xf9e2af, peach = 0xfab387, red = 0xf38ba8, pink = 0xf5c2e7;
+const std::uint32_t &crust = pal().crust, &mantle = pal().mantle, &base = pal().base, &surface0 = pal().surface0,
+                    &surface1 = pal().surface1, &surface2 = pal().surface2, &overlay0 = pal().overlay0,
+                    &overlay1 = pal().overlay1, &subtext0 = pal().subtext0, &subtext1 = pal().subtext1, &text = pal().text,
+                    &mauve = pal().mauve, &lavender = pal().lavender, &blue = pal().blue, &sapphire = pal().sapphire,
+                    &teal = pal().teal, &green = pal().green, &yellow = pal().yellow, &peach = pal().peach,
+                    &red = pal().red, &pink = pal().pink;
 }  // namespace c
 
 // The accent (a setting): set at the top of bar() / panel().
@@ -494,6 +499,125 @@ Element keys_view(const PanelView& v, int inner_w, int rows) {
     return vstack().grow(1).bg(col(c::base))(std::move(lines));
 }
 
+// ── the theme gallery ──────────────────────────────────────────────────────
+//
+//  ⌕ gruv▏                                  3 of 616 · ☾ 2  ☀ 1
+//  ▌ Gruvbox Dark          ☾  Aa ●●●●●●  ✓  │  Gruvbox Dark
+//    Gruvbox Light         ☀  Aa ●●●●●●     │  ~/src/zero  main ❯ git status
+//                                              │  ...a shell session in its colours
+//
+// The whole of zero is already wearing the theme under the cursor (the
+// client previews it live); the specimen shows what programs will look like
+// in it -- the scheme's own terminal colours.
+
+/// A short shell session in a scheme's own colours (`sw`: swatch_of).
+std::vector<Element> specimen(const std::vector<std::uint32_t>& sw, const ThemeInfo& t, int w, int h) {
+    const std::uint32_t bg = sw[0], fg = sw[1], red = sw[2], green = sw[3], yellow = sw[4], blue = sw[5], mag = sw[6], cyan = sw[7];
+    const std::uint32_t dim = mix(bg, fg, 0.5f), faint = mix(bg, fg, 0.1f);
+    std::vector<Element> out;
+    const auto line = [&](std::vector<Element> k) {
+        if (static_cast<int>(out.size()) >= h) return;
+        k.insert(k.begin(), span(" ", ink(fg, bg)));
+        k.push_back(spacer(bg));
+        out.push_back(cell_box(w, bg, std::move(k)));
+    };
+    const auto prompt = [&](std::string cmd) {
+        line({span("~/src/zero", ink(cyan, bg, true)), span("  main", ink(mag, bg)), span(" ❯ ", ink(green, bg, true)),
+              span(std::move(cmd), ink(fg, bg))});
+    };
+    line({span(fit(t.name, w - 12), ink(fg, bg, true)), span(t.dark ? "  ☾ dark" : "  ☀ light", ink(dim, bg))});
+    line({span(std::string(static_cast<std::size_t>(std::max(0, w - 3)), ' '), ink(fg, faint))});
+    prompt("git status");
+    line({span("On branch ", ink(fg, bg)), span("main", ink(green, bg, true))});
+    line({span("  modified:   ", ink(red, bg)), span("src/ui/view.cpp", ink(red, bg))});
+    line({span("  new file:   ", ink(green, bg)), span("src/ui/theme.cpp", ink(green, bg))});
+    prompt("make -j");
+    line({span("[ 42%] ", ink(blue, bg, true)), span("Building CXX object theme.cpp.o", ink(fg, bg))});
+    line({span("view.cpp:812: ", ink(fg, bg, true)), span("warning: ", ink(yellow, bg, true)), span("unused 'n'", ink(fg, bg))});
+    line({span("view.cpp:907: ", ink(fg, bg, true)), span("error: ", ink(red, bg, true)), span("expected ';'", ink(fg, bg))});
+    prompt("ls");
+    line({span("build/  ", ink(blue, bg, true)), span("src/  ", ink(blue, bg, true)), span("zero*  ", ink(green, bg, true)),
+          span("README.md  ", ink(fg, bg)), span("link@ ", ink(cyan, bg))});
+    if (static_cast<int>(out.size()) < h)
+        out.push_back(cell_box(w, bg, {span(" ", ink(fg, bg)), span("~/src/zero", ink(cyan, bg, true)), span("  main", ink(mag, bg)),
+                                       span(" ❯ ", ink(green, bg, true)), span(" ", ink(bg, fg)), spacer(bg)}));
+    while (static_cast<int>(out.size()) < h) out.push_back(cell_box(w, bg, {}));
+    return out;
+}
+
+Element themes_view(const PanelView& v, int inner_w, int rows) {
+    static const std::vector<int> none;
+    const auto& list = v.themes ? *v.themes : none;
+    const auto& all = themes();
+    const int n = static_cast<int>(list.size());
+    const bool side = inner_w >= 84;
+    const int list_w = side ? std::clamp(inner_w * 9 / 20, 44, 58) : inner_w;
+    const int pv_w = side ? inner_w - list_w - 1 : 0;
+    const auto hov = [&](Target t) { return v.hover == t; };
+
+    // the filter, and what it leaves
+    std::vector<Element> lines;
+    {
+        int dark = 0;
+        for (const int i : list) dark += all[static_cast<std::size_t>(i)].dark;
+        std::vector<Element> k;
+        k.push_back(span(" ⌕ ", ink(acc, c::surface0, true)));
+        if (v.input.empty()) k.push_back(span("type to filter", ink(c::overlay0, c::surface0)));
+        else k.push_back(span(fit(v.input, list_w - 8), ink(c::text, c::surface0, true)));
+        k.push_back(span("▏", ink(acc, c::surface0)));
+        k.push_back(spacer(c::surface0));
+        const std::string count = std::to_string(n) + (v.input.empty() ? " themes" : " of " + std::to_string(all.size())) + " · ☾ " +
+                                  std::to_string(dark) + "  ☀ " + std::to_string(n - dark) + " ";
+        k.push_back(span(count, ink(c::overlay1, c::surface0)));
+        lines.push_back(cell_box(inner_w, c::surface0, std::move(k)));
+    }
+
+    const int body_h = rows - 1;
+    std::vector<Element> lrows;
+    for (int r = 0; r < body_h; ++r) {
+        const int i = v.scroll + r;
+        if (i >= n) {
+            if (i == 0) lrows.push_back(cell_box(list_w, c::base, {span("   no theme by that name", ink(c::overlay0, c::base))}));
+            else lrows.push_back(cell_box(list_w, c::base, {}));
+            continue;
+        }
+        const int ti = list[static_cast<std::size_t>(i)];
+        const ThemeInfo& t = all[static_cast<std::size_t>(ti)];
+        const Target tg{Hit::theme, i};
+        const bool sel = i == v.selected, h = hov(tg);
+        const std::uint32_t rb = sel ? c::surface0 : h ? c::mantle : c::base;
+        const auto sw = swatch_of(ti);
+        std::vector<Element> k;
+        k.push_back(span(sel ? "▌" : " ", ink(acc, rb)));
+        k.push_back(span(fit(t.name, list_w - 22), ink(sel ? c::text : c::subtext1, rb, sel)));
+        k.push_back(spacer(rb));
+        k.push_back(span(ti == v.theme_saved ? "✓ " : "  ", ink(c::green, rb, true)));
+        k.push_back(span(t.dark ? "☾ " : "☀ ", ink(t.dark ? c::lavender : c::yellow, rb)));
+        k.push_back(span(" Aa ", ink(sw[1], sw[0], true)));
+        for (std::size_t s = 2; s < 8; ++s) k.push_back(span("●", ink(sw[s], sw[0])));
+        k.push_back(span(" ", ink(sw[1], sw[0])));
+        k.push_back(span(" ", ink(c::text, rb)));
+        lrows.push_back(cell_box(list_w, rb, std::move(k), tg));
+    }
+    Element list_col = vstack().width(m::Dimension::fixed(list_w)).bg(col(c::base))(std::move(lrows));
+    if (!side) {
+        lines.push_back(std::move(list_col));
+        return vstack().grow(1).bg(col(c::base))(std::move(lines));
+    }
+    const int show = v.hover.hit == Hit::theme ? v.hover.index : v.selected;
+    std::vector<Element> pv;
+    if (show >= 0 && show < n) {
+        const int ti = list[static_cast<std::size_t>(show)];
+        pv = specimen(swatch_of(ti), all[static_cast<std::size_t>(ti)], pv_w - 2, body_h);
+    }
+    Element pv_col = vstack().width(m::Dimension::fixed(pv_w - 2)).bg(col(c::base))(std::move(pv));
+    std::vector<Element> rule;
+    for (int r = 0; r < body_h; ++r) rule.push_back(span("│ ", ink(c::surface1, c::base)));
+    lines.push_back(hstack().bg(col(c::base))(std::move(list_col), vstack().width(m::Dimension::fixed(2))(std::move(rule)),
+                                               std::move(pv_col), spacer(c::base)));
+    return vstack().grow(1).bg(col(c::base))(std::move(lines));
+}
+
 // ── the live preview ──────────────────────────────────────────────────────
 //
 // A tab's real screen, in its real colours: the server sends the rows that
@@ -800,8 +924,27 @@ Canvas panel(const PanelView& v, int width, int height) {
             std::vector<Element> k;
             k.push_back(span(sel ? "▌" : " ", ink(acc, rb)));
             k.push_back(cell_box(label_w, rb, {span(" " + r.label, ink(sel ? c::text : c::subtext1, rb, sel))}));
-            for (int ci = 0; ci < static_cast<int>(r.choices.size()); ++ci) {
-                const Target t{Hit::setting_choice, i * 64 + ci};
+            if (!r.strip.empty()) {
+                // a theme: ‹ its name › and its colours, ground first -- ←→ steps, ↵ the gallery
+                const int n = static_cast<int>(r.choices.size());
+                const Target prev{Hit::setting_choice, i * kChoiceStride + (r.picked + n - 1) % n};
+                const Target next{Hit::setting_choice, i * kChoiceStride + (r.picked + 1) % n};
+                const Target open{Hit::btn_theme, -1};
+                k.push_back(span(" ‹ ", ink(hov(prev) ? c::crust : c::overlay1, hov(prev) ? acc : rb, true), prev));
+                k.push_back(span(" " + fit(r.choices[static_cast<std::size_t>(r.picked)], 24) + " ",
+                                 ink(hov(open) ? c::crust : c::text, hov(open) ? acc : c::surface1, true), open));
+                k.push_back(span(" › ", ink(hov(next) ? c::crust : c::overlay1, hov(next) ? acc : rb, true), next));
+                k.push_back(span(" ", ink(c::text, rb)));
+                // a tiny card in the theme's own colours: its text, then its six hues, on its ground
+                if (r.strip.size() >= 8) {
+                    k.push_back(span(" Aa ", ink(r.strip[1], r.strip[0], true), open));
+                    for (std::size_t s = 2; s < 8; ++s) k.push_back(span("●", ink(r.strip[s], r.strip[0]), open));
+                    k.push_back(span(" ", ink(r.strip[1], r.strip[0]), open));
+                }
+                k.push_back(span("  " + std::to_string(r.picked + 1) + "/" + std::to_string(n), ink(c::overlay0, rb)));
+            }
+            for (int ci = 0; r.strip.empty() && ci < static_cast<int>(r.choices.size()); ++ci) {
+                const Target t{Hit::setting_choice, i * kChoiceStride + ci};
                 const bool on = ci == r.picked, h = hov(t);
                 if (!r.swatches.empty()) {
                     // colours: a swatch, ringed when chosen
@@ -832,6 +975,8 @@ Canvas panel(const PanelView& v, int width, int height) {
                 lines.push_back(cell_box(inner_w, c::base, {span(" ✓ " + std::string(v.settings_path) + " · edit it anywhere, it's read on save", ink(c::surface2, c::base))}));
         }
         body = vstack().grow(1).bg(col(c::base))(std::move(lines));
+    } else if (v.mode == PanelMode::themes) {
+        body = themes_view(v, inner_w, rows);
     } else if (zoom) {
         body = spacer(c::base);  // the preview is painted over it
     } else if (search) {
@@ -1060,7 +1205,7 @@ Canvas panel(const PanelView& v, int width, int height) {
             Hit h;
             std::uint32_t accent;
         };
-        const bool keys_open = v.mode == PanelMode::keys, set_open = v.mode == PanelMode::settings;
+        const bool keys_open = v.mode == PanelMode::keys, set_open = v.mode == PanelMode::settings || v.mode == PanelMode::themes;
         const B buttons[] = {{"＋ Tab", "＋ Tab", "＋", Hit::btn_new, c::green},
                              {"＋ Window", "＋ Win", "▢", Hit::btn_window, c::teal},
                              {"✎ Rename", "✎ Name", "✎", Hit::btn_rename, c::blue},
@@ -1087,6 +1232,7 @@ Canvas panel(const PanelView& v, int width, int height) {
         const std::string hint = v.mode == PanelMode::keys       ? "esc back "
                                  : search                        ? "↑↓ pick  ↵ go  esc back "
                                  : v.mode == PanelMode::settings ? "↑↓ ←→ change  esc back "
+                                 : v.mode == PanelMode::themes   ? "type to filter  ↑↓ try  ↵ keep  esc back "
                                  : zoom                          ? "↑↓ flip  ↵ open  space back "
                                                                  : "↑↓ move  ␣ zoom  ↵ open  esc ";
         if (used + text_width(hint) + 2 < inner_w) foot.push_back(span(hint, ink(c::overlay0, c::base)));
@@ -1106,6 +1252,7 @@ Canvas panel(const PanelView& v, int width, int height) {
     tx = cv.text(tx, 0,
                  v.mode == PanelMode::keys       ? " keys & mouse "
                  : v.mode == PanelMode::settings ? " settings "
+                 : v.mode == PanelMode::themes   ? " themes "
                  : search                        ? " find "
                                                  : " windows ",
                  Style{c::subtext1, c::base, true});
@@ -1139,7 +1286,7 @@ Canvas panel(const PanelView& v, int width, int height) {
         if (show_info) cv.text(W - 2 - cw - text_width(info), 0, info, Style{c::overlay1, c::base});
         cv.text(W - 2 - cw, 0, "  ✕  ", Style{hov(close) ? c::crust : c::overlay1, hov(close) ? c::red : c::base, true}, close);
     }
-    if (v.mode != PanelMode::keys && v.mode != PanelMode::settings) {
+    if (v.mode != PanelMode::keys && v.mode != PanelMode::settings && v.mode != PanelMode::themes) {
         // scroll hints on the list's right edge
         if (!zoom) {
             const int total = search ? nfound : n + 1;
@@ -1608,7 +1755,7 @@ Canvas staged(const PanelView& v, int W, int H) {
     const int n = static_cast<int>(items.size()), nfound = static_cast<int>(found.size());
     const bool zoom = v.zoom && v.mode == PanelMode::list;
     const bool search = v.mode == PanelMode::search;
-    const bool aside = v.mode == PanelMode::keys || v.mode == PanelMode::settings;  // pages with nothing to preview
+    const bool aside = v.mode == PanelMode::keys || v.mode == PanelMode::settings || v.mode == PanelMode::themes;  // pages with nothing to preview
 
     // what's shown: the row under the mouse, else the selection
     int show = v.hover.hit == Hit::row || v.hover.hit == Hit::row_rename || v.hover.hit == Hit::row_close ? v.hover.index : v.selected;
@@ -1782,7 +1929,7 @@ Canvas staged(const PanelView& v, int W, int H) {
     if (!zoom) {
         CardRect r = stage_card(W, H, search ? nfound : n, compact_list);
         if (aside) {  // keys and settings: a taller card, centred
-            const int rows = v.mode == PanelMode::keys ? 29 : (v.settings ? static_cast<int>(v.settings->size()) : 10) + 7;
+            const int rows = v.mode == PanelMode::keys ? 29 : v.mode == PanelMode::themes ? 24 : (v.settings ? static_cast<int>(v.settings->size()) : 10) + 7;
             r.w = std::min(W, 100);
             r.h = std::min(H - 1, rows);
             r.x = (W - r.w) / 2;

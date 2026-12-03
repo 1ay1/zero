@@ -93,7 +93,17 @@ once the screen is full. Everything works with the mouse:
   Look, Tab bar, Mouse & scrolling, Tabs, Notifications. Click a choice
   (or ↑↓ ←→) and it applies at once, and is saved. On top: how the wheel
   scrolls in *this* terminal, with a button to make it native (below).
-  `/` finds any setting too ("accent pink", "clock on").
+  `/` finds any setting too ("accent pink", "clock on", "theme nord").
+- **Themes**: zero's own (Catppuccin Mocha) or any of the 615 schemes
+  [maya](https://github.com/1ay1/maya) ships -- Gruvbox, Nord, Dracula,
+  Tokyo Night, Rosé Pine, Solarized, every Catppuccin, light ones too.
+  Settings → Theme, ↵ opens the gallery: type to filter, and as you move
+  through it zero *wears* each one (bar, menu, everything) while a
+  specimen shows a shell session in that scheme's own colours. ↵ keeps
+  it, esc puts yours back. Changes cross-fade rather than flash (Motion
+  off: instantly). Each scheme is derived into zero's shape -- three
+  receding grounds, a ramp of greys, eight accents nudged until they read
+  -- so a light theme gets a light UI with the same depth.
 
 ## The config file
 
@@ -103,6 +113,8 @@ quoting, comments anywhere. zero writes it with every choice explained:
 
 ```vibe
 look {
+  # Theme: zero | catppuccin-latte | dracula | gruvbox-dark | nord | ... (616 in all)
+  theme gruvbox-dark
   # Accent: mauve | blue | teal | green | peach | pink | red | lavender
   accent teal
   # Motion: on | off
@@ -360,9 +372,9 @@ correct:
   perform fails to compile.
 - **Strong ids** (`TabId` ≠ `WindowId` ≠ `ClientId`), an owning `Fd`,
   `std::expected` everywhere, and overlay state as a closed sum type.
-- **The UI is [maya](https://github.com/1ay1/maya)**, in Catppuccin Mocha,
-  kept in a single translation unit so it never slows down rebuilds of
-  anything else.
+- **The UI is [maya](https://github.com/1ay1/maya)**, in any of its
+  themes (Catppuccin Mocha by default), kept in a single translation unit
+  so it never slows down rebuilds of anything else.
 
 Performance (debug build, this machine): keystroke echo round trip through
 client → server → pty → server → client is **~60 µs p50**. The passthrough

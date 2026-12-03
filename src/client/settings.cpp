@@ -11,6 +11,8 @@
 
 #include <vibe.h>
 
+#include "zero/ui/theme.hpp"
+
 namespace zero::client {
 
 namespace {
@@ -33,6 +35,13 @@ std::vector<Choice> shell_choices() {
     for (const auto& n : keep) out.push_back({n.c_str(), n.c_str()});
     return out;
 }
+
+/// Every theme, as choices: zero's own, then maya's, by name.
+std::vector<Choice> theme_choices() {
+    std::vector<Choice> out;
+    for (const auto& t : ui::themes()) out.push_back({t.name.c_str(), t.slug.c_str()});
+    return out;
+}
 }  // namespace
 
 const std::vector<Section>& sections() {
@@ -51,7 +60,11 @@ const std::vector<Option>& options() {
          {{"inline", "inline"}, {"fullscreen", "fullscreen"}}},
         {"general", "prefix", "prefix", "Prefix key", "the key that starts every shortcut (press it alone to see them all)",
          {{"⌃B", "b"}, {"⌃A", "a"}, {"⌃G", "g"}, {"⌃T", "t"}, {"⌃]", "]"}}},
-        {"look", "accent", "accent", "Accent", "the colour of the bar's window pill, the current tab and the menu",
+        {"look", "theme", "theme", "Theme",
+         "zero's colours: its own (Catppuccin Mocha), or any of the 615 schemes maya ships -- ↵ opens the gallery, "
+         "where each one previews live as you pass it",
+         theme_choices()},
+        {"look", "accent", "accent", "Accent", "the colour of the bar's window pill, the current tab and the menu, from the theme",
          {{"mauve", "mauve"}, {"blue", "blue"}, {"teal", "teal"}, {"green", "green"},
           {"peach", "peach"}, {"pink", "pink"}, {"red", "red"}, {"lavender", "lavender"}}},
         {"look", "motion", "motion", "Motion", "a short fade as the menu opens and as you zoom · off: everything appears at once",
@@ -91,20 +104,19 @@ std::string_view Settings::value(Opt o) const {
 }
 
 namespace {
-struct Accent {
-    std::string_view name;
-    std::uint32_t a, b;
-};
-// Catppuccin Mocha, each with the colour its gradient runs into
-constexpr Accent kAccents[] = {
-    {"mauve", 0xcba6f7, 0xf5c2e7},    {"blue", 0x89b4fa, 0x74c7ec}, {"teal", 0x94e2d5, 0xa6e3a1},
-    {"green", 0xa6e3a1, 0x94e2d5},    {"peach", 0xfab387, 0xf9e2af}, {"pink", 0xf5c2e7, 0xcba6f7},
-    {"red", 0xf38ba8, 0xeba0ac},      {"lavender", 0xb4befe, 0x89b4fa},
-};
-const Accent& accent_of(std::string_view v) {
-    for (const auto& a : kAccents)
-        if (a.name == v) return a;
-    return kAccents[0];
+/// What a setting can be, for a message or the file: every value, or for a
+/// long list (the themes), some well-known ones and where to see them all.
+std::string choices_text(const Option& o) {
+    std::string can;
+    const std::size_t n = o.choices.size();
+    if (n <= 8) {
+        for (const auto& c : o.choices) can += (can.empty() ? "" : " | ") + std::string(c.value);
+        return can;
+    }
+    static constexpr std::string_view known[] = {"zero", "catppuccin-latte", "dracula", "gruvbox-dark", "nord", "tokyonight", "rose-pine"};
+    for (const auto k : known)
+        if (std::ranges::any_of(o.choices, [&](const Choice& c) { return k == c.value; })) can += (can.empty() ? "" : " | ") + std::string(k);
+    return can + " | ... (" + std::to_string(n) + " in all: ✦ Settings shows them)";
 }
 
 std::string config_dir() {
@@ -162,8 +174,8 @@ Settings parse_legacy(std::string_view text) {
 }
 }  // namespace
 
-std::uint32_t Settings::accent() const { return accent_of(value(Opt::accent)).a; }
-std::uint32_t Settings::accent2() const { return accent_of(value(Opt::accent)).b; }
+std::uint32_t Settings::accent() const { return ui::accent_in(ui::pal(), value(Opt::accent)).a; }
+std::uint32_t Settings::accent2() const { return ui::accent_in(ui::pal(), value(Opt::accent)).b; }
 
 std::vector<std::string> Settings::shell_command() const {
     if (value(Opt::shell) == "login") return {};
@@ -229,9 +241,7 @@ Settings Settings::parse(std::string_view text, const Settings& base, Report* re
                 }
                 const auto c = std::ranges::find_if(o->choices, [&](const Choice& x) { return val == x.value; });
                 if (c == o->choices.end()) {
-                    std::string can;
-                    for (const auto& x : o->choices) can += (can.empty() ? "" : " | ") + std::string(x.value);
-                    r.problems.push_back(sec + "." + key + ": '" + val + "' isn't one of " + can);
+                    r.problems.push_back(sec + "." + key + ": '" + val + "' isn't one of " + choices_text(*o));
                     continue;
                 }
                 if (pinned_all && sec == "mouse") continue;  // (see pinned_all)
@@ -273,9 +283,7 @@ std::string Settings::render() const {
             if (std::string_view(opts[o].section) != sec.key) continue;
             if (!any) out << "\n" << sec.key << " {\n";
             any = true;
-            std::string can;
-            for (const auto& c : opts[o].choices) can += (can.empty() ? "" : " | ") + std::string(c.value);
-            out << "  # " << opts[o].label << ": " << can << "\n";
+            out << "  # " << opts[o].label << ": " << choices_text(opts[o]) << "\n";
             // a default is written commented out: it isn't your choice, and if
             // zero's default changes, you get the new one -- only what you
             // picked is pinned

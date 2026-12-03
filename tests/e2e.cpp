@@ -1058,6 +1058,60 @@ int main() {
             b.drain();
         }
 
+        section("✦ themes: the gallery tries each on live, ↵ keeps it, esc goes back");
+        {
+            const auto logo_bg = [&] {  // the bar's own ground, just past the window pill (▾ closed, ✕ open)
+                const int r = b.bar_row();
+                int c = b.column_of(r, "▾ ");
+                if (c <= 0) c = b.column_of(r, "✕ ");
+                return c > 0 ? b.bg_at(r, c + 1) : 0u;
+            };
+            const std::uint32_t mocha = logo_bg();
+            EXPECT(mocha == 0x181825, "the bar isn't in zero's own colours to start: %06x", mocha);
+            b.type(kPrefix);
+            b.type("o");
+            EXPECT(b.until([&] { return b.screen_has("Prefix key") && b.screen_has("Theme"); }), "no Theme on the settings page");
+            b.type("\x1b[B");
+            b.type("\x1b[B");
+            b.drain(60);
+            b.type("\r");
+            EXPECT(b.until([&] { return b.screen_has(" themes ") && b.screen_has("type to filter"); }), "↵ on Theme didn't open the gallery");
+            if (std::getenv("ZERO_E2E_DEBUG")) b.dump();
+            b.type("gruvbox dark");
+            EXPECT(b.until([&] { return b.screen_has("Gruvbox Dark") && b.screen_has("of "); }), "filtering didn't narrow the gallery");
+            // zero already wears it (a preview), before it's kept
+            EXPECT(b.until([&] { return logo_bg() != mocha && logo_bg() != 0; }, 3000), "trying a theme on didn't recolour zero");
+            EXPECT(read_config().find("theme gruvbox") == std::string::npos, "a theme only tried on was saved");
+            if (std::getenv("ZERO_E2E_DEBUG")) b.dump();
+            b.type("\r");
+            EXPECT(b.until([&] { return b.screen_has("Theme: Gruvbox Dark"); }), "↵ didn't keep the theme: '%s'", b.bar().c_str());
+            EXPECT(b.until([&] { return read_config().find("\n  theme gruvbox-dark\n") != std::string::npos; }), "the theme wasn't saved:\n%s",
+                   read_config().c_str());
+            b.drain(300);  // (the cross-fade lands)
+            const std::uint32_t gruv = logo_bg();
+            EXPECT(gruv != mocha, "the kept theme didn't stay");
+            // try another on, then esc: back to the kept one
+            b.type("\r");
+            EXPECT(b.until([&] { return b.screen_has(" themes "); }), "the gallery didn't open again");
+            b.type("\x1b[B");
+            b.type("\x1b[B");
+            b.type("\x1b[B");
+            EXPECT(b.until([&] { return logo_bg() != gruv; }, 3000), "↓ didn't try the next theme on");
+            b.type("\x1b");
+            EXPECT(b.until([&] { return b.screen_has("Prefix key"); }), "esc didn't go back to settings");
+            EXPECT(b.until([&] { return logo_bg() == gruv; }, 3000), "esc didn't put the kept theme back: %06x", logo_bg());
+            // and home again, by name
+            b.type("\r");
+            EXPECT(b.until([&] { return b.screen_has(" themes "); }), "the gallery didn't open a third time");
+            b.type("zero");
+            b.drain(100);
+            b.type("\r");
+            EXPECT(b.until([&] { return logo_bg() == mocha; }, 3000), "back to zero's own didn't restore its colours: %06x", logo_bg());
+            b.type("\x1b");
+            b.type("\x1b");
+            b.drain();
+        }
+
         section("live previews: the tab's real screen, in colour; under the list when narrow");
         {
             Term n({zero_bin(), "open", "narrow"}, 58, 30);  // too narrow to stage: the classic menu

@@ -7,6 +7,7 @@ add_executable(zero_tests
     outer_test.cpp
     ui_test.cpp
     config_test.cpp
+    theme_test.cpp
     ${PROJECT_SOURCE_DIR}/src/client/keys.cpp
     ${PROJECT_SOURCE_DIR}/src/client/outer.cpp
     ${PROJECT_SOURCE_DIR}/src/client/settings.cpp

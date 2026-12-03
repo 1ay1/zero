@@ -1,4 +1,4 @@
-// zero's overlays, drawn with maya. Catppuccin Mocha throughout.
+// zero's overlays, drawn with maya, in the live theme.
 
 #include <algorithm>
 #include <cstdlib>
@@ -8,6 +8,7 @@
 #include "zero/client/keys.hpp"
 #include "zero/ui/fuzzy.hpp"
 #include "zero/ui/overlay.hpp"
+#include "zero/ui/theme.hpp"
 
 namespace zero::ui {
 std::string fit_path(std::string_view path, int w);  // inline.hpp (its Style would clash with maya's here)
@@ -20,26 +21,19 @@ using namespace maya::dsl;
 
 namespace {
 
-// ── palette (Catppuccin Mocha) ────────────────────────────────────────────
+// ── palette (the live theme's: theme.hpp) ────────────────────────────────────
 namespace c {
-constexpr auto crust    = Color::hex(0x11111b);
-constexpr auto mantle   = Color::hex(0x181825);
-constexpr auto base     = Color::hex(0x1e1e2e);
-constexpr auto surface0 = Color::hex(0x313244);
-constexpr auto surface1 = Color::hex(0x45475a);
-constexpr auto overlay0 = Color::hex(0x6c7086);
-constexpr auto overlay1 = Color::hex(0x7f849c);
-constexpr auto subtext0 = Color::hex(0xa6adc8);
-constexpr auto text     = Color::hex(0xcdd6f4);
-constexpr auto mauve    = Color::hex(0xcba6f7);
-constexpr auto pink     = Color::hex(0xf5c2e7);
-constexpr auto blue     = Color::hex(0x89b4fa);
-constexpr auto sapphire = Color::hex(0x74c7ec);
-constexpr auto teal     = Color::hex(0x94e2d5);
-constexpr auto green    = Color::hex(0xa6e3a1);
-constexpr auto yellow   = Color::hex(0xf9e2af);
-constexpr auto peach    = Color::hex(0xfab387);
-constexpr auto red      = Color::hex(0xf38ba8);
+struct Live {
+    std::uint32_t Palette::* slot;
+    operator Color() const {
+        const std::uint32_t v = pal().*slot;
+        return Color::rgb(static_cast<std::uint8_t>(v >> 16), static_cast<std::uint8_t>(v >> 8), static_cast<std::uint8_t>(v));
+    }
+};
+constexpr Live crust{&Palette::crust}, mantle{&Palette::mantle}, base{&Palette::base}, surface0{&Palette::surface0},
+    surface1{&Palette::surface1}, overlay0{&Palette::overlay0}, overlay1{&Palette::overlay1}, subtext0{&Palette::subtext0},
+    text{&Palette::text}, mauve{&Palette::mauve}, pink{&Palette::pink}, blue{&Palette::blue}, sapphire{&Palette::sapphire},
+    teal{&Palette::teal}, green{&Palette::green}, yellow{&Palette::yellow}, peach{&Palette::peach}, red{&Palette::red};
 }  // namespace c
 
 Style ink(Color col) { return Style{}.with_fg(col); }

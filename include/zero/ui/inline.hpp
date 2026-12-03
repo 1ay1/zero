@@ -44,6 +44,8 @@ enum class Hit : std::uint8_t {
     zoom_to,        // zoomed: a tab's chip on the dock, index = item
     card,           // a window's preview: one of its tabs' cards, index = item (a click opens it)
     native_setup,   // settings: set up the terminal's native scrollback (or copy how)
+    theme,          // the gallery: a theme's row, index = its place in the filtered list
+    btn_theme,      // settings: the theme's name -- opens the gallery
 };
 struct Target {
     Hit hit = Hit::none;
@@ -160,7 +162,7 @@ struct BarView {
 [[nodiscard]] Canvas bar(const BarView& v, int width);
 
 // ── the panel ─────────────────────────────────────────────────────────────
-enum class PanelMode : std::uint8_t { list, input_new, input_rename, confirm_close, keys, settings, search };
+enum class PanelMode : std::uint8_t { list, input_new, input_rename, confirm_close, keys, settings, search, themes };
 
 /// One search result: a window, a tab, an action or a setting -- with what
 /// clicking it (or ↵) does, so every kind runs through the same path.
@@ -175,12 +177,15 @@ struct Found {
 };
 
 /// One row of the ⚙ page.
+/// A choice's target index: row * kChoiceStride + choice (the themes run to hundreds).
+inline constexpr int kChoiceStride = 1024;
 struct SettingRow {
     std::string section;  // its group's title (a header shows where it changes)
     std::string label, help;
     std::vector<std::string> choices;
     int picked = 0;
     std::vector<std::uint32_t> swatches;  // per choice, for colour options
+    std::vector<std::uint32_t> strip;     // a theme: the picked one's colours (a ramp of swatches, ‹ name ›)
 };
 
 struct PanelView {
@@ -207,6 +212,9 @@ struct PanelView {
     const proto::ScreenShot* here = nullptr;  // this terminal's own screen (until the server's previews arrive)
     bool card = false;             // (internal) the floating list: no preview of its own
     const std::vector<Machine>* machines = nullptr;
+    // themes mode (the gallery): `input` filters, `selected` / `scroll` index `themes`
+    const std::vector<int>* themes = nullptr;  // indices into ui::themes(), as filtered
+    int theme_saved = 0;                       // the one in the file (✓)
 };
 /// Where things go in a panel of `width` x `height`, at any width: wide,
 /// the list on the left and a live preview of the screen beside it; narrow,

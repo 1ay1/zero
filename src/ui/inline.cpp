@@ -2,6 +2,7 @@
 // views themselves are laid out with maya (view.cpp) and rasterized here.
 
 #include "zero/ui/inline.hpp"
+#include "zero/ui/theme.hpp"
 
 #include <algorithm>
 
@@ -46,14 +47,6 @@ void put_utf8(std::string& out, char32_t cp) {
 int cp_width(char32_t cp) {
     const int w = toe::term::codepoint_width(cp);
     return w <= 0 ? 0 : w;
-}
-
-std::uint32_t mix(std::uint32_t a, std::uint32_t b, float t) {
-    const auto ch = [&](int sh) {
-        const float x = static_cast<float>((a >> sh) & 255), y = static_cast<float>((b >> sh) & 255);
-        return static_cast<std::uint32_t>(x + (y - x) * t + 0.5f) << sh;
-    };
-    return ch(16) | ch(8) | ch(0);
 }
 
 }  // namespace
@@ -224,8 +217,8 @@ void Canvas::invert(int x, int y) {
     if (x < 0 || y < 0 || x >= w_ || y >= h_) return;
     auto& st = cells_[static_cast<std::size_t>(y * w_ + x)].st;
     std::swap(st.fg, st.bg);
-    if (st.fg == proto::kDefaultColor) st.fg = 0x1e1e2e;  // (the defaults, reversed: something visible)
-    if (st.bg == proto::kDefaultColor) st.bg = 0xcdd6f4;
+    if (st.fg == proto::kDefaultColor) st.fg = pal().base;  // (the defaults, reversed: something visible)
+    if (st.bg == proto::kDefaultColor) st.bg = pal().text;
 }
 
 void Canvas::underline(int x, int y) {
@@ -264,8 +257,8 @@ void Canvas::shade(int x, int y, int w, int h, std::uint32_t into, float t) {
     for (int r = std::max(y, 0); r < std::min(y + h, h_); ++r)
         for (int c = std::max(x, 0); c < std::min(x + w, w_); ++c) {
             auto& st = cells_[static_cast<std::size_t>(r * w_ + c)].st;
-            const std::uint32_t fg = st.fg == proto::kDefaultColor ? 0xcdd6f4 : st.fg;  // the terminal's defaults, as Mocha
-            const std::uint32_t bg = st.bg == proto::kDefaultColor ? 0x1e1e2e : st.bg;
+            const std::uint32_t fg = st.fg == proto::kDefaultColor ? pal().text : st.fg;  // the terminal's defaults, as the theme's
+            const std::uint32_t bg = st.bg == proto::kDefaultColor ? pal().base : st.bg;
             st.fg = mix(fg, into, t);
             st.bg = mix(bg, into, t);
         }

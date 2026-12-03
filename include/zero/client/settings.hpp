@@ -8,7 +8,8 @@
 // one named block per section, every value a word --
 //
 //     look {
-//       accent mauve     # mauve | blue | teal | ...
+//       theme gruvbox-dark  # zero, or any of maya's schemes
+//       accent mauve        # mauve | blue | teal | ...
 //       motion on
 //     }
 //
@@ -39,7 +40,7 @@ struct Option {
 };
 
 // In the page's order: grouped by section.
-enum class Opt : int { mode, prefix, accent, motion, bar, clock, mouse, wheel, new_tab, shell, confirm, notify, count };
+enum class Opt : int { mode, prefix, theme, accent, motion, bar, clock, mouse, wheel, new_tab, shell, confirm, notify, count };
 
 /// Every option, in the order the page shows them.
 [[nodiscard]] const std::vector<Option>& options();
@@ -59,8 +60,9 @@ struct Settings {
 
     // what the rest of zero asks
     [[nodiscard]] bool fullscreen() const { return value(Opt::mode) == "fullscreen"; }
-    [[nodiscard]] std::uint32_t accent() const;
+    [[nodiscard]] std::uint32_t accent() const;   // in the live palette (ui::pal())
     [[nodiscard]] std::uint32_t accent2() const;  // the gradient's other end
+    [[nodiscard]] int theme() const { return get(Opt::theme); }  // an index into ui::themes()
     [[nodiscard]] char prefix() const { return value(Opt::prefix)[0]; }
     [[nodiscard]] bool pinned() const { return value(Opt::bar) == "bottom"; }
     [[nodiscard]] bool clock() const { return value(Opt::clock) == "on"; }
