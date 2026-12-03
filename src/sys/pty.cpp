@@ -21,6 +21,20 @@ namespace {
 std::string login_shell() {
     if (const char* s = std::getenv("SHELL"); s && *s) return s;
     if (const passwd* pw = ::getpwuid(::getuid()); pw && pw->pw_shell && *pw->pw_shell) return pw->pw_shell;
+    // a static build can't ask NSS: the file, as most systems keep it
+    std::ifstream f("/etc/passwd");
+    const std::string uid = std::to_string(::getuid());
+    for (std::string line; std::getline(f, line);) {
+        std::size_t a = 0;
+        std::string fields[7];
+        for (int i = 0; i < 7; ++i) {
+            const std::size_t b = i == 6 ? line.size() : line.find(':', a);
+            if (b == std::string::npos) break;
+            fields[i] = line.substr(a, b - a);
+            a = b + 1;
+        }
+        if (fields[2] == uid && !fields[6].empty()) return fields[6];
+    }
     return "/bin/sh";
 }
 }  // namespace

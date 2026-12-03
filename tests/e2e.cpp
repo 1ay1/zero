@@ -1161,10 +1161,13 @@ int main() {
             EXPECT(pr > n.find_row("New window") && pc > 0, "the preview should sit under the list when narrow");
             EXPECT(pc > 0 && n.until([&] { return n.fg_at(pr, pc - 1) == 0xff0000; }, 1500),
                    "the preview lost the colour, or the fade never settled (fg %06x)", pc > 0 ? n.fg_at(pr, pc - 1) : 0);
-            // ␣ zooms: the tab takes the WHOLE window (even from this small menu), ↑↓ flips, ␣ goes back
+            // ␣ zooms: the tab takes the WHOLE window (even from this small menu), ↑↓ flips, ␣ goes back --
+            // on the terminal's alternate screen: your screen and scrollback aren't touched by a line
+            const int hist_before_zoom = n.history_rows();
             n.type(" ");
             EXPECT(n.until([&] { return n.screen_has("↵ open") && !n.screen_has("New window"); }),
                    "space didn't zoom the preview");
+            EXPECT(n.on_alt(), "inline, zooming should use the terminal's alternate screen");
             n.drain(100);
             if (std::getenv("ZERO_E2E_DEBUG")) n.dump();
             EXPECT(n.row(0).find("⚡") != std::string::npos && n.row(0).find(" › ") != std::string::npos,
@@ -1184,6 +1187,9 @@ int main() {
             n.type(" ");
             EXPECT(n.until([&] { return n.screen_has("New window"); }), "space didn't go back to the list");
             n.drain(100);
+            EXPECT(!n.on_alt() && n.history_rows() == hist_before_zoom, "unzoomed, your screen should be back, scrollback untouched (%d -> %d)",
+                   hist_before_zoom, n.history_rows());
+            EXPECT(n.screen_has("RED-TEXT"), "unzoomed, what was on screen didn't come back");
             EXPECT(!n.screen_has("↵ open  esc back"), "unzoomed, the dock should be gone");
             // resizing with the menu open keeps it open, laid out for the new width
             n.resize(110, 30);

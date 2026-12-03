@@ -164,6 +164,14 @@ public:
     /// wheel tick away -- and the program's rows are painted where they
     /// belong. Empty if there's nothing to adopt.
     [[nodiscard]] std::string adopt();
+    /// Inline, zero needs the whole window for a moment (a zoomed preview,
+    /// its history view): onto the terminal's alternate screen, where it
+    /// paints over nothing of yours -- your screen and scrollback aren't
+    /// touched, not by a line -- and off it again, which puts back exactly
+    /// what was there. (Not when the window's already on it: fullscreen, or
+    /// a program's own full screen.) Program output is held meanwhile.
+    [[nodiscard]] std::string set_covered(bool on);
+    [[nodiscard]] bool covered() const noexcept { return covered_; }
 
 private:
     /// Tell the terminal the keyboard modes in effect (kitty flags, xterm
@@ -183,6 +191,8 @@ private:
     bool capture_ = false;
     bool pinned_ = false;
     bool fullscreen_ = false;
+    bool covered_ = false;
+    int cover_bar_ = -1;  // where the bar was on your screen, under the cover
     int foreign_ = 0;                 // foreign rows when last counted
     std::uint64_t foreign_pushed_ = 0;  // the mirror's pushed_rows() then
 };

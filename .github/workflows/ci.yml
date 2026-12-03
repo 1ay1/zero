@@ -1,0 +1,64 @@
+name: ci
+
+# zero needs GCC >= 16 (C++26 reflection). Arch ships it, so everything
+# builds in an Arch container: tests on every push, and on a tag, static
+# binaries for x86_64 and aarch64 attached to the GitHub release (what
+# install.sh and `zero ssh` hand out).
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    steps:
+      - name: toolchain
+        run: pacman -Syu --noconfirm --needed base-devel gcc cmake ninja git bash
+      - uses: actions/checkout@v4
+        with: { submodules: recursive }
+      - name: build
+        run: |
+          git config --global --add safe.directory '*'
+          cmake --preset release
+          cmake --build --preset release -j"$(nproc)"
+      - name: unit tests
+        run: ./build/release/tests/zero_tests
+      - name: end-to-end
+        run: timeout 600 ./build/release/tests/zero_e2e
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: test
+    strategy:
+      matrix:
+        include:
+          - { arch: x86_64,  runner: ubuntu-latest }
+          - { arch: aarch64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    container: ${{ matrix.arch == 'x86_64' && 'archlinux:latest' || 'menci/archlinuxarm:latest' }}
+    steps:
+      - name: toolchain
+        run: pacman -Syu --noconfirm --needed base-devel gcc cmake ninja git
+      - uses: actions/checkout@v4
+        with: { submodules: recursive }
+      - name: static build
+        run: |
+          git config --global --add safe.directory '*'
+          cmake -S . -B out -G Ninja -DCMAKE_BUILD_TYPE=Release -DZERO_STATIC=ON -DZERO_BUILD_TESTS=OFF
+          cmake --build out -j"$(nproc)" --target zero
+          strip out/zero
+          ./out/zero version
+          cp out/zero zero-linux-${{ matrix.arch }}
+          sha256sum zero-linux-${{ matrix.arch }} > zero-linux-${{ matrix.arch }}.sha256
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            zero-linux-${{ matrix.arch }}
+            zero-linux-${{ matrix.arch }}.sha256

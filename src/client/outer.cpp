@@ -224,7 +224,13 @@ std::string Outer::detach() {
     // Drop the region (homes the cursor), then clear the bar's row and leave
     // the cursor on it: the shell's prompt goes right under the program's
     // last line, inline, wherever that is.
-    std::string out = "\x1b[?2026l\x1b[r";
+    std::string out = "\x1b[?2026l";
+    if (covered_) {  // (off zero's cover first: your screen, as it was)
+        out += "\x1b[?1049l";
+        covered_ = false;
+        bar_ = cover_bar_;
+    }
+    out += "\x1b[r";
     out += cup((bar_ >= 0 ? bar_ : want_bar_row()) + 1, 1);
     out += "\x1b[0m\x1b[2K";
     return out;
@@ -586,7 +592,7 @@ std::string Outer::frame(std::string body) const {
 }
 
 std::string Outer::restore_rows(int top, int bottom) const {
-    top = std::max(top, fullscreen_ ? 0 : foreign());  // (never over what the terminal showed before zero)
+    top = std::max(top, fullscreen_ || covered_ ? 0 : foreign());  // (never over what the terminal showed before zero)
     if (top > bottom) return {};
     return term::paint_rows(*m_, top, std::min(bottom, full_.rows - 1));
 }
@@ -604,7 +610,7 @@ int Outer::foreign() const {
 
 std::string Outer::adopt() {
     const int f = foreign();
-    if (f <= 0 || fullscreen_ || !m_) return {};
+    if (f <= 0 || fullscreen_ || covered_ || !m_) return {};
     // At the region's last row, f line feeds: the terminal scrolls the region
     // (top-anchored: into its scrollback) -- the foreign rows go up, kept.
     // Then the program's rows, as the mirror has them, where they belong.
@@ -614,6 +620,26 @@ std::string Outer::adopt() {
     set_foreign(0);
     out += term::paint_rows(*m_, 0, pr - 1) + ui_end();
     bar_ver_ = ~0ull;
+    return out;
+}
+
+std::string Outer::set_covered(bool on) {
+    if (on == covered_) return {};
+    if (on) {
+        if (fullscreen_ || !m_ || m_->screen.on_alt_screen()) return {};  // the window's already zero's to paint
+        covered_ = true;
+        cover_bar_ = bar_;
+        bar_ver_ = ~0ull;
+        return "\x1b[?1049h\x1b[H\x1b[2J";
+    }
+    covered_ = false;
+    // your screen, as it was (the terminal kept it); the region and keyboard
+    // as zero had them (some terminals keep those per screen)
+    std::string out = "\x1b[?1049l" + region_keeping_cursor();
+    bar_ = cover_bar_;
+    bar_ver_ = ~0ull;
+    kb_sent_ = {-1, -1};
+    out += sync_keyboard();
     return out;
 }
 

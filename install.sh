@@ -1,0 +1,54 @@
+#!/bin/sh
+# zero: install the latest release into ~/.local/bin (no root, no compiler).
+#
+#   curl -fsSL https://raw.githubusercontent.com/1ay1/zero/main/install.sh | sh
+#
+# ZERO_VERSION=v0.2.0 picks a release; ZERO_BIN=/usr/local/bin puts it elsewhere.
+set -eu
+
+repo=1ay1/zero
+bin=${ZERO_BIN:-$HOME/.local/bin}
+version=${ZERO_VERSION:-latest}
+
+case "$(uname -s)" in
+    Linux) ;;
+    *) echo "zero: prebuilt binaries are Linux-only for now; build from source: https://github.com/$repo" >&2; exit 1 ;;
+esac
+case "$(uname -m)" in
+    x86_64 | amd64) arch=x86_64 ;;
+    aarch64 | arm64) arch=aarch64 ;;
+    *) echo "zero: no prebuilt binary for $(uname -m); build from source: https://github.com/$repo" >&2; exit 1 ;;
+esac
+
+asset=zero-linux-$arch
+if [ "$version" = latest ]; then
+    url=https://github.com/$repo/releases/latest/download/$asset
+else
+    url=https://github.com/$repo/releases/download/$version/$asset
+fi
+
+fetch() {
+    if command -v curl >/dev/null 2>&1; then curl -fsSL "$1" -o "$2"
+    elif command -v wget >/dev/null 2>&1; then wget -qO "$2" "$1"
+    else echo "zero: need curl or wget" >&2; exit 1; fi
+}
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+echo "zero: downloading $asset ($version)"
+fetch "$url" "$tmp/zero"
+fetch "$url.sha256" "$tmp/zero.sha256"
+want=$(cut -d' ' -f1 "$tmp/zero.sha256")
+have=$( (sha256sum "$tmp/zero" 2>/dev/null || shasum -a 256 "$tmp/zero") | cut -d' ' -f1)
+if [ "$want" != "$have" ]; then
+    echo "zero: checksum mismatch -- not installing" >&2
+    exit 1
+fi
+chmod +x "$tmp/zero"
+mkdir -p "$bin"
+mv "$tmp/zero" "$bin/zero"
+echo "zero: installed $("$bin/zero" version) → $bin/zero"
+case ":$PATH:" in
+    *":$bin:"*) echo "zero: run \`zero\` to start" ;;
+    *) echo "zero: add $bin to your PATH, then run \`zero\`" ;;
+esac

@@ -339,8 +339,19 @@ int ssh(const std::string& host_arg, const std::string& name_arg, const std::str
         const int rc = run_ssh(copy, self, nullptr);
         ::close(self);
         if (rc != 0) {
-            std::fprintf(stderr, "zero: install failed (is the remote the same OS/arch? build with -DZERO_STATIC=ON)\n");
-            return 1;
+            // ours doesn't run there (another arch, an older libc): the static
+            // release for its arch, fetched by the machine itself
+            std::fprintf(stderr, "\x1b[2m[zero]\x1b[0m this build doesn't run on %s; fetching the release for it\n", host.c_str());
+            auto fetch = mux;
+            fetch.insert(fetch.end(),
+                         {host, "rm -f ~/.local/bin/zero.tmp; "
+                                "curl -fsSL https://raw.githubusercontent.com/1ay1/zero/main/install.sh 2>/dev/null | sh >/dev/null 2>&1 || "
+                                "wget -qO- https://raw.githubusercontent.com/1ay1/zero/main/install.sh 2>/dev/null | sh >/dev/null 2>&1; "
+                                "~/.local/bin/zero version >/dev/null"});
+            if (run_ssh(fetch, -1, nullptr) != 0) {
+                std::fprintf(stderr, "zero: couldn't install zero on %s (no prebuilt binary for it, or no internet there)\n", host.c_str());
+                return 1;
+            }
         }
         where = "~/.local/bin/zero";
     }

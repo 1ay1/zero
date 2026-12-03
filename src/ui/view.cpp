@@ -478,11 +478,11 @@ Element keys_view(const PanelView& v, int inner_w, int rows) {
     };
     mouse_line("click", "a tab to switch · ＋ for a new tab · ⚡ for windows");
     mouse_line("a tab", "drag: reorder · middle-click / hover ✕: close · double-click: rename");
-    mouse_line("wheel", "scrollback (fullscreen: the tab's history) · over the tabs: switch");
-    mouse_line("the preview", "click (or space) to see it big; ↑↓ flips through every tab");
+    mouse_line("wheel", "your terminal's own scrollback · over the tabs: switch");
+    mouse_line("␣ in the menu", "zoom: a tab real size (←→ flips) · a window: all its tabs as cards (arrows walk)");
     mouse_line("drag · 2× · 3×", "select text, a word, a line: copied · shift+drag: your terminal's");
     mouse_line("panes", "click: type in it · 2×: zoom · drag a border to resize, 2× on it: even");
-    mouse_line("✦ Settings", "inline or fullscreen, colours, prefix, clock, mouse, shell …");
+    mouse_line("✦ Settings", "616 themes, inline or fullscreen, accent, prefix, clock, mouse …");
     for (const auto& b : keys::bindings()) {
         if (b.name == "redraw") continue;  // rarely needed; it's in find
         std::string ks;

@@ -14,6 +14,19 @@ $ zero ssh box    # the same on another machine (installs zero there if needed)
 $ zero ssh        # pick from the machines you've been to
 ```
 
+## Install
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/1ay1/zero/main/install.sh | sh
+```
+
+One static binary for Linux (x86_64, aarch64) into `~/.local/bin` -- no
+root, nothing else to install. `zero ssh host` puts it on other machines for
+you. Building it yourself needs GCC 16 (C++26 reflection): `cmake --preset
+release && cmake --build --preset release`.
+
+What zero is for, and the rules it keeps: [VISION.md](VISION.md).
+
 ## From anywhere
 
 Your windows live on the machine that runs them; ssh is how you reach them

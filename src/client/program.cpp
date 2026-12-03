@@ -572,7 +572,7 @@ void draw_panel(Model& m, Fx& fx) {
     v.settings_path = spath;
     v.settings_problem = m.config_problem;
     v.term_name = m.term_name;
-    v.native_state = m.native == Model::Native::none ? 0
+    v.native_state = m.native == Model::Native::none || m.settings.mouse_auto() ? 0  // auto: nothing to set up, it's all native
                      : m.kitty == Model::KittyRc::ok ? 3
                      : m.kitty == Model::KittyRc::asking ? 2
                                                          : 1;
@@ -705,8 +705,13 @@ void close_panel(Model& m, Fx& fx) {
     m.hover = {};
     m.anim = 0;
     m.zoom = false;
+    m.zoom_win = m.zoom_parent = -1;
+    if (m.outer.covered()) {  // zoomed inline: off the cover, your screen exactly as it was
+        fx.out += m.outer.set_covered(false);
+        m.panel_h = 0;
+    }
     fx.out += m.outer.ui_begin();
-    fx.out += m.outer.restore_rows(m.panel_top, m.panel_top + m.panel_h - 1);
+    if (m.panel_h > 0) fx.out += m.outer.restore_rows(m.panel_top, m.panel_top + m.panel_h - 1);
     fx.out += m.outer.ui_end();
     m.panel_h = 0;
     m.panel_cv = {};
@@ -831,7 +836,18 @@ void set_zoom(Model& m, bool on, Fx& fx) {
         }
     }
     if (on) start_fade(m, fx);  // the tab rises out of the dark
-    if (on) fx.out += m.outer.adopt();  // (every row: the terminal's go up into its scrollback, kept)
+    // the whole window, for a moment: inline, on the terminal's alternate
+    // screen -- yours (and its scrollback) isn't touched by a line, and comes
+    // back exactly as it was
+    if (on) {
+        const std::string cover = m.outer.set_covered(true);
+        fx.out += cover.empty() ? m.outer.adopt() : cover;
+        if (!cover.empty()) m.panel_cv = {};
+    } else if (m.outer.covered()) {
+        fx.out += m.outer.set_covered(false);
+        m.panel_cv = {};
+        m.panel_h = 0;
+    }
     draw(m, fx);  // (which moves the bar to the bottom, or back)
 }
 
@@ -1266,7 +1282,7 @@ void refresh_found(Model& m) {
     act("Search this tab's history", "every match lit, n/N to jump", key(A::history));
     act("Keys & mouse", "what everything does", {Hit::btn_keys, -1});
     act("Settings", "colours, prefix, bar, mouse, …", {Hit::btn_settings, -1});
-    if (m.native != Model::Native::none && m.kitty != Model::KittyRc::ok)
+    if (m.native != Model::Native::none && m.kitty != Model::KittyRc::ok && !m.settings.mouse_auto())
         act("Set up native scrolling", "the wheel scrolls " + m.term_name + "'s own scrollback, clicks keep working", {Hit::native_setup, -1});
     act("Redraw", "repaint the screen", key(A::redraw));
 
@@ -2048,8 +2064,9 @@ void take_mouse(Model& m, Fx& fx) {
 bool holds_mouse(const Model& m) {
     if (m.settings.mouse()) return true;            // Mouse = zero
     if (!m.settings.mouse_auto()) return false;     // Mouse = terminal
-    return m.outer.fullscreen() || m.split || m.settings.wheel_zero() || m.outer.program_wants_mouse() ||
-           m.kitty == Model::KittyRc::ok;
+    // (not for kitty's native scroll either: idle, the wheel AND the drag are
+    // the terminal's own -- a held mouse would make selection zero's)
+    return m.outer.fullscreen() || m.split || m.settings.wheel_zero() || m.outer.program_wants_mouse();
 }
 
 /// Hold the mouse or let the terminal have it, as things are now.
@@ -2813,7 +2830,8 @@ void live_mouse(Model& m, const Mouse& ev, std::string& out, Fx& fx) {
                 if (m.native == Model::Native::wezterm)
                     fx.cmds.push_back(Cmd::after("native-probe", std::chrono::milliseconds(1500), Pulse{0, false, false, true}));
             }
-            if (m.native != Model::Native::none && m.kitty != Model::KittyRc::ok && !m.kitty_hint && m.native_asked_ms) {
+            if (m.native != Model::Native::none && m.kitty != Model::KittyRc::ok && !m.kitty_hint && m.native_asked_ms &&
+                !m.settings.mouse_auto()) {
                 m.kitty_hint = true;
                 toast(m, "✦ Settings › Set up native scrolling: clicks keep working while scrolled", fx);
             }
@@ -3158,7 +3176,7 @@ void program_output(Model& m, std::string_view bytes, Fx& fx) {
     if (m.native_up > 0 && bytes.find("\x1b[3J") != std::string_view::npos) m.native_up = 0;
     // Mid-frame (the program began a synchronized update and hasn't ended
     // it): let it finish, or the terminal would sit frozen behind the menu.
-    if ((m.open || m.history) && m.outer.screen().sync_active()) {
+    if ((m.open || m.history) && m.outer.screen().sync_active() && !m.outer.covered()) {
         fx.out += m.outer.program(bytes);
         if (!m.outer.screen().sync_active()) {  // done: the menu goes back on top
             if (m.open) draw(m, fx);
