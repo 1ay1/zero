@@ -5,6 +5,7 @@
 #include <fcntl.h>
 #include <pwd.h>
 #include <sys/ioctl.h>
+#include <poll.h>
 #include <termios.h>
 #include <unistd.h>
 
@@ -117,6 +118,17 @@ proto::Size tty_size(int fd) noexcept {
     winsize ws{};
     if (::ioctl(fd, TIOCGWINSZ, &ws) != 0 || ws.ws_col == 0 || ws.ws_row == 0) return {};
     return {ws.ws_col, ws.ws_row};
+}
+
+void drain_reports(int fd) noexcept {
+    char buf[4096];
+    for (int waited = 0; waited < 300;) {
+        pollfd p{fd, POLLIN, 0};
+        if (::poll(&p, 1, 40) <= 0) break;  // quiet: nothing more on its way
+        if (::read(fd, buf, sizeof buf) <= 0) break;
+        waited += 40;
+    }
+    ::tcflush(fd, TCIFLUSH);
 }
 
 RawMode::RawMode(int fd) : fd_{fd} {

@@ -1610,6 +1610,43 @@ void live_input(Model& m, std::string_view input, Fx& fx) {
                                     rest.find_first_of("ABCDHFPQRSZu~", 2) == std::string_view::npos && rest.find('m') == std::string_view::npos;
             if (!unfinished) out += *std::exchange(m.nested_held, std::nullopt);
         }
+        // Terminal reports that aren't typing: the attach-time cursor reply
+        // arriving late (ESC [ row ; col R), and the tail of a mouse report
+        // whose start was dropped (digits;digits;digits M) -- neither may
+        // reach the program as keys.
+        if (!m.in_paste) {
+            const auto report = [&](std::size_t from, std::string_view finals) -> std::size_t {
+                std::size_t j = from;
+                int fields = 0;
+                while (j < rest.size()) {
+                    std::size_t k = j;
+                    while (k < rest.size() && rest[k] >= '0' && rest[k] <= '9') ++k;
+                    if (k == j) return 0;
+                    ++fields;
+                    j = k;
+                    if (j < rest.size() && rest[j] == ';') {
+                        ++j;
+                        continue;
+                    }
+                    break;
+                }
+                return j < rest.size() && finals.find(rest[j]) != finals.npos ? j + 1 + (fields << 16) : 0;
+            };
+            if (m.now_ms < m.late_cpr_until && rest.starts_with("\x1b[")) {
+                if (const std::size_t r = report(2, "R"); r && (r >> 16) == 2) {
+                    i += r & 0xffff;
+                    m.late_cpr_until = 0;
+                    continue;
+                }
+            }
+            if (m.now_ms < m.mouse_tail_until && rest[0] >= '0' && rest[0] <= '9') {
+                if (const std::size_t r = report(0, "Mm"); r && static_cast<int>(r >> 16) == m.mouse_tail_fields) {
+                    i += r & 0xffff;
+                    m.mouse_tail_until = 0;
+                    continue;
+                }
+            }
+        }
         // A read can end in the middle of an escape sequence (⌃B from kitty
         // or neovim is ESC [ 98 ; 5 u, the end of a paste is ESC [ 201 ~).
         // Hold the start back until the rest arrives -- forwarded now, the
@@ -1748,7 +1785,11 @@ Cmd Client::update(Model& m, Stdin s) {
         // A lone ESC is the Esc key unless more follows at once; a half
         // sequence (ESC [ 9...) is surely more on its way, over ssh too.
         using namespace std::chrono_literals;
-        fx.cmds.push_back(Cmd::after("esc", m.key_rest.size() == 1 ? 25ms : 150ms, EscTimeout{}));
+        // A lone ESC is the Esc key unless more follows at once. The rest of
+        // a sequence already begun is surely on its way -- over ssh it can
+        // lag: give it time (a mouse report the most: it is never typing).
+        const auto wait = m.key_rest.size() == 1 ? 25ms : m.key_rest.starts_with("\x1b[<") ? 1000ms : 400ms;
+        fx.cmds.push_back(Cmd::after("esc", wait, EscTimeout{}));
     }
     return fx.done(m);
 }
@@ -1765,7 +1806,14 @@ Cmd Client::update(Model& m, EscTimeout) {
         }
         // live: a half sequence that never completed; give the program what it was
         std::string rest = std::exchange(m.key_rest, {});
-        if (!rest.starts_with("\x1b[<")) fx.send(proto::Input{std::move(rest)});
+        if (rest.starts_with("\x1b[<")) {
+            // dropped: should its tail turn up, it isn't typing either. The
+            // start had some of the b;x;y fields: the tail has the rest.
+            m.mouse_tail_until = m.now_ms + 3000;
+            m.mouse_tail_fields = 3 - static_cast<int>(std::ranges::count(rest, ';'));
+        } else {
+            fx.send(proto::Input{std::move(rest)});
+        }
         return fx.done(m);
     }
     std::string rest;

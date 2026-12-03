@@ -227,6 +227,7 @@ public:
         out += term::reset_modes();
         out += "\x1b]7777;zero;off\x1b\\";  // a zero outside (we were nested in its tab): we're gone
         sys::write_all(1, out.data(), out.size());
+        sys::drain_reports(0);  // mouse reports already on their way: not the shell's
         raw_.restore();
         if (!farewell_.empty()) std::fprintf(stderr, "\x1b[2m[zero]\x1b[0m %s\r\n", farewell_.c_str());
     }
@@ -262,7 +263,10 @@ namespace {
 /// briefly (0-based row; the last row if the terminal doesn't answer).
 /// Ask the terminal where the cursor is. Anything else that arrives meanwhile
 /// (you typing as zero reconnects) goes to `typed`, not into the void.
+bool got_cpr = false;  // the terminal answered the cursor query in time
+
 int cursor_row(proto::Size size, std::string& typed) {
+    got_cpr = false;
     sys::write_all(1, "\x1b[6n", 4);
     std::string got;
     for (int i = 0; i < 20; ++i) {  // up to ~400 ms
@@ -278,6 +282,7 @@ int cursor_row(proto::Size size, std::string& typed) {
             int row = 0;
             std::from_chars(got.data() + r + 2, got.data() + e, row);
             typed = got.substr(0, r) + got.substr(e + 1);
+            got_cpr = true;
             return std::clamp(row - 1, 0, size.rows - 1);
         }
     }
@@ -346,6 +351,7 @@ int attach(const AttachOptions& opt) {
         std::string setup = model.outer.attach(full, fs ? 0 : cursor_row(full, typed), fs);
         setup += "\x1b]7777;zero;on\x1b\\";  // a zero outside us (we're in one of its tabs, over ssh): steps aside
         model.key_rest = typed;  // typed while we connected: it goes first
+        if (!fs && !got_cpr) model.late_cpr_until = now_ms() + 5000;  // the reply may yet come: it isn't typing
         model.outer.set_pinned(model.settings.pinned());
         if (model.settings.mouse()) setup += model.outer.set_capture(true);  // the bar is clickable from the start
         sys::write_all(1, setup.data(), setup.size());

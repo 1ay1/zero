@@ -236,6 +236,7 @@ std::optional<Known> pick_host() {
         const std::string_view in(buf, got.size());
         const auto finish = [&](std::optional<Known> k) {
             out("\x1b[" + std::to_string(drawn - 1) + "F\r\x1b[J\x1b[?1000l\x1b[?1006l\x1b[?25h");
+            sys::drain_reports(0);
             return k;
         };
         const auto choose = [&](int i) -> std::optional<Known> {
@@ -363,12 +364,22 @@ int ssh(const std::string& host_arg, const std::string& name_arg, const std::str
         args.insert(args.end(), {"-t", host, cmd});
         const int rc = run_session(args);
         if (have_tty) ::tcsetattr(0, TCSANOW, &saved);  // whatever state the session left
-        if (rc != 255) return rc;  // you detached, closed the window, or zero said why
+        if (rc != 255) {  // you detached, closed the window, or zero said why
+            // mouse reports the terminal sent the remote zero as it left are
+            // still on their way: they're not your shell's
+            if (have_tty) {
+                sys::RawMode raw{0};
+                out("\x1b[?1003l\x1b[?1002l\x1b[?1000l\x1b[?1006l");
+                sys::drain_reports(0);
+            }
+            return rc;
+        }
 
         // The connection dropped. Your window is still running over there.
         reset_terminal();
         out("\r\n");
         sys::RawMode raw{0};
+        sys::drain_reports(0);  // the dead session's last reports
         int frame = 0, tries = 0;
         for (;;) {
             const int delay = tries == 0 ? 500 : std::min(1000 * tries, 5000);

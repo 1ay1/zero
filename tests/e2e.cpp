@@ -116,7 +116,10 @@ public:
         }
         raw_.append(buf, static_cast<std::size_t>(n));
         for (auto& c : toe::term::feed_output(model_, std::string_view(buf, static_cast<std::size_t>(n))))
-            if (auto* w = std::get_if<toe::WriteChild>(&c)) type(w->bytes);  // answer queries like a terminal
+            if (auto* w = std::get_if<toe::WriteChild>(&c)) {  // answer queries like a terminal
+                if (steady_clock::now() < mute_until_) held_ += w->bytes;  // (a slow one: later)
+                else type(w->bytes);
+            }
         return true;
     }
     void drain(int ms = 150) {
@@ -234,6 +237,13 @@ private:
     pid_t pid_ = -1;
     std::string raw_;
     bool exited_ = false;
+    steady_clock::time_point mute_until_{};
+    std::string held_;
+
+public:
+    /// A slow terminal: replies to queries are held for `ms`, then sent with send_held().
+    void mute_replies(int ms) { mute_until_ = steady_clock::now() + milliseconds(ms); }
+    void send_held() { type(std::exchange(held_, {})); }
 };
 
 constexpr char kPrefix[] = "\x02";
@@ -800,6 +810,53 @@ int main() {
     }
 
     {
+        section("no bytes leak: mouse reports in flight at exit, a late cursor reply, a mouse report split over a slow link");
+        // 1. moving the mouse as zero exits: the reports on their way must not reach the shell after it
+        {
+            Term l({"/bin/sh", "-c", std::string(zero_bin()) + " open leak; echo AFTER-ZERO; exec cat -v"});
+            EXPECT(l.wait_text("$"), "no prompt");
+            EXPECT(l.until([&] { return l.mouse_on(); }), "zero doesn't hold the mouse");
+            l.type(kPrefix);
+            l.type("d");
+            for (int k = 0; k < 400 && l.mouse_on(); ++k) {  // like a terminal: report until told to stop
+                l.type("\x1b[<35;" + std::to_string(10 + k % 50) + ";5M");
+                l.pump(1);
+            }
+            EXPECT(l.until([&] { return l.screen_has("AFTER-ZERO"); }), "zero didn't exit");
+            l.drain(300);
+            l.type("\r");
+            l.drain(300);
+            EXPECT(!l.screen_has("[<35"), "mouse reports leaked into the next program");
+            if (l.screen_has("[<35")) l.dump();
+        }
+        // 2. a slow terminal answers the cursor query after zero stopped waiting
+        {
+            Term s({"/bin/sh", "-c", "exec " + std::string(zero_bin()) + " open slow"});
+            s.mute_replies(600);
+            EXPECT(s.wait_text("$"), "no prompt");
+            s.drain(200);
+            s.send_held();  // the reply, late
+            s.drain(200);
+            s.type("echo TYPED\r");
+            EXPECT(s.until([&] { return s.count_rows("TYPED") >= 2; }), "typing doesn't work");
+            EXPECT(!s.screen_has("R echo") && !s.screen_has(";1R"), "the late cursor reply reached the shell");
+            // 3. a mouse report split by a slow link, its tail a second later
+            s.type("\x1b[<35;1");
+            s.drain(1300);
+            s.type("7;3M");
+            s.drain(300);
+            s.type("echo CLEAN\r");
+            EXPECT(s.until([&] { return s.count_rows("CLEAN") >= 2; }), "typing doesn't work after");
+            EXPECT(!s.screen_has("7;3M") && !s.screen_has(";3M"), "a split mouse report's tail reached the shell");
+            if (s.screen_has(";3M") || s.screen_has(";1R")) s.dump();
+            s.type(kPrefix);
+            s.type("x");
+            s.until([&] { return s.exited(); });
+        }
+        run_zero({"close", "leak"});
+    }
+
+    {
         section("split panes: ⌃B | and ⌃B -, each a shell; click to focus, drag a border, ⌃B x closes one");
         Term p({zero_bin(), "open", "panes"}, 100, 30);
         EXPECT(p.wait_text("$"), "no prompt");
@@ -1148,7 +1205,10 @@ int main() {
         run_zero({"kill-server"});
     }
 
-    std::filesystem::remove_all(sock_dir);
+    {
+        std::error_code ec;  // (the server may be removing its socket right now)
+        for (int k = 0; k < 5 && std::filesystem::remove_all(sock_dir, ec) == static_cast<std::uintmax_t>(-1); ++k) {}
+    }
     const auto ms = duration_cast<milliseconds>(steady_clock::now() - t_start).count();
     std::printf("%s (%lld ms)\n", failures ? "\x1b[31mFAILED\x1b[0m" : "\x1b[32mall e2e checks passed\x1b[0m",
                 static_cast<long long>(ms));

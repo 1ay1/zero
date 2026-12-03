@@ -63,6 +63,13 @@ bool set_pty_size(int master, proto::Size size) noexcept;
 
 [[nodiscard]] proto::Size tty_size(int fd) noexcept;
 
+/// After turning the terminal's reports off (mouse, focus): swallow what it
+/// already sent -- reports in flight would otherwise be read by the next
+/// program on this terminal (the shell) as typed junk like `[<35;12;5M`.
+/// Waits until the input has been quiet for 40 ms (at most 300 ms), then
+/// discards everything pending. `fd` must be in raw mode.
+void drain_reports(int fd) noexcept;
+
 /// Puts a tty in raw mode for its lifetime and restores it after.
 class RawMode {
 public:

@@ -82,6 +82,9 @@ struct Client {
         int scroll_off = 0, scroll_total = 0;
         bool history = false;            // the tab's history is shown (scrolled, or searching)
         bool split = false;              // the tab shown is split into panes (fullscreen while it is)
+        std::int64_t late_cpr_until = 0;    // the attach-time cursor reply may still arrive (not typing)
+        std::int64_t mouse_tail_until = 0;  // a split mouse report's start was dropped: its tail isn't typing
+        int mouse_tail_fields = 0;          // ...and how many b;x;y fields that tail has
         std::int64_t resize_until = 0;   // ⌃B Shift+arrow: more Shift+arrows until then keep resizing
         std::string find;                // searching the history for this
         bool find_typing = false;        // ...and it's being typed
