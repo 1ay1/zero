@@ -34,7 +34,7 @@ jobs:
         run: |
           useradd -m tester
           chown -R tester build
-          su tester -c 'timeout 600 ./build/release/tests/zero_e2e'
+          su tester -c "cd ~ && timeout 600 $PWD/build/release/tests/zero_e2e"
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
