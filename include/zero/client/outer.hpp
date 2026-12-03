@@ -151,6 +151,20 @@ public:
     [[nodiscard]] const toe::term::Model* model() const noexcept { return m_.get(); }
     [[nodiscard]] bool program_wants_mouse() const;
 
+    /// Inline, a new window starts right under your prompt, and the rows
+    /// above it are the terminal's -- what you had there before zero (a
+    /// neofetch, last command's output). zero never paints over them and
+    /// never erases them: as output scrolls, they go up into the
+    /// terminal's own scrollback like any line. Until then they're "foreign".
+    void set_foreign(int rows);
+    /// How many of the top rows are still foreign (0 once they scrolled off).
+    [[nodiscard]] int foreign() const;
+    /// zero needs the whole screen (the stage, zoom, its history view): the
+    /// foreign rows go up into the terminal's scrollback first -- kept, a
+    /// wheel tick away -- and the program's rows are painted where they
+    /// belong. Empty if there's nothing to adopt.
+    [[nodiscard]] std::string adopt();
+
 private:
     [[nodiscard]] std::string query(std::string_view q) const;
     void feed(std::string_view bytes);
@@ -164,6 +178,8 @@ private:
     bool capture_ = false;
     bool pinned_ = false;
     bool fullscreen_ = false;
+    int foreign_ = 0;                 // foreign rows when last counted
+    std::uint64_t foreign_pushed_ = 0;  // the mirror's pushed_rows() then
 };
 
 }  // namespace zero::client

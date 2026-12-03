@@ -208,19 +208,52 @@ std::string render_full(const toe::term::Model& m, const SnapshotOptions& opt) {
     std::string out;
     out.reserve(static_cast<std::size_t>(cols) * 4 * (static_cast<std::size_t>(rows) + 256));
 
+    if ((opt.in_place || opt.repaint) && !s.on_alt_screen()) {
+        // The terminal shows this tab already. in_place: its cursor is where the
+        // tab's is and the rows hold what they should (a fresh tab, started
+        // under your prompt; above it, yours from before, untouched). repaint:
+        // paint the rows where they are. Neither streams a line, so the
+        // terminal's scrollback never gets a second copy.
+        out += "\x1b[?2026h\x1b[0m";
+        if (opt.repaint) paint_grid(out, s, {static_cast<std::uint16_t>(cols), static_cast<std::uint16_t>(rows)});
+        modes(out, m, opt.title_prefix);
+        place_cursor(out, s, {static_cast<std::uint16_t>(cols), static_cast<std::uint16_t>(rows)});
+        out += "\x1b[?2026l";
+        return out;
+    }
+
     out += "\x1b[?2026h\x1b[?1049l\x1b[r\x1b[0m\x1b[?7h";
     if (opt.clear_scrollback) {
-        out += "\x1b[H\x1b[2J\x1b[3J";
+        // (only on zero's own alternate screen: it has no scrollback, so the
+        // screen is all there is -- ED 3 would empty YOUR terminal's history)
+        out += "\x1b[H\x1b[2J";
     } else {
         out += "\r\n";  // leave the line the user launched us from intact
+        if (!opt.divider.empty()) out += "\x1b[2m" + opt.divider + "\x1b[0m\x1b[K\r\n";
     }
 
     if (!s.on_alt_screen()) {
         // Stream history + screen as ordinary lines. Everything above the
-        // last `rows` lines scrolls into the terminal's own scrollback.
+        // last `rows` lines scrolls into the terminal's own scrollback --
+        // and so does whatever the terminal showed before: pushed up, kept.
         const std::int64_t live_top = s.viewport_to_abs(0);
         std::int64_t first = 0;
-        if (opt.history && live_top > static_cast<std::int64_t>(opt.history)) first = live_top - opt.history;
+        if (opt.from_abs >= 0) {
+            first = std::clamp<std::int64_t>(opt.from_abs, 0, live_top);
+        } else {
+            if (opt.history && live_top > static_cast<std::int64_t>(opt.history)) first = live_top - opt.history;
+            // (a tab started mid-screen has blank rows above its first prompt: not worth replaying)
+            while (first < live_top) {
+                bool blank = true;
+                for (const auto& c : s.abs_row_cells(first))
+                    if (!c.blank()) {
+                        blank = false;
+                        break;
+                    }
+                if (!blank) break;
+                ++first;
+            }
+        }
         const std::int64_t last = live_top + rows;  // exclusive
         RowWriter w{out, s};
         for (std::int64_t abs = first; abs < last; ++abs) {

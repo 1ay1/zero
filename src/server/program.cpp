@@ -455,8 +455,9 @@ void resize_tab(Model& m, Tab& t, proto::Size size, Fx& fx) {
 }
 
 /// Bring a client's terminal in line with a tab: history into native
-/// scrollback, then the screen, the modes and the cursor.
-void resync(Model& m, Client& c, Tab& t, bool clear, Fx& fx) {
+/// scrollback, then the screen, the modes and the cursor. `switched`: the
+/// terminal was showing another tab (or nothing) until now.
+void resync(Model& m, Client& c, Tab& t, bool clear, Fx& fx, bool switched = false) {
     if (is_split(t)) {
         c.filter->reset();
         fx.output(c, composed(m, t, c));
@@ -468,7 +469,29 @@ void resync(Model& m, Client& c, Tab& t, bool clear, Fx& fx) {
     const std::string tp = title_prefix(m, t);
     c.filter->reset();
     c.filter->set_title_prefix(tp);
-    fx.output(c, term::render_full(*t.term, {.clear_scrollback = clear, .history = c.history, .title_prefix = tp}));
+    term::SnapshotOptions o{.history = c.history, .title_prefix = tp};
+    if (!c.inline_mode) {
+        // fullscreen: zero's own alternate screen, nothing of yours to keep
+        o.clear_scrollback = clear;
+    } else if (c.fresh_tab == t.id) {
+        // inline, a tab started at this terminal's cursor: it shows it already
+        o.in_place = true;
+    } else if (switched) {
+        // inline, another tab: the terminal's scrollback is yours -- nothing is
+        // wiped. Under a divider comes what this terminal hasn't seen of the
+        // tab: from where it left it (and all that came since), or all of it.
+        if (const auto it = c.shown.find(t.id.v); it != c.shown.end()) {
+            const std::uint64_t since = t.term->screen.pushed_rows() - it->second;
+            o.from_abs = std::max<std::int64_t>(0, term::live_top(*t.term) - static_cast<std::int64_t>(std::min<std::uint64_t>(since, 1u << 30)));
+        }
+        o.divider = "── " + label_of(t) + " ──";
+    } else if (clear && c.primary_valid) {
+        // inline, the same tab again (a resize, coming back to life): paint it
+        // where it is -- streaming it would put a second copy in your scrollback
+        o.repaint = true;
+    }
+    c.fresh_tab = {};
+    fx.output(c, term::render_full(*t.term, o));
     c.synced = true;
     c.dirty = false;
     c.primary_valid = !t.term->screen.on_alt_screen();
@@ -476,10 +499,13 @@ void resync(Model& m, Client& c, Tab& t, bool clear, Fx& fx) {
 
 /// Show `t` in terminal `c`.
 void show(Model& m, Client& c, Tab& t, bool clear, Fx& fx) {
-    if (c.tab != t.id)
-        if (Tab* old = find_tab(m, c.tab))  // its last words (a prompt) aren't news: see PtyData
+    const bool switched = c.tab != t.id;
+    if (switched)
+        if (Tab* old = find_tab(m, c.tab)) {  // its last words (a prompt) aren't news: see PtyData
             old->left_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                                std::chrono::system_clock::now().time_since_epoch()).count();
+            c.shown[old->id.v] = old->term->screen.pushed_rows();  // what this terminal has of it, in its scrollback
+        }
     c.window = t.window;
     c.tab = t.id;
     t.unseen_ms = 0;
@@ -489,7 +515,7 @@ void show(Model& m, Client& c, Tab& t, bool clear, Fx& fx) {
     resize_tab(m, t, c.size, fx);  // the terminal that looks is the one in charge
     const Window* w = find_window(m, t.window);
     fx.send(c, proto::Attached{t.window.v, w ? w->name : std::string{}, t.id.v, is_split(t)});
-    resync(m, c, t, clear, fx);
+    resync(m, c, t, clear, fx, switched);
 }
 
 /// Window `w` now shows tab `t`: every terminal showing the window follows.
@@ -791,6 +817,7 @@ struct OnClient {
         c.term = h.term;
         c.colorterm = h.colorterm;
         c.history = h.history;
+        c.inline_mode = h.cursor_row >= 0;
         if (h.mode != proto::HelloMode::attach) return;
         c.attach_mode = true;
         Window* w = h.window.empty() ? most_recent_free(m) : find_window(m, h.window);
@@ -801,7 +828,15 @@ struct OnClient {
                 return;
             }
             w = &create_window(m, h.window, h.cwd, now);
-            create_tab(m, *w, h.size, h.cwd, h.command, c, now, fx);
+            Tab& t = create_tab(m, *w, h.size, h.cwd, h.command, c, now, fx);
+            // Inline, the new window starts where you ran zero: right under your
+            // prompt, like any program. Its screen begins on the terminal's
+            // cursor row; the rows above are yours and stay (zero never paints
+            // them), going up into your scrollback as output comes.
+            if (c.inline_mode && h.cursor_row > 0 && h.cursor_row < h.size.rows) {
+                (void)toe::term::feed_output(*t.term, "\x1b[" + std::to_string(h.cursor_row + 1) + ";1H");
+                c.fresh_tab = t.id;
+            }
         }
         open_window(*w);
     }
@@ -936,7 +971,10 @@ struct OnClient {
 
     void operator()(const proto::Watch& w) { c.watching = w.on; }
 
-    void operator()(const proto::SetHistory& h) { c.history = h.rows; }
+    void operator()(const proto::SetHistory& h) {
+        c.history = h.rows;
+        c.inline_mode = !h.fullscreen;
+    }
 
     void operator()(const proto::Scroll& sc) {
         Tab* t = current();

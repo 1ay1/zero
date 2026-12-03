@@ -34,6 +34,7 @@ struct Hello {
     std::string term;           // the client's $TERM, exported into new tabs
     std::string colorterm;      // the client's $COLORTERM
     std::uint32_t history = 0;  // scrollback rows to replay on attach; 0 = all
+    std::int32_t cursor_row = -1;  // inline: the row the terminal's cursor is on (a new tab starts there); -1 unknown
     std::vector<std::string> command;  // for a created window's first tab; empty = login shell
 };
 struct Input   { std::string bytes; };
@@ -51,7 +52,7 @@ struct Redraw  {};                                      // repaint my screen in 
 struct Shutdown {};
 struct Watch   { bool on = false; };                    // the panel is open: send live previews
 struct MoveTab { std::uint32_t tab = 0; std::uint32_t to = 0; };  // reorder: tab to position `to` in its window
-struct SetHistory { std::uint32_t rows = 0; };          // history to replay on tab switches (0: all)
+struct SetHistory { std::uint32_t rows = 0; bool fullscreen = false; };  // history to replay on tab switches (0: all); the mode
 // Split panes (fullscreen): in my tab, the focused pane.
 struct Split     { bool down = false; std::vector<std::string> command; };  // a new pane beside (or below) it
 struct FocusPane { std::int8_t dir = 0; };              // 0 left, 1 right, 2 up, 3 down

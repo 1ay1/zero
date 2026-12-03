@@ -151,6 +151,15 @@ terminal) and does what your terminal would, plus a little:
 
 ## Scrollback
 
+Inline, zero is an inline app and nothing more: it starts right under
+your prompt, below whatever was on screen (a neofetch, the last command),
+and **never clears your terminal or its scrollback**. What was there
+scrolls up into the terminal's own scrollback as output comes, like with
+any program. Switching tabs appends the tab under a dim `── name ──`
+line -- only what you haven't seen of it -- instead of wiping anything;
+the scrollback simply reads in the order you saw things. (Fullscreen mode
+uses its own alternate screen, so there's nothing of yours to keep.)
+
 Inline, every line goes to your terminal's own scrollback, so its
 scrollbar, Shift+PgUp, search and the wheel are all native.
 
@@ -360,8 +369,9 @@ static binary that `zero ssh` can copy to any Linux host of the same arch.
 `tests/e2e.cpp` runs the real binary on a pty, with a toe terminal model
 playing the part of *your* terminal. That lets it check what a user would
 actually get: that 300 lines of output end up in the outer terminal's own
-scrollback, that re-attach replays them, that switching tabs swaps
-scrollback, and that the tab bar and panel and full-screen programs leave it untouched.
+scrollback, that re-attach replays them, that switching tabs never wipes
+it, that what was on screen before zero stays (on screen, then in the
+scrollback, never an ED 3), and that the tab bar and panel and full-screen programs leave it untouched.
 It drives the mouse as raw SGR reports too: clicks, drags with lost
 releases, word / line / block selection, links, scrolling back and
 coming back, selection inside panes. It opens links through a fake opener,

@@ -553,7 +553,35 @@ std::string Outer::frame(std::string body) const {
 }
 
 std::string Outer::restore_rows(int top, int bottom) const {
+    top = std::max(top, fullscreen_ ? 0 : foreign());  // (never over what the terminal showed before zero)
+    if (top > bottom) return {};
     return term::paint_rows(*m_, top, std::min(bottom, full_.rows - 1));
+}
+
+void Outer::set_foreign(int rows) {
+    foreign_ = std::max(0, rows);
+    foreign_pushed_ = m_ ? m_->screen.pushed_rows() : 0;
+}
+
+int Outer::foreign() const {
+    if (!m_ || foreign_ <= 0) return 0;
+    const std::uint64_t gone = m_->screen.pushed_rows() - foreign_pushed_;  // scrolled up into the scrollback since
+    return gone >= static_cast<std::uint64_t>(foreign_) ? 0 : foreign_ - static_cast<int>(gone);
+}
+
+std::string Outer::adopt() {
+    const int f = foreign();
+    if (f <= 0 || fullscreen_ || !m_) return {};
+    // At the region's last row, f line feeds: the terminal scrolls the region
+    // (top-anchored: into its scrollback) -- the foreign rows go up, kept.
+    // Then the program's rows, as the mirror has them, where they belong.
+    const int pr = program_size().rows;
+    std::string out = ui_begin() + cup(pr, 1);
+    out.append(static_cast<std::size_t>(f), '\n');
+    set_foreign(0);
+    out += term::paint_rows(*m_, 0, pr - 1) + ui_end();
+    bar_ver_ = ~0ull;
+    return out;
 }
 
 std::string Outer::set_capture(bool on) {

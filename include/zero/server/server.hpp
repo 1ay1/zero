@@ -129,6 +129,9 @@ struct Client {
     std::int64_t press_ms = 0;   // the last press on a split tab: when and where (double clicks)
     int press_x = -1, press_y = -1;
     std::uint32_t history = 0;
+    TabId fresh_tab{};           // a tab started at this terminal's cursor: it already shows it
+    bool inline_mode = true;     // the terminal's own screen and scrollback (not zero's alternate screen)
+    std::map<std::uint32_t, std::uint64_t> shown;  // tab -> its pushed_rows when this terminal left it
     std::string term, colorterm;
     std::shared_ptr<term::PassFilter> filter = std::make_shared<term::PassFilter>();
 };

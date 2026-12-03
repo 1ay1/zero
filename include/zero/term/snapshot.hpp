@@ -24,12 +24,23 @@ struct Pen;
 namespace zero::term {
 
 struct SnapshotOptions {
-    /// Wipe the terminal's screen AND scrollback first (a tab switch:
-    /// the scrollback should be the new tab's). Off for a first attach,
-    /// so whatever was in the terminal before stays above.
+    /// Wipe the terminal's screen AND scrollback first. Only for zero's own
+    /// alternate screen (fullscreen mode): inline, the terminal's scrollback
+    /// is yours and is never cleared -- what was there scrolls up instead.
     bool clear_scrollback = false;
     /// History rows to replay; 0 = all of it.
     std::uint32_t history = 0;
+    /// Replay history from this absolute row on (the rows this terminal
+    /// hasn't been shown yet); -1: by `history`.
+    std::int64_t from_abs = -1;
+    /// The terminal already shows the tab as it is (a fresh tab started
+    /// right at the terminal's cursor): no replay, just modes and cursor.
+    bool in_place = false;
+    /// Repaint the screen where it is (no lines streamed, scrollback untouched):
+    /// the terminal shows this tab already, its rows need painting again.
+    bool repaint = false;
+    /// A line first, dim, between what was there and this tab (a switch).
+    std::string divider;
     /// Prefix for the window title ("[name] "), empty for none.
     std::string title_prefix;
 };

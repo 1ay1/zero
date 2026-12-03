@@ -487,6 +487,41 @@ int main() {
     const auto t_start = steady_clock::now();
 
     {
+        section("inline: what the terminal showed before zero stays -- on screen, then in its own scrollback; nothing is ever wiped");
+        Term t({"/bin/sh", "-c", "for i in $(seq 1 60); do echo before$i; done; printf 'NEOFETCH-LIKE\\n'; exec " + std::string(zero_bin()) + " open keep"});
+        EXPECT(t.wait_text("$"), "no prompt");
+        t.drain(300);
+        if (std::getenv("ZERO_E2E_DEBUG")) t.dump();
+        EXPECT(t.screen_has("NEOFETCH-LIKE"), "zero cleared what was on screen before it");
+        EXPECT(t.history_has("before1"), "zero wiped the terminal's scrollback (before1 gone, history %d)", t.history_rows());
+        EXPECT(t.raw().find("\x1b[3J") == std::string::npos, "zero sent ED 3 (erase scrollback) inline");
+        {  // the prompt sits right under it, the bar right under the prompt
+            const int n = t.find_row("NEOFETCH-LIKE");
+            EXPECT(n >= 0 && t.row(n + 1).find("$") != std::string::npos, "the shell didn't start right under what was there");
+        }
+        // output pushes it up into the terminal's own scrollback, kept
+        t.type("for i in $(seq 1 40); do echo after$i; done\r");
+        EXPECT(t.until([&] { return t.screen_has("after40"); }), "no output");
+        t.drain(200);
+        EXPECT(t.history_has("NEOFETCH-LIKE") && t.history_has("before1"), "what was there before zero didn't reach the terminal's scrollback");
+        // a new tab and back: the scrollback grows, nothing is wiped
+        const int h0 = t.history_rows();
+        t.type(kPrefix);
+        t.type("c");
+        t.drain(400);
+        t.type(kPrefix);
+        t.type("l");
+        EXPECT(t.until([&] { return t.screen_has("after40"); }), "switching back didn't show the tab");
+        t.drain(200);
+        EXPECT(t.history_has("before1") && t.history_rows() >= h0, "a tab switch wiped the terminal's scrollback (%d -> %d)", h0, t.history_rows());
+        EXPECT(t.raw().find("\x1b[3J") == std::string::npos, "zero sent ED 3 (erase scrollback) inline");
+        t.type(kPrefix);
+        t.type("d");
+        EXPECT(t.until([&] { return t.exited(); }), "detach should end it");
+        run_zero({"close", "keep"});
+    }
+
+    {
         section("attach starts a server and a shell, the tab bar inline right under the prompt");
         {  // these tests scroll back in zero's own view (Settings → Wheel = zero); kitty's native one is tested below
             set_config("mouse { wheel zero }\n");
@@ -817,18 +852,19 @@ int main() {
             b.dump();
         }
 
-        section("a second tab, then back to the first (prefix c, prefix l)");
+        section("a second tab, then back to the first (prefix c, prefix l): the screen is each tab's, the scrollback is never wiped");
         b.type(kPrefix);
         b.type("c");
         b.drain(300);
         b.type("echo SECOND-TAB\r");
         EXPECT(b.wait_text("SECOND-TAB"), "second tab didn't echo");
-        EXPECT(!b.history_has("line10"), "a new tab's scrollback should be its own");
+        EXPECT(b.history_has("line10"), "switching tabs wiped the terminal's scrollback");
+        EXPECT(!b.screen_has("line250"), "the first tab's screen is still showing");
         b.type(kPrefix);
         b.type("l");
-        EXPECT(b.until([&] { return b.history_has("line10"); }), "switch back didn't restore scrollback");
+        EXPECT(b.until([&] { return b.bar_row() > 0 && !b.screen_has("SECOND-TAB"); }), "switch back didn't show the first tab");
         b.drain();
-        EXPECT(!b.screen_has("SECOND-TAB") && !b.history_has("SECOND-TAB"), "the other tab leaked");
+        EXPECT(b.history_has("line10") && b.history_has("SECOND-TAB"), "the scrollback should hold both, in the order you saw them");
 
         section("full-screen programs use the alternate screen, scrollback untouched");
         const int hist_before = b.history_rows();

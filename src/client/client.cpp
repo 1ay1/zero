@@ -18,6 +18,7 @@
 #include <unistd.h>
 
 #include "zero/client/client.hpp"
+#include <toe/term/update.hpp>
 #include "zero/sys/sys.hpp"
 #include "zero/term/snapshot.hpp"
 
@@ -411,6 +412,9 @@ int attach(const AttachOptions& opt) {
         std::string typed, version;
         const bool fs = model.settings.fullscreen();
         std::string setup = model.outer.attach(full, fs ? 0 : cursor_row(full, typed, &version), fs);
+        // inline: the rows above the cursor are the terminal's (your prompt,
+        // what ran before). zero leaves them be; output pushes them up.
+        if (!fs) model.outer.set_foreign(model.outer.screen().cursor().row.get());
         model.term_name = version.substr(0, version.find_first_of(" ("));
         setup += "\x1b]7777;zero;on\x1b\\";  // a zero outside us (we're in one of its tabs, over ssh): steps aside
         model.key_rest = typed;  // typed while we connected: it goes first
@@ -426,6 +430,7 @@ int attach(const AttachOptions& opt) {
     hello.window = window;
     hello.create = opt.create;
     hello.history = opt.history ? opt.history : model.settings.fullscreen() ? 1 : 0;  // fullscreen: the screen, not history
+    hello.cursor_row = model.settings.fullscreen() ? -1 : model.outer.screen().cursor().row.get();
     hello.command = opt.command.empty() ? model.settings.shell_command() : opt.command;
     if (char cwd[PATH_MAX]; ::getcwd(cwd, sizeof cwd)) hello.cwd = cwd;
     if (const char* t = std::getenv("TERM")) hello.term = t;

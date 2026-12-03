@@ -234,7 +234,7 @@ void ensure_mode(Model& m, Fx& fx) {
     fx.out += m.outer.set_fullscreen(want);
     // inline keeps a terminal's worth of history in native scrollback;
     // fullscreen has none to keep (the server has it all)
-    fx.send(proto::SetHistory{want ? 1u : 0u});
+    fx.send(proto::SetHistory{want ? 1u : 0u, want});
     fx.send(proto::Redraw{});
     draw_bar(m, fx);
 }
@@ -536,7 +536,10 @@ void open_panel(Model& m, Fx& fx, PanelMode mode) {
         // Room for it: the stage -- the selected tab across the window, the
         // list floating over it. The bar goes to the last row meanwhile.
         m.staged = ui::can_stage(m.outer.full().cols, m.outer.program_size().rows);
-        if (m.staged) m.outer.set_pinned(true);
+        if (m.staged) {
+            fx.out += m.outer.adopt();  // the rows from before zero: up into your scrollback, kept
+            m.outer.set_pinned(true);
+        }
         fx.out += m.outer.ui_begin() + m.outer.place_bar() + m.outer.ui_end();  // settle the bar first
         fx.out += m.outer.set_capture(true);
         end_scroll(m, fx);             // one thing over the program's rows at a time
@@ -662,6 +665,7 @@ void set_zoom(Model& m, bool on, Fx& fx) {
         if (const auto its = items(m); m.selected >= static_cast<int>(its.size()) || its[static_cast<std::size_t>(m.selected)].tab < 0)
             step_tab(m, 1);  // a window's row (or "new window"): its first tab
     if (on) start_fade(m, fx);  // the tab rises out of the dark
+    if (on) fx.out += m.outer.adopt();  // (every row: the terminal's go up into its scrollback, kept)
     draw(m, fx);  // (which moves the bar to the bottom, or back)
 }
 
@@ -2079,6 +2083,7 @@ void hist_mouse(Model& m, const Mouse& ev, Fx& fx) {
 
 void scroll_by(Model& m, int delta, Fx& fx) {
     const int want = std::max(0, m.scroll_off + delta);
+    if (!m.history) fx.out += m.outer.adopt();  // (zero's view takes every row: the terminal's go up, kept)
     if (m.history && m.scroll_total > 0 && want > m.scroll_total && m.scroll_off == m.scroll_total) return;
     if (want == 0 && m.find.empty() && !m.find_typing) return end_scroll(m, fx);  // the bottom: live again
     m.history = true;
@@ -2098,6 +2103,7 @@ void find_next(Model& m, int dir, Fx& fx) {
 
 /// ⌃B h (or / while scrolled): search the tab's history.
 void begin_find(Model& m, Fx& fx) {
+    if (!m.history) fx.out += m.outer.adopt();
     m.history = true;
     m.find_typing = true;
     m.find.clear();
@@ -3216,6 +3222,7 @@ Cmd Client::update(Model& m, Winch w) {
     m.link.reset();  // (the terminal reflowed: the repaint covers it)
     m.bar_hover = {};
     m.hover = {};
+    fx.out += m.outer.adopt();  // (before the repaint covers them: up into the scrollback, kept)
     fx.out += m.outer.resize(w.size);
     if (!m.held_output.empty() && !was_open) {
         fx.out += m.outer.program(m.held_output);
