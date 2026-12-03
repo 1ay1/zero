@@ -815,6 +815,8 @@ bool PassFilter::emit_sequence(std::string_view seq, std::string& out) {
     } else if (k == 'P') {
         if (seq.starts_with("\x1bP$q") || seq.starts_with("\x1bP+q")) return true;  // DECRQSS, XTGETTCAP
     }
+    // (kitty graphics, sixel: untouched -- your terminal shows the image, and
+    // it's the one that can say whether it can: it answers, not the server)
     out.append(seq);
     return true;
 }

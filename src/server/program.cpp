@@ -1289,6 +1289,9 @@ Cmd Server::update(Model& m, PtyData d) {
     }
     for (auto& cmd : toe::term::feed_output(tm, d.bytes, d.now_ms)) {
         if (auto* w = std::get_if<toe::WriteChild>(&cmd)) {
+            // (an image's answer is the terminal's -- it's the one showing it,
+            // and the command went through to it untouched)
+            if (w->bytes.starts_with("\x1b_G")) continue;
             fx.cmds.emplace_back(ToPty{t->id, std::move(w->bytes)});
         } else if (std::holds_alternative<toe::RingBell>(cmd) && !watched && !root->bell) {
             root->bell = true;

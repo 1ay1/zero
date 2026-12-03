@@ -227,6 +227,7 @@ public:
     /// What the terminal's keys send: kitty keyboard flags, modifyOtherKeys,
     /// and the kitty levels pushed on the screen it shows.
     int kitty_flags() const { return model_.screen.kitty_keyboard_flags(); }
+    std::size_t images() const { return model_.screen.graphics().placements().size(); }
     int modify_other_keys() const { return model_.screen.modify_other_keys(); }
     std::size_t kitty_depth() const { return model_.screen.kitty_keyboard_stack(on_alt()).size() - 1; }
     /// The window was resized: the terminal reflows, the program gets SIGWINCH.
@@ -1382,14 +1383,14 @@ int main() {
         n.type("o");
         EXPECT(n.until([&] { return n.screen_has("Prefix key"); }), "no settings page");
         for (int k = 0; k < 3; ++k) n.type("\t");  // to Mouse & scrolling
-        EXPECT(n.until([&] { return n.screen_has("Set up native scrolling"); }), "no setup button on the settings page");
+        EXPECT(n.until([&] { return n.screen_has("Set up native scrolling") && n.mouse_on(); }), "no setup button on the settings page");
         n.drain(300);  // (the fade, and the page settled: the click lands on what's drawn)
         {
             const int r = n.find_row("Set up native scrolling");
             n.click(n.column_of(r, "Set up native") + 2, r + 1);
         }
         std::string kconf;
-        for (int k = 0; k < 40 && kconf.find("scroll-window") == std::string::npos; ++k) {
+        for (int k = 0; k < 100 && kconf.find("scroll-window") == std::string::npos; ++k) {  // (5 s: sanitizer builds are slow)
             n.pump(50);
             if (FILE* f = std::fopen((sock_dir + "/.config/kitty/kitty.conf").c_str(), "r")) {
                 char buf[4096];
@@ -2006,6 +2007,53 @@ int main() {
         EXPECT(c.kitty_flags() == 0 && c.modify_other_keys() == 0, "a crash left the key modes on (kitty %d, modifyOtherKeys %d)",
                c.kitty_flags(), c.modify_other_keys());
         run_zero({"close", "keys2"});
+    }
+
+    {
+        section("inline is native: images show in the terminal itself, and a flood of output streams at the terminal's pace");
+        Term k({zero_bin(), "open", "native"});
+        EXPECT(k.wait_text("$"), "no prompt");
+        // a kitty image (a 1x1 RGB pixel) and a support query, as `kitten icat`
+        // sends them: the terminal shows the image, and its answer reaches the
+        // program exactly once -- the terminal's, not a second from zero
+        k.type("stty -icanon -echo min 0 time 10; printf '\\033_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\\033\\\\\\033_Ga=T,f=24,s=1,v=1,i=7;/wAA\\033\\\\'; "
+               "cat -v; stty sane; echo ANSWERED\r");
+        EXPECT(k.until([&] { return k.images() > 0; }), "the image didn't reach the terminal");
+        EXPECT(k.until([&] { return k.count_rows("ANSWERED") >= 2; }, 5000), "the program never finished");
+        EXPECT(k.count_rows("Gi=31;OK") == 1, "the image query should be answered once, by the terminal (%d answers)", k.count_rows("Gi=31;OK"));
+        // a flood: through zero, about as fast as straight into the terminal
+        // (timed by the shell itself: the output's written when the pty drains)
+        const auto flood = [](Term& t, const char* tag) {
+            t.type(std::string("s=$(date +%s%N); seq 1 30000 | sed 's/$/ lorem ipsum dolor sit amet/'; echo ") + tag +
+                   "-$(( ($(date +%s%N) - s) / 1000000 ))-MS\r");
+            long long ms = -1;
+            t.until([&] {
+                for (int r = t.rows() - 1; r >= 0; --r) {
+                    const std::string row = t.row(r);
+                    const auto at = row.find(std::string(tag) + "-");
+                    if (at != std::string::npos && row.find("-MS", at) != std::string::npos && row.find("date") == std::string::npos) {
+                        ms = std::atoll(row.c_str() + at + std::strlen(tag) + 1);
+                        return true;
+                    }
+                }
+                return false;
+            }, 30000);
+            return ms;
+        };
+        Term raw({"/bin/bash", "--norc", "--noprofile"});
+        EXPECT(raw.wait_text("$"), "no plain shell");
+        const auto plain_ms = flood(raw, "PLAIN"), zero_ms = flood(k, "ZERO");
+        std::fprintf(stderr, "    30k lines: plain %lld ms, through zero %lld ms\n", static_cast<long long>(plain_ms), static_cast<long long>(zero_ms));
+        EXPECT(k.history_has("29999 lorem") || k.screen_has("29999 lorem"), "the flood's end isn't in the terminal");
+        EXPECT(k.history_has("15000 lorem"), "the terminal's own scrollback doesn't hold the flood");
+        EXPECT(plain_ms >= 0 && zero_ms >= 0, "the flood never finished (plain %lld, zero %lld)", static_cast<long long>(plain_ms),
+               static_cast<long long>(zero_ms));
+        EXPECT(zero_ms < plain_ms * 3 + 1500, "zero slowed the output down: %lld ms vs %lld ms", static_cast<long long>(zero_ms),
+               static_cast<long long>(plain_ms));
+        k.type(kPrefix);
+        k.type("d");
+        EXPECT(k.until([&] { return k.exited(); }), "detach should end it");
+        run_zero({"close", "native"});
     }
 
     {

@@ -259,8 +259,11 @@ back, each tab a fresh shell in its folder under its old output.
   killing zero, killing the server, and checking the terminal afterwards.
 - The invisible test is a test: inline sections check the terminal's own
   scrollback holds the output (and never the bar), that opening the menu,
-  switching tabs, resizing and leaving clear nothing, and that the mouse
-  and keys are the terminal's when zero isn't in use.
+  switching tabs, resizing and leaving clear nothing, that the mouse and
+  keys are the terminal's when zero isn't in use, that images reach the
+  terminal untouched (answered once, by the terminal), that plain output
+  passes byte for byte however it's split, and that a flood of output is no
+  slower through zero than without it.
 - A bug report that breaks a law is the top priority, ahead of features.
 - New features answer, in their PR: *which part of the promise does this
   serve, and which law could it break?*

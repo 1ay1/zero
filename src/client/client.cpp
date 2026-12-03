@@ -465,6 +465,16 @@ int attach(const AttachOptions& opt) {
     Host host{std::move(*sock), raw};
     jaal::run_options ro;
     ro.default_signal_exit = true;
+    // stderr is your terminal: nothing of zero's own may land on it (a slow
+    // frame is worth knowing about, in the log you asked for, not your shell)
+    ro.kernel.slow = [](std::string_view leaf, std::size_t, std::chrono::nanoseconds took) {
+        if (const char* p = std::getenv("ZERO_SLOW_LOG"))
+            if (FILE* f = std::fopen(p, "a")) {
+                std::fprintf(f, "slow update: %.*s took %.1f ms\n", static_cast<int>(leaf.size()), leaf.data(),
+                             std::chrono::duration<double, std::milli>(took).count());
+                std::fclose(f);
+            }
+    };
     jaal::durable<Client> d;
     d.resume = std::move(model);
     const int rc = jaal::run<Client>(host, std::move(ro), std::move(d));

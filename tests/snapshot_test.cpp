@@ -132,6 +132,38 @@ TEST("filter: queries dropped, titles prefixed, splits held") {
     CHECK(out == "a b c\x1b[?2004h d\x1b]2;[w] vim\x07 e f g h\x1b[1;31mX");
 }
 
+TEST("filter: images reach the terminal untouched -- it shows them, and it answers for them") {
+    term::PassFilter f;
+    std::string out;
+    // a kitty image in two chunks, and a support query: as they were sent
+    const std::string in = "\x1b_Ga=T,f=100,i=7,m=1;QUJD\x1b\\\x1b_Gm=0;REVG\x1b\\\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\";
+    for (char ch : in) f.feed(std::string_view(&ch, 1), out);
+    CHECK(out == in);
+    // sixel (DCS q) passes as it is
+    out.clear();
+    f.feed("\x1bPq#0;2;0;0;0~-\x1b\\", out);
+    CHECK(out == "\x1bPq#0;2;0;0;0~-\x1b\\");
+    // a terminal that does kitty graphics answers the query (as kitty: OK)
+    Model m = make(20, 4);
+    std::string reply;
+    for (auto& c : toe::term::feed_output(m, "\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\"))
+        if (auto* w = std::get_if<toe::WriteChild>(&c)) reply += w->bytes;
+    CHECK(reply == "\x1b_Gi=31;OK\x1b\\");
+}
+
+TEST("filter: plain output passes byte for byte, however it's split") {
+    std::string blob;
+    for (int i = 0; i < 3000; ++i)
+        blob += "\x1b[3" + std::to_string(i % 8) + "mline " + std::to_string(i) + " → ☃ 漢字 \x1b]8;;https://x.y/" + std::to_string(i) +
+                "\x1b\\link\x1b]8;;\x1b\\\x1b[0m\r\n";
+    for (std::size_t chunk : {1, 7, 4096}) {
+        term::PassFilter f;
+        std::string out;
+        for (std::size_t i = 0; i < blob.size(); i += chunk) f.feed(std::string_view(blob).substr(i, chunk), out);
+        CHECK(out == blob);
+    }
+}
+
 TEST("perf: filter + snapshot throughput") {
     std::string blob;
     for (int i = 0; i < 20000; ++i) blob += "\x1b[32mok\x1b[0m line " + std::to_string(i) + " lorem ipsum dolor sit amet\r\n";
