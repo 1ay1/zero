@@ -677,8 +677,12 @@ Element input_row(int list_w, std::string_view glyph, std::uint32_t accent, std:
 }  // namespace
 
 Canvas staged(const PanelView& v, int width, int height);
+namespace {
+Canvas zoomed(const PanelView& v, int width, int height);
+}
 
 Canvas panel(const PanelView& v, int width, int height) {
+    if (v.zoom && v.mode == PanelMode::list && !v.card) return zoomed(v, width, height);
     if (v.stage) return staged(v, width, height);
     acc = v.accent;
     acc2 = v.accent2;
@@ -1204,6 +1208,190 @@ void box(Canvas& cv, int x, int y, int w, int h) {
     cv.text(x + w - 1, y, "╮", b);
     cv.text(x, y + h - 1, "╰", b);
     cv.text(x + w - 1, y + h - 1, "╯", b);
+}
+
+}  // namespace
+
+// ── zoomed ─────────────────────────────────────────────────────────────────────
+//
+//      ⚡ 2/5  work › api  ◌ cargo build 42s  ● live  120×40     (the header pill)
+//  ‹                                                          ›   (handles)
+//          the tab, across the whole window, at its real size
+//        work  1 zero   2 api ◌   3 logs │ far  1 db │ ↵ open  esc back   (the dock)
+//
+// Always the whole window, whatever the menu was: you're looking at a tab,
+// not a thumbnail of one. The dock along the bottom is every tab of every
+// window; hovering a chip peeks at it, a click flips to it, ↵ goes there.
+
+namespace {
+
+Canvas zoomed(const PanelView& v, int W, int H) {
+    acc = v.accent;
+    acc2 = v.accent2;
+    static const proto::Windows empty;
+    static const std::vector<Machine> no_machines;
+    const proto::Windows& ws = v.windows ? *v.windows : empty;
+    const auto& machines = v.machines ? *v.machines : no_machines;
+    const std::vector<Item> items = panel_items(ws, machines);
+    const int n = static_cast<int>(items.size());
+    const auto hov = [&](Target t) { return v.hover == t; };
+    const auto at = [&](int i) -> const Item& { return items[static_cast<std::size_t>(i)]; };
+
+    // the item shown: a dock chip under the mouse peeks, else the selection;
+    // a window's row shows the tab it shows
+    const int show = v.hover.hit == Hit::zoom_to ? v.hover.index : v.selected;
+    const proto::WindowInfo* win = nullptr;
+    const proto::TabInfo* tab = nullptr;
+    if (show >= 0 && show < n && at(show).machine < 0 && at(show).window >= 0) {
+        win = &ws.list[static_cast<std::size_t>(at(show).window)];
+        if (at(show).tab >= 0) tab = &win->tabs[static_cast<std::size_t>(at(show).tab)];
+        else
+            for (const auto& t : win->tabs)
+                if (t.id == win->active) tab = &t;
+    }
+    // every tab, as items, and which of them is shown
+    std::vector<int> tabs;
+    int pos = -1;
+    for (int i = 0; i < n; ++i)
+        if (at(i).machine < 0 && at(i).tab >= 0) {
+            const auto& w = ws.list[static_cast<std::size_t>(at(i).window)];
+            if (&w.tabs[static_cast<std::size_t>(at(i).tab)] == tab) pos = static_cast<int>(tabs.size());
+            tabs.push_back(i);
+        }
+
+    // ── the screen
+    Canvas cv(W, H, Style{proto::kDefaultColor, proto::kDefaultColor});
+    if (tab) {
+        const bool own = win->id == v.current_window && tab->id == v.current_tab;
+        paint_screen(cv, tab->screen.rows.empty() && own && v.here ? *v.here : tab->screen, W, H);
+    } else {
+        for (int y = 0; y < H; ++y) cv.fill(0, y, W, Style{c::overlay0, c::crust});
+        const std::string msg = "nothing to show here";
+        cv.text(std::max(0, (W - text_width(msg)) / 2), H / 2, msg, Style{c::overlay0, c::crust});
+    }
+    cv.hit_rect(0, 0, W, H, Target{Hit::preview, tab ? show : -1});
+
+    // ── the handles, at the edges, halfway down: the tab before, the tab after
+    if (W >= 24 && H >= 7 && tabs.size() > 1) {
+        const int y0 = H / 2 - 1;
+        const auto handle = [&](int x, std::string_view glyph, Hit h) {
+            const Target t{h, -1};
+            const bool lit = hov(t);
+            const Style st{lit ? c::crust : c::text, lit ? acc : c::surface0, true};
+            for (int y = y0; y < y0 + 3; ++y) cv.fill(x, y, 3, st, t);
+            cv.text(x + 1, y0 + 1, glyph, st, t);
+            if (lit) cv.tint_bg(x, y0 + 1, 3, acc, acc2);
+        };
+        handle(0, "‹", Hit::zoom_prev);
+        handle(W - 3, "›", Hit::zoom_next);
+    }
+
+    // ── the header pill, top centre: which tab, what it's doing, how big
+    if (tab) {
+        const Status st = status_of(*tab);
+        const bool live = v.now_ms - tab->active_ms < 2000;
+        const bool timing = tab->running && tab->started_ms > 0 && v.now_ms > tab->started_ms;
+        struct Seg {
+            std::string s;
+            Style st;
+        };
+        const std::string count = tabs.size() > 1 && pos >= 0 ? " " + std::to_string(pos + 1) + "/" + std::to_string(tabs.size()) + " " : " ";
+        std::vector<Seg> segs = {
+            {" ⚡" + count, Style{c::crust, acc, true}},
+            {" " + fit(win->name, 18) + " › ", Style{c::subtext0, c::surface0}},
+            {fit(tab->label, 24) + " ", Style{c::text, c::surface0, true}},
+        };
+        std::vector<Seg> extra;
+        if (st.glyph != "›")  // (an idle shell has nothing to say)
+            extra.push_back({" " + st.glyph + " " + fit(st.text, 28) + (timing ? " " + took(v.now_ms - tab->started_ms) : std::string{}) + " ",
+                             Style{st.fg, c::mantle}});
+        extra.push_back({live ? " ● live " : " ", Style{c::green, c::mantle}});
+        extra.push_back({std::to_string(tab->size.cols) + "×" + std::to_string(tab->size.rows) + " ", Style{c::overlay0, c::mantle}});
+        const auto width = [&] {
+            int w = 0;
+            for (const auto& s : segs) w += text_width(s.s);
+            return w;
+        };
+        for (auto& e : extra)  // as much as fits
+            if (width() + text_width(e.s) <= W - 8) segs.push_back(std::move(e));
+        const int pw = width();
+        int x = std::max(0, (W - pw) / 2);
+        const int x0 = x;
+        for (const auto& s : segs) x = cv.text(x, 0, s.s, s.st, {}, W);
+        cv.tint_bg(x0, 0, text_width(segs[0].s), acc, acc2);
+        cv.shade(x0 + 1, 1, std::min(pw, W - x0 - 1), 1, c::crust, 0.4f);  // a soft shadow under it
+    }
+
+    // ── the dock, bottom centre: every tab, the shown one lit
+    if (H >= 4 && !tabs.empty()) {
+        struct Chip {
+            std::string text;
+            Style st;
+            Target t;
+            int w;
+            bool lit = false;
+        };
+        std::vector<Chip> chips;
+        const bool many_windows = ws.list.size() > 1;
+        int lit_at = 0;
+        int last_window = -1;
+        for (const int i : tabs) {
+            const Item& it = at(i);
+            const auto& w = ws.list[static_cast<std::size_t>(it.window)];
+            const auto& t = w.tabs[static_cast<std::size_t>(it.tab)];
+            if (many_windows && it.window != last_window) {  // where a window starts: its name
+                const std::string name = (last_window >= 0 ? "│ " : " ") + fit(w.name, 14) + " ";
+                chips.push_back({name, Style{w.id == v.current_window ? c::green : c::overlay1, c::mantle, true}, {}, text_width(name)});
+            }
+            last_window = it.window;
+            const bool lit = &t == tab;
+            const bool here = w.id == v.current_window && t.id == v.current_tab;
+            const Target tt{Hit::zoom_to, i};
+            const Status st = status_of(t);
+            std::string s = " " + std::to_string(it.tab + 1) + " " + fit(t.label, 14);
+            if (st.glyph != "›") s += " " + st.glyph;
+            s += " ";
+            const Style style = lit ? Style{c::crust, acc, true}
+                                : hov(tt) ? Style{c::text, c::surface1, false}
+                                : here    ? Style{c::green, c::surface0, false}
+                                          : Style{c::subtext0, c::surface0, false};
+            if (lit) lit_at = static_cast<int>(chips.size());
+            chips.push_back({s, style, tt, text_width(s), lit});
+            chips.push_back({" ", Style{c::text, c::mantle}, {}, 1});
+        }
+        const std::string hint = "│ ↵ open  esc back ";
+        const int hint_w = text_width(hint);
+        // too many for the width: a window of them around the lit one
+        int lo = 0, hi = static_cast<int>(chips.size());
+        const auto span_w = [&] {
+            int w = 0;
+            for (int k = lo; k < hi; ++k) w += chips[static_cast<std::size_t>(k)].w;
+            return w;
+        };
+        const int room = W - 6 - hint_w;
+        while (span_w() > room && hi - lo > 1) {
+            if (lit_at - lo > hi - 1 - lit_at) ++lo;
+            else --hi;
+        }
+        const bool cut_l = lo > 0, cut_r = hi < static_cast<int>(chips.size());
+        const int dw = 1 + (cut_l ? 2 : 0) + span_w() + (cut_r ? 2 : 0) + (W >= 50 ? hint_w : 0) + 1;
+        const int dy = H >= 6 ? H - 2 : H - 1;
+        int x = std::max(0, (W - dw) / 2);
+        const int x0 = x;
+        x = cv.text(x, dy, " ", Style{c::text, c::mantle}, {}, W);
+        if (cut_l) x = cv.text(x, dy, "… ", Style{c::overlay0, c::mantle}, {}, W);
+        for (int k = lo; k < hi; ++k) {
+            const auto& ch = chips[static_cast<std::size_t>(k)];
+            const int cx = x;
+            x = cv.text(x, dy, ch.text, ch.st, ch.t, W);
+            if (ch.lit) cv.tint_bg(cx, dy, x - cx, acc, acc2);
+        }
+        if (cut_r) x = cv.text(x, dy, "… ", Style{c::overlay0, c::mantle}, {}, W);
+        if (W >= 50) x = cv.text(x, dy, hint, Style{c::overlay0, c::mantle}, {}, W);
+        x = cv.text(x, dy, " ", Style{c::text, c::mantle}, {}, W);
+        if (dy + 1 < H) cv.shade(x0 + 1, dy + 1, std::min(x - x0, W - x0 - 1), 1, c::crust, 0.45f);
+    }
+    return cv;
 }
 
 }  // namespace

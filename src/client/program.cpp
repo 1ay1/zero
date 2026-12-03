@@ -183,6 +183,7 @@ proto::NewTab new_tab(const Model& m) {
 }
 
 void draw(Model& m, Fx& fx);
+void repin(Model& m);
 void draw_bar(Model& m, Fx& fx);
 void toast(Model& m, std::string text, Fx& fx);
 void close_panel(Model& m, Fx& fx);
@@ -205,7 +206,7 @@ void settle_input(Model& m, Fx& fx) {
 /// split (panes need the whole window). Switches the terminal over now.
 void ensure_mode(Model& m, Fx& fx) {
     const bool want = m.settings.fullscreen() || m.split;
-    m.outer.set_pinned(want || m.settings.pinned());
+    m.outer.set_pinned(want || m.settings.pinned() || (m.open && (m.staged || m.zoom)));
     if (m.outer.fullscreen() == want) return;
     end_scroll(m, fx);
     fx.out += m.outer.set_fullscreen(want);
@@ -247,7 +248,7 @@ void change_setting(Model& m, Opt o, int i, Fx& fx) {
         case Opt::prefix:
             if (!m.prefix_forced) m.prefix = m.settings.prefix();
             break;
-        case Opt::bar: m.outer.set_pinned(m.settings.pinned()); break;
+        case Opt::bar: repin(m); break;
         case Opt::mode: {
             // switch now: the panel off, the terminal over, the bar redrawn
             const bool was_open = m.open;
@@ -343,7 +344,7 @@ void draw_panel(Model& m, Fx& fx) {
         want = std::min(std::max(want, static_cast<int>(options().size()) + 6), std::max(8, pr - 1));
     if (m.zoom && m.mode == PanelMode::list) want = std::max(8, pr - 1);  // zoomed: as big as the screen allows
     int top, h;
-    if (m.staged) top = 0, h = pr;  // the stage: every row above the bar
+    if (m.staged || (m.zoom && m.mode == PanelMode::list)) top = 0, h = pr;  // the stage, or zoomed: every row above the bar
     else if (below >= want) top = bar + 1, h = want;
     else if (above >= want || above >= below) h = std::min(want, above), top = bar - h;
     else top = bar + 1, h = below;
@@ -390,6 +391,8 @@ void draw_panel(Model& m, Fx& fx) {
 /// Redraw everything zero owns on screen.
 void draw(Model& m, Fx& fx) {
     if (m.open) {
+        repin(m);  // zoomed in or out meanwhile: the bar goes where that wants it, before the panel lays out around it
+        if (m.outer.bar_row() != m.outer.want_bar_row()) fx.out += m.outer.ui_begin() + m.outer.place_bar() + m.outer.ui_end();
         fx.out += m.outer.ui_begin();
         draw_panel(m, fx);
         fx.out += m.outer.ui_end();
@@ -476,6 +479,12 @@ void open_panel(Model& m, Fx& fx, PanelMode mode) {
     draw(m, fx);
 }
 
+/// Where the bar sits: on the last row while something takes the whole
+/// window (the stage, a zoomed tab, fullscreen mode, panes), else inline.
+void repin(Model& m) {
+    m.outer.set_pinned((m.open && (m.staged || m.zoom)) || m.settings.fullscreen() || m.split || m.settings.pinned());
+}
+
 void close_panel(Model& m, Fx& fx) {
     if (!m.open) return;
     m.open = false;
@@ -490,7 +499,8 @@ void close_panel(Model& m, Fx& fx) {
     fx.out += m.outer.ui_end();
     m.panel_h = 0;
     m.panel_cv = {};
-    if (std::exchange(m.staged, false)) m.outer.set_pinned(m.settings.fullscreen() || m.split || m.settings.pinned());
+    m.staged = false;
+    repin(m);
     fx.send(proto::Watch{false});
     for (auto& w : m.windows.list)  // the previews are stale now: drop them
         for (auto& t : w.tabs) t.screen = {};
@@ -560,6 +570,19 @@ void step_tab(Model& m, int dir) {
         if (its[static_cast<std::size_t>(i)].tab >= 0) break;
     }
     m.selected = i;
+}
+
+/// Zoom in on (or back out of) the selected tab: it takes the whole window,
+/// whatever the menu was (the bar goes to the last row meanwhile).
+void set_zoom(Model& m, bool on, Fx& fx) {
+    if (on && m.mode != PanelMode::list) return;
+    if (on == m.zoom) return draw(m, fx);
+    m.zoom = on;
+    m.hover = {};
+    if (on)
+        if (const auto its = items(m); m.selected >= static_cast<int>(its.size()) || its[static_cast<std::size_t>(m.selected)].tab < 0)
+            step_tab(m, 1);  // a window's row (or "new window"): its first tab
+    draw(m, fx);  // (which moves the bar to the bottom, or back)
 }
 
 /// Remember what row `item` is (a tab, a window, a machine), so the
@@ -736,12 +759,20 @@ void activate(Model& m, ui::Target t, Fx& fx) {
             if (m.mode != PanelMode::search) begin_search(m, fx);
             break;
         case Hit::found: run_found(m, t.index, fx); break;
+        case Hit::zoom_prev:
+        case Hit::zoom_next:
+            step_tab(m, t.hit == Hit::zoom_prev ? -1 : 1);
+            draw(m, fx);
+            break;
+        case Hit::zoom_to:
+            if (m.selected == t.index) open_item(m, t.index, fx);  // the one shown: go there
+            else m.selected = t.index, draw(m, fx);
+            break;
         case Hit::preview:
             if (t.index < 0) {  // the stage with nothing selected on it: a click there is done
                 close_panel(m, fx);
             } else if (!m.zoom) {
-                m.zoom = true;  // a click on the preview: see it big
-                draw(m, fx);
+                set_zoom(m, true, fx);  // a click on the preview: see it, the whole window
             } else {
                 open_item(m, t.index, fx);  // and zoomed, a click goes there
             }
@@ -1013,16 +1044,8 @@ void panel_key(Model& m, const Key& k, Fx& fx) {
         if (k.cp == U'y' || k.special == Special::enter) return activate(m, {Hit::confirm_yes, m.target}, fx);
         return activate(m, {Hit::confirm_no, m.target}, fx);
     }
-    if (m.zoom && m.mode == PanelMode::list && (esc || k.cp == U' ')) {
-        m.zoom = false;  // back to the list
-        return draw(m, fx);
-    }
-    if (k.cp == U' ' && m.mode == PanelMode::list && !k.ctrl && !k.alt) {
-        m.zoom = true;
-        if (const auto its = items(m); m.selected >= static_cast<int>(its.size()) || its[static_cast<std::size_t>(m.selected)].tab < 0)
-            step_tab(m, 1);
-        return draw(m, fx);
-    }
+    if (m.zoom && m.mode == PanelMode::list && (esc || k.cp == U' ')) return set_zoom(m, false, fx);  // back to the list
+    if (k.cp == U' ' && m.mode == PanelMode::list && !k.ctrl && !k.alt) return set_zoom(m, true, fx);
     if (esc) {
         if (m.mode == PanelMode::keys) return activate(m, {Hit::btn_keys, -1}, fx);
         if (m.mode == PanelMode::settings) return activate(m, {Hit::btn_settings, -1}, fx);
@@ -2135,7 +2158,7 @@ Cmd Client::update(Model& m, Winch w) {
         // as the program has it first.
         m.panel_cv = {};
         m.staged = ui::can_stage(m.outer.full().cols, m.outer.program_size().rows);  // grown into it, or out of it
-        m.outer.set_pinned(m.staged || m.settings.fullscreen() || m.split || m.settings.pinned());
+        repin(m);
         fx.out += m.outer.ui_begin() + m.outer.restore_rows(0, m.outer.full().rows - 1) + m.outer.place_bar() + m.outer.ui_end();
         draw(m, fx);
     } else {

@@ -691,16 +691,30 @@ int main() {
             const int pc = pr >= 0 ? n.column_of(pr, "RED-TEXT") : 0;
             EXPECT(pr > n.find_row("New window") && pc > 0, "the preview should sit under the list when narrow");
             EXPECT(pc > 0 && n.fg_at(pr, pc - 1) == 0xff0000, "the preview lost the colour (fg %06x)", pc > 0 ? n.fg_at(pr, pc - 1) : 0);
-            // ␣ zooms: the preview fills the panel, ↑↓ flips between tabs, ␣ goes back
+            // ␣ zooms: the tab takes the WHOLE window (even from this small menu), ↑↓ flips, ␣ goes back
             n.type(" ");
-            EXPECT(n.until([&] { return n.screen_has("‹ ") && !n.screen_has("New window"); }),
+            EXPECT(n.until([&] { return n.screen_has("↵ open") && !n.screen_has("New window"); }),
                    "space didn't zoom the preview");
+            n.drain(100);
             if (std::getenv("ZERO_E2E_DEBUG")) n.dump();
+            EXPECT(n.row(0).find("⚡") != std::string::npos && n.row(0).find(" › ") != std::string::npos,
+                   "zoomed, the header should sit on the window's top row: '%s'", n.row(0).c_str());
+            EXPECT(n.bar_row() == n.rows() - 1, "zoomed, the bar should be on the last row (it's on %d)", n.bar_row());
+            EXPECT(n.find_row("↵ open") >= n.rows() - 4, "the dock should sit at the bottom");
             const std::string first = n.screen_text();
             n.type("\x1b[B");
-            EXPECT(n.until([&] { return n.screen_text() != first && n.screen_has("‹ "); }), "↓ didn't flip to another tab");
+            EXPECT(n.until([&] { return n.screen_text() != first && n.screen_has("↵ open"); }), "↓ didn't flip to another tab");
+            {  // the ‹ handle flips back
+                const int hr = n.find_row(" ‹ ");
+                EXPECT(hr > 0, "no ‹ handle");
+                const std::string second = n.screen_text();
+                if (hr > 0) n.click(n.column_of(hr, "‹") + 1, hr + 1);
+                EXPECT(n.until([&] { return n.screen_text() != second; }), "clicking ‹ didn't flip");
+            }
             n.type(" ");
             EXPECT(n.until([&] { return n.screen_has("New window"); }), "space didn't go back to the list");
+            n.drain(100);
+            EXPECT(!n.screen_has("↵ open  esc back"), "unzoomed, the dock should be gone");
             // resizing with the menu open keeps it open, laid out for the new width
             n.resize(110, 30);
             EXPECT(n.until([&] { return n.screen_has("Detach") && n.row(0).find(" › ") != std::string::npos; }),

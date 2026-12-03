@@ -38,6 +38,9 @@ enum class Hit : std::uint8_t {
     preview,        // the live preview: click to zoom it (and, zoomed, to open)
     search,         // the ⌕ field in the title: start searching
     found,          // a search result, index = result
+    zoom_prev,      // zoomed: the ‹ handle (the tab before)
+    zoom_next,      // zoomed: the › handle (the tab after)
+    zoom_to,        // zoomed: a tab's chip on the dock, index = item
 };
 struct Target {
     Hit hit = Hit::none;
