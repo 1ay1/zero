@@ -62,7 +62,9 @@ struct PaneMouse { std::int32_t b = 0, x = 0, y = 0; bool release = false; };  /
 // Show the tab's history, `offset` rows up. With `find`: highlight it in
 // view, and with dir +1 (older) / -1 (newer) jump to the next match from
 // row `from` (-1: from the bottom of the view, inclusive -- search as you type).
-struct Scroll  { std::int32_t offset = 0; std::uint16_t rows = 0; std::string find; std::int8_t dir = 0; std::int64_t from = -1; };
+// `pushed`: the HistoryView::pushed `offset` was counted against (0 = now) --
+// output since then moved the text up, and the server moves `offset` with it.
+struct Scroll  { std::int32_t offset = 0; std::uint16_t rows = 0; std::string find; std::int8_t dir = 0; std::int64_t from = -1; std::uint64_t pushed = 0; };
 
 using ClientMsg = std::variant<Hello, Input, Resize, SelectTab, NewTab, NewWindow, Open, Rename, Close, Cycle,
                                Detach, List, Redraw, Shutdown, Watch, MoveTab, SetHistory, Scroll, Split, FocusPane,
@@ -145,6 +147,7 @@ struct HistoryView {
     std::vector<Mark> marks;       // its matches in view
     std::int64_t match = -1;       // the row of the match jumped to (send it back as `from`)
     bool missed = false;           // a jump was asked for and found nothing
+    std::uint64_t pushed = 0;      // rows the tab's output has pushed into its history so far (an anchor: see Scroll)
 };
 
 /// The wheel over a pane whose program doesn't use the mouse: scroll its

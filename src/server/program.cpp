@@ -944,7 +944,10 @@ struct OnClient {
         const auto& tm = *focused(m, *t)->term;
         const int rows = std::clamp<int>(sc.rows, 1, 500);
         proto::HistoryView hv;
+        hv.pushed = tm.screen.pushed_rows();
         hv.offset = sc.offset;
+        if (sc.pushed > 0 && hv.pushed > sc.pushed)  // output since: the same text is that much further up
+            hv.offset = static_cast<std::int32_t>(std::min<std::uint64_t>(static_cast<std::uint64_t>(std::max(sc.offset, 0)) + (hv.pushed - sc.pushed), 1u << 30));
         hv.find = sc.find;
         if (!sc.find.empty() && sc.dir != 0) {
             // jump: the next match, put a third of the way down the view

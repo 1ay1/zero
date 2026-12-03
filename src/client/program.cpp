@@ -1541,6 +1541,8 @@ void end_scroll(Model& m, Fx& fx) {
     m.hist_cv = {};
     m.hselecting = m.hselected = false;
     m.hlink.reset();
+    m.hist_pushed = 0;
+    m.hist_inflight = m.hist_stale = false;
     m.scroll_off = 0;
     m.find.clear();
     m.find_typing = false;
@@ -1556,7 +1558,11 @@ void end_scroll(Model& m, Fx& fx) {
 std::uint16_t view_rows(const Model& m) { return static_cast<std::uint16_t>(m.outer.program_size().rows); }
 
 /// Ask for the view again (at the current place, with the search lit).
-void refresh_history(Model& m, Fx& fx) { fx.send(proto::Scroll{m.scroll_off, view_rows(m), m.find, 0, m.find_at}); }
+void refresh_history(Model& m, Fx& fx) {
+    m.hist_inflight = true;
+    m.hist_stale = false;
+    fx.send(proto::Scroll{m.scroll_off, view_rows(m), m.find, 0, m.find_at, m.hist_pushed});
+}
 void scroll_by(Model& m, int delta, Fx& fx);
 
 // ── the mouse over the history view ───────────────────────────────────────────────
@@ -1790,7 +1796,9 @@ void scroll_by(Model& m, int delta, Fx& fx) {
 /// from the bottom when there isn't one yet (search as you type).
 void find_next(Model& m, int dir, Fx& fx) {
     if (m.find.empty()) return;
-    fx.send(proto::Scroll{m.scroll_off, view_rows(m), m.find, static_cast<std::int8_t>(dir), m.find_typing ? -1 : m.find_at});
+    m.hist_inflight = true;
+    m.hist_stale = false;
+    fx.send(proto::Scroll{m.scroll_off, view_rows(m), m.find, static_cast<std::int8_t>(dir), m.find_typing ? -1 : m.find_at, m.hist_pushed});
 }
 
 /// ⌃B h (or / while scrolled): search the tab's history.
@@ -2321,7 +2329,11 @@ void program_output(Model& m, std::string_view bytes, Fx& fx) {
     if (m.open || m.history) {  // the program's rows are covered: keep it for later
         const bool first = m.held_output.empty();
         m.held_output.append(bytes);
-        if (first && m.history && !m.open) draw_history(m, fx, false);  // "● new output ↓"
+        if (m.history && !m.open) {  // the view stays on what you read; what's new flows in below it
+            if (first) draw_history(m, fx, false);  // "● new output ↓"
+            if (m.hist_inflight) m.hist_stale = true;
+            else refresh_history(m, fx);
+        }
         if (m.held_output.size() > kMaxHeld) {  // don't sit on megabytes: back to live
             close_panel(m, fx);
             end_scroll(m, fx);
@@ -2592,6 +2604,16 @@ Cmd Client::update(Model& m, FromServer f) {
                 if (m.outer.fullscreen() && !m.open) scroll_by(m, msg.delta, fx);
             } else if constexpr (std::is_same_v<T, proto::HistoryView>) {
                 if (!m.history || m.open) return;  // back to live meanwhile
+                m.hist_inflight = false;
+                // output came since the place was counted: the same text is further up -- the
+                // view (and its selection) follow it, as native scrollback stays on what you read
+                if (m.hist_pushed > 0 && msg.pushed > m.hist_pushed) {
+                    const int shift = static_cast<int>(std::min<std::uint64_t>(msg.pushed - m.hist_pushed, 1u << 30));
+                    m.scroll_off += shift;
+                    for (Outer::Span* s : {&m.hsel, &m.hanchor}) s->r0 -= shift, s->r1 -= shift;
+                    m.hlink.reset();
+                }
+                m.hist_pushed = msg.pushed;
                 m.scroll_total = msg.total;
                 // the server decides the place only for a search jump, or at the top; otherwise
                 // this reply may be older than wheel turns since (their views are on the way)
@@ -2600,7 +2622,8 @@ Cmd Client::update(Model& m, FromServer f) {
                 if (msg.match >= 0 && !msg.missed) m.find_at = msg.match;
                 if (m.scroll_off == 0 && m.find.empty() && !m.find_typing) return end_scroll(m, fx);
                 m.hview = std::move(msg);
-                draw_history(m, fx, true);
+                draw_history(m, fx, false);  // (only rows that changed: nothing else paints there while it shows)
+                if (m.hist_stale) refresh_history(m, fx);  // more output came meanwhile
             } else if constexpr (std::is_same_v<T, proto::Bye>) {
                 settle_input(m, fx);
                 if (m.open) close_panel(m, fx);

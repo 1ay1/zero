@@ -1014,12 +1014,18 @@ int main() {
         }
         Term w({zero_bin(), "open", "wz"});
         EXPECT(w.wait_text("$"), "no prompt");
-        w.type("for i in $(seq 1 80); do echo wz$i; done\r");
+        w.type("for i in $(seq 1 80); do echo wz$i; done; sleep 1.2; for i in $(seq 1 40); do echo late$i; done\r");
         EXPECT(w.until([&] { return w.screen_has("wz80"); }), "no output");
         w.drain();
         for (int k = 0; k < 6; ++k) w.type("\x1b[<64;10;5M");  // wheel up
         EXPECT(w.until([&] { return w.screen_has("lines up"); }), "the wheel didn't open zero's history");
         EXPECT(w.until([&] { return w.screen_has("18 lines up"); }), "six quick wheel turns should be 18 rows up (some were lost)");
+        {  // output while you read: the view stays on the same lines, as native scrollback does
+            const std::string reading = w.row(3);
+            EXPECT(w.until([&] { return w.screen_has("new output"); }, 4000), "no note of the new output");
+            EXPECT(w.until([&] { return w.screen_has("58 lines up"); }, 3000), "the view didn't follow its text up as output came");
+            EXPECT(w.row(3) == reading, "the lines being read moved: '%s' became '%s'", reading.c_str(), w.row(3).c_str());
+        }
         EXPECT(w.mouse_on(), "zero should keep the mouse (nothing lent)");
         EXPECT(w.bar_row() == w.rows() - 1, "the bar should sit on the last row under the history");
         if (std::getenv("ZERO_E2E_DEBUG")) w.dump();

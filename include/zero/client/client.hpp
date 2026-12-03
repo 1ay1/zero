@@ -129,6 +129,8 @@ struct Client {
         Outer::Span hsel, hanchor;
         std::optional<Outer::Link> hlink;
         std::uint64_t hclick_gen = 0;             // which lone click ClickEnd belongs to
+        std::uint64_t hist_pushed = 0;            // the anchor scroll_off is counted against (HistoryView::pushed)
+        bool hist_inflight = false, hist_stale = false;  // a view asked for; output came since (ask again)
         std::string pointer;             // the pointer shape zero asked for (OSC 22), "" = the terminal's
         std::int64_t last_click_ms = 0;  // double / triple click
         int last_click_x = -1, last_click_y = -1, clicks = 0;
