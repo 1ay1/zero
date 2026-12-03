@@ -30,8 +30,11 @@ jobs:
           cmake --build --preset release -j"$(nproc)"
       - name: unit tests
         run: ./build/release/tests/zero_tests
-      - name: end-to-end
-        run: timeout 600 ./build/release/tests/zero_e2e
+      - name: end-to-end (as a user, as zero runs)
+        run: |
+          useradd -m tester
+          chown -R tester build
+          su tester -c 'timeout 600 ./build/release/tests/zero_e2e'
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
