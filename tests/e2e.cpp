@@ -496,6 +496,7 @@ int main() {
         section("inline: what the terminal showed before zero stays -- on screen, then in its own scrollback; nothing is ever wiped");
         Term t({"/bin/sh", "-c", "for i in $(seq 1 60); do echo before$i; done; printf 'NEOFETCH-LIKE\\n'; exec " + std::string(zero_bin()) + " open keep"});
         EXPECT(t.until([&] { return t.screen_has("$"); }, 20000), "no prompt");  // (the very first start: a cold server, maybe a slow machine)
+        if (!t.screen_has("$")) t.dump();
         t.drain(300);
         if (std::getenv("ZERO_E2E_DEBUG")) t.dump();
         EXPECT(t.screen_has("NEOFETCH-LIKE"), "zero cleared what was on screen before it");
