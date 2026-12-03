@@ -47,6 +47,7 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: test
     strategy:
+      fail-fast: false
       matrix:
         include:
           - { arch: x86_64,  runner: ubuntu-latest }
@@ -55,7 +56,9 @@ jobs:
     container: ${{ matrix.arch == 'x86_64' && 'archlinux:latest' || 'menci/archlinuxarm:latest' }}
     steps:
       - name: toolchain
-        run: pacman -Syu --noconfirm --needed base-devel gcc cmake ninja git
+        run: |
+          sed -i 's/^#\?DisableSandbox.*/DisableSandbox/' /etc/pacman.conf; grep -q '^DisableSandbox' /etc/pacman.conf || sed -i '/^\[options\]/a DisableSandbox' /etc/pacman.conf
+          pacman -Syu --noconfirm --needed base-devel gcc cmake ninja git
       - uses: actions/checkout@v4
         with: { submodules: recursive }
       - name: static build
