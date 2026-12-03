@@ -898,7 +898,8 @@ const std::vector<Machine>* g_machines = nullptr;  // set by panel() for the pre
 Target g_hover;                                    // ...and what's under the mouse
 
 void tab_grid(Canvas& cv, const proto::WindowInfo& w, const std::vector<int>& item_of, int x0, int y0, int W, int H,
-              const Target& hover, std::int64_t now_ms, bool own, std::uint32_t own_tab, const proto::ScreenShot* here);
+              const Target& hover, std::int64_t now_ms, bool own, std::uint32_t own_tab, const proto::ScreenShot* here,
+              int focus_item = -1);
 
 void paint_preview(Canvas& cv, const PanelLayout& L, const proto::Windows& ws, const std::vector<Item>& items, int show,
                    std::int64_t now_ms, bool zoom) {
@@ -1387,8 +1388,8 @@ Canvas panel(const PanelView& v, int width, int height) {
                                  : search                        ? "↑↓ pick  ↵ go  esc back "
                                  : v.mode == PanelMode::settings ? "↑↓ pick  ←→ change  ⇥ section  ⌫ default  esc "
                                  : v.mode == PanelMode::themes   ? "type to filter  ↑↓ try  ↵ keep  esc back "
-                                 : zoom                          ? "↑↓ flip  ↵ open  space back "
-                                                                 : "↑↓ move  ␣ zoom  ↵ open  esc ";
+                                 : zoom                          ? "←→ flip  ↵ open  space back "
+                                                                 : "↑↓ move  ␣ zoom in  ↵ open  esc ";
         if (used + text_width(hint) + 2 < inner_w) foot.push_back(span(hint, ink(c::overlay0, c::base)));
     }
 
@@ -1589,7 +1590,83 @@ void box(Canvas& cv, int x, int y, int w, int h) {
 
 namespace {
 
+// ── zoomed on a window ──────────────────────────────────────────────────────────────
+//
+//               ⚡ work · 3 tabs · ● 1 live  ‹ 1/2 ›            (the header pill)
+//   ╭ 1 zero ───────────── ✓ ╮  ╭ 2 api ───────── ◌ cargo ╮
+//   │ $ make                    │  │    Compiling api …          │   (every tab, big: the
+//   │ $ █                       │  │    Building [===>      ]   │    one the keys are on
+//   ╰ ~/…/zero              now ╯  ╰ ~/…/api           ● live ╯    lifted, in the accent)
+//        ←→↑↓ move  ␣ closer  ↵ open  ⇥ next window  esc back       (the hints)
+//
+// The window's exposé, across the whole window: the arrow keys walk the
+// cards the way they're laid out, space looks closer at one (the tab,
+// full size; esc comes back here), ↵ opens it.
+
+Canvas window_zoomed(const PanelView& v, int W, int H) {
+    acc = v.accent;
+    acc2 = v.accent2;
+    static const proto::Windows empty;
+    static const std::vector<Machine> no_machines;
+    const proto::Windows& ws = v.windows ? *v.windows : empty;
+    const auto& machines = v.machines ? *v.machines : no_machines;
+    const std::vector<Item> items = panel_items(ws, machines);
+    Canvas cv(W, H, Style{c::text, c::crust});
+    cv.hit_rect(0, 0, W, H, Target{Hit::list, -1});
+    const int wi = v.zoom_window;
+    if (wi < 0 || wi >= static_cast<int>(ws.list.size())) return cv;
+    const auto& w = ws.list[static_cast<std::size_t>(wi)];
+    std::vector<int> item_of(w.tabs.size(), -1);
+    for (int i = 0; i < static_cast<int>(items.size()); ++i)
+        if (items[static_cast<std::size_t>(i)].window == wi && items[static_cast<std::size_t>(i)].tab >= 0 &&
+            items[static_cast<std::size_t>(i)].machine < 0)
+            item_of[static_cast<std::size_t>(items[static_cast<std::size_t>(i)].tab)] = i;
+
+    // the cards
+    const GridArea a = zoom_grid_area(W, H);
+    const int focus = v.hover.hit == Hit::card ? v.hover.index : v.selected;
+    tab_grid(cv, w, item_of, a.x, a.y, a.w, a.h, v.hover, v.now_ms, w.id == v.current_window, v.current_tab, v.here, focus);
+
+    // the header pill: the window, how many tabs, what's going on; which window of how many
+    {
+        int busy = 0, live = 0, pos = 0, nwin = 0;
+        for (const auto& t : w.tabs) {
+            busy += t.running || !is_shell(t.program);
+            live += v.now_ms - t.active_ms < 2000;
+        }
+        for (std::size_t k = 0; k < ws.list.size(); ++k) {
+            if (static_cast<int>(k) == wi) pos = nwin;
+            ++nwin;
+        }
+        std::string info = " " + std::to_string(w.tabs.size()) + (w.tabs.size() == 1 ? " tab" : " tabs");
+        if (busy) info += " · " + std::to_string(busy) + " busy";
+        if (live) info += " · ● " + std::to_string(live) + " live";
+        info += w.id == v.current_window ? " · this window " : w.clients ? " · open elsewhere " : " ";
+        const std::string name = " ⚡ " + fit(w.name, 24) + " ";
+        const std::string where = nwin > 1 ? " ‹ " + std::to_string(pos + 1) + "/" + std::to_string(nwin) + " › " : "";
+        const int pw = text_width(name) + text_width(info) + text_width(where);
+        int x = std::max(0, (W - pw) / 2);
+        const int x0 = x;
+        x = cv.text(x, 1, name, Style{c::crust, acc, true});
+        cv.tint_bg(x0, 1, text_width(name), acc, acc2);
+        x = cv.text(x, 1, info, Style{c::subtext1, c::surface0});
+        if (!where.empty()) cv.text(x, 1, where, Style{c::overlay1, c::mantle, true});
+        cv.shade(x0 + 1, 2, std::min(pw, W - x0 - 1), 1, c::crust, 0.4f);
+    }
+    // the hints, bottom centre
+    if (H >= 6) {
+        const std::string hint = W >= 78 ? " ←→↑↓ move   ␣ closer   ↵ open   ⇥ next window   esc back "
+                                         : " ←→↑↓  ␣ closer  ↵ open  esc ";
+        const int hw = text_width(hint);
+        const int x = std::max(0, (W - hw) / 2);
+        cv.text(x, H - 2, hint, Style{c::overlay1, c::surface0}, {}, W);
+        cv.shade(x + 1, H - 1, std::min(hw, W - x - 1), 1, c::crust, 0.45f);
+    }
+    return cv;
+}
+
 Canvas zoomed(const PanelView& v, int W, int H) {
+    if (v.zoom_window >= 0) return window_zoomed(v, W, H);
     acc = v.accent;
     acc2 = v.accent2;
     static const proto::Windows empty;
@@ -1723,7 +1800,7 @@ Canvas zoomed(const PanelView& v, int W, int H) {
             chips.push_back({s, style, tt, text_width(s), lit});
             chips.push_back({" ", Style{c::text, c::mantle}, {}, 1});
         }
-        const std::string hint = "│ ↵ open  esc back ";
+        const std::string hint = v.zoom_parent ? "│ ←→ flip  ↵ open  esc all tabs " : "│ ←→ flip  ↵ open  esc back ";
         const int hint_w = text_width(hint);
         // too many for the width: a window of them around the lit one
         int lo = 0, hi = static_cast<int>(chips.size());
@@ -1773,14 +1850,9 @@ Canvas zoomed(const PanelView& v, int W, int H) {
 // accent, the one under the mouse lifted and brightened. A click on a card
 // opens that tab.
 
-namespace {
-
-/// Every tab of window `w` as a card in a grid filling (x0, y0, W, H).
-/// `items` maps each card to its menu item (a click there opens it).
-void tab_grid(Canvas& cv, const proto::WindowInfo& w, const std::vector<int>& item_of, int x0, int y0, int W, int H,
-              const Target& hover, std::int64_t now_ms, bool own, std::uint32_t own_tab, const proto::ScreenShot* here) {
-    const int total = static_cast<int>(w.tabs.size());
-    if (total == 0 || W < 12 || H < 4) return;
+GridShape grid_shape(int total, int W, int H) {
+    GridShape g;
+    if (total <= 0) return g;
     constexpr int kMinW = 22, kMinH = 5;  // smaller and a card can't be read: show fewer, and say how many more
     // how many cards fit at a readable size
     int room = 0;
@@ -1791,31 +1863,55 @@ void tab_grid(Canvas& cv, const proto::WindowInfo& w, const std::vector<int>& it
         room = std::max(room, std::min(total, k * std::max(rmax, 0)));
     }
     room = std::max(room, 1);
-    // which tabs get a card: all of them, or (too many) a run of them around the one shown / hovered
-    std::vector<int> picks;
-    const bool overflow = room < total;
-    const int slots = overflow ? std::max(1, room - 1) : total;  // (the last slot: "+N more")
-    {
-        int focus = 0;
-        for (int i = 0; i < total; ++i) {
-            if (w.tabs[static_cast<std::size_t>(i)].id == w.active) focus = i;
-            if (hover.hit == Hit::card && item_of[static_cast<std::size_t>(i)] == hover.index) focus = i;
-        }
-        const int start = std::clamp(focus - slots / 2, 0, std::max(0, total - slots));
-        for (int i = start; i < start + slots && i < total; ++i) picks.push_back(i);
-    }
-    const int n = static_cast<int>(picks.size()) + (overflow ? 1 : 0);
-    // the layout whose cards are biggest (by area), keeping them wider than tall and readable
-    int cols = 1;
-    long best = -1;
+    g.overflow = room < total;
+    g.slots = g.overflow ? std::max(1, room - 1) : total;  // (the last slot: "+N more")
+    const int n = g.slots + (g.overflow ? 1 : 0);
+    // the layout whose cards show the most of a screen: each card a scaled-down
+    // window (the tabs are about this area's shape), not a wide sliver
+    double best = -1;
+    long best_area = -1;
     for (int k = 1; k <= n; ++k) {
         const int rws = (n + k - 1) / k;
         const int cw = (W - (k - 1) * 2) / k, ch = std::min((H - (rws - 1)) / rws, cw / 2 + 3);
         if (cw < kMinW || ch < kMinH) continue;
+        const double fit = std::min(static_cast<double>(cw) / W, static_cast<double>(ch) / std::max(H, 1));
         const long area = static_cast<long>(cw) * ch;
-        if (area > best) best = area, cols = k;
+        if (fit > best + 1e-9 || (fit > best - 1e-9 && area > best_area)) best = fit, best_area = area, g.cols = k;
     }
-    if (best < 0) cols = std::max(1, std::min(n, W / (kMinW + 2)));
+    if (best < 0) g.cols = std::max(1, std::min(n, W / (kMinW + 2)));
+    return g;
+}
+
+GridArea zoom_grid_area(int W, int H) { return {3, 3, std::max(1, W - 6), std::max(1, H - 7)}; }
+
+namespace {
+
+/// Every tab of window `w` as a card in a grid filling (x0, y0, W, H).
+/// `items` maps each card to its menu item (a click there opens it);
+/// `focus_item`, if any, is the card the keyboard is on (lifted, kept in view).
+void tab_grid(Canvas& cv, const proto::WindowInfo& w, const std::vector<int>& item_of, int x0, int y0, int W, int H,
+              const Target& hover, std::int64_t now_ms, bool own, std::uint32_t own_tab, const proto::ScreenShot* here,
+              int focus_item) {
+    const int total = static_cast<int>(w.tabs.size());
+    if (total == 0 || W < 12 || H < 4) return;
+    const GridShape g = grid_shape(total, W, H);
+    // which tabs get a card: all of them, or (too many) a run of them around the focused / shown / hovered one
+    std::vector<int> picks;
+    const bool overflow = g.overflow;
+    const int slots = g.slots;
+    {
+        int focus = 0;
+        for (int i = 0; i < total; ++i)
+            if (w.tabs[static_cast<std::size_t>(i)].id == w.active) focus = i;
+        for (int i = 0; i < total; ++i)
+            if (item_of[static_cast<std::size_t>(i)] == focus_item) focus = i;
+        for (int i = 0; focus_item < 0 && i < total; ++i)
+            if (hover.hit == Hit::card && item_of[static_cast<std::size_t>(i)] == hover.index) focus = i;
+        const int start = std::clamp(focus - slots / 2, 0, std::max(0, total - slots));
+        for (int i = start; i < start + slots && i < total; ++i) picks.push_back(i);
+    }
+    const int n = static_cast<int>(picks.size()) + (overflow ? 1 : 0);
+    const int cols = std::min(g.cols, std::max(1, n));
     const int rws = (n + cols - 1) / cols;
     const int cw = (W - (cols - 1) * 2) / cols, ch = std::min((H - (rws - 1)) / rws, cw / 2 + 3);
     const int gw = cols * cw + (cols - 1) * 2, gh = rws * ch + (rws - 1);
@@ -1843,7 +1939,7 @@ void tab_grid(Canvas& cv, const proto::WindowInfo& w, const std::vector<int>& it
         const int i = picks[static_cast<std::size_t>(slot)];
         const auto& t = w.tabs[static_cast<std::size_t>(i)];
         const Target tt{Hit::card, item_of[static_cast<std::size_t>(i)]};
-        const bool lifted = hover == tt, shown = t.id == w.active;
+        const bool lifted = hover == tt || (focus_item >= 0 && tt.index == focus_item), shown = t.id == w.active;
         const std::uint32_t edge = lifted ? acc : shown ? blend(acc, c::surface2, 0.35f) : c::surface1;
         // the card: a shadow, its frame, the screen inside
         cv.shade(x + 1, y + ch, cw, 1, c::crust, lifted ? 0.6f : 0.35f);
@@ -1999,7 +2095,7 @@ Canvas staged(const PanelView& v, int W, int H) {
         const std::string name = lead + " " + fit(win->name, 20) + " › " + fit(tab->label, 24) + " ";
         const std::string title = tab->title.empty() || tab->title == tab->label ? std::string{} : " " + fit(tab->title, 30) + " ";
         const std::string state = std::string(live ? " ● live " : " ") + std::to_string(tab->size.cols) + "×" + std::to_string(tab->size.rows) + " ";
-        const std::string hint = zoom ? " ↑↓ flip  ↵ open  space back " : "";
+        const std::string hint = zoom ? " ←→ flip  ↵ open  space back " : "";
         const int pw = text_width(name) + text_width(title) + text_width(state) + text_width(hint);
         int x = std::max(0, W - pw - 1);
         const int x0 = x;

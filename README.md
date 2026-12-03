@@ -84,6 +84,13 @@ once the screen is full. Everything works with the mouse:
   build 42s  ● live`), ‹ › handles at the edges and a dock of every tab
   along the bottom -- hover a chip to peek, click to flip, click again (or
   ↵) to go there; ↑↓ flip, esc goes back
+- **zoom**: `␣` on a tab in the menu (or a click on its preview) shows
+  it across the whole window, real size; `←→` flips through the tabs, `↵`
+  goes there, `esc` comes back. `␣` on a *window* lays every tab of it
+  out across the window as big live cards: the arrow keys walk them as
+  they sit, `␣` looks closer at one (and `esc` comes back to the cards),
+  `↵` opens it, `⇥` moves on to the next window. Inline, only the zoom
+  takes the window; the menu itself drops down from the bar.
 - **find anything**: `/` in the menu (or ⌃B /, or click ⌕ in its title) and
   type. Windows, tabs in any window (by name, program, folder or title),
   actions ("new tab", "detach") and every setting choice ("accent pink",

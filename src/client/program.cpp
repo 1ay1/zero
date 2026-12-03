@@ -555,6 +555,8 @@ void draw_panel(Model& m, Fx& fx) {
     v.prefix = m.prefix;
     v.now_ms = m.now_ms;
     v.zoom = m.zoom;
+    v.zoom_window = m.zoom ? m.zoom_win : -1;
+    v.zoom_parent = m.zoom && m.zoom_parent >= 0;
     v.found = &m.found;
     const std::vector<ui::Machine> mrows = machine_rows(m);
     v.machines = &mrows;
@@ -781,19 +783,143 @@ void step_tab(Model& m, int dir) {
     m.selected = i;
 }
 
-/// Zoom in on (or back out of) the selected tab: it takes the whole window,
-/// whatever the menu was (the bar goes to the last row meanwhile).
+/// Select window `w`'s shown tab (its first, if none is).
+void focus_window(Model& m, int w) {
+    const auto its = items(m);
+    int first = -1;
+    for (int i = 0; i < static_cast<int>(its.size()); ++i) {
+        const auto& it = its[static_cast<std::size_t>(i)];
+        if (it.window != w || it.tab < 0 || it.machine >= 0) continue;
+        if (first < 0) first = i;
+        if (m.windows.list[static_cast<std::size_t>(w)].tabs[static_cast<std::size_t>(it.tab)].id == m.windows.list[static_cast<std::size_t>(w)].active)
+            return void(m.selected = i);
+    }
+    if (first >= 0) m.selected = first;
+}
+
+/// The list row of window `w` itself.
+int window_row(const Model& m, int w) {
+    const auto its = items(m);
+    for (int i = 0; i < static_cast<int>(its.size()); ++i)
+        if (its[static_cast<std::size_t>(i)].window == w && its[static_cast<std::size_t>(i)].tab < 0 && its[static_cast<std::size_t>(i)].machine < 0) return i;
+    return 0;
+}
+
+/// Zoom in on (or back out of) the selected row: it takes the whole window,
+/// whatever the menu was (the bar goes to the last row meanwhile). A tab:
+/// its screen, full size. A window of several tabs: every one of them, as
+/// big cards the arrow keys walk.
 void set_zoom(Model& m, bool on, Fx& fx) {
     if (on && m.mode != PanelMode::list) return;
     if (on == m.zoom) return draw(m, fx);
     m.zoom = on;
     m.hover = {};
-    if (on)
-        if (const auto its = items(m); m.selected >= static_cast<int>(its.size()) || its[static_cast<std::size_t>(m.selected)].tab < 0)
-            step_tab(m, 1);  // a window's row (or "new window"): its first tab
+    if (!on && m.zoom_win >= 0) m.selected = window_row(m, m.zoom_win);  // back on the list: on the window you were looking at
+    m.zoom_win = m.zoom_parent = -1;
+    if (on) {
+        const auto its = items(m);
+        const int n = static_cast<int>(its.size());
+        const bool on_window = m.selected >= 0 && m.selected < n && its[static_cast<std::size_t>(m.selected)].tab < 0 &&
+                               its[static_cast<std::size_t>(m.selected)].machine < 0 && its[static_cast<std::size_t>(m.selected)].window >= 0;
+        if (on_window && m.windows.list[static_cast<std::size_t>(its[static_cast<std::size_t>(m.selected)].window)].tabs.size() > 1) {
+            m.zoom_win = its[static_cast<std::size_t>(m.selected)].window;  // a window: its tabs, as cards
+            focus_window(m, m.zoom_win);
+        } else if (on_window) {
+            focus_window(m, its[static_cast<std::size_t>(m.selected)].window);  // one tab: that's the window
+        } else if (m.selected >= n || its[static_cast<std::size_t>(m.selected)].tab < 0) {
+            step_tab(m, 1);  // "new window" (or a machine): the first tab
+        }
+    }
     if (on) start_fade(m, fx);  // the tab rises out of the dark
     if (on) fx.out += m.outer.adopt();  // (every row: the terminal's go up into its scrollback, kept)
     draw(m, fx);  // (which moves the bar to the bottom, or back)
+}
+
+/// Zoomed on a window: the arrow keys walk its cards as they're laid out
+/// (←→ one, ↑↓ a row), clamped to the window's tabs.
+void grid_step(Model& m, int dx, int dy) {
+    const auto its = items(m);
+    if (m.zoom_win < 0 || m.zoom_win >= static_cast<int>(m.windows.list.size())) return;
+    std::vector<int> tabs;  // the window's tab items, in order
+    int at = 0;
+    for (int i = 0; i < static_cast<int>(its.size()); ++i)
+        if (its[static_cast<std::size_t>(i)].window == m.zoom_win && its[static_cast<std::size_t>(i)].tab >= 0 &&
+            its[static_cast<std::size_t>(i)].machine < 0) {
+            if (i == m.selected) at = static_cast<int>(tabs.size());
+            tabs.push_back(i);
+        }
+    if (tabs.empty()) return;
+    const auto a = ui::zoom_grid_area(m.outer.full().cols, m.outer.program_size().rows);
+    const int cols = std::max(1, ui::grid_shape(static_cast<int>(tabs.size()), a.w, a.h).cols);
+    const int total = static_cast<int>(tabs.size());
+    int next = at + dx + dy * cols;
+    if (dy > 0 && next >= total && at / cols < (total - 1) / cols) next = total - 1;  // the row below is short: its last card
+    if (dy != 0 && (next < 0 || next >= total)) next = at;  // (off the grid: stay)
+    next = std::clamp(next, 0, total - 1);
+    m.selected = tabs[static_cast<std::size_t>(next)];
+}
+
+/// Zoomed on one tab: the next / previous one -- of its window, when you
+/// came to it from that window's cards; of any window otherwise.
+void zoom_step(Model& m, int dir) {
+    if (m.zoom_parent < 0) return step_tab(m, dir);
+    const auto its = items(m);
+    std::vector<int> tabs;
+    int at = 0;
+    for (int i = 0; i < static_cast<int>(its.size()); ++i)
+        if (its[static_cast<std::size_t>(i)].window == m.zoom_parent && its[static_cast<std::size_t>(i)].tab >= 0 &&
+            its[static_cast<std::size_t>(i)].machine < 0) {
+            if (i == m.selected) at = static_cast<int>(tabs.size());
+            tabs.push_back(i);
+        }
+    if (tabs.empty()) return;
+    const int n = static_cast<int>(tabs.size());
+    m.selected = tabs[static_cast<std::size_t>((at + dir + n) % n)];
+}
+
+/// The keys while zoomed. On a window's cards: the arrows walk them, ⇥
+/// the next window, ␣ looks closer, ↵ opens, esc goes back to the list.
+/// On one tab: ←→↑↓ flip through the tabs, ↵ opens, ␣/esc step back out
+/// (to the window's cards, if that's where you came from). True: handled.
+bool zoom_key(Model& m, const Key& k, bool esc, Fx& fx) {
+    const bool up = k.special == Special::up || k.cp == U'k', down = k.special == Special::down || k.cp == U'j';
+    const bool left = k.special == Special::left || k.cp == U'h', right = k.special == Special::right || k.cp == U'l';
+    m.hover = {};
+    if (m.zoom_win >= 0) {
+        if (left || right || up || down) {
+            grid_step(m, left ? -1 : right ? 1 : 0, up ? -1 : down ? 1 : 0);
+            return draw(m, fx), true;
+        }
+        if (k.special == Special::tab || k.special == Special::backtab) {  // the next window (of more than one tab, or any)
+            const int nw = static_cast<int>(m.windows.list.size());
+            if (nw > 1) {
+                const int dir = k.special == Special::tab ? 1 : -1;
+                m.zoom_win = (m.zoom_win + dir + nw) % nw;
+                focus_window(m, m.zoom_win);
+                start_fade(m, fx);
+            }
+            return draw(m, fx), true;
+        }
+        if (k.cp == U' ') {  // closer: this tab, full size (esc comes back here)
+            m.zoom_parent = std::exchange(m.zoom_win, -1);
+            start_fade(m, fx);
+            return draw(m, fx), true;
+        }
+        if (esc) return set_zoom(m, false, fx), true;
+        return false;  // (↵ and the rest: as on the list)
+    }
+    if (left || right || up || down || k.special == Special::tab || k.special == Special::backtab) {
+        zoom_step(m, (left || up || k.special == Special::backtab) ? -1 : 1);
+        return draw(m, fx), true;
+    }
+    if (esc || k.cp == U' ') {
+        if (m.zoom_parent >= 0) {  // back to the window's cards, on this one
+            m.zoom_win = std::exchange(m.zoom_parent, -1);
+            return draw(m, fx), true;
+        }
+        return set_zoom(m, false, fx), true;
+    }
+    return false;
 }
 
 /// Remember what row `item` is (a tab, a window, a machine), so the
@@ -997,7 +1123,7 @@ void activate(Model& m, ui::Target t, Fx& fx) {
         case Hit::card: open_item(m, t.index, fx); break;  // a tab of the window shown: go there
         case Hit::zoom_prev:
         case Hit::zoom_next:
-            step_tab(m, t.hit == Hit::zoom_prev ? -1 : 1);
+            zoom_step(m, t.hit == Hit::zoom_prev ? -1 : 1);
             draw(m, fx);
             break;
         case Hit::zoom_to:
@@ -1304,7 +1430,7 @@ void panel_key(Model& m, const Key& k, Fx& fx) {
         if (k.cp == U'y' || k.special == Special::enter) return activate(m, {Hit::confirm_yes, m.target}, fx);
         return activate(m, {Hit::confirm_no, m.target}, fx);
     }
-    if (m.zoom && m.mode == PanelMode::list && (esc || k.cp == U' ')) return set_zoom(m, false, fx);  // back to the list
+    if (m.zoom && m.mode == PanelMode::list && zoom_key(m, k, esc, fx)) return;
     if (k.cp == U' ' && m.mode == PanelMode::list && !k.ctrl && !k.alt) return set_zoom(m, true, fx);
     if (esc) {
         if (m.mode == PanelMode::keys) return activate(m, {Hit::btn_keys, -1}, fx);
@@ -1446,7 +1572,8 @@ void panel_mouse(Model& m, const Mouse& ev, Fx& fx) {
         if (in_panel && m.mode == PanelMode::themes) return theme_select(m, m.selected + ((ev.b & 1) ? 1 : -1), fx);
         if (in_panel && m.mode == PanelMode::list) {
             const int n = item_count(m);
-            if (m.zoom) step_tab(m, (ev.b & 1) ? 1 : -1);
+            if (m.zoom && m.zoom_win >= 0) grid_step(m, (ev.b & 1) ? 1 : -1, 0);
+            else if (m.zoom) zoom_step(m, (ev.b & 1) ? 1 : -1);
             else m.selected = std::clamp(m.selected + ((ev.b & 1) ? 1 : -1), 0, n);
             m.hover = {};
             draw(m, fx);

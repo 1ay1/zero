@@ -1883,6 +1883,45 @@ int main() {
         d.click(d.column_of(r, "CARD-ONE") + 1, r + 1);
         EXPECT(d.until([&] { return !d.screen_has("Detach"); }), "clicking a card didn't open it");
         EXPECT(d.until([&] { return d.screen_has("CARD-ONE") && !d.screen_has("CARD-THREE"); }), "the card's tab isn't the one shown");
+        {  // inline too: ␣ on a window zooms its cards across the window; the arrows walk them
+            set_config("");
+            EXPECT(d.until([&] { return !d.on_alt(); }, 4000), "didn't go back to inline");
+            d.drain(300);
+            d.type(kPrefix);
+            d.type("s");
+            EXPECT(d.until([&] { return d.screen_has("Detach"); }), "menu didn't open (inline)");
+            d.type("\x1b[A");  // up from tab 1 to its window's row
+            d.drain(150);
+            d.type(" ");
+            EXPECT(d.until([&] { return d.screen_has("←→↑↓ move") && d.screen_has("CARD-ONE") && d.screen_has("CARD-TWO") &&
+                                        d.screen_has("CARD-THREE") && !d.screen_has("Detach"); }),
+                   "␣ on a window didn't zoom its cards across the window");
+            if (std::getenv("ZERO_E2E_DEBUG")) d.dump();
+            // the card the keys are on is lifted, in the accent: → moves it
+            const auto lit_row = [&](const char* name) {  // the frame colour at the card's top-left corner
+                const int r = d.find_row(name);
+                for (int y = r; y >= 0; --y) {
+                    const int c = d.column_of(y, "╭");
+                    if (c >= 0 && std::abs(c - d.column_of(r, name)) < 40) return d.fg_at(y, c);
+                }
+                return 0u;
+            };
+            const std::uint32_t one0 = lit_row("CARD-ONE");
+            d.type("\x1b[C");
+            EXPECT(d.until([&] { return lit_row("CARD-ONE") != one0; }, 2000), "→ didn't move to the next card");
+            // ␣ closer: that tab, full size; esc back to the cards; ↵ opens
+            d.type(" ");
+            EXPECT(d.until([&] { return d.screen_has("esc all tabs") && !d.screen_has("←→↑↓ move"); }), "␣ on a card didn't look closer");
+            d.type("\x1b");
+            EXPECT(d.until([&] { return d.screen_has("←→↑↓ move"); }), "esc didn't go back to the window's cards");
+            if (!d.screen_has("←→↑↓ move")) d.dump();
+            d.type("\r");
+            EXPECT(d.until([&] { return !d.screen_has("←→↑↓ move") && !d.screen_has("Detach"); }), "↵ didn't open the card's tab");
+            EXPECT(d.until([&] { return d.screen_has("CARD-TWO") && !d.screen_has("CARD-ONE"); }), "↵ opened the wrong tab");
+            set_config("general { mode fullscreen }\n");
+            EXPECT(d.until([&] { return d.on_alt(); }, 4000), "didn't go back to fullscreen");
+            d.drain(300);
+        }
         // many tabs: the cards stay readable, the rest are named on a "+N more" card
         for (int k = 0; k < 9; ++k) {
             const std::string want = std::to_string(k + 4) + " ";

@@ -217,6 +217,8 @@ struct PanelView {
     std::string_view term_name;         // "kitty", "WezTerm", ... (empty: unknown)
     int native_state = 0;               // 0 lend (no way to scroll it for us), 1 can be set up, 2 asking, 3 native
     bool zoom = false;             // the preview fills the panel
+    int zoom_window = -1;          // ...a window's: every tab of it, as cards (`selected`: the card the keys are on)
+    bool zoom_parent = false;      // zoomed on a tab from its window's cards (esc goes back to them)
     const std::vector<Found>* found = nullptr;  // search mode: the results
     bool stage = false;            // the selected tab fills the window, real size; the list floats over it
     const proto::ScreenShot* here = nullptr;  // this terminal's own screen (until the server's previews arrive)
@@ -240,6 +242,20 @@ struct PanelLayout {
 /// How many list rows a panel of `width` x `height` shows.
 [[nodiscard]] int panel_list_rows(int height, int width = 0, int items = 0);
 [[nodiscard]] Canvas panel(const PanelView& v, int width, int height);
+
+/// How a window's tabs lay out as cards in a W x H area: `cols` per row, and
+/// (too many to read) `slots` cards and a "+N more" one. The client steps
+/// ←→↑↓ through them with the same shape the view draws.
+struct GridShape {
+    int cols = 1, slots = 0;
+    bool overflow = false;
+};
+[[nodiscard]] GridShape grid_shape(int total, int W, int H);
+/// Zoomed on a window: where its cards go in a `W` x `H` window.
+struct GridArea {
+    int x = 0, y = 0, w = 0, h = 0;
+};
+[[nodiscard]] GridArea zoom_grid_area(int W, int H);
 
 /// Staged: where the floating list sits on a `width` x `height` stage.
 struct CardRect {
