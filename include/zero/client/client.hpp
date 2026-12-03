@@ -34,7 +34,7 @@ struct ServerLost { std::string why; };
 struct EscTimeout {};
 struct Tick       { std::int64_t now_ms = 0; };
 struct Recapture  { std::uint64_t gen = 0; };  // lend-the-mouse timer ran out
-struct Pulse      { std::int64_t now_ms = 0; bool menu = false; }; // the clock's minute; menu: the menu's second
+struct Pulse      { std::int64_t now_ms = 0; bool menu = false; bool bar = false; }; // the clock's minute; menu: the menu's second; bar: a spinner to stop
 struct RemoteList { std::string host; std::string tsv; bool ok = false; };  // a machine answered (or didn't)
 
 // ── program → host ────────────────────────────────────────────────────────
@@ -69,6 +69,7 @@ struct Client {
         std::int64_t now_ms = 0;
         std::string notify_style;     // OSC flavour for desktop notifications
         std::map<std::uint32_t, std::int64_t> seen;  // tab -> active_ms when last viewed
+        std::map<std::uint32_t, std::int64_t> heard; // tab -> when (our clock) new output was last reported
 
         // the panel
         bool open = false;

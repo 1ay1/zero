@@ -126,12 +126,17 @@ struct Machine {
 [[nodiscard]] std::vector<Item> panel_items(const proto::Windows& w, const std::vector<Machine>& machines = {});
 
 // ── the bar ───────────────────────────────────────────────────────────────
+/// A tab whose output came this recently is "streaming": its spinner turns.
+inline constexpr std::int64_t kLiveMs = 1500;
+
 struct BarView {
     const proto::WindowInfo* window = nullptr;  // this terminal's window
     std::uint32_t current_tab = 0;
     bool active = false;           // the panel is open: interactive styling
     Target hover;                  // under the mouse
     const std::map<std::uint32_t, std::int64_t>* seen = nullptr;  // tab -> last active_ms seen
+    const std::map<std::uint32_t, std::int64_t>* heard = nullptr; // tab -> when new output last came (now_ms's clock)
+    std::int64_t now_ms = 0;       // for "output is arriving right now"
     char prefix = 'b';
     std::string_view clock;        // "14:32", empty for none
     std::string_view toast;        // a passing message, shown on the right

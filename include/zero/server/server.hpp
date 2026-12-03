@@ -90,6 +90,8 @@ struct Tab {
     proto::Size size{};
     std::int64_t created_ms = 0;
     std::int64_t active_ms = 0;
+    std::int64_t unseen_ms = 0;  // last output while no terminal showed it
+    std::int64_t left_ms = 0;    // when a terminal last switched away from it
     std::uint64_t used = 0;          // MRU clock (within its window)
     bool bell = false;
     std::uint8_t done = 0;           // a command finished unwatched: 1 ok, 2 failed (until looked at)

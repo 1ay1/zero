@@ -276,6 +276,8 @@ void draw_bar(Model& m, Fx& fx) {
     v.active = m.open;
     v.hover = m.open ? m.hover : m.bar_hover;
     v.seen = &m.seen;
+    v.heard = &m.heard;
+    v.now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
     v.prefix = m.prefix;
     v.toast = m.toast;
     v.lent = !m.outer.captured() && m.settings.mouse();
@@ -1978,6 +1980,11 @@ Cmd Client::update(Model& m, Pulse p) {
         }
         return fx.done(m);
     }
+    if (p.bar) {  // output stopped: the spinners stop with it
+        draw_bar(m, fx);
+        if (m.open) fx.out += "\x1b[?25l";
+        return fx.done(m);
+    }
     if (m.settings.clock()) {
         draw_bar(m, fx);
         if (m.open) fx.out += "\x1b[?25l";
@@ -2041,6 +2048,23 @@ Cmd Client::update(Model& m, FromServer f) {
                 if (other_window) toast(m, "window " + msg.name, fx);
                 else draw_bar(m, fx);
             } else if constexpr (std::is_same_v<T, proto::Windows>) {
+                {  // tabs with output nobody was watching, lately: their spinners turn
+                    const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                         std::chrono::system_clock::now().time_since_epoch()).count();
+                    std::map<std::uint32_t, std::int64_t> heard;
+                    bool live = false;
+                    for (auto& w : msg.list)
+                        for (auto& t : w.tabs) {
+                            if (t.running && !t.command.empty() && t.took_ms > 0) t.started_ms = now - t.took_ms;  // its timer, on our clock
+                            if (t.quiet_ms >= 0 && t.id != m.tab) {
+                                heard[t.id] = now - t.quiet_ms;  // on our clock
+                                live = live || t.quiet_ms < ui::kLiveMs;
+                            }
+                        }
+                    m.heard = std::move(heard);
+                    if (live)  // redraw once it's gone quiet, so the spinner stops (keyed: one timer)
+                        fx.cmds.push_back(Cmd::after("bar-live", std::chrono::milliseconds(ui::kLiveMs + 60), Pulse{0, false, true}));
+                }
                 m.windows = std::move(msg);
                 if (const auto* w = my_window(m))
                     for (const auto& t : w->tabs)

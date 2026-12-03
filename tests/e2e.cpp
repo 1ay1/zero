@@ -1116,6 +1116,30 @@ int main() {
     }
 
     {
+        section("a tab streaming output out of sight spins on the bar, and stops when it does");
+        Term d({zero_bin(), "open", "spin"});
+        EXPECT(d.wait_text("$"), "no prompt");
+        d.type(kPrefix);
+        d.type("c");
+        EXPECT(d.until([&] { return d.bar().find("2 ") != std::string::npos; }), "no second tab");
+        d.drain(200);
+        d.type("i=0; while [ $i -lt 30 ]; do echo tick$i; i=$((i+1)); sleep 0.1; done\r");
+        d.type(kPrefix);
+        d.type("l");
+        const auto spinning = [&] {
+            for (const char* f : {"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"})
+                if (d.bar().find(f) != std::string::npos) return true;
+            return false;
+        };
+        EXPECT(d.until(spinning, 3000), "no spinner on the streaming tab: '%s'", d.bar().c_str());
+        EXPECT(d.until([&] { return !spinning(); }, 8000), "the spinner didn't stop: '%s'", d.bar().c_str());
+        d.type(kPrefix);
+        d.type("d");
+        EXPECT(d.until([&] { return d.exited(); }), "detach should end it");
+        run_zero({"close", "spin"});
+    }
+
+    {
         section("the bar is a browser's: a ✓ for a command that finished out of sight, drag to reorder, middle-click to close");
         Term d({zero_bin(), "open", "tabs"});
         EXPECT(d.wait_text("$"), "no prompt");

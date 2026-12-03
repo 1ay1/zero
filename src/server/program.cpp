@@ -476,8 +476,13 @@ void resync(Model& m, Client& c, Tab& t, bool clear, Fx& fx) {
 
 /// Show `t` in terminal `c`.
 void show(Model& m, Client& c, Tab& t, bool clear, Fx& fx) {
+    if (c.tab != t.id)
+        if (Tab* old = find_tab(m, c.tab))  // its last words (a prompt) aren't news: see PtyData
+            old->left_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                               std::chrono::system_clock::now().time_since_epoch()).count();
     c.window = t.window;
     c.tab = t.id;
+    t.unseen_ms = 0;
     t.used = ++m.clock;
     t.bell = false;
     t.done = 0;
@@ -580,6 +585,11 @@ proto::Windows listing(const Model& m, bool previews) {
             i.zoomed = t.zoom;
             i.created_ms = t.created_ms;
             i.active_ms = t.active_ms;
+            if (t.unseen_ms > 0) {
+                const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                     std::chrono::system_clock::now().time_since_epoch()).count();
+                i.quiet_ms = std::max<std::int64_t>(0, now - t.unseen_ms);
+            }
             i.bell = t.bell;
             i.done = t.done;
             i.nested = t.nested;
@@ -591,10 +601,13 @@ proto::Windows listing(const Model& m, bool previews) {
                 const auto& scr = lead->term->screen;
                 if (b && b->input_row >= 0 && b->output_row > b->input_row) {
                     i.command = first_line(scr.text_between_abs(b->input_row, b->output_row, b->input_col), 160);
-                    i.started_ms = b->start_ms;
                     if (b->finished()) {
                         i.exit = static_cast<std::int16_t>(std::clamp(*b->exit_code, 0, 255));
                         i.took_ms = b->duration_ms();
+                    } else if (b->start_ms > 0) {
+                        const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                             std::chrono::system_clock::now().time_since_epoch()).count();
+                        i.took_ms = std::max<std::int64_t>(0, now - b->start_ms);
                     }
                 }
             }
@@ -1221,6 +1234,7 @@ Cmd Server::update(Model& m, PtyData d) {
     if (!root) root = t;
     root->active_ms = d.now_ms;
     const bool watched = viewers_of(m, root->id) > 0;
+    if (!watched && d.now_ms - root->left_ms > 1000) root->unseen_ms = d.now_ms;
     // a zero inside this tab (over ssh, say) says hello and goodbye
     if (d.bytes.find("\x1b]7777;zero;") != std::string::npos) {
         const auto on_at = d.bytes.rfind("\x1b]7777;zero;on"), off_at = d.bytes.rfind("\x1b]7777;zero;off");

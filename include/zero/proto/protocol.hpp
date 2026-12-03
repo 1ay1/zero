@@ -97,6 +97,7 @@ struct TabInfo {
     Size size{};
     std::int64_t created_ms = 0;
     std::int64_t active_ms = 0;  // last output
+    std::int64_t quiet_ms = -1;  // how long since output nobody was watching came (an age: no clocks to agree); -1 never
     bool bell = false;           // rang while nobody was looking
     std::uint8_t done = 0;       // a command finished while nobody was looking: 1 ok, 2 failed
     bool nested = false;         // a zero runs in it (zero ssh box): its keys go there
@@ -106,8 +107,8 @@ struct TabInfo {
     bool running = false;        // a command is running (OSC 133)
     std::string command;         // the last (or running) command line, when the shell marks them
     std::int16_t exit = -1;      // its exit code; -1: running or unknown
-    std::int64_t started_ms = 0; // when it started (wall clock), 0: unknown
-    std::int64_t took_ms = 0;    // how long it ran, once finished
+    std::int64_t started_ms = 0; // when it started, on the CLIENT's clock (the client sets it from took_ms)
+    std::int64_t took_ms = 0;    // how long it ran -- so far, while running
     std::string program;         // the pty's foreground process ("vim", "cargo")
     ScreenShot screen;           // empty unless this terminal is watching
 };

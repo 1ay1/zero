@@ -289,10 +289,15 @@ Canvas bar(const BarView& v, int width) {
         Tab t{i, std::to_string(i + 1), fit(s.label, 18) + (s.panes > 1 ? " ⊞" + std::to_string(s.panes) : ""), "", c::overlay1, 0};
         const bool unseen = v.seen && i != cur &&
                             (!v.seen->contains(s.id) || v.seen->at(s.id) < s.active_ms);
+        // output arriving right now in a tab you're not looking at: a spinner
+        // that turns as the output does (it's drawn when output comes)
+        const bool streaming = i != cur && v.heard && v.heard->contains(s.id) && v.now_ms - v.heard->at(s.id) < kLiveMs;
+        static constexpr std::string_view spin[] = {"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"};
         if (s.bell && i != cur) t.extra = " !", t.extra_fg = c::red;
         else if (s.nested) t.extra = " ⇄", t.extra_fg = c::teal;
         else if (s.done == 2 && i != cur) t.extra = " ✗", t.extra_fg = c::red;
         else if (s.done == 1 && i != cur) t.extra = " ✓", t.extra_fg = c::green;
+        else if (streaming) t.extra = " " + std::string(spin[(v.now_ms / 120) % 10]), t.extra_fg = c::teal;
         else if (s.running && i != cur) t.extra = " ◌", t.extra_fg = c::yellow;
         else if (unseen) t.extra = " •", t.extra_fg = c::peach;
         t.w = 1 + text_width(t.num) + 1 + text_width(t.name) + text_width(t.extra) + 1;
