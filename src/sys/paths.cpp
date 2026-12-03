@@ -3,6 +3,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
+#include <sys/file.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
@@ -60,6 +61,23 @@ std::string self_exe() {
 Result<Fd> listen_unix(const std::string& path) {
     auto addr = make_addr(path);
     if (!addr) return std::unexpected(addr.error());
+    // One server per socket, ever. Two can start at once (two terminals
+    // reconnecting after a crash, each starting one): without this, both
+    // find no one answering, the second unlinks the first's fresh socket, and
+    // both bring back the same windows. The lock is held for the server's
+    // life (close-on-exec: shells never inherit it) and dies with it.
+    {
+        const std::string lock = path + ".lock";
+        const int lfd = ::open(lock.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+        if (lfd < 0) return std::unexpected(errno_text("open lock"));
+        if (::flock(lfd, LOCK_EX | LOCK_NB) != 0) {
+            ::close(lfd);
+            return std::unexpected("a server is already starting on " + path);
+        }
+        static int held = -1;  // (kept open: the lock lasts as long as this process)
+        if (held >= 0) ::close(held);
+        held = lfd;
+    }
     Fd fd{::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0)};
     if (!fd) return std::unexpected(errno_text("socket"));
     // A stale socket from a crashed server: only unlink it if nobody answers.

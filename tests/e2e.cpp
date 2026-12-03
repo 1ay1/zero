@@ -20,6 +20,7 @@
 #include <thread>
 #include <sys/ioctl.h>
 #include <sys/stat.h>
+#include <fcntl.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -2285,6 +2286,46 @@ int main() {
             r.type("d");
             r.until([&] { return r.exited(); });
             run_zero({"close", "boot"});
+        }
+
+        section("two terminals restart the server at the same moment: one server, every window back once");
+        {
+            std::string before;
+            run_zero({"ls"}, &before);
+            const auto windows = [](const std::string& ls) {
+                int n = 0;
+                for (std::size_t at = 0; (at = ls.find(" tab", at)) != std::string::npos; ++at) ++n;
+                return n;
+            };
+            EXPECT(kill_server_hard(), "couldn't find the server to kill");
+            for (int i = 0; i < 100 && kill_server_hard(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            // eight at once, as eight reconnecting terminals would
+            std::vector<pid_t> racers;
+            for (int k = 0; k < 8; ++k) {
+                const pid_t p = ::fork();
+                if (p == 0) {
+                    ::setenv("ZERO_SOCKET", (sock_dir + "/sock").c_str(), 1);
+                    ::setenv("HOME", sock_dir.c_str(), 1);
+                    ::setenv("SHELL", "/bin/sh", 1);
+                    const int dn = ::open("/dev/null", O_RDWR);
+                    ::dup2(dn, 0), ::dup2(dn, 1), ::dup2(dn, 2);
+                    ::execl(zero_bin().c_str(), zero_bin().c_str(), "server", static_cast<char*>(nullptr));
+                    ::_exit(127);
+                }
+                racers.push_back(p);
+            }
+            int alive = 0;
+            for (int i = 0; i < 100; ++i) {  // the losers leave at once
+                alive = 0;
+                for (const pid_t p : racers) alive += ::waitpid(p, nullptr, WNOHANG) == 0;
+                if (alive <= 1) break;
+                std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            }
+            EXPECT(alive == 1, "%d servers kept running on one socket", alive);
+            std::string after;
+            run_zero({"ls"}, &after);
+            EXPECT(windows(after) == windows(before) && windows(before) > 0, "windows before %d, after %d:\n%s", windows(before), windows(after),
+                   after.c_str());
         }
 
         section("zero ls / rename / new -d / close");

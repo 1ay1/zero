@@ -754,6 +754,12 @@ void end_tab(Model& m, TabId tid, std::string_view why, Fx& fx) {
     if (m.tabs.empty() && !m.shutting_down) {
         fx.cmds.emplace_back(Persist{Server::save(m, 0)});  // nothing left: nothing to bring back
         fx.cmds.push_back(Cmd::quit(0));                      // and nothing to keep alive
+    } else if (!m.shutting_down) {
+        // a tab (or window) you closed is gone for good -- saved now, not in a
+        // second: a crash in between mustn't bring it back
+        const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+        fx.cmds.emplace_back(Persist{Server::save(m, now)});
+        m.layout_dirty = false;
     }
     (void)label;
 }
