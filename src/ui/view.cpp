@@ -395,8 +395,8 @@ Canvas bar(const BarView& v, int width) {
 
 // Width bands. Wide: list | preview, the preview gets every column the list
 // doesn't need. Narrow: the preview goes under the list. Tiny: list only.
-constexpr int kSideBySide = 90;  // inner columns for list | preview
-constexpr int kListMin = 46, kListMax = 64;
+constexpr int kSideBySide = 110;  // inner columns for list | preview (narrower: the preview goes under the list)
+constexpr int kListMin = 46, kListMax = 80;
 constexpr int kStackedPreviewMin = 6;  // rows a stacked preview needs to be worth it
 
 PanelLayout panel_layout(int width, int height, int items, bool zoom) {
@@ -414,7 +414,7 @@ PanelLayout panel_layout(int width, int height, int items, bool zoom) {
     l.list_w = inner_w;
     l.list_rows = body_h;
     if (inner_w >= kSideBySide) {
-        l.list_w = std::clamp(inner_w * 2 / 5, kListMin, kListMax);
+        l.list_w = std::clamp(inner_w * 11 / 20, kListMin, kListMax);  // room for what each tab runs, and its folder
         l.pv_x = 1 + l.list_w + 2;  // after the list, a separator and a gap
         l.pv_y = 1;
         l.pv_w = width - 2 - l.pv_x;
@@ -666,6 +666,16 @@ void paint_preview(Canvas& cv, const PanelLayout& L, const proto::Windows& ws, c
         const Machine& mc = (*g_machines)[static_cast<std::size_t>(it.machine)];
         if (it.remote >= static_cast<int>(mc.windows.size())) return;
         const RemoteWin& rw = mc.windows[static_cast<std::size_t>(it.remote)];
+        if (!rw.cards.empty() && pw >= 20 && ph >= 6) {  // its tabs' last lines: those, as cards
+            int x = cv.text(x0, y0, "⇄ " + rw.name, Style{c::teal, c::base, true}, {}, x0 + pw);
+            cv.text(x, y0, "  @ " + mc.host + " · " + rw.detail, Style{c::overlay0, c::base}, {}, x0 + pw);
+            proto::WindowInfo w;
+            w.name = rw.name;
+            w.tabs = rw.cards;
+            std::vector<int> item_of(w.tabs.size(), show);  // (a click on any of them opens the window there)
+            tab_grid(cv, w, item_of, x0, y0 + 2, pw, ph - 2, g_hover, 0, false, 0, nullptr);
+            return;
+        }
         int y = y0;
         int x = cv.text(x0, y, mc.host, Style{c::teal, c::base, true}, {}, x0 + pw);
         x = cv.text(x, y, " › ", Style{c::surface2, c::base}, {}, x0 + pw);

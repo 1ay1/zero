@@ -215,6 +215,12 @@ void end_scroll(Model& m, Fx& fx);
 void begin_find(Model& m, Fx& fx);
 void open_panel(Model& m, Fx& fx, PanelMode mode = PanelMode::list);
 
+/// The menu as a stage (the window behind a floating list): when zero has
+/// the window anyway -- fullscreen mode, or panes -- and it's big enough.
+bool stage_ok(const Model& m) {
+    return (m.settings.fullscreen() || m.split) && ui::can_stage(m.outer.full().cols, m.outer.program_size().rows);
+}
+
 // ── the theme ─────────────────────────────────────────────────────────────
 //
 // Every colour zero draws comes from ui::pal(). A new theme isn't swapped
@@ -622,9 +628,11 @@ void open_panel(Model& m, Fx& fx, PanelMode mode) {
         m.bar_hover = {};
         fx.out += unlink(m);  // (before the panel covers its row)
         fx.out += clear_selection(m);
-        // Room for it: the stage -- the selected tab across the window, the
-        // list floating over it. The bar goes to the last row meanwhile.
-        m.staged = ui::can_stage(m.outer.full().cols, m.outer.program_size().rows);
+        // Room for it: fullscreen, the stage -- the selected tab across the
+        // window, the list floating over it, the bar on the last row. Inline,
+        // the menu drops down from the bar like any inline app and leaves your
+        // screen where it is; only zooming a preview (space) takes the window.
+        m.staged = stage_ok(m);
         if (m.staged) {
             fx.out += m.outer.adopt();  // the rows from before zero: up into your scrollback, kept
             m.outer.set_pinned(true);
@@ -3412,7 +3420,7 @@ Cmd Client::update(Model& m, Winch w) {
         // The reflow left pieces of the old panel around: put every row back
         // as the program has it first.
         m.panel_cv = {};
-        m.staged = ui::can_stage(m.outer.full().cols, m.outer.program_size().rows);  // grown into it, or out of it
+        m.staged = stage_ok(m);  // grown into it, or out of it
         repin(m);
         fx.out += m.outer.ui_begin() + m.outer.restore_rows(0, m.outer.full().rows - 1) + m.outer.place_bar() + m.outer.ui_end();
         draw(m, fx);

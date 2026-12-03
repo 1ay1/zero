@@ -803,17 +803,18 @@ int main() {
             a.drain(300);
         }
 
-        section("the menu is a stage: the selected tab across the window, the list floating; closes cleanly");
+        section("inline, the menu drops down from the bar and leaves the screen where it is; closes cleanly");
         {
             const std::string before = a.screen_text();
+            const int bar0 = a.bar_row(), hist0 = a.history_rows();
             a.type(kPrefix);
             a.type("s");
             EXPECT(a.until([&] { return a.screen_has("Detach"); }), "panel not shown");
             if (std::getenv("ZERO_E2E_DEBUG")) a.dump();
-            EXPECT(a.bar_row() == a.rows() - 1, "staged, the bar sits on the last row");
-            EXPECT(a.until([&] { return a.row(0).find("work › ") != std::string::npos && a.screen_has("$"); }),
-                   "the tab should fill the window behind the list, labelled: '%s'", a.row(0).c_str());
-            EXPECT(a.row(a.find_row(" windows ")).find("╭") > 4, "the list should float as a card");
+            EXPECT(a.bar_row() == bar0, "inline, the bar stays put under the prompt (%d, was %d)", a.bar_row(), bar0);
+            EXPECT(a.find_row(" windows ") > bar0, "the menu should hang under the bar");
+            EXPECT(a.row(0) == before.substr(0, before.find('\n')), "inline, the menu took the window: '%s'", a.row(0).c_str());
+            EXPECT(a.history_rows() == hist0, "opening the menu pushed the screen into scrollback (%d -> %d)", hist0, a.history_rows());
             a.type("\x1b");
             EXPECT(a.until([&] { return !a.screen_has("Detach"); }), "panel didn't close");
             a.drain();
@@ -1158,8 +1159,8 @@ int main() {
             EXPECT(!n.screen_has("↵ open  esc back"), "unzoomed, the dock should be gone");
             // resizing with the menu open keeps it open, laid out for the new width
             n.resize(110, 30);
-            EXPECT(n.until([&] { return n.screen_has("Detach") && n.row(0).find(" › ") != std::string::npos; }),
-                   "after a resize the menu should still be open, now staged");
+            EXPECT(n.until([&] { return n.screen_has("Detach") && n.screen_has("New window"); }),
+                   "after a resize the menu should still be open");
             n.drain(150);
             EXPECT(n.count_rows("╰─") == 1, "pieces of the old panel left on screen after the resize");
             if (std::getenv("ZERO_E2E_DEBUG")) n.dump();
@@ -1789,7 +1790,7 @@ int main() {
             EXPECT(p.until([&] { return p.exited(); }), "detach should end it");
 
             // machines are in the menu too: ⌃B s shows ⇄ box; find it, ↵, and you're in its window
-            Term h({zero_bin(), "open", "home"});
+            Term h({zero_bin(), "open", "home"}, 140, 40);  // (wide: the drop-down has its preview beside the list)
             EXPECT(h.wait_text("$"), "no local prompt");
             h.type(kPrefix);
             h.type("s");
@@ -1830,7 +1831,8 @@ int main() {
     }
 
     {
-        section("a window in the menu shows all its tabs as live cards; a click opens one");
+        section("a window in the menu shows all its tabs as live cards; a click opens one (fullscreen: the menu is a stage)");
+        set_config("general { mode fullscreen }\n");
         Term d({zero_bin(), "open", "cards"}, 120, 36);
         EXPECT(d.wait_text("$"), "no prompt");
         d.type("echo CARD-ONE\r");
@@ -1892,6 +1894,7 @@ int main() {
         d.type("d");
         EXPECT(d.until([&] { return d.exited(); }), "detach should end it");
         run_zero({"close", "cards"});
+        set_config("");
     }
 
     {
