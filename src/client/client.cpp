@@ -314,17 +314,30 @@ namespace {
 /// (you typing as zero reconnects) goes to `typed`, not into the void.
 bool got_cpr = false;  // the terminal answered the cursor query in time
 
-int cursor_row(proto::Size size, std::string& typed) {
+int cursor_row(proto::Size size, std::string& typed, std::string* version = nullptr) {
     got_cpr = false;
-    sys::write_all(1, "\x1b[6n", 4);
+    // XTVERSION first (what terminal is this? kitty, WezTerm, foot, Ghostty and
+    // xterm say, over ssh too); the cursor report, which every terminal sends,
+    // after -- so by the time it's here, any version reply is too.
+    const std::string ask = version ? "\x1b[>0q\x1b[6n" : "\x1b[6n";
+    sys::write_all(1, ask.data(), ask.size());
     std::string got;
+    const auto take_version = [&] {
+        if (!version) return;
+        if (const auto v = got.find("\x1bP>|"); v != got.npos)
+            if (const auto e = got.find("\x1b\\", v); e != got.npos) {
+                *version = got.substr(v + 4, e - v - 4);
+                got.erase(v, e + 2 - v);
+            }
+    };
     for (int i = 0; i < 20; ++i) {  // up to ~400 ms
         pollfd p{0, POLLIN, 0};
         if (::poll(&p, 1, 20) > 0) {
-            char buf[64];
+            char buf[256];
             const ssize_t n = ::read(0, buf, sizeof buf);
             if (n > 0) got.append(buf, static_cast<std::size_t>(n));
         }
+        take_version();
         const auto r = got.find("\x1b[");
         const auto e = got.find('R', r == got.npos ? 0 : r);
         if (r != got.npos && e != got.npos) {
@@ -395,9 +408,10 @@ int attach(const AttachOptions& opt) {
     {
         // Take the terminal: the last row becomes zero's bar, the program
         // gets the rows above it.
-        std::string typed;
+        std::string typed, version;
         const bool fs = model.settings.fullscreen();
-        std::string setup = model.outer.attach(full, fs ? 0 : cursor_row(full, typed), fs);
+        std::string setup = model.outer.attach(full, fs ? 0 : cursor_row(full, typed, &version), fs);
+        model.term_name = version.substr(0, version.find_first_of(" ("));
         setup += "\x1b]7777;zero;on\x1b\\";  // a zero outside us (we're in one of its tabs, over ssh): steps aside
         model.key_rest = typed;  // typed while we connected: it goes first
         if (!fs && !got_cpr) model.late_cpr_until = now_ms() + 5000;  // the reply may yet come: it isn't typing
@@ -421,8 +435,25 @@ int attach(const AttachOptions& opt) {
 
     const std::string term = hello.term;
     model.notify_style = term == "xterm-kitty" ? "99" : term.starts_with("foot") ? "777" : "9";
-    // kitty (here, or the one this ssh session sits in: TERM travels): ask, on attach, whether it lets us scroll it
-    if (term == "xterm-kitty" || std::getenv("KITTY_WINDOW_ID")) model.kitty = Client::Model::KittyRc::asking;
+    // Which terminal: what the environment says (it names the terminal around
+    // us -- over ssh, TERM and LC_TERMINAL travel), else what it said (XTVERSION).
+    {
+        const char* tp = std::getenv("TERM_PROGRAM");
+        std::string env_name;
+        if (term == "xterm-kitty" || std::getenv("KITTY_WINDOW_ID")) env_name = "kitty";
+        else if (std::getenv("WEZTERM_PANE") || (tp && std::string_view(tp) == "WezTerm")) env_name = "WezTerm";
+        else if (tp && *tp && std::string_view(tp) != "tmux" && std::string_view(tp) != "zero") env_name = tp;
+        else if (term.starts_with("foot")) env_name = "foot";
+        else if (std::getenv("VTE_VERSION")) env_name = "VTE";
+        if (!env_name.empty()) model.term_name = env_name;
+        if (model.term_name == "xterm-kitty" || model.term_name.starts_with("kitty")) model.term_name = "kitty";
+        if (model.term_name.starts_with("WezTerm") || model.term_name.starts_with("wezterm")) model.term_name = "WezTerm";
+    }
+    // kitty and WezTerm scroll their own view for us when set up: ask once (Attached sends it)
+    if (model.term_name == "kitty") model.native = Client::Model::Native::kitty;
+    if (model.term_name == "WezTerm") model.native = Client::Model::Native::wezterm;
+    if (model.native != Client::Model::Native::none) model.kitty = Client::Model::KittyRc::asking;
+    model.config_stamp = config_stamp();
 
     Host host{std::move(*sock), raw};
     jaal::run_options ro;

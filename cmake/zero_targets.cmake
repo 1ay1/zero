@@ -16,7 +16,7 @@ add_library(zero_client STATIC
     src/client/client.cpp
     src/client/oneshot.cpp
 )
-target_link_libraries(zero_client PUBLIC zero_core zero_ui)
+target_link_libraries(zero_client PUBLIC zero_core zero_ui vibe)
 
 add_executable(zero src/main.cpp src/remote.cpp)
 target_compile_definitions(zero PRIVATE ZERO_VERSION="${PROJECT_VERSION}")

@@ -89,12 +89,39 @@ once the screen is full. Everything works with the mouse:
   actions ("new tab", "detach") and every setting choice ("accent pink",
   "clock on") in one list; ↵ does it. Nothing matches? ↵ opens a new
   window by that name
-- **✦ Settings** (in the menu): mode, accent colour, prefix key, inline or
-  bottom bar, clock, who owns the mouse, notifications, when closing a tab
-  asks, where new tabs start, which shell they run, motion (the menu's fade)
-  and what the wheel does inline. Click a choice and it applies at once; it's saved
-  to `~/.config/zero/settings` (plain `key = value`, edit it by hand if you
-  like)
+- **✦ Settings** (in the menu, or `⌃B o`): everything, grouped -- General,
+  Look, Tab bar, Mouse & scrolling, Tabs, Notifications. Click a choice
+  (or ↑↓ ←→) and it applies at once, and is saved. On top: how the wheel
+  scrolls in *this* terminal, with a button to make it native (below).
+  `/` finds any setting too ("accent pink", "clock on").
+
+## The config file
+
+Settings live in `~/.config/zero/zero.vibe`, in
+[VIBE](https://github.com/1ay1/vibe) -- named blocks, plain words, no
+quoting, comments anywhere. zero writes it with every choice explained:
+
+```vibe
+look {
+  # Accent: mauve | blue | teal | green | peach | pink | red | lavender
+  accent teal
+  # Motion: on | off
+  motion on
+}
+
+mouse {
+  # Wheel (inline): terminal | zero
+  wheel terminal
+}
+```
+
+Edit it anywhere -- your editor, another machine's dotfiles -- and every
+running zero applies it the moment you save, no restart, saying what
+changed. A typo is named (`bar.colck: no such setting`, `look.accent:
+'pinkk' isn't one of mauve | blue | ...`) and the rest still applies; a
+file that doesn't parse at all keeps the last good settings and says the
+line. The settings page shows the same. (The old `settings` file is read
+once and carried over.)
 
 ## The mouse
 
@@ -130,24 +157,33 @@ scrollbar, Shift+PgUp, search and the wheel are all native.
 **The wheel and your terminal's own scrollback.** By default (Settings →
 Wheel = terminal) the wheel scrolls the terminal's native scrollback. No
 terminal lets a program take clicks and leave it the wheel -- mouse
-reporting is all or nothing -- so zero does what it can per terminal:
+reporting is all or nothing; kitty, Ghostty, VTE, xterm, foot and
+Alacritty all swallow the wheel in every mouse mode -- so zero works with
+each terminal the best way it has:
 
-- **kitty**: zero keeps the mouse and turns each wheel tick into kitty's
-  own "scroll this window" command (in band, so it works over ssh too).
-  It's kitty's real scrollback moving, and a click -- or any key --
-  brings you back to the bottom. It needs one line in `kitty.conf`,
-  allowing only that command (nothing else can be sent without asking):
+- **kitty and WezTerm -- native, and clicks keep working.** Both can be
+  told, in band (so over ssh too), to scroll their own view. zero keeps
+  the mouse and turns each wheel tick into that: kitty's or WezTerm's real
+  scrollback moves, and a click -- or any key -- brings you to the
+  bottom. Each needs a few lines in its config, granting exactly that and
+  nothing else; **✦ Settings › Set up native scrolling** (or `s` on that
+  page) writes them for you, keeping a `.zero-backup` of the file -- or,
+  over ssh, copies them to paste on your own machine. For kitty it's one
+  line:
 
   ```
   remote_control_password "" scroll-window
   ```
 
-  zero asks kitty once when it attaches; without the line it falls back
-  to the way below, and says so once.
-- **elsewhere**: zero lends the terminal the mouse so the wheel is
-  native, and takes it back 1.2 s after you stop (longer while you keep
-  scrolling) or the moment you type. Clicks in that moment are the
-  terminal's.
+  and for WezTerm a `user-var-changed` handler in `wezterm.lua`. zero asks
+  the terminal once when it attaches; the settings page says what it
+  found.
+- **every other terminal**: zero lends the terminal the mouse, so the
+  wheel is native, and takes it back the moment you're done: a click back
+  into the window (focus report), a key, or 1.2 s after you stop (longer
+  while you keep scrolling). Only a click during that moment goes to the
+  terminal.
+- or **Wheel = zero**, on any terminal: zero's own view, below.
 
 **zero's own view** -- fullscreen mode always, inline with Settings →
 Wheel = zero: the wheel (or Shift+PgUp) scrolls back right where you are,

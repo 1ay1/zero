@@ -4,3 +4,6 @@
 [submodule "external/maya"]
 	path = external/maya
 	url = https://github.com/1ay1/maya
+[submodule "external/vibe"]
+	path = external/vibe
+	url = https://github.com/1ay1/vibe

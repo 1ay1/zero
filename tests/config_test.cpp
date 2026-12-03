@@ -1,0 +1,52 @@
+#include "zero/client/settings.hpp"
+#include "zt.hpp"
+
+using namespace zero::client;
+
+TEST("config: VIBE in, settings out; what isn't said keeps its default") {
+    Settings::Report r;
+    const Settings s = Settings::parse("look {\n  accent teal   # a comment\n}\nbar { clock on }\n", Settings{}, &r);
+    CHECK(r.ok && r.problems.empty());
+    CHECK(s.value(Opt::accent) == "teal");
+    CHECK(s.clock());
+    CHECK(s.value(Opt::mode) == "inline");  // default
+}
+
+TEST("config: a typo is named, the rest still applies") {
+    Settings::Report r;
+    const Settings s = Settings::parse("look { accent pinkk motion off }\nlooks { x y }\nbar { colck on }\n", Settings{}, &r);
+    CHECK(r.ok);
+    CHECK(r.problems.size() == 3);
+    CHECK(!s.motion());                        // the good line applied
+    CHECK(s.value(Opt::accent) == "mauve");    // the bad value didn't
+    bool named = false;
+    for (const auto& p : r.problems) named = named || p.find("pinkk") != std::string::npos;
+    CHECK(named);
+}
+
+TEST("config: a file that doesn't parse keeps the last good settings") {
+    Settings base;
+    base.set(Opt::accent, 3);
+    Settings::Report r;
+    const Settings s = Settings::parse("look { accent blue\n", base, &r);  // unclosed
+    CHECK(!r.ok);
+    CHECK(!r.problems.empty() && r.problems.front().starts_with("line "));
+    CHECK(s.get(Opt::accent) == 3);
+}
+
+TEST("config: what zero writes, zero reads back the same") {
+    Settings s;
+    for (int o = 0; o < static_cast<int>(Opt::count); ++o) s.set(static_cast<Opt>(o), 1);
+    const std::string text = s.render();
+    Settings::Report r;
+    const Settings back = Settings::parse(text, Settings{}, &r);
+    CHECK(r.ok && r.problems.empty());
+    for (int o = 0; o < static_cast<int>(Opt::count); ++o) CHECK(back.get(static_cast<Opt>(o)) == s.get(static_cast<Opt>(o)));
+    CHECK(text.find("# Accent: mauve | blue") != std::string::npos);  // it says what each can be
+}
+
+TEST("config: booleans read as on / off") {
+    Settings::Report r;
+    const Settings s = Settings::parse("bar { clock true }\n", Settings{}, &r);
+    CHECK(r.problems.empty() && s.clock());
+}

@@ -4,6 +4,10 @@
 #include <charconv>
 #include <cstdlib>
 #include <ctime>
+#include <fstream>
+#include <sstream>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include "zero/client/hosts.hpp"
 #include "zero/sys/sys.hpp"
@@ -169,6 +173,8 @@ std::vector<ui::SettingRow> setting_rows(const Model& m) {
     const auto& opts = options();
     for (std::size_t o = 0; o < opts.size(); ++o) {
         ui::SettingRow r;
+        for (const auto& s : sections())
+            if (std::string_view(s.key) == opts[o].section) r.section = s.title;
         r.label = opts[o].label;
         r.help = opts[o].help;
         for (const auto& c : opts[o].choices) r.choices.emplace_back(c.label);
@@ -257,9 +263,8 @@ void schedule_menu_tick(const Model& m, Fx& fx) {
     fx.cmds.push_back(Cmd::after("menu-tick", std::chrono::milliseconds(1000 - ms % 1000 + 5), Pulse{0, true}));
 }
 
-/// Pick choice `i` of setting `o`: apply it now, save it, say so.
-void change_setting(Model& m, Opt o, int i, Fx& fx) {
-    m.settings.set(o, i);
+/// Apply what setting `o` now says: the parts of zero that follow it change now.
+void apply_setting(Model& m, Opt o, Fx& fx) {
     switch (o) {
         case Opt::prefix:
             if (!m.prefix_forced) m.prefix = m.settings.prefix();
@@ -268,15 +273,27 @@ void change_setting(Model& m, Opt o, int i, Fx& fx) {
         case Opt::mode: {
             // switch now: the panel off, the terminal over, the bar redrawn
             const bool was_open = m.open;
+            const auto mode = m.mode;
             close_panel(m, fx);
             ensure_mode(m, fx);
-            if (was_open) open_panel(m, fx, PanelMode::settings);
+            if (was_open) open_panel(m, fx, mode == PanelMode::settings ? PanelMode::settings : PanelMode::list);
             break;
         }
         case Opt::clock: schedule_clock(m, fx); break;
+        case Opt::mouse:
+            if (!m.open) fx.out += m.outer.set_capture(m.settings.mouse());
+            break;
         default: break;
     }
+}
+
+/// Pick choice `i` of setting `o`: apply it now, save it, say so.
+void change_setting(Model& m, Opt o, int i, Fx& fx) {
+    m.settings.set(o, i);
+    apply_setting(m, o, fx);
     const bool saved = m.settings.save();
+    m.config_stamp = config_stamp();  // (our own write: not a change to read back)
+    m.config_problem.clear();
     const auto& opt = options()[static_cast<std::size_t>(o)];
     toast(m, std::string(opt.label) + ": " + opt.choices[static_cast<std::size_t>(m.settings.get(o))].label +
                  (saved ? " · saved" : " · couldn't save"),
@@ -340,6 +357,16 @@ int list_rows(const Model& m, int items) {
 }
 
 void clamp_selection(Model& m) {
+    if (m.mode == PanelMode::settings) {  // the page scrolls so the selected setting (and its help line) shows
+        const int n = static_cast<int>(options().size());
+        m.selected = std::clamp(m.selected, 0, n - 1);
+        // rows the page has for settings: the panel's body less the status card, headers and file line
+        const int body = std::max(3, m.panel_h - 3 - 2 - static_cast<int>(sections().size()) - 1);
+        if (m.selected < m.scroll) m.scroll = m.selected;
+        if (m.selected >= m.scroll + body) m.scroll = m.selected - body + 1;
+        m.scroll = std::clamp(m.scroll, 0, std::max(0, n - 1));
+        return;
+    }
     if (m.mode == PanelMode::search) {
         refresh_found(m);
         const int nf = static_cast<int>(m.found.size());
@@ -378,7 +405,7 @@ void draw_panel(Model& m, Fx& fx) {
     int want = ui::panel_height(item_count(m), pr, m.outer.full().cols);
     if (m.mode == PanelMode::keys) want = std::min(std::max(want, 29), std::max(8, pr - 1));  // 6 mouse + 17 key lines + chrome
     if (m.mode == PanelMode::settings)
-        want = std::min(std::max(want, static_cast<int>(options().size()) + 6), std::max(8, pr - 1));
+        want = std::min(std::max(want, static_cast<int>(options().size() + sections().size()) + 8), std::max(8, pr - 1));
     if (m.zoom && m.mode == PanelMode::list) want = std::max(8, pr - 1);  // zoomed: as big as the screen allows
     int top, h;
     if (m.staged || (m.zoom && m.mode == PanelMode::list)) top = 0, h = pr;  // the stage, or zoomed: every row above the bar
@@ -416,6 +443,12 @@ void draw_panel(Model& m, Fx& fx) {
     const std::string spath = Settings::path();
     v.settings = &rows;
     v.settings_path = spath;
+    v.settings_problem = m.config_problem;
+    v.term_name = m.term_name;
+    v.native_state = m.native == Model::Native::none ? 0
+                     : m.kitty == Model::KittyRc::ok ? 3
+                     : m.kitty == Model::KittyRc::asking ? 2
+                                                         : 1;
     v.stage = m.staged;
     proto::ScreenShot here;  // what this terminal shows (the mirror), for the stage until previews come
     if (m.staged) here = term::screen_shot(*m.outer.model(), m.outer.program_size().rows, m.outer.full().cols);
@@ -696,6 +729,7 @@ bool tab_is_busy(const proto::TabInfo& t) {
 void run_action(Model& m, keys::Action a, Fx& fx);
 void begin_search(Model& m, Fx& fx);
 void run_found(Model& m, int i, Fx& fx);
+void setup_native(Model& m, Fx& fx);
 void activate(Model& m, ui::Target t, Fx& fx) {
     switch (t.hit) {
         case Hit::action:
@@ -801,6 +835,7 @@ void activate(Model& m, ui::Target t, Fx& fx) {
             m.selected = t.index / 64;
             change_setting(m, static_cast<Opt>(t.index / 64), t.index % 64, fx);
             break;
+        case Hit::native_setup: setup_native(m, fx); break;
         case Hit::btn_close: close_panel(m, fx); break;
         case Hit::search:
             if (m.mode != PanelMode::search) begin_search(m, fx);
@@ -952,6 +987,8 @@ void refresh_found(Model& m) {
     act("Search this tab's history", "every match lit, n/N to jump", key(A::history));
     act("Keys & mouse", "what everything does", {Hit::btn_keys, -1});
     act("Settings", "colours, prefix, bar, mouse, …", {Hit::btn_settings, -1});
+    if (m.native != Model::Native::none && m.kitty != Model::KittyRc::ok)
+        act("Set up native scrolling", "the wheel scrolls " + m.term_name + "'s own scrollback, clicks keep working", {Hit::native_setup, -1});
     act("Redraw", "repaint the screen", key(A::redraw));
 
     // every settings choice, once you type ("accent pink", "clock on")
@@ -1102,10 +1139,13 @@ void panel_key(Model& m, const Key& k, Fx& fx) {
     if (m.mode == PanelMode::settings) {
         const int n = static_cast<int>(options().size());
         m.hover = {};
-        if (k.special == Special::up || k.cp == U'k') m.selected = (m.selected + n - 1) % n;
-        else if (k.special == Special::down || k.special == Special::tab || k.cp == U'j') m.selected = (m.selected + 1) % n;
+        if (k.special == Special::up || k.cp == U'k') m.selected = std::max(0, m.selected - 1);
+        else if (k.special == Special::down || k.special == Special::tab || k.cp == U'j') m.selected = std::min(n - 1, m.selected + 1);
+        else if (k.special == Special::home || k.cp == U'g') m.selected = 0;
+        else if (k.special == Special::end || k.cp == U'G') m.selected = n - 1;
         else if (k.special == Special::left || k.cp == U'h')
             return change_setting(m, static_cast<Opt>(m.selected), m.settings.get(static_cast<Opt>(m.selected)) - 1, fx);
+        else if (k.cp == U's' && !k.ctrl && !k.alt) return setup_native(m, fx);  // the page's ✦ Set up button
         else if (k.special == Special::right || k.special == Special::enter || k.cp == U'l' || k.cp == U' ')
             return change_setting(m, static_cast<Opt>(m.selected), m.settings.get(static_cast<Opt>(m.selected)) + 1, fx);
         return draw(m, fx);
@@ -1450,16 +1490,20 @@ void keep_selection(Model& m, Fx& fx) {
     fx.out += m.outer.ui_begin() + m.outer.paint_selection(m.sel) + m.outer.ui_end();
 }
 
-// ── kitty: its own scrollback, scrolled by zero ─────────────────────────────────────────
+// ── the terminal's own scrollback, scrolled by zero ──────────────────────────────────
 //
 // No terminal lets a program take clicks but leave it the wheel: mouse
-// reporting is all or nothing. kitty though takes remote-control commands
-// in band (DCS @kitty-cmd, through ssh too), and one of them scrolls the
-// window's own scrollback. So zero keeps the mouse and says "scroll up 3"
-// for each wheel tick: the terminal's native scrollback moves, and a click
-// (or a key: kitty does that itself) brings it back to the bottom. It needs
-// one line in kitty.conf (an empty-password grant for scroll-window alone);
-// zero asks once at attach, and without it falls back to lending the mouse.
+// reporting is all or nothing (kitty, Ghostty, VTE and xterm all swallow
+// the wheel in every mouse mode, X10 included). Two terminals can be told
+// in band to scroll their own view, though, so zero keeps the mouse and
+// says "up 3" per wheel tick -- the terminal's real scrollback moves, and a
+// click (or a key: they do that themselves) brings it back to the bottom:
+//  - kitty: remote control, DCS @kitty-cmd scroll-window. kitty.conf grants
+//    that one command: remote_control_password "" scroll-window
+//  - WezTerm: a user var (OSC 1337 SetUserVar) its config acts on, from a
+//    few lines of wezterm.lua (native_setup() below)
+// zero asks once at attach; elsewhere -- or before it's set up -- it lends
+// the terminal the mouse for the wheel, and takes it back a moment later.
 
 std::string kitty_cmd(std::string_view payload, bool reply) {
     std::string s = "\x1bP@kitty-cmd{\"cmd\":\"scroll-window\",\"version\":[0,14,2],";
@@ -1470,29 +1514,162 @@ std::string kitty_cmd(std::string_view payload, bool reply) {
     return s;
 }
 
-/// kitty's view up (dy < 0) or down by |dy| rows; to the bottom when it gets there.
+std::string base64(std::string_view in) {
+    static constexpr char tbl[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string out;
+    std::size_t i = 0;
+    for (; i + 2 < in.size(); i += 3) {
+        const unsigned v = (static_cast<unsigned char>(in[i]) << 16) | (static_cast<unsigned char>(in[i + 1]) << 8) | static_cast<unsigned char>(in[i + 2]);
+        out += {tbl[v >> 18], tbl[(v >> 12) & 63], tbl[(v >> 6) & 63], tbl[v & 63]};
+    }
+    if (i + 1 == in.size()) {
+        const unsigned v = static_cast<unsigned char>(in[i]) << 16;
+        out += {tbl[v >> 18], tbl[(v >> 12) & 63], '=', '='};
+    } else if (i + 2 == in.size()) {
+        const unsigned v = (static_cast<unsigned char>(in[i]) << 16) | (static_cast<unsigned char>(in[i + 1]) << 8);
+        out += {tbl[v >> 18], tbl[(v >> 12) & 63], tbl[(v >> 6) & 63], '='};
+    }
+    return out;
+}
+
+/// WezTerm: set the zero_scroll user var (`what`: a line count, "end" or "?").
+/// A sequence number keeps each one a change, which is all WezTerm acts on.
+std::string wez_cmd(Model& m, std::string_view what) {
+    return "\x1b]1337;SetUserVar=zero_scroll=" + base64(std::string(what) + " " + std::to_string(++m.native_seq)) + "\a";
+}
+
+/// The request that moves the terminal's view by dy rows (up: dy < 0), or to the bottom.
+std::string native_cmd(Model& m, int dy, bool bottom) {
+    if (m.native == Model::Native::wezterm) return wez_cmd(m, bottom ? "end" : std::to_string(dy));
+    return kitty_cmd(bottom ? "[\"end\",null]" : "[" + std::to_string(dy) + ",\"l\"]", false);
+}
+
+/// The terminal's view up (dy < 0) or down by |dy| rows; to the bottom when it gets there.
 void native_scroll(Model& m, int dy, Fx& fx) {
     if (dy > 0 && m.native_up <= 0) return;  // live already
     m.native_up = std::max(0, m.native_up - dy);
-    if (m.native_up == 0) fx.out += kitty_cmd("[\"end\",null]", false);  // exactly the bottom (the count may be off)
-    else fx.out += kitty_cmd("[" + std::to_string(dy) + ",\"l\"]", false);
+    fx.out += native_cmd(m, dy, m.native_up == 0);  // (exactly the bottom when it gets there: the count may be off)
     fx.out += unlink(m) + clear_selection(m);  // (their rows aren't where the pointer sees them now)
 }
 
-/// Back to live: kitty's view to the bottom.
+/// Back to live: the terminal's view to the bottom.
 void native_live(Model& m, Fx& fx) {
     if (m.native_up <= 0) return;
     m.native_up = 0;
-    fx.out += kitty_cmd("[\"end\",null]", false);
+    fx.out += native_cmd(m, 0, true);
 }
 
-/// kitty's answers to zero's commands: taken out of the input (never the
-/// program's), and the probe's answer remembered.
+/// Ask the terminal whether it scrolls for us (its answer: native_replies).
+std::string native_probe(Model& m) {
+    if (m.native == Model::Native::wezterm) return wez_cmd(m, "?");
+    return kitty_cmd("[0,\"l\"]", true);  // (scrolls nothing; the answer says yes or no)
+}
+
+}  // namespace
+
+/// What the terminal needs to scroll for zero: kitty.conf's line, or the
+/// lines for wezterm.lua (empty: nothing can be set up there).
+std::string native_setup(std::string_view term) {
+    if (term == "kitty") return "remote_control_password \"\" scroll-window\n";
+    if (term == "WezTerm")
+        return "-- zero: the wheel scrolls WezTerm's own scrollback, clicks keep working\n"
+               "wezterm.on('user-var-changed', function(window, pane, name, value)\n"
+               "  if name ~= 'zero_scroll' then return end\n"
+               "  local what = value:match('^(%S+)')\n"
+               "  if what == '?' then pane:send_text('\\x1bP@zero-scroll ok\\x1b\\\\')\n"
+               "  elseif what == 'end' then window:perform_action(wezterm.action.ScrollToBottom, pane)\n"
+               "  elseif tonumber(what) then window:perform_action(wezterm.action.ScrollByLine(tonumber(what)), pane) end\n"
+               "end)\n";
+    return {};
+}
+
+namespace {
+
+/// The terminal's config file here (kitty.conf, wezterm.lua), or "".
+std::string terminal_config(std::string_view term) {
+    const char* x = std::getenv("XDG_CONFIG_HOME");
+    const char* h = std::getenv("HOME");
+    const std::string cfg = x && *x ? x : h && *h ? std::string(h) + "/.config" : std::string{};
+    if (cfg.empty()) return {};
+    if (term == "kitty") return cfg + "/kitty/kitty.conf";
+    if (term == "WezTerm") {
+        if (h && *h && ::access((std::string(h) + "/.wezterm.lua").c_str(), F_OK) == 0) return std::string(h) + "/.wezterm.lua";
+        return cfg + "/wezterm/wezterm.lua";
+    }
+    return {};
+}
+
+/// ✦ Set up native scrolling. Here (not over ssh: that config is on your
+/// own machine): zero's lines go into the terminal's config -- once, with a
+/// copy of the file kept as .zero-backup -- and zero asks the terminal again.
+/// Over ssh, or where the file can't be written: the lines go on the
+/// clipboard, with where to put them.
+void setup_native(Model& m, Fx& fx) {
+    const std::string lines = native_setup(m.term_name);
+    if (lines.empty()) return toast(m, m.term_name.empty() ? "this terminal can't be scrolled for zero" : m.term_name + " can't be scrolled for zero", fx);
+    const std::string path = terminal_config(m.term_name);
+    const bool remote = std::getenv("SSH_CONNECTION") != nullptr;
+    std::string text;
+    if (!remote && !path.empty()) {
+        std::ifstream in(path);
+        std::ostringstream s;
+        s << in.rdbuf();
+        text = s.str();
+    }
+    const bool wez = m.term_name == "WezTerm";
+    if (!remote && !path.empty() && (!wez || text.find("return") != std::string::npos || text.empty())) {
+        if (text.find("zero_scroll") == std::string::npos && text.find("scroll-window") == std::string::npos) {
+            std::ofstream(path + ".zero-backup") << text;
+            if (wez) {
+                // before the config's final `return`: wezterm.on must run when the file loads
+                std::string add = text.find("require 'wezterm'") == std::string::npos && text.find("require \"wezterm\"") == std::string::npos
+                                      ? "local wezterm = require 'wezterm'\n" + lines
+                                      : lines;
+                const auto ret = text.rfind("\nreturn");
+                if (text.empty()) text = add + "return {}\n";
+                else if (ret != std::string::npos) text.insert(ret + 1, add + "\n");
+                else text += "\n" + add;
+            } else {
+                text += (text.empty() || text.back() == '\n' ? "" : "\n") + std::string("\n# zero: the wheel scrolls kitty's own scrollback, clicks keep working\n") + lines;
+            }
+            for (std::size_t i = 1; i < path.size(); ++i)
+                if (path[i] == '/') ::mkdir(path.substr(0, i).c_str(), 0755);
+            std::ofstream out(path, std::ios::trunc);
+            if (out << text) {
+                toast(m, wez ? "wezterm.lua: added zero's lines · WezTerm reloads it by itself" : "kitty.conf: added zero's line · reload kitty (⌃⇧F5)", fx);
+                m.kitty = Model::KittyRc::asking;  // ask again once it's read (the next attach, or now: WezTerm)
+                m.kitty_sent = false;
+                if (wez) {
+                    m.kitty_sent = true;
+                    fx.out += native_probe(m);
+                    fx.cmds.push_back(Cmd::after("native-probe", std::chrono::milliseconds(3000), Pulse{0, false, false, true}));
+                }
+                if (m.open) draw(m, fx);
+                return;
+            }
+        } else {
+            toast(m, wez ? "wezterm.lua has zero's lines already · is it the one loaded?" : "kitty.conf has zero's line already · reload kitty (⌃⇧F5)", fx);
+            return;
+        }
+    }
+    fx.out += osc52(lines);
+    m.clip = lines;
+    toast(m, "copied: paste it into " + (wez ? std::string("wezterm.lua") : std::string("kitty.conf")) + " on your own machine", fx);
+}
+
+/// The terminal's answers to zero: taken out of the input (never the
+/// program's), and the probe's answer remembered. kitty answers every
+/// probe, yes or no; WezTerm only when its config has zero's lines.
 void kitty_replies(Model& m, std::string& in) {
     if (m.kitty == Model::KittyRc::none && m.kitty_rest.empty()) return;
     in.insert(0, std::exchange(m.kitty_rest, {}));
-    static constexpr std::string_view head = "\x1bP@kitty-cmd";
-    for (std::size_t at; (at = in.find(head)) != std::string::npos;) {
+    static constexpr std::string_view heads[] = {"\x1bP@kitty-cmd", "\x1bP@zero-scroll"};
+    for (;;) {
+        std::size_t at = std::string::npos;
+        std::string_view head;
+        for (const auto h : heads)
+            if (const auto a = in.find(h); a < at) at = a, head = h;
+        if (at == std::string::npos) break;
         const auto end = in.find("\x1b\\", at);
         if (end == std::string::npos) {  // the rest is on its way
             if (in.size() - at < 4096) m.kitty_rest = in.substr(at);
@@ -1501,22 +1678,26 @@ void kitty_replies(Model& m, std::string& in) {
         }
         const std::string_view body = std::string_view(in).substr(at + head.size(), end - at - head.size());
         if (m.kitty == Model::KittyRc::asking)
-            m.kitty = body.find("\"ok\": true") != body.npos || body.find("\"ok\":true") != body.npos ? Model::KittyRc::ok : Model::KittyRc::no;
+            m.kitty = body.find("\"ok\": true") != body.npos || body.find("\"ok\":true") != body.npos || body.starts_with(" ok")
+                          ? Model::KittyRc::ok
+                          : Model::KittyRc::no;
         in.erase(at, end + 2 - at);
     }
     // a reply's first bytes at the very end of a read (only the probe is answered: only then)
     if (m.kitty != Model::KittyRc::asking) return;
-    for (std::size_t k = std::min(in.size(), head.size() - 1); k >= 2; --k)
-        if (std::string_view(in).ends_with(head.substr(0, k))) {
-            m.kitty_rest = in.substr(in.size() - k);
-            in.resize(in.size() - k);
-            break;
-        }
+    for (const auto head : heads)
+        for (std::size_t k = std::min(in.size(), head.size() - 1); k >= 2; --k)
+            if (std::string_view(in).ends_with(head.substr(0, k))) {
+                m.kitty_rest = in.substr(in.size() - k);
+                in.resize(in.size() - k);
+                return;
+            }
 }
 
 void lend_mouse(Model& m, Fx& fx) {
     fx.out += unlink(m) + reset_pointer(m);
     fx.out += m.outer.set_capture(false);
+    fx.out += "\x1b[?1004h";  // focus reports: a click back into this window takes the mouse back (zero filters them)
     ++m.lend_gen;
     const bool still = m.lend_back_ms > 0 && steady_ms() - m.lend_back_ms < kStillScrolling;
     m.lend_ms = still ? std::min(std::max(m.lend_ms, kLendFirst) * 2, kLendMax) : kLendFirst;
@@ -2267,11 +2448,15 @@ void live_mouse(Model& m, const Mouse& ev, std::string& out, Fx& fx) {
             fx.out += unlink(m);
             scroll_by(m, (ev.b & 1) ? -3 : 3, fx);  // the tab's own history, shown by zero (clicks keep working)
         } else if (m.kitty == Model::KittyRc::ok && !m.settings.wheel_zero()) {
-            native_scroll(m, (ev.b & 1) ? 3 : -3, fx);  // kitty's own scrollback; zero keeps the mouse
+            native_scroll(m, (ev.b & 1) ? 3 : -3, fx);  // the terminal's own scrollback; zero keeps the mouse
         } else {
-            if (m.kitty == Model::KittyRc::no && !m.kitty_hint) {
+            if (m.native != Model::Native::none && m.kitty == Model::KittyRc::asking && !m.kitty_sent) {
+                m.kitty_sent = true;  // set up meanwhile (kitty reloaded): ask again, for the next tick
+                fx.out += native_probe(m);
+            }
+            if (m.native != Model::Native::none && m.kitty == Model::KittyRc::no && !m.kitty_hint) {
                 m.kitty_hint = true;
-                toast(m, "kitty: see zero's README to keep clicks while scrolled", fx);
+                toast(m, "✦ Settings › Set up native scrolling: clicks keep working while scrolled", fx);
             }
             lend_mouse(m, fx);  // the terminal's own scrollback takes it from here
         }
@@ -2412,6 +2597,17 @@ void live_input(Model& m, std::string_view input, Fx& fx) {
         // whose start was dropped (digits;digits;digits M) -- neither may
         // reach the program as keys.
         if (!m.in_paste) {
+            if (rest.starts_with("\x1bP>|")) {  // the attach-time XTVERSION answer, late: not keys
+                const auto e = rest.find("\x1b\\");
+                if (e == std::string_view::npos && rest.size() < 256) {
+                    m.key_rest.assign(rest);
+                    break;
+                }
+                if (e != std::string_view::npos) {
+                    i += e + 2;
+                    continue;
+                }
+            }
             const auto report = [&](std::size_t from, std::string_view finals) -> std::size_t {
                 std::size_t j = from;
                 int fields = 0;
@@ -2517,6 +2713,19 @@ void live_input(Model& m, std::string_view input, Fx& fx) {
                 ++i;
                 continue;
             }
+        }
+        // Focus reports (CSI I / CSI O): zero asks for them while it lends the
+        // terminal the mouse -- coming back to this window (a click into it,
+        // alt-tab) is the moment to take the mouse back. The program gets
+        // them only if it asked for them itself.
+        if (!m.in_paste && (rest.starts_with("\x1b[I") || rest.starts_with("\x1b[O"))) {
+            if (rest[2] == 'I' && !m.outer.captured() && m.settings.mouse() && !m.open) {
+                take_mouse(m, fx);
+                m.lend_back_ms = steady_ms();
+            }
+            if (!m.outer.screen().report_focus(rest[2] == 'I').empty()) out.append(rest.substr(0, 3));
+            i += 3;
+            continue;
         }
         // Mouse reports are always zero's (it holds the mouse in SGR).
         if (!m.in_paste && rest.starts_with("\x1b[<")) {
@@ -2724,6 +2933,43 @@ Cmd Client::update(Model& m, Recapture r) {
     return fx.done(m);
 }
 
+/// Every second: was zero.vibe saved (from an editor, another zero)? Read it,
+/// apply what changed, say what. A file that doesn't parse keeps the
+/// settings as they were and says where it broke; on the settings page too.
+Cmd Client::update(Model& m, ConfigCheck) {
+    Fx fx;
+    fx.cmds.push_back(Cmd::after("config", std::chrono::milliseconds(1000), ConfigCheck{}));
+    const std::uint64_t now = config_stamp();
+    if (now == m.config_stamp) return fx.done(m);
+    m.config_stamp = now;
+    std::ifstream in(Settings::path());
+    if (!in) return fx.done(m);  // gone: keep what we have (the next change writes it again)
+    std::ostringstream s;
+    s << in.rdbuf();
+    Settings::Report rep;
+    const Settings next = Settings::parse(s.str(), Settings{}, &rep);
+    m.config_problem = rep.problems.empty() ? std::string{} : rep.problems.front() + (rep.problems.size() > 1 ? " (+" + std::to_string(rep.problems.size() - 1) + " more)" : "");
+    if (!rep.ok) {
+        toast(m, "zero.vibe kept as it was: " + rep.problems.front(), fx);
+        if (m.open) draw(m, fx);
+        return fx.done(m);
+    }
+    int changed = 0;
+    std::string what;
+    const Settings before = m.settings;
+    m.settings = next;
+    for (int o = 0; o < static_cast<int>(Opt::count); ++o)
+        if (before.get(static_cast<Opt>(o)) != next.get(static_cast<Opt>(o))) {
+            ++changed;
+            what = options()[static_cast<std::size_t>(o)].label;
+            apply_setting(m, static_cast<Opt>(o), fx);
+        }
+    if (changed) toast(m, "zero.vibe: " + (changed == 1 ? what : std::to_string(changed) + " settings") + " applied", fx);
+    else if (!m.config_problem.empty()) toast(m, "zero.vibe: " + m.config_problem, fx);
+    draw(m, fx);
+    return fx.done(m);
+}
+
 /// A lone click on the history, and no second one followed: back to live.
 Cmd Client::update(Model& m, ClickEnd c) {
     Fx fx;
@@ -2764,6 +3010,10 @@ Cmd Client::update(Model& m, RemoteList r) {
 /// command running, every second, so its timer counts.
 Cmd Client::update(Model& m, Pulse p) {
     Fx fx;
+    if (p.probe) {  // the terminal never answered: it doesn't scroll for us (yet)
+        if (m.kitty == Model::KittyRc::asking) m.kitty = Model::KittyRc::no;
+        return fx.done(m);
+    }
     if (p.menu) {
         if (m.open && menu_timing(m)) {
             draw(m, fx);
@@ -2809,9 +3059,11 @@ Cmd Client::update(Model& m, FromServer f) {
                     if (m.welcome && !m.windows.list.empty()) offer_waiting(m, fx);
                 }
             } else if constexpr (std::is_same_v<T, proto::Attached>) {
-                if (m.kitty == Model::KittyRc::asking && !m.kitty_sent) {  // may we scroll kitty's own scrollback?
+                if (m.kitty == Model::KittyRc::asking && !m.kitty_sent) {  // may we scroll the terminal's own scrollback?
                     m.kitty_sent = true;
-                    fx.out += kitty_cmd("[0,\"l\"]", true);  // (scrolls nothing; the answer says yes or no)
+                    fx.out += native_probe(m);
+                    // WezTerm without zero's lines says nothing: no answer in a moment is a no
+                    if (m.native == Model::Native::wezterm) fx.cmds.push_back(Cmd::after("native-probe", std::chrono::milliseconds(1500), Pulse{0, false, false, true}));
                 }
                 if (msg.tab != m.tab) native_live(m, fx);  // another tab: its screen is live
                 const bool other_window = m.window && m.window != msg.window;
@@ -2841,6 +3093,7 @@ Cmd Client::update(Model& m, FromServer f) {
                 if (!m.clock_started) {
                     m.clock_started = true;
                     schedule_clock(m, fx);
+                    fx.cmds.push_back(Cmd::after("config", std::chrono::milliseconds(1000), ConfigCheck{}));  // zero.vibe, watched
                 }
                 if (other_window) toast(m, "window " + msg.name, fx);
                 else draw_bar(m, fx);

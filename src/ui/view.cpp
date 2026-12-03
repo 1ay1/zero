@@ -245,7 +245,7 @@ Canvas bar(const BarView& v, int width) {
         right.push_back(span(std::move(s), st, t));
     };
     if (!v.toast.empty()) {
-        add_right(" " + fit(v.toast, std::max(8, width / 3)) + " ", ink(c::crust, c::yellow, true));
+        add_right(" " + fit(v.toast, std::max(8, width / 2)) + " ", ink(c::crust, c::yellow, true));
         add_right(" ", ink(c::text, c::mantle));
     }
     if (v.lent && !v.active) {
@@ -743,15 +743,57 @@ Canvas panel(const PanelView& v, int width, int height) {
     if (v.mode == PanelMode::keys) {
         body = keys_view(v, inner_w, rows);
     } else if (v.mode == PanelMode::settings) {
-        // One row per setting: its name, its choices as chips (click to
-        // pick, applied and saved at once), and what it does underneath
-        // the selected row.
+        // One row per setting under its section's header: its name, its
+        // choices as chips (click to pick, applied and saved at once), and
+        // what it does under the selected row. On top, how the wheel scrolls
+        // in this terminal -- and a button to make it native where it can be.
         static const std::vector<SettingRow> none;
         const auto& rs = v.settings ? *v.settings : none;
         std::vector<Element> lines;
         const int label_w = 20;
-        for (int i = v.scroll; i < static_cast<int>(rs.size()) && static_cast<int>(lines.size()) < rows; ++i) {
+        {
+            const std::string term = v.term_name.empty() ? std::string("this terminal") : std::string(v.term_name);
+            std::string state, how;
+            std::uint32_t dot = c::yellow;
+            switch (v.native_state) {
+                case 3: state = "native scrollback, clicks work while scrolled"; dot = c::green; break;
+                case 2: state = "asking " + term + "…"; dot = c::overlay1; break;
+                case 1: state = "wheel lends the mouse for a moment"; how = " ✦ Set up native scrolling  s "; break;
+                default: state = "wheel lends the mouse for a moment (" + term + " has no way to be scrolled for zero)"; break;
+            }
+            const Target st{Hit::native_setup, -1};
+            std::vector<Element> k;
+            k.push_back(span(" ● ", ink(dot, c::mantle, true)));
+            k.push_back(span(term + "  ", ink(c::text, c::mantle, true)));
+            k.push_back(span(fit(state, std::max(8, inner_w - text_width(term) - text_width(how) - 8)), ink(c::subtext0, c::mantle)));
+            k.push_back(spacer(c::mantle));
+            if (!how.empty()) k.push_back(span(how, ink(hov(st) ? c::crust : acc, hov(st) ? acc : c::surface0, true), st));
+            k.push_back(span(" ", ink(c::text, c::mantle)));
+            lines.push_back(cell_box(inner_w, c::mantle, std::move(k)));
+        }
+        std::string last_section;
+        // the first row shown: as given, or later so the selected row and its help fit
+        int first = std::clamp(v.scroll, 0, std::max(0, static_cast<int>(rs.size()) - 1));
+        const auto rows_from = [&](int f) {  // screen rows from f's row through the selection's help line
+            int used = 1;  // (the status card)
+            std::string sec;
+            for (int i = f; i <= v.selected && i < static_cast<int>(rs.size()); ++i) {
+                if (rs[static_cast<std::size_t>(i)].section != sec) sec = rs[static_cast<std::size_t>(i)].section, ++used;
+                ++used;
+            }
+            return used + 1;  // + the help line
+        };
+        if (v.selected < first) first = v.selected;
+        while (first < v.selected && rows_from(first) > rows - 1) ++first;
+        for (int i = first; i < static_cast<int>(rs.size()) && static_cast<int>(lines.size()) < rows - 1; ++i) {
             const auto& r = rs[static_cast<std::size_t>(i)];
+            if (r.section != last_section) {  // where a section starts: its title
+                last_section = r.section;
+                lines.push_back(cell_box(inner_w, c::base, {span(" " + r.section, ink(acc, c::base, true)),
+                                                           span(" " + std::string(static_cast<std::size_t>(std::max(0, inner_w - text_width(r.section) - 3)), ' '),
+                                                                ink(c::surface1, c::base))}));
+                if (static_cast<int>(lines.size()) >= rows - 1) break;
+            }
             const bool sel = i == v.selected;
             const bool hv = hov(Target{Hit::setting, i});
             const std::uint32_t rb = sel ? c::surface0 : hv ? c::mantle : c::base;
@@ -782,9 +824,13 @@ Canvas panel(const PanelView& v, int width, int height) {
                                                                  ink(c::overlay1, c::base).with_italic())}));
         }
         while (static_cast<int>(lines.size()) < rows - 1) lines.push_back(cell_box(inner_w, c::base, {}));
-        // (the panel's last list row: where the file lives)
-        if (static_cast<int>(lines.size()) < rows)
-            lines.push_back(cell_box(inner_w, c::base, {span(" saved to " + std::string(v.settings_path), ink(c::surface2, c::base))}));
+        // (the panel's last row: the file -- or what's wrong with it)
+        if (static_cast<int>(lines.size()) < rows) {
+            if (!v.settings_problem.empty())
+                lines.push_back(cell_box(inner_w, c::base, {span(" ⚠ " + fit(std::string(v.settings_problem), inner_w - 4), ink(c::peach, c::base, true))}));
+            else
+                lines.push_back(cell_box(inner_w, c::base, {span(" ✓ " + std::string(v.settings_path) + " · edit it anywhere, it's read on save", ink(c::surface2, c::base))}));
+        }
         body = vstack().grow(1).bg(col(c::base))(std::move(lines));
     } else if (zoom) {
         body = spacer(c::base);  // the preview is painted over it

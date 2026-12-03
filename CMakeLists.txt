@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.28)
-project(zero VERSION 0.1.0 LANGUAGES CXX)
+project(zero VERSION 0.1.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 26)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -31,6 +31,12 @@ set(MAYA_INSTALL OFF CACHE BOOL "" FORCE)
 set(JAAL_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 add_subdirectory(external/toe EXCLUDE_FROM_ALL SYSTEM)
 add_subdirectory(external/maya EXCLUDE_FROM_ALL SYSTEM)
+
+# VIBE (github.com/1ay1/vibe): the config format. A single header; compiled
+# once here, as C.
+add_library(vibe STATIC external/vibe/vibe.c)
+target_include_directories(vibe SYSTEM PUBLIC external/vibe)
+set_target_properties(vibe PROPERTIES C_STANDARD 11 POSITION_INDEPENDENT_CODE ON)
 
 # ── zero ──────────────────────────────────────────────────────────────────
 # Small translation units on purpose: the maya-heavy UI lives alone in

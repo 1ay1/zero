@@ -34,10 +34,11 @@ struct ServerLost { std::string why; };
 struct EscTimeout {};
 struct Tick       { std::int64_t now_ms = 0; };
 struct Recapture  { std::uint64_t gen = 0; };  // lend-the-mouse timer ran out
-struct Pulse      { std::int64_t now_ms = 0; bool menu = false; bool bar = false; }; // the clock's minute; menu: the menu's second; bar: a spinner to stop
+struct Pulse      { std::int64_t now_ms = 0; bool menu = false; bool bar = false; bool probe = false; }; // the clock's minute; menu: the menu's second; bar: a spinner to stop; probe: the terminal didn't answer
 struct RemoteList { std::string host; std::string tsv; bool ok = false; };  // a machine answered (or didn't)
 struct Frame      {};  // the next step of the menu's fade
 struct ClickEnd   { std::uint64_t gen = 0; };  // a lone click on the history, not the start of a double one: back to live
+struct ConfigCheck {};  // look at the config file: saved since?
 
 // ── program → host ────────────────────────────────────────────────────────
 struct WriteTty { std::string bytes; };
@@ -144,15 +145,22 @@ struct Client {
         std::int64_t last_click_ms = 0;  // double / triple click
         int last_click_x = -1, last_click_y = -1, clicks = 0;
         std::uint64_t lend_gen = 0;      // which lend the Recapture timer belongs to
-        // kitty can scroll its own scrollback on request (remote control, in band:
-        // through ssh too), so zero keeps the mouse -- clicks keep working --
-        // and turns each wheel tick into a scroll of the terminal's own view
-        enum class KittyRc : std::uint8_t { none, asking, ok, no } kitty = KittyRc::none;
+        // Some terminals scroll their own scrollback on request, in band (so
+        // through ssh too): kitty (remote control) and WezTerm (a user var its
+        // config acts on). There zero keeps the mouse -- clicks keep working --
+        // and turns each wheel tick into a scroll of the terminal's own view.
+        enum class Native : std::uint8_t { none, kitty, wezterm } native = Native::none;
+        enum class KittyRc : std::uint8_t { none, asking, ok, no } kitty = KittyRc::none;  // (the backend's answer)
         std::string kitty_rest;          // a reply split across reads
-        int native_up = 0;               // rows kitty's view is scrolled up (0: live)
+        int native_up = 0;               // rows the terminal's view is scrolled up (0: live)
+        std::uint32_t native_seq = 0;    // WezTerm: each request a new value (it acts on changes only)
         bool native_swallow = false;     // the press that returned to live: its release isn't anyone's
-        bool kitty_hint = false;         // the "kitty.conf can make this better" note was shown
+        bool kitty_hint = false;         // the "your terminal can do better" note was shown
         bool kitty_sent = false;         // the probe went out
+        std::string term_name;           // the terminal, as best known (for the settings page)
+        // the config file, watched: saved from an editor, applied at once
+        std::uint64_t config_stamp = 0;
+        std::string config_problem;      // what's wrong with it, shown on the settings page
         int lend_ms = 0;                 // how long the current lend lasts (grows while you keep scrolling)
         std::int64_t lend_back_ms = 0;   // when the timer last took the mouse back (steady clock), 0 = not by the timer
         int anim = 0;                    // the menu's fade: steps still to go, 0 = done
@@ -162,7 +170,7 @@ struct Client {
         bool painted = false;            // the window's first repaint has arrived            // bare `zero`: offer the other windows on the first listing
     };
 
-    using Msg = std::variant<Stdin, FromServer, Winch, ServerLost, EscTimeout, Tick, Recapture, Pulse, RemoteList, Frame, ClickEnd>;
+    using Msg = std::variant<Stdin, FromServer, Winch, ServerLost, EscTimeout, Tick, Recapture, Pulse, RemoteList, Frame, ClickEnd, ConfigCheck>;
     // jaal wants the effect row sorted by name.
     using Cmd = jaal::Cmd<Msg, farewell, open_url, probe, remember, to_server, write_tty>;
 
@@ -177,6 +185,7 @@ struct Client {
     static Cmd update(Model&, RemoteList);
     static Cmd update(Model&, Frame);
     static Cmd update(Model&, ClickEnd);
+    static Cmd update(Model&, ConfigCheck);
 
     template <class E>
         requires std::constructible_from<Msg, E>

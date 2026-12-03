@@ -12,6 +12,7 @@
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <mutex>
 #include <poll.h>
@@ -46,6 +47,10 @@ std::string sock_dir;
     } while (0)
 
 std::vector<std::string> setenv_for_terms;  // extra environment for the next Terms
+
+/// Write zero.vibe (the settings) as a user would: `text` is VIBE, "" = defaults.
+void set_config(const std::string& text);
+std::string read_config();
 
 std::vector<std::string> base_env() {
     std::vector<std::string> extra = setenv_for_terms;
@@ -249,12 +254,51 @@ public:
     }
     int kitty_up() const { return kitty_up_; }   // rows its view is scrolled up
     int kitty_cmds() const { return kitty_n_; }  // commands seen
+    /// Play WezTerm, with zero's lines in wezterm.lua (`installed`) or not:
+    /// SetUserVar zero_scroll scrolls its view; "?" is answered only when installed.
+    void be_wezterm(bool installed) {
+        wez_ = true;
+        kitty_allow_ = installed;
+    }
 
 private:
-    bool kitty_ = false, kitty_allow_ = false;
+    bool kitty_ = false, kitty_allow_ = false, wez_ = false;
     int kitty_up_ = 0, kitty_n_ = 0;
     std::size_t kitty_at_ = 0;
+    static std::string unbase64(std::string_view in) {
+        std::string out;
+        int val = 0, bits = -8;
+        for (char ch : in) {
+            const char* tbl = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+            const char* p = std::strchr(tbl, ch);
+            if (!p || !ch) break;
+            val = (val << 6) + static_cast<int>(p - tbl);
+            bits += 6;
+            if (bits >= 0) {
+                out += static_cast<char>((val >> bits) & 0xff);
+                bits -= 8;
+            }
+        }
+        return out;
+    }
     void kitty_seen() {
+        if (wez_) {
+            static constexpr std::string_view head = "\x1b]1337;SetUserVar=zero_scroll=";
+            for (;;) {
+                const auto at = raw_.find(head, kitty_at_);
+                if (at == std::string::npos) return;
+                const auto end = raw_.find('\a', at);
+                if (end == std::string::npos) return;
+                kitty_at_ = end + 1;
+                ++kitty_n_;
+                if (!kitty_allow_) continue;  // no lines in wezterm.lua: the var changes, nothing acts on it
+                const std::string v = unbase64(std::string_view(raw_).substr(at + head.size(), end - at - head.size()));
+                const std::string what = v.substr(0, v.find(' '));
+                if (what == "?") type("\x1bP@zero-scroll ok\x1b\\");
+                else if (what == "end") kitty_up_ = 0;
+                else kitty_up_ = std::max(0, kitty_up_ - std::atoi(what.c_str()));
+            }
+        }
         if (!kitty_) return;
         for (;;) {
             const auto at = raw_.find("\x1bP@kitty-cmd", kitty_at_);
@@ -371,6 +415,29 @@ int run_zero(std::vector<std::string> args, std::string* out = nullptr) {
     return 0;
 }
 
+void set_config(const std::string& text) {
+    std::filesystem::create_directories(sock_dir + "/.config/zero");
+    const std::string p = sock_dir + "/.config/zero/zero.vibe";
+    if (text.empty()) {
+        std::remove(p.c_str());
+        return;
+    }
+    if (FILE* f = std::fopen(p.c_str(), "w")) {
+        std::fputs(text.c_str(), f);
+        std::fclose(f);
+    }
+}
+
+std::string read_config() {
+    std::string conf;
+    if (FILE* f = std::fopen((sock_dir + "/.config/zero/zero.vibe").c_str(), "r")) {
+        char buf[16384];
+        conf.assign(buf, std::fread(buf, 1, sizeof buf, f));
+        std::fclose(f);
+    }
+    return conf;
+}
+
 // Each section has a time limit. Past it, the watchdog says which section
 // hung and for how long, stops every process this run started (they all
 // carry its ZERO_SOCKET), and fails the run -- never a silent hang.
@@ -422,11 +489,7 @@ int main() {
     {
         section("attach starts a server and a shell, the tab bar inline right under the prompt");
         {  // these tests scroll back in zero's own view (Settings → Wheel = zero); kitty's native one is tested below
-            std::filesystem::create_directories(sock_dir + "/.config/zero");
-            if (FILE* fp = std::fopen((sock_dir + "/.config/zero/settings").c_str(), "w")) {
-                std::fputs("wheel = zero\n", fp);
-                std::fclose(fp);
-            }
+            set_config("mouse { wheel zero }\n");
         }
         Term a({zero_bin(), "attach", "work"});
         EXPECT(a.wait_text("$"), "no prompt");
@@ -880,7 +943,7 @@ int main() {
             b.click(sc + 1, r + 1);
             b.drain(300);
             if (std::getenv("ZERO_E2E_DEBUG")) b.dump();
-            EXPECT(b.until([&] { return b.screen_has("Prefix key") && b.screen_has("Closing a tab"); }), "settings page not shown");
+            EXPECT(b.until([&] { return b.screen_has("Prefix key") && b.screen_has("Clock"); }), "settings page not shown");
             if (std::getenv("ZERO_E2E_DEBUG")) b.dump();
             // the clock: click "on"
             const int cr = b.find_row("Clock");
@@ -888,13 +951,15 @@ int main() {
             EXPECT(col > 0, "no clock choices");
             b.click(col + 1, cr + 1);
             EXPECT(b.until([&] { return b.screen_has("Clock: on · saved"); }), "change not confirmed");
-            std::string conf;
-            if (FILE* f = std::fopen((sock_dir + "/.config/zero/settings").c_str(), "r")) {
-                char buf[4096];
-                conf.assign(buf, std::fread(buf, 1, sizeof buf, f));
-                std::fclose(f);
+            const std::string conf = read_config();
+            EXPECT(conf.find("clock on") != std::string::npos, "settings file not written:\n%s", conf.c_str());
+            EXPECT(conf.find("# Clock: off | on") != std::string::npos, "the file doesn't say what each setting can be:\n%s", conf.c_str());
+            // the keyboard walks the page, which scrolls: the last section comes into view
+            for (int k = 0; k < 14; ++k) {  // down past the end: it stops on the last setting
+                b.type("\x1b[B");
+                b.drain(40);
             }
-            EXPECT(conf.find("clock = on") != std::string::npos, "settings file not written:\n%s", conf.c_str());
+            EXPECT(b.until([&] { return b.screen_has("Closing a tab") && b.screen_has("Notifications"); }), "the settings page didn't scroll to its end");
             // keyboard too: down to "Tab bar" and flip it with →
             b.type("\x1b");  // back to windows
             EXPECT(b.until([&] { return b.screen_has("New window"); }), "esc didn't go back to the windows list");
@@ -1002,21 +1067,8 @@ int main() {
 
     {
         section("fullscreen mode: the whole window, the wheel scrolls the tab's history, leaving restores the terminal");
-        // the setting, as the ⚙ page would write it
-        {
-            const std::string dir = sock_dir + "/.config/zero";
-            std::filesystem::create_directories(dir);
-            std::string conf;
-            if (FILE* f = std::fopen((dir + "/settings").c_str(), "r")) {
-                char buf[8192];
-                conf.assign(buf, std::fread(buf, 1, sizeof buf, f));
-                std::fclose(f);
-            }
-            if (FILE* f = std::fopen((dir + "/settings").c_str(), "w")) {
-                std::fputs((conf + "\nmode = fullscreen\n").c_str(), f);
-                std::fclose(f);
-            }
-        }
+        // the setting, as the ✦ page would write it
+        set_config("general { mode fullscreen }\n");
         Term f({"/bin/sh", "-c", "echo BEFORE-ZERO; exec " + std::string(zero_bin()) + " open full"});
         EXPECT(f.until([&] { return f.on_alt() && f.bar_row() == f.rows() - 1 && f.bar().find("⚡ full") != std::string::npos; }),
                "fullscreen should take the window, bar on the last row: alt=%d '%s'", f.on_alt(), f.bar().c_str());
@@ -1130,7 +1182,7 @@ int main() {
         f.drain();
         EXPECT(f.screen_has("BEFORE-ZERO"), "the terminal wasn't given back as it was");
         // back to inline for the rest
-        if (FILE* fp = std::fopen((sock_dir + "/.config/zero/settings").c_str(), "w")) std::fclose(fp);
+        set_config("");
     }
 
     {
@@ -1175,8 +1227,34 @@ int main() {
         n.drain(300);
         n.type("\x1b[<64;10;5M");
         EXPECT(n.until([&] { return !n.mouse_on(); }), "refused: the wheel should lend the mouse");
-        EXPECT(n.until([&] { return n.bar().find("kitty: see zero") != std::string::npos; }),
-               "no hint about kitty.conf: '%s'", n.bar().c_str());
+        EXPECT(n.until([&] { return n.bar().find("Set up native") != std::string::npos; }),
+               "no hint about setting it up: '%s'", n.bar().c_str());
+        // the settings page says so too, with the button; on this (fake) kitty it writes kitty.conf
+        n.type("x\x7f");
+        n.type(kPrefix);
+        n.type("o");
+        EXPECT(n.until([&] { return n.screen_has("Set up native scrolling"); }), "no setup button on the settings page");
+        n.drain(300);  // (the fade, and the page settled: the click lands on what's drawn)
+        {
+            const int r = n.find_row("Set up native scrolling");
+            n.click(n.column_of(r, "Set up native") + 2, r + 1);
+        }
+        std::string kconf;
+        for (int k = 0; k < 40 && kconf.find("scroll-window") == std::string::npos; ++k) {
+            n.pump(50);
+            if (FILE* f = std::fopen((sock_dir + "/.config/kitty/kitty.conf").c_str(), "r")) {
+                char buf[4096];
+                kconf.assign(buf, std::fread(buf, 1, sizeof buf, f));
+                std::fclose(f);
+            }
+        }
+        EXPECT(kconf.find("remote_control_password \"\" scroll-window") != std::string::npos, "Set up didn't write kitty.conf:\n%s", kconf.c_str());
+        if (kconf.empty()) n.dump();
+        EXPECT(n.until([&] { return n.bar().find("kitty.conf") != std::string::npos; }), "no word on what was done: '%s'", n.bar().c_str());
+        n.type("\x1b");
+        EXPECT(n.until([&] { return !n.screen_has("Set up native"); }), "esc didn't leave the settings page");
+        n.type("\x1b");
+        EXPECT(n.until([&] { return !n.screen_has("Detach"); }), "esc didn't close the menu");
         n.type(kPrefix);
         n.type("d");
         EXPECT(n.until([&] { return n.exited(); }), "detach should end it");
@@ -1184,11 +1262,69 @@ int main() {
     }
 
     {
+        section("inline in WezTerm: set up, the wheel scrolls its own scrollback too (zero keeps the mouse)");
+        setenv_for_terms = {"TERM_PROGRAM=WezTerm", "WEZTERM_PANE=1"};
+        Term z({zero_bin(), "open", "wez"});
+        z.be_wezterm(true);
+        setenv_for_terms.clear();
+        EXPECT(z.wait_text("$"), "no prompt");
+        z.type("for i in $(seq 1 60); do echo wez$i; done\r");
+        EXPECT(z.until([&] { return z.screen_has("wez60"); }), "no output");
+        z.drain(300);
+        for (int n = 0; n < 2; ++n) z.type("\x1b[<64;10;5M");
+        EXPECT(z.until([&] { return z.kitty_up() == 6; }), "WezTerm wasn't scrolled 6 rows up (%d)", z.kitty_up());
+        EXPECT(z.mouse_on(), "zero should keep the mouse in WezTerm too");
+        z.click(20, 6);
+        EXPECT(z.until([&] { return z.kitty_up() == 0; }), "a click didn't bring WezTerm to the bottom");
+        z.type(kPrefix);
+        z.type("d");
+        EXPECT(z.until([&] { return z.exited(); }), "detach should end it");
+        run_zero({"close", "wez"});
+    }
+
+    {
+        section("any other terminal: the lend ends on a click back into the window (focus), a key, or a moment");
+        Term w({zero_bin(), "open", "focus"});
+        EXPECT(w.wait_text("$"), "no prompt");
+        w.drain();
+        w.clear_raw();
+        w.type("\x1b[<64;10;1M");
+        EXPECT(w.until([&] { return !w.mouse_on(); }), "the wheel should lend the mouse");
+        EXPECT(w.raw().find("\x1b[?1004h") != std::string::npos, "zero should ask for focus reports while it lends the mouse");
+        w.type("\x1b[O");  // away (the click went to another window)
+        w.type("\x1b[I");  // and back: a click into this window
+        EXPECT(w.until([&] { return w.mouse_on(); }, 600), "coming back to the window didn't take the mouse back");
+        w.drain(150);
+        EXPECT(!w.screen_has("[I") && !w.screen_has("[O"), "focus reports reached the shell");
+        w.type(kPrefix);
+        w.type("d");
+        EXPECT(w.until([&] { return w.exited(); }), "detach should end it");
+        run_zero({"close", "focus"});
+    }
+
+    {
+        section("zero.vibe: saved from an editor, applied at once; a mistake is named and the rest still applies");
+        Term c({zero_bin(), "open", "cfg"});
+        EXPECT(c.wait_text("$"), "no prompt");
+        c.drain(300);
+        set_config("bar {\n  clock on   # the time, on the bar\n}\n");
+        EXPECT(c.until([&] { return c.bar().find(":") != std::string::npos && c.bar().find("applied") != std::string::npos; }, 4000),
+               "saving zero.vibe didn't apply: '%s'", c.bar().c_str());
+        set_config("bar { clock off\n");  // broken
+        EXPECT(c.until([&] { return c.bar().find("kept as it was") != std::string::npos; }, 4000), "a broken file wasn't reported: '%s'", c.bar().c_str());
+        set_config("bar { colour red clock on }\n");
+        EXPECT(c.until([&] { return c.bar().find("no such setting") != std::string::npos; }, 4000),
+               "an unknown key wasn't named: '%s'", c.bar().c_str());
+        c.type(kPrefix);
+        c.type("d");
+        EXPECT(c.until([&] { return c.exited(); }), "detach should end it");
+        run_zero({"close", "cfg"});
+        set_config("");
+    }
+
+    {
         section("inline, Wheel = terminal (not kitty): the mouse is lent; typing, or a moment, takes it back");
-        if (FILE* fp = std::fopen((sock_dir + "/.config/zero/settings").c_str(), "w")) {
-            std::fputs("wheel = terminal\n", fp);
-            std::fclose(fp);
-        }
+        set_config("mouse { wheel terminal }\n");
         Term w({zero_bin(), "open", "wt"});
         EXPECT(w.wait_text("$"), "no prompt");
         w.drain();
@@ -1210,15 +1346,12 @@ int main() {
         w.type("d");
         EXPECT(w.until([&] { return w.exited(); }), "detach should end it");
         run_zero({"close", "wt"});
-        if (FILE* fp = std::fopen((sock_dir + "/.config/zero/settings").c_str(), "w")) std::fclose(fp);
+        set_config("");
     }
 
     {
         section("inline, Wheel = zero: the wheel shows zero's history, and clicks keep working there");
-        if (FILE* fp = std::fopen((sock_dir + "/.config/zero/settings").c_str(), "w")) {
-            std::fputs("wheel = zero\n", fp);
-            std::fclose(fp);
-        }
+        set_config("mouse { wheel zero }\n");
         Term w({zero_bin(), "open", "wz"});
         EXPECT(w.wait_text("$"), "no prompt");
         w.type("for i in $(seq 1 80); do echo wz$i; done; sleep 1.2; for i in $(seq 1 40); do echo late$i; done\r");
@@ -1254,7 +1387,7 @@ int main() {
         w.type("d");
         EXPECT(w.until([&] { return w.exited(); }), "detach should end it");
         run_zero({"close", "wz"});
-        if (FILE* fp = std::fopen((sock_dir + "/.config/zero/settings").c_str(), "w")) std::fclose(fp);
+        set_config("");
     }
 
     {

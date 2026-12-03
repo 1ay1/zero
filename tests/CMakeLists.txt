@@ -6,10 +6,12 @@ add_executable(zero_tests
     keys_test.cpp
     outer_test.cpp
     ui_test.cpp
+    config_test.cpp
     ${PROJECT_SOURCE_DIR}/src/client/keys.cpp
     ${PROJECT_SOURCE_DIR}/src/client/outer.cpp
+    ${PROJECT_SOURCE_DIR}/src/client/settings.cpp
 )
-target_link_libraries(zero_tests PRIVATE zero_core zero_ui)
+target_link_libraries(zero_tests PRIVATE zero_core zero_ui vibe)
 # maya ships LTO bytecode; mold only reads it through GCC's plugin when the
 # first object it pulls is bytecode too, which a test that reaches maya only
 # through zero_ui isn't. The GNU linker always loads the plugin.

@@ -4,10 +4,12 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
-#include <sstream>
 #include <set>
+#include <sstream>
 #include <sys/stat.h>
 #include <unistd.h>
+
+#include <vibe.h>
 
 namespace zero::client {
 
@@ -33,37 +35,45 @@ std::vector<Choice> shell_choices() {
 }
 }  // namespace
 
+const std::vector<Section>& sections() {
+    static const std::vector<Section> s = {
+        {"general", "General"}, {"look", "Look"}, {"bar", "Tab bar"}, {"mouse", "Mouse & scrolling"},
+        {"tabs", "Tabs"},       {"notify", "Notifications"},
+    };
+    return s;
+}
+
 const std::vector<Option>& options() {
     static const std::vector<Option> opts = {
-        {"mode", "Mode",
+        {"general", "mode", "mode", "Mode",
          "inline: zero lives under your prompt, output goes to your terminal's own scrollback · "
-         "fullscreen: zero takes the window (like tmux), the wheel scrolls each tab's history, "
-         "and leaving gives your terminal back exactly as it was",
+         "fullscreen: zero takes the window (like tmux), and leaving gives your terminal back exactly as it was",
          {{"inline", "inline"}, {"fullscreen", "fullscreen"}}},
-        {"accent", "Accent", "the colour of the bar's window pill, the current tab and the menu",
+        {"general", "prefix", "prefix", "Prefix key", "the key that starts every shortcut (press it alone to see them all)",
+         {{"⌃B", "b"}, {"⌃A", "a"}, {"⌃G", "g"}, {"⌃T", "t"}, {"⌃]", "]"}}},
+        {"look", "accent", "accent", "Accent", "the colour of the bar's window pill, the current tab and the menu",
          {{"mauve", "mauve"}, {"blue", "blue"}, {"teal", "teal"}, {"green", "green"},
           {"peach", "peach"}, {"pink", "pink"}, {"red", "red"}, {"lavender", "lavender"}}},
-        {"prefix", "Prefix key", "the key that starts every shortcut (press it alone to see them all)",
-         {{"⌃B", "b"}, {"⌃A", "a"}, {"⌃G", "g"}, {"⌃T", "t"}, {"⌃]", "]"}}},
-        {"bar", "Tab bar", "inline: right under your output, like a prompt · bottom: always on the last row",
+        {"look", "motion", "motion", "Motion", "a short fade as the menu opens and as you zoom · off: everything appears at once",
+         {{"on", "on"}, {"off", "off"}}},
+        {"bar", "position", "bar", "Tab bar", "inline: right under your output, like a prompt · bottom: always on the last row",
          {{"inline", "inline"}, {"bottom", "bottom"}}},
-        {"clock", "Clock", "a clock at the right end of the tab bar", {{"off", "off"}, {"on", "on"}}},
-        {"mouse", "Mouse", "zero: the bar is clickable, drag selects · terminal: your terminal keeps the mouse, ⌃B opens the menu",
+        {"bar", "clock", "clock", "Clock", "a clock at the right end of the tab bar", {{"off", "off"}, {"on", "on"}}},
+        {"mouse", "owner", "mouse", "Mouse",
+         "zero: the bar is clickable, drag selects · terminal: your terminal keeps the mouse, ⌃B opens the menu",
          {{"zero", "zero"}, {"terminal", "terminal"}}},
-        {"notify", "Notifications", "desktop notifications for bells and long commands in tabs you're not looking at",
-         {{"on", "on"}, {"off", "off"}}},
-        {"confirm", "Closing a tab", "ask first: only when something is running in it, always, or never",
-         {{"ask if busy", "busy"}, {"always ask", "always"}, {"never ask", "never"}}},
-        {"new_tab", "New tabs open in", "the directory a new tab starts in",
-         {{"this tab's folder", "here"}, {"home", "home"}}},
-        {"shell", "Shell", "what new tabs and windows run (tabs already open keep theirs)", shell_choices()},
-        {"motion", "Motion", "a short fade as the menu opens and as you zoom · off: everything appears at once",
-         {{"on", "on"}, {"off", "off"}}},
-        {"wheel", "Wheel (inline)",
-         "terminal: the wheel scrolls your terminal's own scrollback (kitty: clicks keep working, see the README; "
-         "elsewhere zero lends the terminal the mouse for a moment) · zero: zero shows the history over the screen, "
-         "where clicks, selection, links and search all work",
+        {"mouse", "wheel", "wheel", "Wheel (inline)",
+         "terminal: your terminal's own scrollback scrolls, and a click or a key brings you back -- natively on "
+         "every terminal · zero: zero draws the history over the screen, where selection, links and search work",
          {{"terminal", "terminal"}, {"zero", "zero"}}},
+        {"tabs", "start_in", "new_tab", "New tabs open in", "the directory a new tab starts in",
+         {{"this tab's folder", "here"}, {"home", "home"}}},
+        {"tabs", "shell", "shell", "Shell", "what new tabs and windows run (tabs already open keep theirs)", shell_choices()},
+        {"tabs", "confirm_close", "confirm", "Closing a tab", "when closing a tab asks first",
+         {{"when busy", "busy"}, {"always", "always"}, {"never", "never"}}},
+        {"notify", "desktop", "notify", "Notifications",
+         "desktop notifications for bells and long commands in tabs you're not looking at",
+         {{"on", "on"}, {"off", "off"}}},
     };
     return opts;
 }
@@ -94,32 +104,37 @@ const Accent& accent_of(std::string_view v) {
         if (a.name == v) return a;
     return kAccents[0];
 }
-}  // namespace
 
-std::uint32_t Settings::accent() const { return accent_of(value(Opt::accent)).a; }
-std::uint32_t Settings::accent2() const { return accent_of(value(Opt::accent)).b; }
-char Settings::prefix() const { return value(Opt::prefix)[0]; }
-
-std::vector<std::string> Settings::shell_command() const {
-    if (value(Opt::shell) == "login") return {};
-    std::ifstream f("/etc/shells");
-    std::string line;
-    while (std::getline(f, line))  // the full path of the chosen shell
-        if (line.ends_with("/" + std::string(value(Opt::shell))) && ::access(line.c_str(), X_OK) == 0) return {line, "-l"};
+std::string config_dir() {
+    if (const char* x = std::getenv("XDG_CONFIG_HOME"); x && *x) return std::string(x) + "/zero";
+    if (const char* h = std::getenv("HOME"); h && *h) return std::string(h) + "/.config/zero";
     return {};
 }
 
-std::string Settings::path() {
-    std::string dir;
-    if (const char* x = std::getenv("XDG_CONFIG_HOME"); x && *x) dir = x;
-    else if (const char* h = std::getenv("HOME"); h && *h) dir = std::string(h) + "/.config";
-    else return {};
-    return dir + "/zero/settings";
+std::string read_file(const std::string& p, bool& ok) {
+    std::ifstream in(p, std::ios::binary);
+    ok = static_cast<bool>(in);
+    std::ostringstream s;
+    s << in.rdbuf();
+    return s.str();
 }
 
-Settings Settings::load() {
+/// The value as the file would hold it (a word: VIBE's unquoted strings
+/// can't hold `{}[]#"` or spaces; zero's values never do).
+std::string word_of(const VibeValue* v) {
+    if (!v) return {};
+    switch (v->type) {
+        case VIBE_TYPE_STRING: return v->as_string ? v->as_string : "";
+        case VIBE_TYPE_BOOLEAN: return v->as_boolean ? "on" : "off";  // `clock true` reads as on
+        case VIBE_TYPE_INTEGER: return std::to_string(v->as_integer);
+        default: return {};
+    }
+}
+
+/// The old `key = value` file (zero before VIBE): read once, then replaced.
+Settings parse_legacy(std::string_view text) {
     Settings s;
-    std::ifstream in(path());
+    std::istringstream in{std::string(text)};
     std::string line;
     while (std::getline(in, line)) {
         if (line.empty() || line[0] == '#') continue;
@@ -132,34 +147,142 @@ Settings Settings::load() {
         };
         const std::string key = trim(line.substr(0, eq)), val = trim(line.substr(eq + 1));
         const auto& opts = options();
-        for (std::size_t o = 0; o < opts.size(); ++o) {
-            if (key != opts[o].key) continue;
-            for (std::size_t c = 0; c < opts[o].choices.size(); ++c)
-                if (val == opts[o].choices[c].value) s.pick[o] = static_cast<int>(c);
-        }
+        for (std::size_t o = 0; o < opts.size(); ++o)
+            if (key == opts[o].legacy)
+                for (std::size_t c = 0; c < opts[o].choices.size(); ++c)
+                    if (val == opts[o].choices[c].value) s.pick[o] = static_cast<int>(c);
     }
     return s;
+}
+}  // namespace
+
+std::uint32_t Settings::accent() const { return accent_of(value(Opt::accent)).a; }
+std::uint32_t Settings::accent2() const { return accent_of(value(Opt::accent)).b; }
+
+std::vector<std::string> Settings::shell_command() const {
+    if (value(Opt::shell) == "login") return {};
+    std::ifstream f("/etc/shells");
+    std::string line;
+    while (std::getline(f, line))  // the full path of the chosen shell
+        if (line.ends_with("/" + std::string(value(Opt::shell))) && ::access(line.c_str(), X_OK) == 0) return {line, "-l"};
+    return {};
+}
+
+std::string Settings::path() {
+    const std::string d = config_dir();
+    return d.empty() ? std::string{} : d + "/zero.vibe";
+}
+
+std::uint64_t config_stamp() {
+    struct stat st{};
+    if (::stat(Settings::path().c_str(), &st) != 0) return 0;
+    // (mtime can stand still within a tick, and a rewrite can keep the size: the bytes say)
+    bool ok = false;
+    const std::string text = read_file(Settings::path(), ok);
+    std::uint64_t h = 1469598103934665603ull;
+    for (const unsigned char ch : text) h = (h ^ ch) * 1099511628211ull;
+    return h ^ (static_cast<std::uint64_t>(st.st_mtim.tv_sec) * 1'000'000'000ull + static_cast<std::uint64_t>(st.st_mtim.tv_nsec));
+}
+
+Settings Settings::parse(std::string_view text, const Settings& base, Report* report) {
+    Report local;
+    Report& r = report ? *report : local;
+    r = {};
+    VibeError err{};
+    const std::string buf(text);
+    VibeValue* root = vibe_parse(buf.data(), buf.size(), &err);
+    if (!root) {
+        r.ok = false;
+        r.problems.push_back("line " + std::to_string(err.line) + ": " + (err.message ? err.message : "doesn't parse"));
+        vibe_error_free(&err);
+        return base;  // the last good settings stay
+    }
+    Settings s = base;
+    const auto& opts = options();
+    // every key read, every key known: a typo is named, not silently ignored
+    if (root->type == VIBE_TYPE_OBJECT) {
+        VibeObject* top = root->as_object;
+        for (std::size_t i = 0; i < top->count; ++i) {
+            const std::string sec = top->entries[i].key;
+            VibeValue* blk = top->entries[i].value;
+            const bool known_sec = std::ranges::any_of(sections(), [&](const Section& x) { return sec == x.key; });
+            if (!known_sec || blk->type != VIBE_TYPE_OBJECT) {
+                r.problems.push_back(sec + (known_sec ? ": should be a block { ... }" : ": no such section"));
+                continue;
+            }
+            for (std::size_t j = 0; j < blk->as_object->count; ++j) {
+                const std::string key = blk->as_object->entries[j].key;
+                const std::string val = word_of(blk->as_object->entries[j].value);
+                const auto o = std::ranges::find_if(opts, [&](const Option& x) { return sec == x.section && key == x.key; });
+                if (o == opts.end()) {
+                    r.problems.push_back(sec + "." + key + ": no such setting");
+                    continue;
+                }
+                const auto c = std::ranges::find_if(o->choices, [&](const Choice& x) { return val == x.value; });
+                if (c == o->choices.end()) {
+                    std::string can;
+                    for (const auto& x : o->choices) can += (can.empty() ? "" : " | ") + std::string(x.value);
+                    r.problems.push_back(sec + "." + key + ": '" + val + "' isn't one of " + can);
+                    continue;
+                }
+                s.pick[static_cast<std::size_t>(o - opts.begin())] = static_cast<int>(c - o->choices.begin());
+            }
+        }
+    }
+    vibe_value_free(root);
+    return s;
+}
+
+Settings Settings::load(Report* report) {
+    Report local;
+    Report& r = report ? *report : local;
+    r = {};
+    const std::string p = path();
+    if (p.empty()) return {};
+    bool ok = false;
+    const std::string text = read_file(p, ok);
+    if (ok) return parse(text, Settings{}, &r);
+    // the first time: the old file, carried over (and kept, renamed)
+    const std::string old = config_dir() + "/settings";
+    const std::string legacy = read_file(old, ok);
+    if (!ok) return {};
+    Settings s = parse_legacy(legacy);
+    if (s.save()) std::rename(old.c_str(), (old + ".old").c_str());
+    return s;
+}
+
+std::string Settings::render() const {
+    std::ostringstream out;
+    out << "# zero -- settings. Every change in ✦ Settings is written here, and\n"
+           "# what you write here is applied as soon as you save (no restart).\n"
+           "# The format is VIBE: https://github.com/1ay1/vibe\n";
+    const auto& opts = options();
+    for (const auto& sec : sections()) {
+        bool any = false;
+        for (std::size_t o = 0; o < opts.size(); ++o) {
+            if (std::string_view(opts[o].section) != sec.key) continue;
+            if (!any) out << "\n" << sec.key << " {\n";
+            any = true;
+            std::string can;
+            for (const auto& c : opts[o].choices) can += (can.empty() ? "" : " | ") + std::string(c.value);
+            out << "  # " << opts[o].label << ": " << can << "\n";
+            out << "  " << opts[o].key << " " << value(static_cast<Opt>(o)) << "\n";
+        }
+        if (any) out << "}\n";
+    }
+    return out.str();
 }
 
 bool Settings::save() const {
     const std::string p = path();
     if (p.empty()) return false;
-    // mkdir -p the directory
-    for (std::size_t i = 1; i < p.size(); ++i)
+    for (std::size_t i = 1; i < p.size(); ++i)  // mkdir -p
         if (p[i] == '/') ::mkdir(p.substr(0, i).c_str(), 0700);
-    std::ostringstream out;
-    out << "# zero settings: change them from the menu (⚡ → ✦ Settings), or here.\n";
-    const auto& opts = options();
-    for (std::size_t o = 0; o < opts.size(); ++o) {
-        out << "# " << opts[o].label << ": ";
-        for (std::size_t c = 0; c < opts[o].choices.size(); ++c) out << (c ? " | " : "") << opts[o].choices[c].value;
-        out << "\n" << opts[o].key << " = " << value(static_cast<Opt>(o)) << "\n";
-    }
     const std::string tmp = p + ".tmp";
     {
         std::ofstream f(tmp, std::ios::trunc);
         if (!f) return false;
-        f << out.str();
+        f << render();
         if (!f) return false;
     }
     return std::rename(tmp.c_str(), p.c_str()) == 0;  // atomic: never a half-written file

@@ -43,6 +43,7 @@ enum class Hit : std::uint8_t {
     zoom_next,      // zoomed: the › handle (the tab after)
     zoom_to,        // zoomed: a tab's chip on the dock, index = item
     card,           // a window's preview: one of its tabs' cards, index = item (a click opens it)
+    native_setup,   // settings: set up the terminal's native scrollback (or copy how)
 };
 struct Target {
     Hit hit = Hit::none;
@@ -175,6 +176,7 @@ struct Found {
 
 /// One row of the ⚙ page.
 struct SettingRow {
+    std::string section;  // its group's title (a header shows where it changes)
     std::string label, help;
     std::vector<std::string> choices;
     int picked = 0;
@@ -195,6 +197,10 @@ struct PanelView {
     std::uint32_t accent = 0xcba6f7, accent2 = 0xf5c2e7;
     const std::vector<SettingRow>* settings = nullptr;
     std::string_view settings_path;
+    std::string_view settings_problem;  // the file didn't parse, or named something zero doesn't know
+    // the terminal's native scrollback: how the wheel works here
+    std::string_view term_name;         // "kitty", "WezTerm", ... (empty: unknown)
+    int native_state = 0;               // 0 lend (no way to scroll it for us), 1 can be set up, 2 asking, 3 native
     bool zoom = false;             // the preview fills the panel
     const std::vector<Found>* found = nullptr;  // search mode: the results
     bool stage = false;            // the selected tab fills the window, real size; the list floats over it
