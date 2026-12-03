@@ -1383,6 +1383,41 @@ int main() {
     }
 
     {
+        section("a window in the menu shows all its tabs as live cards; a click opens one");
+        Term d({zero_bin(), "open", "cards"}, 120, 36);
+        EXPECT(d.wait_text("$"), "no prompt");
+        d.type("echo CARD-ONE\r");
+        EXPECT(d.wait_text("CARD-ONE"), "no echo");
+        for (const char* say : {"echo CARD-TWO\r", "echo CARD-THREE\r"}) {
+            d.type(kPrefix);
+            d.type("c");
+            d.drain(300);
+            d.type(say);
+            d.drain(200);
+        }
+        EXPECT(d.until([&] { return d.bar().find("3 ") != std::string::npos; }), "three tabs");
+        d.type(kPrefix);
+        d.type("s");
+        EXPECT(d.until([&] { return d.screen_has("Detach"); }), "menu didn't open");
+        // up to the window's own row (the tab you're on is selected; its window is above its tabs)
+        for (int k = 0; k < 3; ++k) d.type("\x1b[A");
+        EXPECT(d.until([&] { return d.screen_has("3 tabs") && d.screen_has("click a tab to open it"); }),
+               "selecting the window didn't show its tabs");
+        EXPECT(d.until([&] { return d.screen_has("CARD-ONE") && d.screen_has("CARD-TWO") && d.screen_has("CARD-THREE"); }, 3000),
+               "not every tab's screen is on its card");
+        if (std::getenv("ZERO_E2E_DEBUG")) d.dump();
+        // click the first tab's card: it opens
+        const int r = d.find_row("CARD-ONE");
+        d.click(d.column_of(r, "CARD-ONE") + 1, r + 1);
+        EXPECT(d.until([&] { return !d.screen_has("Detach"); }), "clicking a card didn't open it");
+        EXPECT(d.until([&] { return d.screen_has("CARD-ONE") && !d.screen_has("CARD-THREE"); }), "the card's tab isn't the one shown");
+        d.type(kPrefix);
+        d.type("d");
+        EXPECT(d.until([&] { return d.exited(); }), "detach should end it");
+        run_zero({"close", "cards"});
+    }
+
+    {
         section("the menu says what each tab last ran, and how it went");
         Term d({zero_bin(), "open", "cmds"});
         EXPECT(d.wait_text("$"), "no prompt");

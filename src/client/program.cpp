@@ -785,6 +785,7 @@ void activate(Model& m, ui::Target t, Fx& fx) {
             if (m.mode != PanelMode::search) begin_search(m, fx);
             break;
         case Hit::found: run_found(m, t.index, fx); break;
+        case Hit::card: open_item(m, t.index, fx); break;  // a tab of the window shown: go there
         case Hit::zoom_prev:
         case Hit::zoom_next:
             step_tab(m, t.hit == Hit::zoom_prev ? -1 : 1);

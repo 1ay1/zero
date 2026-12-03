@@ -42,6 +42,7 @@ enum class Hit : std::uint8_t {
     zoom_prev,      // zoomed: the ‹ handle (the tab before)
     zoom_next,      // zoomed: the › handle (the tab after)
     zoom_to,        // zoomed: a tab's chip on the dock, index = item
+    card,           // a window's preview: one of its tabs' cards, index = item (a click opens it)
 };
 struct Target {
     Hit hit = Hit::none;
