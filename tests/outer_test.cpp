@@ -78,6 +78,38 @@ TEST("outer: a long OSC 52 split in many reads arrives whole") {
     CHECK(out.find("after") != std::string::npos);
 }
 
+TEST("outer + pass filter: random bytes in random pieces never crash, never pass a mouse mode") {
+    // escape-heavy noise: what a broken program or a bad link can send
+    std::uint64_t seed = 0x9e3779b97f4a7c15ull;
+    const auto rnd = [&] {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        return seed;
+    };
+    static constexpr std::string_view pieces[] = {"\x1b", "[", "]", "P", "?", ";", "1000", "1006", "h", "l", "r", "H", "\x07",
+                                                  "\x1b\\", "m", "9", "\n", "\r", "\t", "⚡", "\xe6\xbc", "c", "J", "3", "B"};
+    for (int round = 0; round < 300; ++round) {
+        std::string in;
+        const int n = 1 + static_cast<int>(rnd() % 400);
+        for (int k = 0; k < n; ++k) in += pieces[rnd() % std::size(pieces)];
+        client::Outer o;
+        (void)o.attach({80, 24}, static_cast<int>(rnd() % 24));
+        term::PassFilter f;
+        std::string out, passed;
+        for (std::size_t i = 0; i < in.size();) {
+            const std::size_t len = 1 + rnd() % 37;
+            out += o.program(std::string_view(in).substr(i, len));
+            f.feed(std::string_view(in).substr(i, len), passed);
+            i += len;
+        }
+        // whatever came out, zero's mouse is still zero's
+        toe::term::Model term{toe::term::Config{}, toe::Extent{80, 24}};
+        (void)toe::term::feed_output(term, out);
+        CHECK(term.screen.mouse_mode() == toe::term::Screen::MouseMode::off);
+    }
+}
+
 TEST("outer: UTF-8 split anywhere is held together") {
     const std::string in = "héllo ⚡ 漢字";
     for (std::size_t chunk : {1, 2, 3}) CHECK(screen_row(through(in, chunk), 0).find("héllo ⚡ 漢字") != std::string::npos);

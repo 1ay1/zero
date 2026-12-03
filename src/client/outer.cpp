@@ -421,7 +421,8 @@ std::string Outer::program(std::string_view bytes) {
                     // them below it. VPR isn't bounded by margins.)
                     bool stops = false;
                     if (c.final != 'e') {  // the region, asked of the mirror (DECRQSS)
-                        const auto r = split(dcs_body(query("\x1bP$qr\x1b\\"), "1$r"), ';');
+                        const std::string region_reply = query("\x1bP$qr\x1b\\");  // owns the bytes split() views
+                        const auto r = split(dcs_body(region_reply, "1$r"), ';');
                         const int row1 = m_->screen.cursor().row.get() + 1;
                         stops = r.size() >= 2 && row1 >= to_int(r[0], 1) && row1 <= to_int(r[1], pr);
                     }
@@ -499,7 +500,8 @@ std::string Outer::ui_end() const {
     std::string out;
     int top = 1, left = 1;
     if (lrmm) {
-        const auto m = split(dcs_body(query("\x1bP$qs\x1b\\"), "1$r"), ';');
+        const std::string margin_reply = query("\x1bP$qs\x1b\\");  // owns the bytes split() views
+        const auto m = split(dcs_body(margin_reply, "1$r"), ';');
         out += "\x1b[?69h";
         if (m.size() == 2) {
             left = to_int(m[0], 1);
@@ -507,7 +509,8 @@ std::string Outer::ui_end() const {
         }
     }
     if (origin) {
-        const auto r = split(dcs_body(query("\x1bP$qr\x1b\\"), "1$r"), ';');
+        const std::string region_reply = query("\x1bP$qr\x1b\\");  // owns the bytes split() views
+        const auto r = split(dcs_body(region_reply, "1$r"), ';');
         if (!r.empty()) top = to_int(r[0], 1);
         out += "\x1b[?6h";  // homes the cursor; positioned next
     }
