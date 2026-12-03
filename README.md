@@ -64,25 +64,75 @@ once the screen is full. Everything works with the mouse:
 - click a tab to switch, hover it for ✕, click ＋ for a new tab; drag tabs
   to reorder them, middle-click to close, double-click to rename
 - a tab whose command finished while you were elsewhere shows ✓ (or ✗ if
-  it failed) until you look; `!` is a bell, `•` new output
+  it failed) until you look; `!` is a bell, `•` new output, and a spinner
+  `⠦` turns while output is arriving in a tab you're not looking at
 - click the ⚡ window name (or ⌃B menu) for every window and tab. The tab
   you're on in the list fills the window behind it, real size and live, as
   if you'd switched to it; the list floats over the bottom as a card.
   Rename, close, new window, detach are on it too (on a small terminal it
-  falls back to a list with a preview beside it)
-- click a preview (or press space) to see it big; ↑↓ flips through every
-  tab of every window, ↵ goes there
+  falls back to a list with a preview beside it). Each tab's row says what
+  it last ran and how it went: `◌ cargo build 42s` (timer live),
+  `✓ make`, `✗ make deploy`, `▣ nvim`, and its folder as `~/…/api`
+- click a preview (or press space) to **zoom**: the tab takes the whole
+  window at its real size, with a header (`⚡ 2/5  work › api  ◌ cargo
+  build 42s  ● live`), ‹ › handles at the edges and a dock of every tab
+  along the bottom -- hover a chip to peek, click to flip, click again (or
+  ↵) to go there; ↑↓ flip, esc goes back
 - **find anything**: `/` in the menu (or ⌃B /, or click ⌕ in its title) and
   type. Windows, tabs in any window (by name, program, folder or title),
   actions ("new tab", "detach") and every setting choice ("accent pink",
   "clock on") in one list; ↵ does it. Nothing matches? ↵ opens a new
   window by that name
-- the wheel scrolls your terminal's own scrollback; drag selects and copies
-- **✦ Settings** (in the menu): accent colour, prefix key, inline or bottom
-  bar, clock, who owns the mouse, notifications, when closing a tab asks,
-  where new tabs start, which shell they run. Click a choice and it applies at once; it's saved
+- **✦ Settings** (in the menu): mode, accent colour, prefix key, inline or
+  bottom bar, clock, who owns the mouse, notifications, when closing a tab
+  asks, where new tabs start, which shell they run, motion (the menu's fade)
+  and what the wheel does inline. Click a choice and it applies at once; it's saved
   to `~/.config/zero/settings` (plain `key = value`, edit it by hand if you
   like)
+
+## The mouse
+
+zero holds the mouse (unless a program asks for it, or you set Mouse =
+terminal) and does what your terminal would, plus a little:
+
+- **select**: drag; double click a word, triple click a line (all of it,
+  even where it wrapped); alt+drag a block; shift+click extends. It copies
+  with OSC 52, so it reaches your clipboard over ssh too. A plain click is
+  a click, never a one-character copy. A selection stays on its text as
+  output scrolls it up, and ends when that text changes
+- **paste**: middle click pastes what zero copied (bracketed when the
+  program wants it)
+- **links**: an OSC 8 hyperlink or a URL in the text underlines under the
+  pointer; ctrl+click opens it (`xdg-open` / `open`, or `ZERO_OPENER`;
+  over ssh it's copied instead). Only web, file and mail links are opened
+- **the pointer** changes shape: an I-beam over text, a hand over links and
+  the bar, a grabbing hand while you drag a tab (OSC 22: kitty, foot,
+  Ghostty, WezTerm, xterm)
+- **robust**: a release that never arrives (let go outside the window, a
+  terminal that drops one) ends the drag cleanly; zero's highlight never
+  ends up in your terminal's scrollback
+- the **wheel** over the bar flips tabs; over a program that uses the mouse
+  it's the program's; over `less` or `man` it's arrow keys; otherwise it
+  scrolls back (below)
+
+## Scrollback
+
+The wheel (or Shift+PgUp) scrolls back right where you are -- no copy mode:
+
+- a slim scrollbar on the right and `↑ 18 lines up · type or click to
+  return` say where you are
+- output keeps coming while you read: the lines you're looking at stay
+  put, `● new output ↓` says there's more, and the count grows
+- everything above works in it: select (also shift+arrows from the
+  keyboard, ↵ or `y` copies), links, middle click
+- **typing, a click, esc, or the wheel to the bottom** takes you back live
+- `/` (or ⌃B h) searches as you type: every match in view lit, n / N for
+  older and newer
+
+Inline, your terminal's own scrollback still gets every line, so its
+scrollbar, Shift+PgUp and search keep working too. Settings → Wheel =
+terminal hands the wheel to it instead (zero lends the terminal the mouse
+and takes it back a moment after you stop; it can't see clicks meanwhile).
 
 ## Inline or fullscreen
 
@@ -91,17 +141,17 @@ Pick in ✦ Settings → Mode (it switches live):
 - **inline** (the default): zero lives under your prompt; output goes to
   your terminal's own scrollback, so its wheel, search and selection work.
 - **fullscreen**: zero takes the window, like tmux, the bar on the last
-  row. Leaving gives the terminal back exactly as it was. The terminal has
-  no scrollback in this mode -- so the wheel (or Shift+PgUp) scrolls the
-  tab's own history, drawn by zero; typing or esc returns to live. No copy
-  mode to learn. `/` (or ⌃B h, in either mode) searches it as you type:
-  every match in view lit, n / N for older and newer. Programs can't wipe your terminal's scrollback either.
+  row. Leaving gives the terminal back exactly as it was. Scrolling back
+  works as above (the terminal has no scrollback of its own in this mode),
+  and programs can't wipe your terminal's scrollback.
 
 ## Split panes
 
 `⌃B |` splits the tab side by side, `⌃B -` top and bottom (or find "split"
 with `/`). Each pane is a shell of its own. Click a pane to type in it
-(or `⌃B ←→↑↓`), drag a border to resize (`⌃B ⇧←→` from the keyboard,
+(or `⌃B ←→↑↓`), drag in a pane to select its text (it stops at the
+border; shift+drag in a pane whose program uses the mouse), drag a border
+to resize (`⌃B ⇧←→` from the keyboard,
 double-click a border to even it out), `⌃B z` or a double-click zooms a
 pane to fill the tab, `⌃B x` closes it. The menu's preview of a split tab
 shows all its panes. The bar shows a split tab as `zero ⊞3`. The wheel
@@ -114,10 +164,12 @@ fresh shell in its folder.
 ## What it fixes about tmux and zellij
 
 - **Scrollback that works.** tmux and zellij replace it with their own
-  copy mode. zero keeps your terminal's native scrollback (inline) or
-  scrolls with the wheel without a mode (fullscreen).
+  copy mode. zero keeps your terminal's native scrollback, and the wheel
+  scrolls back in place, no mode: output keeps coming, the lines you read
+  stay put, and typing or a click brings you back.
 - **Mouse that works.** Click, hover, drag tabs, select and copy (OSC 52),
-  wheel. No `set -g mouse on`, no broken selection across panes.
+  links, middle-click paste, wheel. No `set -g mouse on`, and a selection
+  in a pane never runs into the next one.
 - **No keys to memorise.** Everything is on the bar and in the menu;
   ⌃B alone shows the keys as clickable chips; `/` finds anything.
 - **zero inside zero.** ssh into a box that runs zero and the prefix goes
@@ -245,6 +297,10 @@ playing the part of *your* terminal. That lets it check what a user would
 actually get: that 300 lines of output end up in the outer terminal's own
 scrollback, that re-attach replays them, that switching tabs swaps
 scrollback, and that the tab bar and panel and full-screen programs leave it untouched.
+It drives the mouse as raw SGR reports too: clicks, drags with lost
+releases, word / line / block selection, links, scrolling back and
+coming back, selection inside panes. It opens links through a fake opener,
+so it never starts a browser.
 `tests/snapshot_test.cpp` checks resync fidelity the same way: render
 terminal A, fold the result into a fresh terminal B, and compare them cell
 for cell.
