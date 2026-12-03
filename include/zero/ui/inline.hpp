@@ -6,6 +6,7 @@
 // result at any row of a terminal it shares with the program.
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <string>
 #include <string_view>
@@ -75,6 +76,9 @@ public:
     void fade(int x, int y, int w, int h, std::uint32_t into, bool left, bool right, bool top, bool bottom);
     [[nodiscard]] char32_t cp_at(int x, int y) const;
     void recolor(int x, int y, std::uint32_t fg, std::uint32_t bg);
+    /// A selected cell (its colours swapped), a linked one (underlined).
+    void invert(int x, int y);
+    void underline(int x, int y);
     /// Copy `src` (cells and hits) onto this canvas at (x, y).
     void blit(const Canvas& src, int x, int y);
     /// Darken the rect toward `into` by `t` (0..1): shadows, dimming.
@@ -224,6 +228,6 @@ struct CardRect {
 /// are and how to get back.
 /// `query` is the search being typed (`typing`), else the last one.
 [[nodiscard]] Canvas history(const proto::HistoryView& hv, int width, int height, std::uint32_t accent, std::string_view query = {},
-                             bool typing = false);
+                             bool typing = false, const std::function<void(Canvas&)>& mark = {});
 
 }  // namespace zero::ui

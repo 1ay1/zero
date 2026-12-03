@@ -220,6 +220,19 @@ void Canvas::fade(int x, int y, int w, int h, std::uint32_t into, bool left, boo
     }
 }
 
+void Canvas::invert(int x, int y) {
+    if (x < 0 || y < 0 || x >= w_ || y >= h_) return;
+    auto& st = cells_[static_cast<std::size_t>(y * w_ + x)].st;
+    std::swap(st.fg, st.bg);
+    if (st.fg == proto::kDefaultColor) st.fg = 0x1e1e2e;  // (the defaults, reversed: something visible)
+    if (st.bg == proto::kDefaultColor) st.bg = 0xcdd6f4;
+}
+
+void Canvas::underline(int x, int y) {
+    if (x < 0 || y < 0 || x >= w_ || y >= h_) return;
+    cells_[static_cast<std::size_t>(y * w_ + x)].st.underline = true;
+}
+
 void Canvas::recolor(int x, int y, std::uint32_t fg, std::uint32_t bg) {
     if (x < 0 || y < 0 || x >= w_ || y >= h_) return;
     auto& st = cells_[static_cast<std::size_t>(y * w_ + x)].st;

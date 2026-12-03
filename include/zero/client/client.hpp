@@ -120,6 +120,13 @@ struct Client {
         bool sel_moved = false;          // this press has become a drag (one cell isn't a selection)
         std::string clip;                // the last text zero copied: a middle click pastes it
         std::optional<Outer::Link> link; // the link under the pointer, underlined
+        // the same over the history view (fullscreen scrolling). Its rows are
+        // kept as "row - offset": the same text wherever the view scrolls.
+        std::optional<proto::HistoryView> hview;  // what the view shows
+        ui::Canvas hist_cv;                       // as drawn (for diffs)
+        bool hselecting = false, hselected = false, hmoved = false;
+        Outer::Span hsel, hanchor;
+        std::optional<Outer::Link> hlink;
         std::string pointer;             // the pointer shape zero asked for (OSC 22), "" = the terminal's
         std::int64_t last_click_ms = 0;  // double / triple click
         int last_click_x = -1, last_click_y = -1, clicks = 0;

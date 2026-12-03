@@ -1525,6 +1525,10 @@ void paste_clip(const Model& m, std::string& out) {
 void end_scroll(Model& m, Fx& fx) {
     if (!m.history) return;
     m.history = false;
+    m.hview.reset();
+    m.hist_cv = {};
+    m.hselecting = m.hselected = false;
+    m.hlink.reset();
     m.scroll_off = 0;
     m.find.clear();
     m.find_typing = false;
@@ -1541,6 +1545,218 @@ std::uint16_t view_rows(const Model& m) { return static_cast<std::uint16_t>(m.ou
 
 /// Ask for the view again (at the current place, with the search lit).
 void refresh_history(Model& m, Fx& fx) { fx.send(proto::Scroll{m.scroll_off, view_rows(m), m.find, 0, m.find_at}); }
+void scroll_by(Model& m, int delta, Fx& fx);
+
+// ── the mouse over the history view ───────────────────────────────────────────────
+//
+// As over live output: drag selects (double click a word, triple a line,
+// alt+drag a block, shift+click extends) and copies; a URL underlines under
+// the pointer and ctrl+click opens it; middle click pastes. The selection is
+// kept in rows counted from the live screen's top (view row - offset), so
+// it stays on its text as the wheel moves the view.
+
+/// Row y of the view, one string per column ("" for a wide glyph's right half).
+std::vector<std::string> hv_cells(const Model& m, int y) {
+    const int cols = m.outer.full().cols;
+    std::vector<std::string> out(static_cast<std::size_t>(cols), " ");
+    if (!m.hview || y < 0 || y >= static_cast<int>(m.hview->shot.rows.size())) return out;
+    int col = 0;
+    for (const auto& run : m.hview->shot.rows[static_cast<std::size_t>(y)])
+        for (std::size_t i = 0; i < run.text.size() && col < cols;) {
+            const auto b = static_cast<unsigned char>(run.text[i]);
+            std::size_t n = b < 0x80 ? 1 : b >= 0xF0 ? 4 : b >= 0xE0 ? 3 : b >= 0xC0 ? 2 : 1;
+            n = std::min(n, run.text.size() - i);
+            const std::string g = run.text.substr(i, n);
+            i += n;
+            const int w = ui::text_width(g);
+            if (w == 0 && col > 0) {  // a combining mark: on the glyph before
+                out[static_cast<std::size_t>(col - 1)] += g;
+                continue;
+            }
+            out[static_cast<std::size_t>(col)] = g;
+            if (w == 2 && col + 1 < cols) out[static_cast<std::size_t>(col + 1)] = "";
+            col += std::max(w, 1);
+        }
+    return out;
+}
+
+/// The selected text of the view (rows out of view are left out).
+std::string hv_text(const Model& m, Outer::Span s) {
+    if (!m.hview) return {};
+    const int off = m.hview->offset, cols = m.outer.full().cols;
+    std::string out;
+    for (int r = s.r0; r <= s.r1; ++r) {
+        const int y = r + off;
+        if (y < 0 || y >= static_cast<int>(m.hview->shot.rows.size())) continue;
+        const auto cells = hv_cells(m, y);
+        const int from = s.block ? std::min(s.c0, s.c1) : r == s.r0 ? s.c0 : 0;
+        const int to = s.block ? std::max(s.c0, s.c1) : r == s.r1 ? s.c1 : cols - 1;
+        std::string line;
+        for (int c = std::max(from, 0); c <= std::min(to, cols - 1); ++c) line += cells[static_cast<std::size_t>(c)];
+        while (!line.empty() && line.back() == ' ') line.pop_back();
+        if (!out.empty() || r > s.r0) out += '\n';
+        out += line;
+    }
+    return out;
+}
+
+/// The word around column c of view row y (a run of the same kind of character).
+Outer::Span hv_word(const Model& m, int y, int c) {
+    const auto cells = hv_cells(m, y);
+    const int n = static_cast<int>(cells.size()), r = y - m.hview->offset;
+    if (c < 0 || c >= n) return {r, c, r, c};
+    const auto cls = [&](int k) {
+        const std::string& g = cells[static_cast<std::size_t>(k)];
+        if (g.empty()) return -1;  // a wide glyph's other half: whatever it's next to
+        if (g == " ") return 0;
+        const unsigned char ch = static_cast<unsigned char>(g[0]);
+        if (std::isalnum(ch) || ch >= 0x80 || std::string_view("_-./~:@%+=?&#").find(static_cast<char>(ch)) != std::string_view::npos) return 1;
+        return 2 + ch;
+    };
+    const int k = cls(c) < 0 && c > 0 ? cls(c - 1) : cls(c);
+    int a = c, b = c;
+    while (a > 0 && (cls(a - 1) == k || cls(a - 1) < 0)) --a;
+    while (b + 1 < n && (cls(b + 1) == k || cls(b + 1) < 0)) ++b;
+    return {r, a, r, b};
+}
+
+/// A URL in the view's text under (y, c): http(s)://, file://, mailto:.
+std::optional<Outer::Link> hv_link(const Model& m, int y, int c) {
+    if (!m.hview) return std::nullopt;
+    const auto cells = hv_cells(m, y);
+    const int n = static_cast<int>(cells.size());
+    if (c < 0 || c >= n) return std::nullopt;
+    std::string line;
+    std::vector<int> col_of;  // byte -> column
+    for (int k = 0; k < n; ++k)
+        for (char ch : cells[static_cast<std::size_t>(k)]) {
+            line += ch;
+            col_of.push_back(k);
+        }
+    static constexpr std::string_view schemes[] = {"https://", "http://", "file://", "mailto:"};
+    for (std::size_t at = 0; at < line.size(); ++at) {
+        const auto sc = std::ranges::find_if(schemes, [&](std::string_view s) { return std::string_view(line).substr(at).starts_with(s); });
+        if (sc == std::end(schemes)) continue;
+        std::size_t end = at + sc->size();
+        while (end < line.size() && !std::isspace(static_cast<unsigned char>(line[end])) && std::string_view("\"'<>`").find(line[end]) == std::string_view::npos) ++end;
+        while (end > at + sc->size() && std::string_view(".,;:!?)]}").find(line[end - 1]) != std::string_view::npos) --end;  // sentence punctuation
+        if (end == at + sc->size()) continue;
+        const int a = col_of[at], b = col_of[end - 1];
+        if (c >= a && c <= b) {
+            const int r = y - m.hview->offset;
+            return Outer::Link{line.substr(at, end - at), {r, a, r, b}};
+        }
+        at = end - 1;
+    }
+    return std::nullopt;
+}
+
+bool hv_in(const Outer::Span& s, int r, int c) {
+    if (r < s.r0 || r > s.r1) return false;
+    if (s.block) return c >= std::min(s.c0, s.c1) && c <= std::max(s.c0, s.c1);
+    return !(r == s.r0 && c < s.c0) && !(r == s.r1 && c > s.c1);
+}
+
+/// Draw the view: the server's rows, with zero's selection and link on top.
+/// Whole (it just arrived) or only the rows that changed (the mouse moved).
+void draw_history(Model& m, Fx& fx, bool whole) {
+    if (!m.hview) return;
+    const int off = m.hview->offset, W = m.outer.full().cols, H = m.outer.program_size().rows;
+    const auto mark = [&](ui::Canvas& cv) {
+        for (int y = 0; y < H; ++y)
+            for (int x = 0; x < W; ++x) {
+                if (m.hselected && hv_in(m.hsel, y - off, x)) cv.invert(x, y);
+                if (m.hlink && hv_in(m.hlink->span, y - off, x)) cv.underline(x, y);
+            }
+    };
+    ui::Canvas cv = ui::history(*m.hview, W, H, m.settings.accent(), m.find, m.find_typing, mark);
+    fx.out += m.outer.ui_begin() + (whole ? cv.render(0) : cv.render_diff(m.hist_cv, 0)) + m.outer.ui_end() + "\x1b[?25l";
+    m.hist_cv = std::move(cv);
+}
+
+void hist_mouse(Model& m, const Mouse& ev, Fx& fx) {
+    if (!m.hview) {  // (the view hasn't come yet)
+        if (ev.wheel() && !ev.hwheel()) scroll_by(m, (ev.b & 1) ? -3 : 3, fx);
+        return;
+    }
+    const int W = m.outer.full().cols, H = m.outer.program_size().rows;
+    const int x = std::clamp(ev.x - 1, 0, W - 1), y = std::clamp(ev.y - 1, 0, H - 1);
+    const int off = m.hview->offset, r = y - off;
+    const auto unit = [&](int row, int col) -> Outer::Span {  // row: stable
+        if (m.clicks == 2) return hv_word(m, row + off, col);
+        if (m.clicks >= 3) return {row, 0, row, W - 1};
+        return {row, col, row, col};
+    };
+    const auto finish = [&] {
+        m.hselecting = false;
+        if (!m.hselected) return;
+        const std::string text = hv_text(m, m.hsel);
+        if (text.empty()) {
+            m.hselected = false;
+            return draw_history(m, fx, false);
+        }
+        fx.out += osc52(text);
+        m.clip = text;
+        toast(m, "copied " + std::to_string(text.size()) + (text.size() == 1 ? " char" : " chars") + (m.hsel.block ? " · block" : ""), fx);
+    };
+
+    if (ev.wheel()) {
+        if (!ev.hwheel() && !ev.ctrl()) scroll_by(m, (ev.b & 1) ? -3 : 3, fx);  // (the selection rides along)
+        return;
+    }
+    if (m.hselecting) {
+        if (ev.motion() && !ev.buttons_up()) {
+            const Outer::Span& a = m.hanchor;
+            if (!m.hmoved && m.clicks == 1 && r == a.r0 && x == a.c0) return;  // a click until it leaves its cell
+            m.hmoved = true;
+            m.hsel = a.block ? Outer::Span{std::min(a.r0, r), a.c0, std::max(a.r0, r), x, true} : ordered(unit(a.r0, a.c0), unit(r, x));
+            m.hselected = true;
+            return draw_history(m, fx, false);
+        }
+        if (ev.extra()) return;
+        finish();
+        if (ev.release) return;  // (else its release was lost: this event goes on)
+    }
+    if (ev.extra()) return;
+    if (ev.motion()) {  // a URL under the pointer lights up
+        auto link = hv_link(m, y, x);
+        set_pointer(m, link ? "pointer" : "text", fx);
+        if (link != m.hlink) {
+            m.hlink = std::move(link);
+            draw_history(m, fx, false);
+        }
+        return;
+    }
+    if (ev.release) return;
+    if (ev.button() == 2) return open_panel(m, fx);  // right click: the menu
+    if (ev.button() == 1) {  // middle click: paste -- live again, as typing would be
+        std::string out;
+        paste_clip(m, out);
+        if (out.empty()) return;
+        end_scroll(m, fx);
+        return fx.send(proto::Input{std::move(out)});
+    }
+    if (ev.button() != 0) return;
+    if (ev.ctrl())
+        if (const auto link = hv_link(m, y, x)) return open_link(m, link->url, fx);
+    if (ev.shift() && m.hselected && !m.hsel.block) {  // shift+click: the selection reaches here
+        m.hsel = ordered(unit(m.hanchor.r0, m.hanchor.c0), unit(r, x));
+        draw_history(m, fx, false);
+        m.hselecting = true;
+        return finish();
+    }
+    const bool again = m.now_ms - m.last_click_ms < 400 && std::abs(x - m.last_click_x) <= 1 && y == m.last_click_y;
+    m.clicks = again ? m.clicks % 3 + 1 : 1;
+    m.last_click_ms = m.now_ms;
+    m.last_click_x = x;
+    m.last_click_y = y;
+    m.hanchor = {r, x, r, x, ev.alt() && m.clicks == 1};
+    m.hselecting = true;
+    m.hmoved = false;
+    m.hselected = m.clicks > 1;
+    if (m.hselected) m.hsel = unit(r, x);
+    draw_history(m, fx, false);
+}
 
 void scroll_by(Model& m, int delta, Fx& fx) {
     const int want = std::max(0, m.scroll_off + delta);
@@ -1570,23 +1786,35 @@ void begin_find(Model& m, Fx& fx) {
 /// Input while the history is shown: ↑↓ PgUp PgDn g G and the wheel move;
 /// / searches, n/N jump; esc / q go back; anything else goes back AND goes
 /// to the program.
-void scroll_input(Model& m, std::string_view in, Fx& fx, std::string& rest) {
+void hist_mouse(Model& m, const Mouse& ev, Fx& fx);
+
+void scroll_input(Model& m, std::string_view input, Fx& fx, std::string& rest) {
     const int page = std::max(1, m.outer.program_size().rows - 2);
+    std::string buf = std::exchange(m.key_rest, {});
+    buf.append(input);
+    const std::string_view in = buf;
     std::size_t i = 0;
     while (i < in.size() && m.history) {
         const std::string_view r = in.substr(i);
         if (r.starts_with("\x1b[<")) {
-            const auto end = r.find_first_of("Mm", 3);
-            if (end == r.npos) break;
-            if (auto ev = parse_sgr_mouse(r.substr(0, end + 1))) {
-                if (ev->wheel()) scroll_by(m, (ev->b & 1) ? -3 : 3, fx);
-                else if (ev->y - 1 == m.outer.bar_row() && !ev->release && !ev->motion()) {
+            const std::size_t len = sgr_report_len(r);
+            if (len == 0) {  // the rest of it is on its way
+                m.key_rest.assign(r);
+                return;
+            }
+            if (len == std::string_view::npos) {  // only looked like one
+                i += 3;
+                continue;
+            }
+            if (auto ev = parse_sgr_mouse(r.substr(0, len))) {
+                if (ev->y - 1 == m.outer.bar_row() && ev->press()) {
                     end_scroll(m, fx);  // the bar: back to live, then it's a click like any other
                     rest.assign(r);
                     return;
                 }
+                hist_mouse(m, *ev, fx);
             }
-            i += end + 1;
+            i += len;
             continue;
         }
         if (m.find_typing) {  // the search field has the keys, one at a time
@@ -2336,9 +2564,8 @@ Cmd Client::update(Model& m, FromServer f) {
                 m.scroll_off = msg.offset;
                 if (msg.match >= 0 && !msg.missed) m.find_at = msg.match;
                 if (m.scroll_off == 0 && m.find.empty() && !m.find_typing) return end_scroll(m, fx);
-                const int pr = m.outer.program_size().rows;
-                const ui::Canvas cv = ui::history(msg, m.outer.full().cols, pr, m.settings.accent(), m.find, m.find_typing);
-                fx.out += m.outer.ui_begin() + cv.render(0) + m.outer.ui_end() + "\x1b[?25l";
+                m.hview = std::move(msg);
+                draw_history(m, fx, true);
             } else if constexpr (std::is_same_v<T, proto::Bye>) {
                 settle_input(m, fx);
                 if (m.open) close_panel(m, fx);

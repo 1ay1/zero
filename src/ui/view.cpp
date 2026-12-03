@@ -1534,7 +1534,8 @@ Canvas staged(const PanelView& v, int W, int H) {
     return cv;
 }
 
-Canvas history(const proto::HistoryView& hv, int width, int height, std::uint32_t accent, std::string_view query, bool typing) {
+Canvas history(const proto::HistoryView& hv, int width, int height, std::uint32_t accent, std::string_view query, bool typing,
+               const std::function<void(Canvas&)>& mark) {
     constexpr std::uint32_t D = proto::kDefaultColor;
     Canvas cv(width, height, Style{D, D});
     for (int r = 0; r < std::min(height, static_cast<int>(hv.shot.rows.size())); ++r) {
@@ -1562,6 +1563,7 @@ Canvas history(const proto::HistoryView& hv, int width, int height, std::uint32_
     for (const auto& mk : hv.marks)
         for (int x = mk.col; x < std::min<int>(mk.col + mk.len, width); ++x)
             if (mk.row < height) cv.recolor(x, mk.row, c::crust, mk.current ? c::peach : c::yellow);
+    if (mark) mark(cv);  // the selection, the link under the pointer
 
     // the pill, top right: where you are, the search, how to get back
     const int pct = hv.total ? hv.offset * 100 / hv.total : 0;

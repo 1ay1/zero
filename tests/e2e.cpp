@@ -888,6 +888,28 @@ int main() {
         for (int k = 0; k < 12; ++k) f.type("\x1b[<64;10;5M");  // wheel up, 36 rows
         EXPECT(f.until([&] { return f.screen_has("lines up") && f.screen_has("hist1"); }), "the wheel didn't show the history");
         if (std::getenv("ZERO_E2E_DEBUG")) f.dump();
+        {  // the history selects like live output: double click a word, it copies, it rides the wheel
+            f.drain(100);
+            int hr = -1;
+            for (int k = 1; k < f.rows() - 1 && hr < 0; ++k)
+                if (f.row(k).starts_with("hist")) hr = k;
+            EXPECT(hr > 0, "no history row");
+            const std::string word = f.row(hr);
+            f.clear_raw();
+            f.click(2, hr + 1);
+            f.click(2, hr + 1);
+            EXPECT(f.until([&] { return f.raw().find("\x1b]52;c;") != std::string::npos; }), "double click in the history didn't copy");
+            const auto lit = [&](int row) {
+                const auto& cells = f.cells(row);
+                return !cells.empty() && f.bg_at(row, 1) != f.bg_at(row, cells.size() - 1);
+            };
+            EXPECT(lit(hr), "the word isn't shown selected");
+            f.type("\x1b[<64;10;5M");  // the wheel: the view moves 3 rows, the selection with its text
+            EXPECT(f.until([&] { return hr + 3 < f.rows() - 1 && f.row(hr + 3) == word && lit(hr + 3); }),
+                   "the selection didn't follow its text as the view scrolled");
+            f.type("\x1b[<65;10;5M");
+            f.drain(100);
+        }
         f.type("x");  // typing: back to live, and the key goes to the shell
         EXPECT(f.until([&] { return !f.screen_has("lines up") && f.screen_has("hist200"); }), "typing didn't return to live");
         f.type("\x7f");
