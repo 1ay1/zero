@@ -28,11 +28,12 @@ constexpr int kScrollback = 10000;
 /// Effects for one step, in order.
 struct Fx {
     std::vector<Cmd> cmds;
+    TabId source{};  // the pty whose output is being handled (for backpressure)
 
     void send(const Client& c, const proto::ServerMsg& msg) {
         std::string f;
         wire::append_frame(f, msg);
-        cmds.emplace_back(ToClient{c.id, c.tab, std::move(f)});
+        cmds.emplace_back(ToClient{c.id, c.tab, std::move(f), source});
     }
     void output(const Client& c, std::string bytes) {
         if (!bytes.empty()) send(c, proto::Output{std::move(bytes)});
@@ -277,6 +278,7 @@ const PaneRect* rect_of(const Laid& l, TabId id) {
 
 /// Each pane takes the size of its rectangle (its program is told).
 void apply_layout(Model& m, Tab& root, Fx& fx) {
+    if (root.area.cols < 2 || root.area.rows < 2) return;  // no terminal has shown it yet: sizes come then
     for (const auto& r : lay(root).panes) {
         Tab* p = find_tab(m, r.pane);
         const proto::Size size{static_cast<std::uint16_t>(r.w), static_cast<std::uint16_t>(r.h)};
@@ -595,6 +597,7 @@ proto::Windows listing(const Model& m, bool previews) {
 /// neighbour; a window with no tabs left closes, and its terminals are told.
 void repaint(Model& m, Tab& root, Fx& fx) {
     each_viewer(m, root.id, [&](Client& o) {
+        o.drag_node = -1;  // the layout changed under any border being dragged
         if (o.synced) resync(m, o, root, true, fx);
         else o.dirty = true;
     });
@@ -619,6 +622,7 @@ void end_tab(Model& m, TabId tid, std::string_view why, Fx& fx) {
         Tab* root = find_tab(m, it->second.split_of);
         m.tabs.erase(it);
         m.dirty = m.layout_dirty = true;
+        for (auto& [_, c] : m.clients) c.pane_rows.erase(tid);
         if (!root) return;
         remove_leaf(root->layout, tid);
         const auto left = panes_of(*root);
@@ -726,7 +730,10 @@ void drop_panes(Model& m, Tab& root, Fx& fx) {
         if (p != root.id) {
             fx.cmds.emplace_back(Hangup{p});
             m.tabs.erase(p);
+            for (auto& [_, c] : m.clients) c.pane_rows.erase(p);
         }
+    for (auto& [_, c] : m.clients)
+        if (c.tab == root.id) c.drag_node = -1;
     root.layout.clear();
 }
 
@@ -1142,6 +1149,9 @@ struct OnClient {
         for (auto& [_, o] : m.clients) {
             fx.send(o, proto::Bye{"server shut down", true});
             fx.cmds.emplace_back(DropClient{o.id});
+            o.attach_mode = false;  // gone: no more listings for them
+            o.window = {};
+            o.tab = {};
         }
         m.tabs.clear();
         m.windows.clear();
@@ -1187,6 +1197,7 @@ Cmd Server::update(Model& m, PtyData d) {
     Tab* t = find_tab(m, d.id);
     if (!t) return Cmd::none();
     Fx fx;
+    fx.source = d.id;
     t->active_ms = d.now_ms;
     toe::term::Model& tm = *t->term;
     const std::string title_before = tm.title;
@@ -1439,7 +1450,7 @@ std::pair<Server::Model, Server::Cmd> Server::restore(std::string_view bytes, st
         // split tabs: their layouts, the panes named by their place in the list
         for (std::size_t k = 0; k < sw.tabs.size(); ++k) {
             const std::string& lay = sw.tabs[k].layout;
-            if (lay.empty()) continue;
+            if (lay.empty() || lay.size() > 4096) continue;  // (a damaged file can't recurse us to death)
             Tab* root = find_tab(m, made[k]);
             if (!root) continue;
             std::size_t pos = 0;
@@ -1474,6 +1485,27 @@ std::pair<Server::Model, Server::Cmd> Server::restore(std::string_view bytes, st
             }
             root->focus = root->id;
             root->area = {};  // laid out when a terminal shows it
+        }
+        // A layout must name each of its tab's panes once, and nothing else
+        // (a hand-edited or damaged file): else it's dropped. A pane no
+        // layout shows becomes a tab of its own -- never a shell nobody sees.
+        for (const TabId id : made) {
+            Tab* root = find_tab(m, id);
+            if (!root || root->split_of || root->layout.empty()) continue;
+            std::vector<TabId> leaves = panes_of(*root);
+            std::ranges::sort(leaves);
+            bool valid = std::ranges::adjacent_find(leaves) == leaves.end() && std::ranges::binary_search(leaves, root->id);
+            for (const TabId p : leaves)
+                if (const Tab* pt = find_tab(m, p); !pt || (p != root->id && pt->split_of != root->id)) valid = false;
+            if (!valid) root->layout.clear();
+        }
+        for (const TabId id : made) {
+            Tab* p = find_tab(m, id);
+            if (!p || !p->split_of) continue;
+            const Tab* root = find_tab(m, p->split_of);
+            if (root && leaf_index(root->layout, id) >= 0) continue;
+            p->split_of = {};
+            order.push_back(id);
         }
         w.tabs = order;  // as they were (create_tab inserts after the active tab)
         w.active = order[std::min<std::size_t>(active_at, order.size() - 1)];

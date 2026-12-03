@@ -4,7 +4,9 @@ add_executable(zero_tests
     cli_test.cpp
     snapshot_test.cpp
     keys_test.cpp
+    outer_test.cpp
     ${PROJECT_SOURCE_DIR}/src/client/keys.cpp
+    ${PROJECT_SOURCE_DIR}/src/client/outer.cpp
 )
 target_link_libraries(zero_tests PRIVATE zero_core)
 add_test(NAME zero_tests COMMAND zero_tests)

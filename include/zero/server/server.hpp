@@ -48,7 +48,9 @@ struct Push       {};  // throttled window/tab list update to attached clients
 struct SaveTick   {};  // a second went by: save the state if it changed
 
 // ── program → host ────────────────────────────────────────────────────────
-struct ToClient   { ClientId id; TabId tab; std::string frames; };  // already framed
+// already framed; `from`: the pty whose output this is (a pane of the tab),
+// paused if the client lags too far behind
+struct ToClient   { ClientId id; TabId tab; std::string frames; TabId from{}; };
 struct DropClient { ClientId id; };                                         // after a flush
 struct ToPty      { TabId id; std::string bytes; };
 struct SizePty    { TabId id; proto::Size size; };

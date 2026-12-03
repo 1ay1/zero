@@ -107,12 +107,16 @@ int Canvas::text(int x, int y, std::string_view s, Style st, Target t, int max_x
 
 void Canvas::put(int x, int y, char32_t cp, int width, Style st) {
     if (x < 0 || y < 0 || y >= h_ || x + std::max(width, 1) > w_) return;
-    auto& cell = cells_[static_cast<std::size_t>(y * w_ + x)];
-    // Overwriting half of a wide glyph orphans the other half: blank it.
-    if (cell.width == 0 && x > 0) cells_[static_cast<std::size_t>(y * w_ + x - 1)] = {U' ', 1, st};
-    if (cell.width == 2 && width != 2 && x + 1 < w_) cells_[static_cast<std::size_t>(y * w_ + x + 1)] = {U' ', 1, st};
-    cell = {cp, static_cast<std::uint8_t>(width == 2 ? 2 : 1), st};
-    if (width == 2) cells_[static_cast<std::size_t>(y * w_ + x + 1)] = {U' ', 0, st};
+    const auto at = [&](int cx) -> Cell& { return cells_[static_cast<std::size_t>(y * w_ + cx)]; };
+    // Writing over half of a wide glyph orphans its other half: blank it --
+    // for every cell this write covers (x, and x+1 when it's wide).
+    const int last = x + (width == 2 ? 1 : 0);
+    for (int cx = x; cx <= last; ++cx) {
+        if (at(cx).width == 0 && cx > 0 && cx == x) at(cx - 1) = {U' ', 1, at(cx - 1).st};
+        if (at(cx).width == 2 && cx == last && cx + 1 < w_) at(cx + 1) = {U' ', 1, at(cx + 1).st};
+    }
+    at(x) = {cp, static_cast<std::uint8_t>(width == 2 ? 2 : 1), st};
+    if (width == 2) at(x + 1) = {U' ', 0, st};
 }
 
 void Canvas::fill(int x, int y, int w, Style st, Target t) {
@@ -242,7 +246,17 @@ std::string Canvas::render_rows(int row0, const std::vector<bool>& which) const 
         const Style* cur = nullptr;
         for (int x = 0; x < w_; ++x) {
             const auto& cell = cells_[static_cast<std::size_t>(y * w_ + x)];
-            if (cell.width == 0) continue;
+            // the right half of a wide glyph: printed with it -- unless its
+            // left half is gone, then a space (a row never comes out short)
+            if (cell.width == 0 && x > 0 && cells_[static_cast<std::size_t>(y * w_ + x - 1)].width == 2) continue;
+            if (cell.width == 0) {
+                if (!cur || !(*cur == cell.st)) {
+                    sgr(cell.st);
+                    cur = &cell.st;
+                }
+                out += ' ';
+                continue;
+            }
             if (!cur || !(*cur == cell.st)) {
                 sgr(cell.st);
                 cur = &cell.st;

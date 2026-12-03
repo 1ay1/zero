@@ -89,7 +89,12 @@ struct Client {
         std::string find;                // searching the history for this
         bool find_typing = false;        // ...and it's being typed
         std::int64_t find_at = -1;       // the row of the match we're on
-        std::optional<std::string> nested_held;  // a prefix held for a zero inside this tab (is a second coming?)  // fullscreen: looking at history, this many rows up (0: live)
+        std::optional<std::string> nested_held;  // a prefix held for a zero inside this tab (is a second coming?)
+        std::uint64_t nested_gen = 0;            // which hold the release timer belongs to
+        // what a confirm / rename in the panel is about, by identity (the
+        // list's rows can move under it as listings arrive)
+        std::uint32_t target_tab = 0;
+        std::string target_window, target_host;  // fullscreen: looking at history, this many rows up (0: live)
         std::vector<ui::Found> found;    // search: the results, best first
 
         // what's on screen, for hit testing

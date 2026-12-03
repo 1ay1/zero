@@ -338,6 +338,11 @@ std::string mouse_bytes(const toe::term::Model& m, int b, int x, int y, bool rel
         if (mode != MM::any && mode != MM::button) return {};
     }
     if (mode == MM::x10 && (release || wheel)) return {};
+    // the legacy encodings put a coordinate in one byte (32 + n): past 223 it
+    // can't be said, and xterm sends nothing (UTF-8 mode 1005 goes further)
+    if (s.mouse_encoding() != 1005 && s.mouse_encoding() != 1006 && s.mouse_encoding() != 1015 && s.mouse_encoding() != 1016 &&
+        (x > 223 || y > 223 || x < 1 || y < 1))
+        return {};
     if (mode == MM::x10) b &= 3;
     std::string out;
     switch (s.mouse_encoding()) {
@@ -346,7 +351,7 @@ std::string mouse_bytes(const toe::term::Model& m, int b, int x, int y, bool rel
             out = "\x1b[<" + std::to_string(b) + ";" + std::to_string(x) + ";" + std::to_string(y) + (release ? "m" : "M");
             return out;
         case 1015:
-            return "\x1b[" + std::to_string(32 + (release ? 3 : b)) + ";" + std::to_string(x) + ";" + std::to_string(y) + "M";
+            return "\x1b[" + std::to_string(32 + (release && !wheel ? (b & ~3) | 3 : b)) + ";" + std::to_string(x) + ";" + std::to_string(y) + "M";
         default: {
             out = "\x1b[M";
             out += static_cast<char>(32 + (release && !wheel ? (b & ~3) | 3 : b));
@@ -585,6 +590,7 @@ std::vector<std::size_t> occurrences(std::string_view hay, std::string_view need
     const bool exact = std::ranges::any_of(needle, [](char ch) { return ch >= 'A' && ch <= 'Z'; });
     const auto low = [](char ch) { return ch >= 'A' && ch <= 'Z' ? static_cast<char>(ch + 32) : ch; };
     for (std::size_t i = 0; i + needle.size() <= hay.size(); ++i) {
+        if ((static_cast<unsigned char>(hay[i]) & 0xC0) == 0x80) continue;  // (inside a character)
         std::size_t k = 0;
         while (k < needle.size() && (exact ? hay[i + k] == needle[k] : low(hay[i + k]) == low(needle[k]))) ++k;
         if (k == needle.size()) out.push_back(i);
@@ -721,8 +727,16 @@ bool PassFilter::emit_sequence(std::string_view seq, std::string& out) {
     if (k == '[') {
         if (seq.size() >= 3 && seq.back() >= 0x40 && seq.back() <= 0x7e && csi_is_query(seq)) return true;
     } else if (k == ']') {
+        // only a properly ended OSC is looked into (an aborted one -- ESC ]
+        // then something else -- passes as is: the terminal sorts it out)
         std::string_view body = seq.substr(2);
-        std::string_view term = body.ends_with('\a') ? body.substr(body.size() - 1) : body.substr(body.size() - 2);
+        std::string_view term;
+        if (body.ends_with('\a')) term = body.substr(body.size() - 1);
+        else if (body.ends_with("\x1b\\")) term = body.substr(body.size() - 2);
+        else {
+            out.append(seq);
+            return true;
+        }
         body.remove_suffix(term.size());
         const auto semi = body.find(';');
         const int code = first_param(body.substr(0, semi));
@@ -742,6 +756,13 @@ bool PassFilter::emit_sequence(std::string_view seq, std::string& out) {
 }
 
 void PassFilter::feed(std::string_view in, std::string& out) {
+    // inside a long string sequence (OSC 52, an image): until a byte that
+    // could end it arrives, just keep it -- rescanning would be quadratic
+    if (pending_.size() > 64 && pending_[0] == '\x1b' && std::string_view("]P_^X").find(pending_[1]) != std::string_view::npos &&
+        in.find_first_of("\x1b\a") == std::string_view::npos && pending_.size() + in.size() < kMaxSeq) {
+        pending_.append(in);
+        return;
+    }
     std::string joined;
     std::string_view data = in;
     if (!pending_.empty()) {

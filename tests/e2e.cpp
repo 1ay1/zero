@@ -984,6 +984,16 @@ int main() {
         EXPECT(o.until([&] { return o.screen_has("^Bx"); }), "the prefix should have gone to the inner zero");
         EXPECT(o.bar().find("detach") == std::string::npos, "the outer zero shouldn't have armed");
         o.drain(600);
+        // a held prefix, then the menu opened by mouse: the prefix goes on to
+        // the inner zero now, not later behind the menu's back
+        o.type(kPrefix);
+        o.click(4, o.bar_row() + 1);  // the ⚡ pill
+        EXPECT(o.until([&] { return o.screen_has("Detach"); }), "the pill didn't open the menu");
+        o.type("\x1b");
+        EXPECT(o.until([&] { return !o.screen_has("Detach"); }), "esc didn't close the menu");
+        o.type("y\r");
+        EXPECT(o.until([&] { return o.screen_has("^By"); }), "the held prefix should have reached the inner zero, then y");
+        o.drain(600);
         o.type(kPrefix);
         o.type(kPrefix);
         EXPECT(o.until([&] { return o.bar().find("detach") != std::string::npos; }), "prefix twice should arm the outer zero");

@@ -78,6 +78,15 @@ std::string handle_path(const std::string& handle) {
 
 class Host {
 public:
+    struct ProbeJob {
+        std::string host;
+        pid_t pid;
+        Fd fd;
+        Registration reg;
+        std::string out;
+        std::chrono::steady_clock::time_point started;
+    };
+
     using event_type = std::variant<Stdin, FromServer, Winch, ServerLost, RemoteList>;
     using Cx = jaal::host_context<Host>;
 
@@ -94,6 +103,7 @@ public:
     }
 
     void on_ready(Cx& cx, const jaal::readiness& r) {
+        if (!probes_.empty()) reap_late_probes(cx);
         char buf[64 * 1024];
         if (r.token == kStdin) {
             const ssize_t n = ::read(0, buf, sizeof buf);
@@ -169,7 +179,7 @@ public:
             ::waitpid(pid, nullptr, 0);
             return;
         }
-        probes_.emplace(token, ProbeJob{p.host, pid, Fd{fds[0]}, std::move(*reg), {}});
+        probes_.emplace(token, ProbeJob{p.host, pid, Fd{fds[0]}, std::move(*reg), {}, std::chrono::steady_clock::now()});
     }
 
     void probe_ready(Cx& cx, std::uint64_t token) {
@@ -186,11 +196,31 @@ public:
             if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return;
             break;  // EOF: it's done
         }
+        finish_probe(cx, it);
+    }
+
+    /// The asking is over (its output ended, or it took too long): reap it
+    /// -- never blocking: a straggler is killed first -- and say what came.
+    void finish_probe(Cx& cx, std::map<std::uint64_t, ProbeJob>::iterator it, bool late = false) {
         int st = 0;
-        ::waitpid(it->second.pid, &st, 0);
-        const bool ok = WIFEXITED(st) && WEXITSTATUS(st) == 0;
+        if (late || ::waitpid(it->second.pid, &st, WNOHANG) == 0) {
+            ::kill(-it->second.pid, SIGKILL);
+            ::kill(it->second.pid, SIGKILL);
+            ::waitpid(it->second.pid, &st, 0);
+        }
+        const bool ok = !late && WIFEXITED(st) && WEXITSTATUS(st) == 0;
         cx.emit(RemoteList{it->second.host, std::move(it->second.out), ok});
         probes_.erase(it);
+    }
+
+    /// Probes that outstayed 10 s: the machine counts as unreachable.
+    void reap_late_probes(Cx& cx) {
+        const auto now = std::chrono::steady_clock::now();
+        for (auto it = probes_.begin(); it != probes_.end();) {
+            auto next = std::next(it);
+            if (now - it->second.started > std::chrono::seconds(10)) finish_probe(cx, it, true);
+            it = next;
+        }
     }
     void handle(Send s) { send_frame(sock_.get(), s.msg); }
     void handle(Remember r) {
@@ -239,13 +269,6 @@ private:
     wire::FrameReader<proto::ServerMsg> frames_;
     std::string farewell_;
     std::string restore_;  // the program's own goodbye bytes, if it sent any
-    struct ProbeJob {
-        std::string host;
-        pid_t pid;
-        Fd fd;
-        Registration reg;
-        std::string out;
-    };
     std::map<std::uint64_t, ProbeJob> probes_;
     std::uint64_t next_probe_ = 0;
     Cx* cx_ = nullptr;

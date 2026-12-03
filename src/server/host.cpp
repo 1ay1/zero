@@ -8,6 +8,7 @@
 #include <cstring>
 #include <fstream>
 #include <map>
+#include <set>
 #include <sstream>
 #include <sys/stat.h>
 #include <sys/socket.h>
@@ -110,7 +111,13 @@ public:
         c.tab = t.tab;
         c.out.append(t.frames);
         flush(c);
-        if (c.pending() > kPauseAt) set_paused(t.tab, true);
+        // A lagging client slows whatever is producing right now (a pane of
+        // a split tab has its own pty): that pty pauses until it catches up.
+        if (c.pending() > kPauseAt) {
+            const TabId src = t.from ? t.from : t.tab;
+            set_paused(src, true);
+            c.slows.insert(src);
+        }
     }
 
     void handle(DropClient d) {
@@ -174,6 +181,7 @@ private:
         bool watching_write = false;
         bool closing = false;
         TabId tab{};
+        std::set<TabId> slows;  // ptys paused because this client lags
         [[nodiscard]] std::size_t pending() const noexcept { return out.size() - out_off; }
     };
 
@@ -311,13 +319,17 @@ private:
         }
     }
 
-    void maybe_resume(TabId sid) {
-        if (!sid) return;
-        auto it = ptys_.find(sid);
-        if (it == ptys_.end() || !it->second.paused) return;
-        for (const auto& [_, c] : conns_)
-            if (c.tab == sid && c.pending() > kResumeAt) return;
-        set_paused(sid, false);
+    void maybe_resume(TabId) {
+        // every paused pty whose lagging clients have all caught up (or left)
+        for (auto& [id, p] : ptys_) {
+            if (!p.paused) continue;
+            bool held = false;
+            for (const auto& [_, c] : conns_) held = held || (c.slows.contains(id) && c.pending() > kResumeAt);
+            if (!held) {
+                for (auto& [_, c] : conns_) c.slows.erase(id);
+                set_paused(id, false);
+            }
+        }
     }
 
     void pty_ready(Cx& cx, TabId id, const readiness& r) {
@@ -353,7 +365,9 @@ private:
                 cx.emit(Foreground{id, std::move(name), std::move(cwd)});
             }
         }
-        if (!data.empty()) cx.emit(PtyData{id, std::move(data), now_ms()});
+        if (!data.empty()) {
+            cx.emit(PtyData{id, std::move(data), now_ms()});
+        }
         if (closed && ptys_.contains(id)) {
             ptys_.erase(id);
             cx.emit(PtyClosed{id});

@@ -20,7 +20,10 @@ std::string cup(int row1, int col1) {
 
 int to_int(std::string_view s, int dflt = 0) {
     int v = dflt;
-    if (!s.empty()) std::from_chars(s.data(), s.data() + s.size(), v);
+    if (s.empty()) return v;
+    // a parameter too big for an int is still a big number (terminals clamp
+    // it to the screen): not the default, or a clamp would let it through
+    if (std::from_chars(s.data(), s.data() + s.size(), v).ec == std::errc::result_out_of_range) return 1 << 30;
     return v;
 }
 
@@ -40,11 +43,15 @@ std::vector<std::string_view> split(std::string_view s, char sep) {
 std::size_t seq_len(std::string_view s) {
     if (s.size() < 2) return 0;
     const unsigned char k = static_cast<unsigned char>(s[1]);
+    // ESC ESC: the first was abandoned; the second starts the real sequence
+    // (a terminal reads it so -- skipping both would let what follows
+    // through unexamined)
+    if (k == 0x1b) return 1;
     if (k == '[') {
         for (std::size_t i = 2; i < s.size(); ++i) {
             const unsigned char c = static_cast<unsigned char>(s[i]);
             if (c >= 0x40 && c <= 0x7e) return i + 1;
-            if (c < 0x20 || c > 0x7e) return i;  // malformed: hand it on as is
+            if (c < 0x20 || c > 0x7e || i >= 512) return i;  // malformed: hand it on as is
         }
         return 0;
     }
@@ -62,6 +69,7 @@ std::size_t seq_len(std::string_view s) {
         for (std::size_t i = 2; i < s.size(); ++i) {
             const unsigned char c = static_cast<unsigned char>(s[i]);
             if (c >= 0x30 && c <= 0x7e) return i + 1;
+            if (c < 0x20 || i >= 64) return i;  // malformed: hand it on
         }
         return 0;
     }
@@ -254,7 +262,7 @@ namespace {
 /// CUB) such as a shell's syntax-highlighted echo. Bytes over-count wide
 /// characters, which only errs toward "unsafe".
 bool stays_on_row(std::string_view b, int col, int cols) {
-    int text = 0;
+    int text = 0;  // columns the cursor may advance (counted generously)
     for (std::size_t i = 0; i < b.size(); ++i) {
         const auto u = static_cast<unsigned char>(b[i]);
         if (u == '\n' || u == '\v' || u == '\f') return false;
@@ -267,6 +275,11 @@ bool stays_on_row(std::string_view b, int col, int cols) {
             continue;
         }
         if (u >= 0x20) ++text;
+        else if (u == '\t') text += 8;  // up to the next stop
+        else if (u == '\r') {           // back to column 0: what follows counts from there
+            col = 0;
+            text = 0;
+        }
     }
     return col + text < cols - 1;
 }
@@ -274,6 +287,14 @@ bool stays_on_row(std::string_view b, int col, int cols) {
 
 std::string Outer::program(std::string_view bytes) {
     std::string in;
+    // Inside a long string sequence (OSC 52, DCS, an APC image): until a
+    // byte that could end it arrives, just keep it -- rescanning the whole
+    // carry on every read would be quadratic.
+    if (carry_.size() > 64 && carry_[0] == '\x1b' && std::string_view("]P_^X").find(carry_[1]) != std::string_view::npos &&
+        bytes.find_first_of("\x1b\a") == std::string_view::npos && carry_.size() + bytes.size() < (16u << 20)) {
+        carry_.append(bytes);
+        return {};
+    }
     if (!carry_.empty()) {
         in = std::move(carry_);
         carry_.clear();
@@ -319,7 +340,8 @@ std::string Outer::program(std::string_view bytes) {
         std::string replacement;
         bool replace = false, after_reset = false;
 
-        if (seq[1] == '[') {
+        const bool csi_ok = seq.size() >= 3 && static_cast<unsigned char>(seq.back()) >= 0x40 && static_cast<unsigned char>(seq.back()) <= 0x7e;
+        if (seq[1] == '[' && csi_ok) {
             const Csi c = parse_csi(seq);
             if (c.marker == '?' && c.inter.empty() && (c.final == 'h' || c.final == 'l')) {
                 // Mouse modes are zero's: the program's requests are recorded
@@ -365,12 +387,20 @@ std::string Outer::program(std::string_view bytes) {
             if (!c.marker && c.inter.empty()) {
                 const auto ps = split(c.params, ';');
                 if (c.final == 'r') {  // DECSTBM: never let the region include the bar row
-                    const int t = ps.size() > 0 ? to_int(ps[0], 1) : 1;
+                    int t = ps.size() > 0 ? to_int(ps[0], 1) : 1;
+                    if (t <= 0) t = 1;
                     int b = ps.size() > 1 ? to_int(ps[1], 0) : 0;
-                    if (b <= 0 || b > pr) {
+                    const int asked = b <= 0 ? 1 << 30 : b;
+                    if (t >= asked) {
+                        // invalid as asked: a terminal ignores it, so do we
+                        // (clamping it could make it valid)
+                        replace = true;
+                        replacement.clear();
+                    } else if (b <= 0 || b > pr) {
                         b = pr;
                         replace = true;
-                        replacement = "\x1b[" + std::to_string(t <= 0 ? 1 : t) + ";" + std::to_string(b) + "r";
+                        // squeezed to nothing by the bar: ignored too
+                        replacement = t < b ? "\x1b[" + std::to_string(t) + ";" + std::to_string(b) + "r" : std::string{};
                     }
                 } else if ((c.final == 'H' || c.final == 'f' || c.final == 'd') && !ps.empty() &&
                            to_int(ps[0], 1) > pr) {
@@ -381,12 +411,23 @@ std::string Outer::program(std::string_view bytes) {
                         if (c.final != 'd' && ps.size() > 1) replacement += ";" + std::string(ps[1]);
                         replacement += c.final;
                     }
-                } else if (c.final == 'e') {  // VPR: relative, but bounded by the SCREEN
+                } else if (c.final == 'e' || c.final == 'B' || c.final == 'E') {
+                    // VPR / CUD / CNL: relative moves; below the region
+                    // they're bounded by the SCREEN, whose last row is the bar
                     flush(esc);
                     const int n = std::max(1, ps.empty() ? 1 : to_int(ps[0], 1));
-                    if (m_->screen.cursor().row.get() + 1 + n > pr && !origin_on()) {
+                    // (CUD / CNL from inside the region stop at its bottom on
+                    // their own -- never past the bar; clamping would move
+                    // them below it. VPR isn't bounded by margins.)
+                    bool stops = false;
+                    if (c.final != 'e') {  // the region, asked of the mirror (DECRQSS)
+                        const auto r = split(dcs_body(query("\x1bP$qr\x1b\\"), "1$r"), ';');
+                        const int row1 = m_->screen.cursor().row.get() + 1;
+                        stops = r.size() >= 2 && row1 >= to_int(r[0], 1) && row1 <= to_int(r[1], pr);
+                    }
+                    if (!stops && m_->screen.cursor().row.get() + 1 + n > pr && !origin_on()) {
                         replace = true;
-                        replacement = "\x1b[" + std::to_string(pr) + "d";
+                        replacement = "\x1b[" + std::to_string(pr) + (c.final == 'E' ? ";1H" : "d");
                     }
                 }
             } else if (c.inter == "!" && c.final == 'p') {
@@ -404,10 +445,14 @@ std::string Outer::program(std::string_view bytes) {
         }
         if (after_reset) {
             flush(esc + len);
+            // RIS also leaves the alternate screen zero lives on in fullscreen:
+            // back onto it (the program's screen is blank after a reset anyway)
+            if (fullscreen_ && seq == "\x1b" "c") out += "\x1b[?1049h\x1b[H\x1b[2J";
             const std::string r = region_keeping_cursor();
             out += r;
             feed(r);
             if (capture_) out += "\x1b[?1003h\x1b[?1006h";  // RIS dropped zero's mouse
+            bar_ver_ = ~0ull;  // and the bar: draw it again
         }
         i = esc + len;
     }
@@ -535,12 +580,17 @@ std::string Outer::mouse_for_program(int b, int x, int y, bool release) const {
         }
     }
     if (mode == MM::x10 && (release || wheel)) return {};
+    // the legacy encodings put a coordinate in one byte (32 + n): past 223 it
+    // can't be said, and xterm sends nothing (UTF-8 mode 1005 goes further)
+    if (s.mouse_encoding() != 1005 && s.mouse_encoding() != 1006 && s.mouse_encoding() != 1015 && s.mouse_encoding() != 1016 &&
+        (x > 223 || y > 223 || x < 1 || y < 1))
+        return {};
     if (mode == MM::x10) b &= 3;  // X10: no modifiers
     switch (s.mouse_encoding()) {
         case 1006:
             return "\x1b[<" + std::to_string(b) + ";" + std::to_string(x) + ";" + std::to_string(y) + (release ? "m" : "M");
         case 1015:
-            return "\x1b[" + std::to_string(32 + (release ? 3 : b)) + ";" + std::to_string(x) + ";" + std::to_string(y) + "M";
+            return "\x1b[" + std::to_string(32 + (release && !wheel ? (b & ~3) | 3 : b)) + ";" + std::to_string(x) + ";" + std::to_string(y) + "M";
         case 1016:  // SGR-pixels: zero only knows cells; report the cell's corner
             return "\x1b[<" + std::to_string(b) + ";" + std::to_string(x) + ";" + std::to_string(y) + (release ? "m" : "M");
         default: {

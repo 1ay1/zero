@@ -190,6 +190,17 @@ void end_scroll(Model& m, Fx& fx);
 void begin_find(Model& m, Fx& fx);
 void open_panel(Model& m, Fx& fx, PanelMode mode = PanelMode::list);
 
+/// Input state that belongs to what was on screen: when that changes (the
+/// panel opens, another tab, a resize, leaving), a held prefix goes on to
+/// where it was meant for, and half-done gestures are dropped.
+void settle_input(Model& m, Fx& fx) {
+    if (m.nested_held) fx.send(proto::Input{*std::exchange(m.nested_held, std::nullopt)});
+    m.armed = false;
+    m.tab_drag = m.tab_drop = -1;
+    m.program_drag = false;
+    m.selecting = false;
+}
+
 /// Inline or fullscreen: the setting, or fullscreen while the tab shown is
 /// split (panes need the whole window). Switches the terminal over now.
 void ensure_mode(Model& m, Fx& fx) {
@@ -429,6 +440,7 @@ void open_panel(Model& m, Fx& fx, PanelMode mode) {
         if (m.staged) m.outer.set_pinned(true);
         fx.out += m.outer.ui_begin() + m.outer.place_bar() + m.outer.ui_end();  // settle the bar first
         fx.out += m.outer.set_capture(true);
+        end_scroll(m, fx);             // one thing over the program's rows at a time
         m.machines = load_hosts();     // where zero ssh has taken you, freshly
         for (const auto& k : m.machines) {  // and what's there now (answers come in as they come)
             auto& st = m.remote[k.host];
@@ -442,7 +454,7 @@ void open_panel(Model& m, Fx& fx, PanelMode mode) {
         fx.send(proto::List{});
     }
     m.mode = mode;
-    m.key_rest.clear();
+    settle_input(m, fx);
     draw(m, fx);
 }
 
@@ -465,17 +477,22 @@ void close_panel(Model& m, Fx& fx) {
     for (auto& w : m.windows.list)  // the previews are stale now: drop them
         for (auto& t : w.tabs) t.screen = {};
     if (!m.settings.mouse()) fx.out += m.outer.set_capture(false);  // the terminal keeps the mouse
-    // What the program wrote meanwhile, now that its rows are uncovered.
-    if (!m.held_output.empty()) {
+    // What the program wrote meanwhile, now that its rows are uncovered
+    // (unless the history view still covers them: it delivers it).
+    if (!m.held_output.empty() && !m.history) {
         fx.out += m.outer.program(m.held_output);
         m.held_output.clear();
     }
     draw_bar(m, fx);
 }
 
+void note_target(Model& m, int item);
+int target_item(const Model& m);
+
 void begin_input(Model& m, PanelMode mode, int target, std::string initial, Fx& fx) {
     m.mode = mode;
-    m.target = target;
+    if (target >= 0) note_target(m, target);
+    else m.target = -1;
     m.input = std::move(initial);
     draw(m, fx);
 }
@@ -525,6 +542,31 @@ void step_tab(Model& m, int dir) {
         if (its[static_cast<std::size_t>(i)].tab >= 0) break;
     }
     m.selected = i;
+}
+
+/// Remember what row `item` is (a tab, a window, a machine), so the
+/// confirm or rename that follows acts on it even if rows move meanwhile.
+void note_target(Model& m, int item) {
+    m.target = item;
+    m.target_tab = 0;
+    m.target_window.clear();
+    m.target_host.clear();
+    const auto r = resolve(m, item);
+    if (r.tab) m.target_tab = r.tab->id;
+    else if (r.window) m.target_window = r.window->name;
+    else if (r.machine) m.target_host = r.machine->host;
+}
+
+/// Where that row is now (-1: gone).
+int target_item(const Model& m) {
+    const auto its = items(m);
+    for (int i = 0; i < static_cast<int>(its.size()); ++i) {
+        const auto r = resolve(m, i);
+        if (m.target_tab && r.tab && r.tab->id == m.target_tab) return i;
+        if (!m.target_window.empty() && r.window && !r.tab && r.window->name == m.target_window) return i;
+        if (!m.target_host.empty() && r.machine && r.remote_window.empty() && r.machine->host == m.target_host) return i;
+    }
+    return -1;
 }
 
 /// Close a panel row's tab or window (after the confirm).
@@ -617,17 +659,27 @@ void activate(Model& m, ui::Target t, Fx& fx) {
             }
             if (!m.open) open_panel(m, fx);
             m.mode = PanelMode::confirm_close;
-            m.target = m.selected = item_of_tab(m, t.index);
+            m.selected = item_of_tab(m, t.index);
+            note_target(m, m.selected);
             draw(m, fx);
             break;
         }
         case Hit::row_close:
             m.mode = PanelMode::confirm_close;
-            m.target = t.index;
+            note_target(m, t.index);
             m.selected = t.index;
             draw(m, fx);
             break;
-        case Hit::confirm_yes: close_item(m, t.index, fx); break;
+        case Hit::confirm_yes: {
+            const int now_at = target_item(m);  // (rows may have moved since the ✕)
+            if (now_at >= 0) close_item(m, now_at, fx);
+            else {
+                m.mode = PanelMode::list;
+                m.target = -1;
+                draw(m, fx);
+            }
+            break;
+        }
         case Hit::confirm_no:
             m.mode = PanelMode::list;
             m.target = -1;
@@ -877,7 +929,7 @@ void commit_input(Model& m, Fx& fx) {
         return;
     }
     if (m.mode == PanelMode::input_rename) {
-        const auto r = resolve(m, m.target);
+        const auto r = resolve(m, target_item(m));  // the row as it is now (rows may have moved)
         if (r.tab) {
             if (name != r.tab->name) fx.send(proto::Rename{r.tab->id, {}, name});  // empty: automatic again
         } else if (r.window && !name.empty() && name != r.window->name) {
@@ -1092,6 +1144,16 @@ void panel_mouse(Model& m, const Mouse& ev, Fx& fx) {
 void live_input(Model& m, std::string_view in, Fx& fx);
 
 /// Split panel input into mouse events and key bytes, in order.
+/// An SGR mouse report at s[0] ("ESC [ < b ; x ; y M"): its length; 0 when
+/// it isn't finished yet; npos when it can't be one (garbage, not to be
+/// mistaken for -- or to swallow -- typed text).
+std::size_t sgr_report_len(std::string_view s) {
+    std::size_t j = 3;
+    while (j < s.size() && ((s[j] >= '0' && s[j] <= '9') || s[j] == ';')) ++j;
+    if (j == s.size()) return j < 32 ? 0 : std::string_view::npos;
+    return s[j] == 'M' || s[j] == 'm' ? j + 1 : std::string_view::npos;
+}
+
 void panel_input(Model& m, std::string_view in, Fx& fx) {
     std::string buf = std::exchange(m.key_rest, {});
     buf.append(in);
@@ -1102,7 +1164,9 @@ void panel_input(Model& m, std::string_view in, Fx& fx) {
         const std::string_view keys_part = s.substr(i, ms == s.npos ? s.npos : ms - i);
         if (!keys_part.empty()) {
             std::string rest;
-            for (const Key& k : keys::decode(keys_part, rest, false)) {
+            // (a mouse report follows: what's before it is complete -- a lone
+            // ESC there is the Esc key, not the start of something)
+            for (const Key& k : keys::decode(keys_part, rest, ms != s.npos)) {
                 panel_key(m, k, fx);
                 if (!m.open) return;
             }
@@ -1112,11 +1176,16 @@ void panel_input(Model& m, std::string_view in, Fx& fx) {
             }
         }
         if (ms == s.npos) break;
-        const auto end = s.find_first_of("Mm", ms + 3);
-        if (end == s.npos) {
+        const std::size_t len = sgr_report_len(s.substr(ms));
+        if (len == 0) {
             m.key_rest.assign(s.substr(ms));
             return;
         }
+        if (len == std::string_view::npos) {  // not a report: skip its start
+            i = ms + 3;
+            continue;
+        }
+        const std::size_t end = ms + len - 1;
         if (auto ev = parse_sgr_mouse(s.substr(ms, end - ms + 1))) panel_mouse(m, *ev, fx);
         i = end + 1;
         if (!m.open) {
@@ -1692,13 +1761,17 @@ void live_input(Model& m, std::string_view input, Fx& fx) {
         }
         // Mouse reports are always zero's (it holds the mouse in SGR).
         if (!m.in_paste && rest.starts_with("\x1b[<")) {
-            const auto end = rest.find_first_of("Mm", 3);
-            if (end == rest.npos) {
-                if (rest.size() < 32) {
-                    m.key_rest.assign(rest);  // the rest is on its way
-                    break;
-                }
-            } else {
+            const std::size_t len = sgr_report_len(rest);
+            if (len == 0) {
+                m.key_rest.assign(rest);  // the rest is on its way
+                break;
+            }
+            if (len == std::string_view::npos) {
+                i += 3;  // garbage that only looked like a report: never the program's
+                continue;
+            }
+            {
+                const auto end = len - 1;
                 const auto seq = rest.substr(0, end + 1);
                 i += seq.size();
                 if (auto ev = parse_sgr_mouse(seq)) {
@@ -1722,7 +1795,7 @@ void live_input(Model& m, std::string_view input, Fx& fx) {
                     keystroke();
                     m.nested_held = std::string(rest.substr(0, n));
                     i += n;
-                    fx.cmds.push_back(Cmd::after("nested", std::chrono::milliseconds(400), Recapture{~0ull}));
+                    fx.cmds.push_back(Cmd::after("nested", std::chrono::milliseconds(400), Recapture{~0ull - (++m.nested_gen & 0xffff)}));
                     continue;
                 }
                 m.nested_held.reset();  // the second prefix: ours
@@ -1753,14 +1826,19 @@ void program_output(Model& m, std::string_view bytes, Fx& fx) {
     }
     if (m.open || m.history) {  // the program's rows are covered: keep it for later
         m.held_output.append(bytes);
-        if (m.held_output.size() > kMaxHeld) close_panel(m, fx);  // don't sit on megabytes
+        if (m.held_output.size() > kMaxHeld) {  // don't sit on megabytes: back to live
+            close_panel(m, fx);
+            end_scroll(m, fx);
+        }
         return;
     }
     fx.out += m.outer.program(bytes);
     if (m.selected_any || m.selecting) {
-        // the text under the selection may have moved: drop it (as terminals do)
+        // the text under the selection may have moved: drop it (as terminals
+        // do). The output just written repainted what it touched; put back
+        // the rest of the highlighted rows too.
+        fx.out += clear_selection(m);
         m.selecting = false;
-        m.selected_any = false;
     }
     if (m.outer.bar_damaged()) draw_bar(m, fx);
 }
@@ -1798,7 +1876,11 @@ Cmd Client::update(Model& m, EscTimeout) {
     Fx fx;
     if (m.key_rest.empty()) return Cmd::none();
     if (!m.open) {
-        if (m.armed) {  // ⌃B then Esc: never mind
+        if (m.armed) {  // ⌃B then Esc (or a sequence that never finished): never mind
+            if (m.key_rest.starts_with("\x1b[<")) {
+                m.mouse_tail_until = m.now_ms + 3000;
+                m.mouse_tail_fields = 3 - static_cast<int>(std::ranges::count(m.key_rest, ';'));
+            }
             m.key_rest.clear();
             m.armed = false;
             draw_bar(m, fx);
@@ -1816,10 +1898,21 @@ Cmd Client::update(Model& m, EscTimeout) {
         }
         return fx.done(m);
     }
-    std::string rest;
-    for (const Key& k : keys::decode(std::exchange(m.key_rest, {}), rest, true)) {
-        panel_key(m, k, fx);
-        if (!m.open) break;
+    // The panel: a lone ESC is the Esc key; a sequence that never finished
+    // (half an arrow over a slow link, half a mouse report) is dropped --
+    // its pieces must not become keys ('[', '1' would pick tab 1).
+    std::string held = std::exchange(m.key_rest, {});
+    if (held == "\x1b") {
+        panel_key(m, Key{.special = Special::escape}, fx);
+    } else if (held.starts_with("\x1b[<")) {
+        m.mouse_tail_until = m.now_ms + 3000;
+        m.mouse_tail_fields = 3 - static_cast<int>(std::ranges::count(held, ';'));
+    } else if (!held.starts_with("\x1b")) {
+        std::string rest;
+        for (const Key& k : keys::decode(held, rest, true)) {
+            panel_key(m, k, fx);
+            if (!m.open) break;
+        }
     }
     return fx.done(m);
 }
@@ -1836,8 +1929,8 @@ Cmd Client::update(Model& m, Tick) {
 
 Cmd Client::update(Model& m, Recapture r) {
     Fx fx;
-    if (r.gen == ~0ull) {  // a held prefix, alone: it was the inner zero's
-        if (m.nested_held) fx.send(proto::Input{*std::exchange(m.nested_held, std::nullopt)});
+    if (r.gen > ~0ull - 0x10000) {  // a held prefix, alone: it was the inner zero's
+        if (m.nested_held && r.gen == ~0ull - (m.nested_gen & 0xffff)) fx.send(proto::Input{*std::exchange(m.nested_held, std::nullopt)});
         return fx.done(m);
     }
     if (r.gen == m.lend_gen && !m.outer.captured() && !m.open) take_mouse(m, fx);
@@ -1895,6 +1988,19 @@ Cmd Client::update(Model& m, FromServer f) {
                 }
             } else if constexpr (std::is_same_v<T, proto::Attached>) {
                 const bool other_window = m.window && m.window != msg.window;
+                if (msg.tab != m.tab) {
+                    // Another tab: the old one's history view, held output and
+                    // selection are about a screen that's going away (the
+                    // resync that follows repaints everything).
+                    m.history = false;
+                    m.scroll_off = 0;
+                    m.find.clear();
+                    m.find_typing = false;
+                    m.find_at = -1;
+                    m.selected_any = m.selecting = false;
+                    settle_input(m, fx);
+                    if (!m.open) m.held_output.clear();
+                }
                 m.window = msg.window;
                 m.window_name = msg.name;
                 m.tab = msg.tab;
@@ -1938,6 +2044,7 @@ Cmd Client::update(Model& m, FromServer f) {
                 const ui::Canvas cv = ui::history(msg, m.outer.full().cols, pr, m.settings.accent(), m.find, m.find_typing);
                 fx.out += m.outer.ui_begin() + cv.render(0) + m.outer.ui_end() + "\x1b[?25l";
             } else if constexpr (std::is_same_v<T, proto::Bye>) {
+                settle_input(m, fx);
                 if (m.open) close_panel(m, fx);
                 std::string bye = fx.out.empty() ? std::string{} : m.outer.frame(std::exchange(fx.out, {}));
                 fx.cmds.emplace_back(Farewell{msg.reason, bye + m.outer.detach()});
@@ -1953,7 +2060,15 @@ Cmd Client::update(Model& m, Winch w) {
     Fx fx;
     const bool was_open = m.open;
     if (was_open) m.panel_h = 0;  // the terminal reflowed: the rows it covered are gone, nothing to restore
-    m.selected_any = m.selecting = false;
+    // the history view was laid out for the old size: back to live (the
+    // repaint that follows covers its rows)
+    m.history = false;
+    m.scroll_off = 0;
+    m.find.clear();
+    m.find_typing = false;
+    m.find_at = -1;
+    settle_input(m, fx);
+    m.selected_any = false;
     m.bar_hover = {};
     m.hover = {};
     fx.out += m.outer.resize(w.size);
