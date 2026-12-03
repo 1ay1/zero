@@ -87,7 +87,8 @@ What that means, precisely:
    the terminal's own history on every terminal, with no configuration
    (handed over natively, and taken back the moment you type, click back in
    or stop). Shift+drag is always the terminal's own selection. Only the
-   prefix key is ever zero's.
+   prefix key is ever zero's. (How, and where it still shows its seams:
+   [docs/inline-mouse.md](docs/inline-mouse.md).)
 9. **No added latency you can feel.** Passthrough is a copy, not a frame:
    typing and output are as immediate as without zero, and a burst of
    output (`cat` of a big file, a build) streams at the terminal's speed.
