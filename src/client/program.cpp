@@ -2460,7 +2460,16 @@ void live_mouse(Model& m, const Mouse& ev, std::string& out, Fx& fx) {
                 m.kitty_sent = true;  // set up meanwhile (kitty reloaded): ask again, for the next tick
                 fx.out += native_probe(m);
             }
-            if (m.native != Model::Native::none && m.kitty == Model::KittyRc::no && !m.kitty_hint) {
+            // it said no, a while ago: ask again (kitty.conf may have been reloaded since)
+            if (m.native != Model::Native::none && m.kitty == Model::KittyRc::no && steady_ms() - m.native_asked_ms > 5000) {
+                m.native_asked_ms = steady_ms();
+                m.kitty = Model::KittyRc::asking;
+                m.kitty_sent = true;
+                fx.out += native_probe(m);
+                if (m.native == Model::Native::wezterm)
+                    fx.cmds.push_back(Cmd::after("native-probe", std::chrono::milliseconds(1500), Pulse{0, false, false, true}));
+            }
+            if (m.native != Model::Native::none && m.kitty != Model::KittyRc::ok && !m.kitty_hint && m.native_asked_ms) {
                 m.kitty_hint = true;
                 toast(m, "✦ Settings › Set up native scrolling: clicks keep working while scrolled", fx);
             }

@@ -45,6 +45,15 @@ TEST("config: what zero writes, zero reads back the same") {
     CHECK(text.find("# Accent: mauve | blue") != std::string::npos);  // it says what each can be
 }
 
+TEST("config: a default isn't pinned -- written commented out, it follows zero's default") {
+    Settings s;
+    s.set(Opt::accent, 2);  // a choice
+    const std::string text = s.render();
+    CHECK(text.find("\n  accent teal\n") != std::string::npos);
+    CHECK(text.find("\n  # wheel terminal   (default)\n") != std::string::npos);
+    CHECK(text.find("\n  wheel ") == std::string::npos);
+}
+
 TEST("config: booleans read as on / off") {
     Settings::Report r;
     const Settings s = Settings::parse("bar { clock true }\n", Settings{}, &r);

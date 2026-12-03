@@ -146,6 +146,9 @@ Settings parse_legacy(std::string_view text) {
             return t;
         };
         const std::string key = trim(line.substr(0, eq)), val = trim(line.substr(eq + 1));
+        // (the old file saved every value, defaults too; the wheel's default
+        // changed meanwhile, so what it says there was never a choice)
+        if (key == "wheel") continue;
         const auto& opts = options();
         for (std::size_t o = 0; o < opts.size(); ++o)
             if (key == opts[o].legacy)
@@ -266,7 +269,11 @@ std::string Settings::render() const {
             std::string can;
             for (const auto& c : opts[o].choices) can += (can.empty() ? "" : " | ") + std::string(c.value);
             out << "  # " << opts[o].label << ": " << can << "\n";
-            out << "  " << opts[o].key << " " << value(static_cast<Opt>(o)) << "\n";
+            // a default is written commented out: it isn't your choice, and if
+            // zero's default changes, you get the new one -- only what you
+            // picked is pinned
+            if (get(static_cast<Opt>(o)) == 0) out << "  # " << opts[o].key << " " << value(static_cast<Opt>(o)) << "   (default)\n";
+            else out << "  " << opts[o].key << " " << value(static_cast<Opt>(o)) << "\n";
         }
         if (any) out << "}\n";
     }

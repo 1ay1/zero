@@ -157,6 +157,7 @@ struct Client {
         bool native_swallow = false;     // the press that returned to live: its release isn't anyone's
         bool kitty_hint = false;         // the "your terminal can do better" note was shown
         bool kitty_sent = false;         // the probe went out
+        std::int64_t native_asked_ms = 0;  // when the wheel last asked it again (steady clock)
         std::string term_name;           // the terminal, as best known (for the settings page)
         // the config file, watched: saved from an editor, applied at once
         std::uint64_t config_stamp = 0;
