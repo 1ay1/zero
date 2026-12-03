@@ -20,6 +20,8 @@ namespace zero::server {
 
 namespace {
 
+std::string first_line(std::string s, std::size_t max);
+
 using Cmd = Server::Cmd;
 using Model = Server::Model;
 
@@ -583,6 +585,19 @@ proto::Windows listing(const Model& m, bool previews) {
             i.nested = t.nested;
             i.alt_screen = lead->term->screen.on_alt_screen();
             i.running = lead->term->commands.in_progress() != nullptr;
+            {
+                const auto& log = lead->term->commands;
+                const auto* b = log.in_progress() ? log.in_progress() : log.last_completed();
+                const auto& scr = lead->term->screen;
+                if (b && b->input_row >= 0 && b->output_row > b->input_row) {
+                    i.command = first_line(scr.text_between_abs(b->input_row, b->output_row, b->input_col), 160);
+                    i.started_ms = b->start_ms;
+                    if (b->finished()) {
+                        i.exit = static_cast<std::int16_t>(std::clamp(*b->exit_code, 0, 255));
+                        i.took_ms = b->duration_ms();
+                    }
+                }
+            }
             i.program = lead->program;
             if (previews) i.screen = is_split(t) ? split_shot(m, t) : term::screen_shot(*lead->term, 200, 400);
             wi.active_ms = std::max(wi.active_ms, t.active_ms);

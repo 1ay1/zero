@@ -104,6 +104,10 @@ struct TabInfo {
     bool zoomed = false;         // ...one of them filling the tab
     bool alt_screen = false;     // a full-screen program is running
     bool running = false;        // a command is running (OSC 133)
+    std::string command;         // the last (or running) command line, when the shell marks them
+    std::int16_t exit = -1;      // its exit code; -1: running or unknown
+    std::int64_t started_ms = 0; // when it started (wall clock), 0: unknown
+    std::int64_t took_ms = 0;    // how long it ran, once finished
     std::string program;         // the pty's foreground process ("vim", "cargo")
     ScreenShot screen;           // empty unless this terminal is watching
 };

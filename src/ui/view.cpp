@@ -154,10 +154,33 @@ bool is_shell(std::string_view p) {
     return p.empty() || std::ranges::find(shells, p) != std::end(shells);
 }
 
-/// What a tab is doing, in one word.
-std::string activity(const proto::TabInfo& s) {
-    if (!is_shell(s.program)) return s.program;
-    return s.running ? "running" : "shell";
+/// "4s", "2m10s", "1h05": how long a command ran.
+std::string took(std::int64_t ms) {
+    const auto s = std::max<std::int64_t>(0, ms / 1000);
+    if (s < 60) return std::to_string(s) + "s";
+    if (s < 3600) return std::to_string(s / 60) + "m" + (s % 60 ? std::to_string(s % 60) + "s" : "");
+    const auto m = s / 60 % 60;
+    return std::to_string(s / 3600) + "h" + (m < 10 ? "0" : "") + std::to_string(m);
+}
+
+/// A tab's state in a glyph, a few words and a colour: what runs, or the
+/// last command and how it went.  ◌ cargo build · ✓ make · ✗ pytest
+struct Status {
+    std::string glyph, text;
+    std::uint32_t fg;
+};
+Status status_of(const proto::TabInfo& t) {
+    if (t.bell) return {"!", "bell", c::yellow};
+    if (t.alt_screen) return {"▣", t.program.empty() ? "full screen" : t.program, c::peach};
+    if (!t.command.empty()) {
+        if (t.running) return {"◌", t.command, c::yellow};
+        if (t.exit == 0) return {"✓", t.command, c::green};
+        if (t.exit > 0) return {"✗", t.command, c::red};
+    }
+    if (t.done == 2) return {"✗", "failed", c::red};
+    if (t.done == 1) return {"✓", "done", c::green};
+    if (!is_shell(t.program)) return {"◌", t.program, c::yellow};
+    return {"›", t.running ? "running" : "shell", c::overlay1};
 }
 
 std::string prefix_label(char prefix) { return std::string("⌃") + static_cast<char>(prefix - 32); }
@@ -796,7 +819,7 @@ Canvas panel(const PanelView& v, int width, int height) {
         if (L.stacked) body = vstack().grow(1).bg(col(c::base))(std::move(list_col), spacer(c::base));
         else body = hstack().grow(1).bg(col(c::base))(std::move(list_col), spacer(c::base));
     } else {
-        const int name_w = std::clamp(list_w / 4, 8, 22), act_w = std::clamp(list_w / 7, 6, 12), age_w = 4;
+        const int name_w = std::clamp(list_w / 5, 8, 18), act_w = std::clamp(list_w / 4, 8, 26), age_w = 5;
 
         std::vector<Element> lrows;
         for (int r = 0; r < L.list_rows; ++r) {
@@ -922,20 +945,23 @@ Canvas panel(const PanelView& v, int width, int height) {
             } else {
                 const bool last = it.tab + 1 == static_cast<int>(w.tabs.size());
                 const bool cur = this_window && tab->id == v.current_tab;
-                const std::uint32_t ac = tab->alt_screen ? c::peach : tab->running ? c::yellow : c::overlay1;
-                // when it's tight, the folder matters more than the activity
-                // (the label already says what runs: "nvim", "cargo")
-                const bool show_act = list_w - (7 + 3 + name_w + 1 + act_w + 1) - 2 - age_w - 1 - tools_w >= 14;
+                // when it's tight, the folder matters more than the status
+                const bool show_act = list_w - (7 + 3 + name_w + 1 + act_w + 1) - 2 - age_w - 1 - tools_w >= 12;
                 const int cwd_w = std::max(0, list_w - (7 + 3 + name_w + 1 + (show_act ? act_w + 1 : 0)) - 2 - age_w - 1 - tools_w);
-                const std::string age = ago(tab->active_ms, v.now_ms);
+                // a running command: how long so far; otherwise when it last spoke
+                const bool timing = tab->running && tab->started_ms > 0 && v.now_ms > tab->started_ms;
+                const std::string age = timing ? took(v.now_ms - tab->started_ms) : ago(tab->active_ms, v.now_ms);
                 k.push_back(span(last ? "   ╰ " : "   │ ", ink(c::surface2, rb)));
                 k.push_back(span(std::to_string(it.tab + 1) + " ", ink(cur ? acc : c::overlay0, rb, true)));
                 k.push_back(cell_box(name_w + 1, rb, {span(fit(tab->label, name_w), ink(cur ? c::green : c::text, rb, cur))}));
-                if (show_act)
-                    k.push_back(cell_box(act_w + 1, rb, {span(fit(tab->bell ? "! bell" : tab->done == 2 ? "✗ failed" : tab->done == 1 ? "✓ done" : activity(*tab), act_w),
-                                                                     ink(tab->bell ? c::yellow : tab->done == 2 ? c::red : tab->done == 1 ? c::green : ac, rb))}));
+                if (show_act) {
+                    const Status st = status_of(*tab);
+                    k.push_back(cell_box(act_w + 1, rb,
+                                         {span(st.glyph + " ", ink(st.fg, rb, true)),
+                                          span(fit(st.text, act_w - text_width(st.glyph) - 1), ink(st.fg == c::overlay1 ? c::overlay1 : c::subtext1, rb))}));
+                }
                 k.push_back(cell_box(cwd_w + 2, rb, {span(fit_path(pretty_cwd(tab->cwd), cwd_w), ink(c::blue, rb))}));
-                k.push_back(cell_box(age_w, rb, {spacer(rb), span(age, ink(c::overlay0, rb))}));
+                k.push_back(cell_box(age_w, rb, {spacer(rb), span(age, ink(timing ? c::yellow : c::overlay0, rb))}));
                 k.push_back(spacer(rb));
             }
             if (tools) {

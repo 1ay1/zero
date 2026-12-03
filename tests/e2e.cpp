@@ -1096,6 +1096,26 @@ int main() {
     }
 
     {
+        section("the menu says what each tab last ran, and how it went");
+        Term d({zero_bin(), "open", "cmds"});
+        EXPECT(d.wait_text("$"), "no prompt");
+        // a shell's OSC 133 marks around a command that fails: prompt, typed line, output, exit 2
+        d.type("printf '\\033]133;A\\007$ \\033]133;B\\007make deploy\\n\\033]133;C\\007b\\157om\\n\\033]133;D;2\\007'\r");
+        EXPECT(d.wait_text("boom"), "command didn't run");
+        d.type(kPrefix);
+        d.type("s");
+        EXPECT(d.until([&] { return d.screen_has("Detach"); }), "menu didn't open");
+        EXPECT(d.until([&] { return d.screen_has("✗ make deploy"); }), "the failed command isn't on its row");
+        if (std::getenv("ZERO_E2E_DEBUG")) d.dump();
+        d.type("\x1b");
+        EXPECT(d.until([&] { return !d.screen_has("Detach"); }), "menu didn't close");
+        d.type(kPrefix);
+        d.type("d");
+        EXPECT(d.until([&] { return d.exited(); }), "detach should end it");
+        run_zero({"close", "cmds"});
+    }
+
+    {
         section("the bar is a browser's: a ✓ for a command that finished out of sight, drag to reorder, middle-click to close");
         Term d({zero_bin(), "open", "tabs"});
         EXPECT(d.wait_text("$"), "no prompt");

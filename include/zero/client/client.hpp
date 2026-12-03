@@ -34,7 +34,7 @@ struct ServerLost { std::string why; };
 struct EscTimeout {};
 struct Tick       { std::int64_t now_ms = 0; };
 struct Recapture  { std::uint64_t gen = 0; };  // lend-the-mouse timer ran out
-struct Pulse      { std::int64_t now_ms = 0; }; // the clock's minute
+struct Pulse      { std::int64_t now_ms = 0; bool menu = false; }; // the clock's minute; menu: the menu's second
 struct RemoteList { std::string host; std::string tsv; bool ok = false; };  // a machine answered (or didn't)
 
 // ── program → host ────────────────────────────────────────────────────────

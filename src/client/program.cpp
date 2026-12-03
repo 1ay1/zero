@@ -224,6 +224,22 @@ void schedule_clock(const Model& m, Fx& fx) {
     fx.cmds.push_back(Cmd::after("clock", std::chrono::milliseconds(60'000 - ms % 60'000 + 20), Pulse{}));
 }
 
+/// A tab of the menu has a command running whose timer it shows.
+bool menu_timing(const Model& m) {
+    for (const auto& w : m.windows.list)
+        for (const auto& t : w.tabs)
+            if (t.running && t.started_ms > 0) return true;
+    return false;
+}
+
+/// Wake on the next second, to count it.
+void schedule_menu_tick(const Model& m, Fx& fx) {
+    if (!m.open || !menu_timing(m)) return;
+    const auto now = std::chrono::system_clock::now().time_since_epoch();
+    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(now).count();
+    fx.cmds.push_back(Cmd::after("menu-tick", std::chrono::milliseconds(1000 - ms % 1000 + 5), Pulse{0, true}));
+}
+
 /// Pick choice `i` of setting `o`: apply it now, save it, say so.
 void change_setting(Model& m, Opt o, int i, Fx& fx) {
     m.settings.set(o, i);
@@ -1951,9 +1967,17 @@ Cmd Client::update(Model& m, RemoteList r) {
     return fx.done(m);
 }
 
-/// The clock: redraw the bar on the minute.
-Cmd Client::update(Model& m, Pulse) {
+/// The clock: redraw the bar on the minute. And while the menu shows a
+/// command running, every second, so its timer counts.
+Cmd Client::update(Model& m, Pulse p) {
     Fx fx;
+    if (p.menu) {
+        if (m.open && menu_timing(m)) {
+            draw(m, fx);
+            schedule_menu_tick(m, fx);
+        }
+        return fx.done(m);
+    }
     if (m.settings.clock()) {
         draw_bar(m, fx);
         if (m.open) fx.out += "\x1b[?25l";
@@ -2022,6 +2046,7 @@ Cmd Client::update(Model& m, FromServer f) {
                     for (const auto& t : w->tabs)
                         if (t.id == m.tab) m.seen[t.id] = t.active_ms;
                 if (m.open && m.windows.list.empty()) close_panel(m, fx);
+                schedule_menu_tick(m, fx);  // (keyed: one timer, however often the list comes)
                 if (const auto* t = current_tab(m); t && (t->panes > 1) != m.split) {  // split or joined meanwhile
                     m.split = t->panes > 1;
                     ensure_mode(m, fx);
