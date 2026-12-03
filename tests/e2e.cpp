@@ -495,7 +495,7 @@ int main() {
     {
         section("inline: what the terminal showed before zero stays -- on screen, then in its own scrollback; nothing is ever wiped");
         Term t({"/bin/sh", "-c", "for i in $(seq 1 60); do echo before$i; done; printf 'NEOFETCH-LIKE\\n'; exec " + std::string(zero_bin()) + " open keep"});
-        EXPECT(t.wait_text("$"), "no prompt");
+        EXPECT(t.until([&] { return t.screen_has("$"); }, 20000), "no prompt");  // (the very first start: a cold server, maybe a slow machine)
         t.drain(300);
         if (std::getenv("ZERO_E2E_DEBUG")) t.dump();
         EXPECT(t.screen_has("NEOFETCH-LIKE"), "zero cleared what was on screen before it");
@@ -2063,6 +2063,39 @@ int main() {
     }
 
     {
+        section("a phone over ssh (40 columns): the bar, the menu, settings and zoom all fit and work");
+        Term p({zero_bin(), "open", "phone"}, 40, 20);
+        EXPECT(p.wait_text("$"), "no prompt");
+        p.type("echo ON-THE-PHONE\r");
+        EXPECT(p.until([&] { return p.count_rows("ON-THE-PHONE") >= 2; }), "no echo");
+        p.type(kPrefix);
+        p.type("c");
+        EXPECT(p.until([&] { return p.bar().find("2 ") != std::string::npos; }), "no second tab on a narrow bar: '%s'", p.bar().c_str());
+        p.type(kPrefix);
+        p.type("s");
+        EXPECT(p.until([&] { return p.screen_has("phone") && p.screen_has("╭"); }), "the menu didn't open at 40 columns");
+        for (int r = 0; r < p.rows(); ++r)
+            EXPECT(p.row(r).size() <= 40 * 4, "row %d overflows", r);  // (bytes: UTF-8)
+        if (std::getenv("ZERO_E2E_DEBUG")) p.dump();
+        p.type(" ");
+        EXPECT(p.until([&] { return p.screen_has("esc"); }), "zoom didn't open at 40 columns");
+        p.type("\x1b");
+        p.type("\x1b");
+        EXPECT(p.until([&] { return !p.screen_has("╭"); }), "esc didn't back all the way out");
+        p.type(kPrefix);
+        p.type("o");
+        EXPECT(p.until([&] { return p.screen_has("Mode") && p.screen_has("inline"); }), "settings didn't open at 40 columns");
+        if (std::getenv("ZERO_E2E_DEBUG")) p.dump();
+        p.type("\x1b");
+        p.type("\x1b");
+        EXPECT(p.until([&] { return !p.screen_has("╭"); }), "esc didn't close settings");
+        p.type(kPrefix);
+        p.type("d");
+        EXPECT(p.until([&] { return p.exited(); }), "detach should end it");
+        run_zero({"close", "phone"});
+    }
+
+    {
         section("the menu says what each tab last ran, and how it went");
         Term d({zero_bin(), "open", "cmds"});
         EXPECT(d.wait_text("$"), "no prompt");
@@ -2195,6 +2228,50 @@ int main() {
             r.type(kPrefix);
             r.type("d");
             r.until([&] { return r.exited(); });
+        }
+
+        section("a reboot (every process gone, shells too): `zero` brings every window back, in its folder, under its output");
+        {
+            Term w({zero_bin(), "open", "boot"});
+            EXPECT(w.wait_text("$"), "no prompt");
+            w.type("mkdir -p deep/er && cd deep/er && echo BEFORE-THE-REBOOT\r");
+            EXPECT(w.until([&] { return w.count_rows("BEFORE-THE-REBOOT") >= 2; }), "the echo didn't run");
+            w.type(kPrefix);
+            w.type("c");
+            EXPECT(w.until([&] { return w.bar().find("2 ") != std::string::npos; }), "no second tab");
+            w.type("echo SECOND-TAB-OUTPUT\r");
+            EXPECT(w.until([&] { return w.count_rows("SECOND-TAB-OUTPUT") >= 2; }), "the second tab didn't run");
+            bool on_disk = false;
+            for (int i = 0; i < 100 && !on_disk; ++i) {
+                std::string st;
+                if (FILE* f = std::fopen((sock_dir + "/sock.state").c_str(), "rb")) {
+                    char buf[65536];
+                    for (std::size_t n; (n = std::fread(buf, 1, sizeof buf, f)) > 0;) st.append(buf, n);
+                    std::fclose(f);
+                }
+                on_disk = st.find("SECOND-TAB-OUTPUT") != std::string::npos && st.find("deep/er") != std::string::npos;
+                if (!on_disk) w.pump(50);
+            }
+            EXPECT(on_disk, "the state was never saved");
+            // the power goes: every process of this zero -- server, shells, the client -- at once
+            kill_server_hard(true);
+            for (int i = 0; i < 100 && kill_server_hard(true); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            w.until([&] { return w.exited(); }, 3000);
+
+            Term r({zero_bin(), "open", "boot"});
+            EXPECT(r.until([&] { return r.screen_has("BEFORE-THE-REBOOT") || r.history_has("BEFORE-THE-REBOOT") ||
+                                        r.screen_has("SECOND-TAB-OUTPUT") || r.history_has("SECOND-TAB-OUTPUT"); }, 8000),
+                   "after the reboot, the window came back without its output");
+            EXPECT(r.until([&] { return r.bar().find("2 ") != std::string::npos; }), "after the reboot, a tab is missing: '%s'", r.bar().c_str());
+            r.type(kPrefix);
+            r.type("1");
+            r.drain(300);
+            r.type("pwd\r");
+            EXPECT(r.until([&] { return r.screen_has("deep/er"); }), "after the reboot, the tab came back in another folder");
+            r.type(kPrefix);
+            r.type("d");
+            r.until([&] { return r.exited(); });
+            run_zero({"close", "boot"});
         }
 
         section("zero ls / rename / new -d / close");

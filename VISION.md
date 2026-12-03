@@ -256,7 +256,9 @@ back, each tab a fresh shell in its folder under its old output.
 
 - Every law above has e2e tests that drive the real binary in a pty against
   a real terminal model (`tests/e2e.cpp`) — including killing programs,
-  killing zero, killing the server, and checking the terminal afterwards.
+  killing zero, killing the server, a cold start with every process gone
+  (as after a reboot), a 40-column phone over ssh, and checking the
+  terminal afterwards. CI runs them on every push.
 - The invisible test is a test: inline sections check the terminal's own
   scrollback holds the output (and never the bar), that opening the menu,
   switching tabs, resizing and leaving clear nothing, that the mouse and

@@ -694,15 +694,21 @@ Element settings_view(const PanelView& v, int inner_w, int rows) {
             while (static_cast<int>(col_.size()) < body_h) col_.push_back(blank(side_w, c::mantle));
             nav = vstack().width(m::Dimension::fixed(side_w)).bg(col(c::mantle))(std::move(col_));
         } else {
+            // a row of tabs: their short names if they fit, else icons (the current one named)
+            int need = 0;
+            for (std::size_t s = 0; s < ss.size(); ++s) need += text_width(ss[s].short_title) + 3 + (badge(s).first.empty() ? 0 : 3);
+            const bool icons = need > inner_w;
             std::vector<Element> k;
             for (std::size_t s = 0; s < ss.size(); ++s) {
                 const Target t{Hit::setting_section, static_cast<int>(s)};
                 const bool on = static_cast<int>(s) == cur_sec, h = hov(t);
-                const auto [b, bfg] = badge(s);
-                k.push_back(span(" " + ss[s].short_title + (b.empty() ? "" : " ") + " ",
+                const auto b = badge(s);
+                const std::string label = icons && !on ? ss[s].icon : icons ? ss[s].icon + " " + ss[s].short_title : ss[s].short_title;
+                k.push_back(span(" " + label + (b.first.empty() ? "" : " ") + " ",
                                  ink(on ? c::crust : h ? c::text : c::subtext0, on ? acc : h ? c::surface1 : c::mantle, on), t));
-                if (!b.empty()) k.push_back(span(b, ink(on ? c::crust : bfg, on ? acc : c::mantle, true), t));
-                k.push_back(span(" ", ink(c::text, c::mantle)));
+                if (!b.first.empty()) k.push_back(span(icons ? b.first.substr(0, b.first.find_first_of("0123456789")) : b.first,
+                                                       ink(on ? c::crust : b.second, on ? acc : c::mantle, true), t));
+                if (!icons) k.push_back(span(" ", ink(c::text, c::mantle)));
             }
             k.push_back(spacer(c::mantle));
             nav = cell_box(inner_w, c::mantle, std::move(k));
@@ -1190,7 +1196,7 @@ Canvas panel(const PanelView& v, int width, int height) {
         if (L.stacked) body = vstack().grow(1).bg(col(c::base))(std::move(list_col), spacer(c::base));
         else body = hstack().grow(1).bg(col(c::base))(std::move(list_col), spacer(c::base));
     } else {
-        const int name_w = std::clamp(list_w / 5, 8, 18), act_w = std::clamp(list_w / 4, 8, 26), age_w = 5;
+        const int name_w = std::clamp(list_w / 5, list_w < 50 ? 6 : 8, 18), act_w = std::clamp(list_w / 4, 8, 26), age_w = 5;
 
         std::vector<Element> lrows;
         for (int r = 0; r < L.list_rows; ++r) {
@@ -1316,9 +1322,16 @@ Canvas panel(const PanelView& v, int width, int height) {
             } else {
                 const bool last = it.tab + 1 == static_cast<int>(w.tabs.size());
                 const bool cur = this_window && tab->id == v.current_tab;
-                // when it's tight, the folder matters more than the status
-                const bool show_act = list_w - (7 + 3 + name_w + 1 + act_w + 1) - 2 - age_w - 1 - tools_w >= 12;
-                const int cwd_w = std::max(0, list_w - (7 + 3 + name_w + 1 + (show_act ? act_w + 1 : 0)) - 2 - age_w - 1 - tools_w);
+                // when it's tight, the folder matters more than the status -- but a
+                // folder cut to a few letters says nothing: then the status takes it
+                bool show_act = list_w - (7 + 3 + name_w + 1 + act_w + 1) - 2 - age_w - 1 - tools_w >= 12;
+                int cwd_w = std::max(0, list_w - (7 + 3 + name_w + 1 + (show_act ? act_w + 1 : 0)) - 2 - age_w - 1 - tools_w);
+                int my_act_w = act_w;
+                if (cwd_w < 8) {
+                    show_act = true;
+                    my_act_w = std::max(4, list_w - (7 + 3 + name_w + 1) - 1 - age_w - 1 - tools_w);
+                    cwd_w = -2;
+                }
                 // a running command: how long so far; otherwise when it last spoke
                 const bool timing = tab->running && tab->started_ms > 0 && v.now_ms > tab->started_ms;
                 const std::string age = timing ? took(v.now_ms - tab->started_ms) : ago(tab->active_ms, v.now_ms);
@@ -1327,11 +1340,11 @@ Canvas panel(const PanelView& v, int width, int height) {
                 k.push_back(cell_box(name_w + 1, rb, {span(fit(tab->label, name_w), ink(cur ? c::green : c::text, rb, cur))}));
                 if (show_act) {
                     const Status st = status_of(*tab);
-                    k.push_back(cell_box(act_w + 1, rb,
+                    k.push_back(cell_box(my_act_w + 1, rb,
                                          {span(st.glyph + " ", ink(st.fg, rb, true)),
-                                          span(fit(st.text, act_w - text_width(st.glyph) - 1), ink(st.fg == c::overlay1 ? c::overlay1 : c::subtext1, rb))}));
+                                          span(fit(st.text, my_act_w - text_width(st.glyph) - 1), ink(st.fg == c::overlay1 ? c::overlay1 : c::subtext1, rb))}));
                 }
-                k.push_back(cell_box(cwd_w + 2, rb, {span(fit_path(pretty_cwd(tab->cwd), cwd_w), ink(c::blue, rb))}));
+                if (cwd_w >= 0) k.push_back(cell_box(cwd_w + 2, rb, {span(fit_path(pretty_cwd(tab->cwd), cwd_w), ink(c::blue, rb))}));
                 k.push_back(cell_box(age_w, rb, {spacer(rb), span(age, ink(timing ? c::yellow : c::overlay0, rb))}));
                 k.push_back(spacer(rb));
             }
