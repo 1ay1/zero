@@ -550,7 +550,9 @@ std::vector<proto::Run> runs_of(const Screen& s, std::span<const Cell> row, int 
         if (cell.spacer()) continue;
         const std::uint32_t fg = rgb_of(cell.pen.fg), bg = rgb_of(cell.pen.bg);
         const std::uint8_t at = attr_of(cell.pen);
-        if (runs.empty() || runs.back().fg != fg || runs.back().bg != bg || runs.back().attr != at) runs.push_back({{}, fg, bg, at});
+        const std::string_view link = s.link_uri(cell.link);
+        if (runs.empty() || runs.back().fg != fg || runs.back().bg != bg || runs.back().attr != at || runs.back().link != link)
+            runs.push_back({{}, fg, bg, at, std::string(link)});
         append_utf8(runs.back().text, cell.cp < 0x20 ? U' ' : cell.cp);
         for (char32_t mk : s.marks_of(cell)) append_utf8(runs.back().text, mk);
     }

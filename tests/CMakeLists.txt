@@ -10,6 +10,10 @@ add_executable(zero_tests
     ${PROJECT_SOURCE_DIR}/src/client/outer.cpp
 )
 target_link_libraries(zero_tests PRIVATE zero_core zero_ui)
+# maya ships LTO bytecode; mold only reads it through GCC's plugin when the
+# first object it pulls is bytecode too, which a test that reaches maya only
+# through zero_ui isn't. The GNU linker always loads the plugin.
+target_link_options(zero_tests PRIVATE -fuse-ld=bfd)
 add_test(NAME zero_tests COMMAND zero_tests)
 set_tests_properties(zero_tests PROPERTIES TIMEOUT 60)
 

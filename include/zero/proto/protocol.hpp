@@ -58,7 +58,7 @@ struct FocusPane { std::int8_t dir = 0; };              // 0 left, 1 right, 2 up
 struct ClosePane {};
 struct ZoomPane  {};                                     // the focused pane fills the tab (again: back)
 struct ResizePane { std::int8_t dir = 0; };             // the focused pane's border that way moves that way (0 ← 1 → 2 ↑ 3 ↓)
-struct PaneMouse { std::int32_t b = 0, x = 0, y = 0; bool release = false; };  // SGR, 1-based, in my tab's area
+struct PaneMouse { std::int32_t b = 0, x = 0, y = 0; bool release = false; std::uint32_t seq = 0; };  // SGR, 1-based, in my tab's area; seq: the press's (echoed in PaneSelect)
 // Show the tab's history, `offset` rows up. With `find`: highlight it in
 // view, and with dir +1 (older) / -1 (newer) jump to the next match from
 // row `from` (-1: from the bottom of the view, inclusive -- search as you type).
@@ -80,6 +80,7 @@ struct Run {
     std::string text;
     std::uint32_t fg = kDefaultColor, bg = kDefaultColor;
     std::uint8_t attr = 0;
+    std::string link;  // the OSC 8 hyperlink these cells carry, if any (history views)
 };
 /// What a tab's screen shows right now: its rows (trailing blanks trimmed)
 /// and where the cursor is. Sent only to terminals with the panel open.
@@ -156,7 +157,7 @@ struct HistoryView {
 struct Wheel { std::int32_t delta = 0; };
 /// A left press in a pane whose program doesn't use the mouse (or with
 /// shift): select there, within the pane's rectangle (0-based, in the tab's area).
-struct PaneSelect { std::int32_t x = 0, y = 0, w = 0, h = 0; };
+struct PaneSelect { std::int32_t x = 0, y = 0, w = 0, h = 0; std::uint32_t seq = 0; };
 
 using ServerMsg = std::variant<Attached, Output, Windows, Notice, Bye, HistoryView, Wheel, PaneSelect>;
 

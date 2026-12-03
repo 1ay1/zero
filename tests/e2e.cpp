@@ -13,6 +13,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <mutex>
 #include <poll.h>
 #include <string>
 #include <thread>
@@ -290,19 +291,20 @@ void network_up() { std::filesystem::remove(sock_dir + "/net-down"); }
 
 /// SIGKILL the test's zero server (found by its ZERO_SOCKET), as a crash or
 /// a power cut would: no goodbye, no last save.
-bool kill_server_hard() {
+bool kill_server_hard(bool everything = false) {
     const std::string want = "ZERO_SOCKET=" + sock_dir + "/sock";
     bool killed = false;
     for (const auto& e : std::filesystem::directory_iterator("/proc")) {
         const std::string pid = e.path().filename();
         if (pid.empty() || pid.find_first_not_of("0123456789") != std::string::npos) continue;
+        if (std::stoi(pid) == ::getpid()) continue;
         std::string cmd, env;
         if (FILE* f = std::fopen(("/proc/" + pid + "/cmdline").c_str(), "r")) {
             char buf[512];
             cmd.assign(buf, std::fread(buf, 1, sizeof buf, f));
             std::fclose(f);
         }
-        if (cmd.find("server") == std::string::npos || cmd.find("zero") == std::string::npos) continue;
+        if (!everything && (cmd.find("server") == std::string::npos || cmd.find("zero") == std::string::npos)) continue;
         if (FILE* f = std::fopen(("/proc/" + pid + "/environ").c_str(), "r")) {
             char buf[65536];
             env.assign(buf, std::fread(buf, 1, sizeof buf, f));
@@ -329,7 +331,39 @@ int run_zero(std::vector<std::string> args, std::string* out = nullptr) {
     return 0;
 }
 
-void section(const char* name) { std::printf("\x1b[1m▸ %s\x1b[0m\n", name); }
+// Each section has a time limit. Past it, the watchdog says which section
+// hung and for how long, stops every process this run started (they all
+// carry its ZERO_SOCKET), and fails the run -- never a silent hang.
+std::mutex wd_mu;
+const char* wd_section = "(start)";
+steady_clock::time_point wd_since = steady_clock::now();
+constexpr auto kSectionLimit = std::chrono::seconds(45);
+
+void section(const char* name) {
+    std::lock_guard lk(wd_mu);
+    const auto now = steady_clock::now();
+    const auto took = duration_cast<milliseconds>(now - wd_since).count();
+    if (std::getenv("ZERO_E2E_TIMES")) std::printf("  (%lld ms)\n", static_cast<long long>(took));
+    wd_section = name;
+    wd_since = now;
+    std::printf("\x1b[1m▸ %s\x1b[0m\n", name);
+    std::fflush(stdout);
+}
+
+void start_watchdog() {
+    std::thread([] {
+        for (;;) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(500));
+            std::lock_guard lk(wd_mu);
+            if (steady_clock::now() - wd_since < kSectionLimit) continue;
+            std::fprintf(stderr, "\x1b[31mHUNG\x1b[0m in section “%s” for %llds: stopping this run's processes\n", wd_section,
+                         static_cast<long long>(std::chrono::duration_cast<std::chrono::seconds>(kSectionLimit).count()));
+            std::fflush(stderr);
+            kill_server_hard(true);
+            std::_Exit(3);
+        }
+    }).detach();
+}
 
 }  // namespace
 
@@ -342,6 +376,7 @@ int main() {
         ::chmod((sock_dir + "/opener").c_str(), 0755);
     }
     std::signal(SIGPIPE, SIG_IGN);
+    start_watchdog();
     const auto t_start = steady_clock::now();
 
     {
@@ -495,6 +530,14 @@ int main() {
                 if (a.row(k).starts_with("alpha beta gamma")) r2 = k;
             EXPECT(r2 >= 0 && lit(r2, bc - 1), "the selection didn't stay on its word after output (row %d → %d)", r, r2);
             EXPECT(r2 >= 0 && !lit(r2, 0), "the selection grew");
+            // shift+right twice: the word's end moves on (" g"), ↵ copies "beta g"
+            a.clear_raw();
+            a.type("\x1b[1;2C");
+            a.type("\x1b[1;2C");
+            a.type("\r");
+            EXPECT(a.until([&] { return a.raw().find("\x1b]52;c;") != std::string::npos; }), "shift+arrows then ↵ didn't copy");
+            EXPECT(a.raw().find("\x1b]52;c;YmV0YSBn") != std::string::npos, "shift+arrows copied the wrong text: %s",
+                   a.raw().substr(a.raw().rfind("\x1b]52;c;") == std::string::npos ? 0 : a.raw().rfind("\x1b]52;c;") + 7, 24).c_str());
             a.type("x\x7f");  // typing ends it
             a.drain(150);
             EXPECT(r2 < 0 || !lit(r2, bc - 1), "typing didn't clear the selection");
@@ -548,6 +591,42 @@ int main() {
             }
             EXPECT(got.find("https://example.com/x") != std::string::npos, "ctrl+click didn't open the link: '%s'", got.c_str());
             a.drain();
+        }
+
+        section("scrolled back, an OSC 8 hyperlink (link text, not a URL) underlines and opens too");
+        {
+            std::remove((sock_dir + "/opened").c_str());
+            a.type("printf '\\033]8;;https://zero.example/doc\\033\\\\click here\\033]8;;\\033\\\\\\n'; for i in $(seq 1 40); do echo fill$i; done\r");
+            EXPECT(a.until([&] { return a.screen_has("fill40"); }), "no output");
+            a.drain();
+            for (int k = 0; k < 16; ++k) a.type("\x1b[<64;10;3M");
+            EXPECT(a.until([&] { for (int k = 0; k < a.rows(); ++k) if (a.row(k).starts_with("click here")) return true; return false; }, 3000),
+                   "the link's line didn't come into view");
+            a.drain(150);
+            int u = -1;
+            for (int k = 0; k < a.rows(); ++k)
+                if (a.row(k).starts_with("click here")) u = k;
+            const std::string uy = std::to_string(u + 1);
+            a.clear_raw();
+            a.type("\x1b[<35;3;" + uy + "M");
+            EXPECT(a.until([&] { return (a.cells(u)[2].pen.attr & toe::term::Attr::Underline) != toe::term::Attr::None; }),
+                   "hovering the hyperlink in scrollback didn't underline it");
+            a.type("\x1b[<16;3;" + uy + "M");
+            a.type("\x1b[<16;3;" + uy + "m");
+            std::string got;
+            for (int k = 0; k < 40 && got.empty(); ++k) {
+                a.pump(50);
+                if (FILE* f = std::fopen((sock_dir + "/opened").c_str(), "r")) {
+                    char buf[256];
+                    got.assign(buf, std::fread(buf, 1, sizeof buf, f));
+                    std::fclose(f);
+                }
+            }
+            EXPECT(got == "https://zero.example/doc", "ctrl+click on the hyperlink opened '%s'", got.c_str());
+            a.type("\x1b");
+            EXPECT(a.until([&] { return !a.screen_has("lines up"); }), "esc didn't return");
+            a.type("clear\r");
+            a.drain(300);
         }
 
         section("the menu is a stage: the selected tab across the window, the list floating; closes cleanly");
@@ -1204,16 +1283,25 @@ int main() {
             p.click(c, 6);
             EXPECT(p.until([&] { return std::abs(p.column_of(5, "│") - 50) <= 1; }), "double-click didn't even the split (%d)", p.column_of(5, "│"));
         }
-        // double-click a pane: it fills the tab; again: back
-        p.click(10, 3);
-        p.drain(450);
-        p.click(10, 3);
-        p.click(10, 3);
-        EXPECT(p.until([&] { return p.column_of(5, "│") == 0 && p.column_of(15, "│") == 0; }), "double-click didn't zoom the pane");
-        p.drain(450);
-        p.click(10, 3);
-        p.click(10, 3);
-        EXPECT(p.until([&] { return p.column_of(5, "│") > 0; }), "double-click again didn't unzoom");
+        // double-click in a pane: the word (as in any terminal), never past the pane; ⌃B z zooms it
+        {
+            p.drain(450);
+            const int r = p.find_row("LEFT-PANE");
+            const int c = p.column_of(r, "LEFT-PANE") + 2;
+            p.clear_raw();
+            p.click(c, r + 1);
+            p.click(c, r + 1);
+            EXPECT(p.until([&] { return p.raw().find("\x1b]52;c;") != std::string::npos; }), "double-click in a pane didn't select");
+            const auto at = p.raw().rfind("\x1b]52;c;") + 7;
+            const std::string b64 = p.raw().substr(at, p.raw().find_first_of("\x1b\a", at) - at);
+            EXPECT(b64 == "TEVGVC1QQU5F", "double-click copied %s, not the word LEFT-PANE", b64.c_str());
+        }
+        p.type(kPrefix);
+        p.type("z");
+        EXPECT(p.until([&] { return p.column_of(5, "│") == 0 && p.column_of(15, "│") == 0; }), "⌃B z didn't zoom the pane");
+        p.type(kPrefix);
+        p.type("z");
+        EXPECT(p.until([&] { return p.column_of(5, "│") > 0; }), "⌃B z again didn't unzoom");
         // the menu previews a split tab whole: its panes and the border between them
         p.type(kPrefix);
         p.type("s");
@@ -1362,6 +1450,16 @@ int main() {
             EXPECT(h.until([&] { return box_row().find("windows ·") != std::string::npos; }, 6000),
                    "box never answered: '%s'", box_row().c_str());
             EXPECT(h.until([&] { return h.screen_has("╰ ▢ ") || h.screen_has("│ ▢ "); }), "box's windows aren't listed under it");
+            {  // select box's window: its tab is a card, with that tab's last lines in it
+                const int b = h.find_row("⇄ box");
+                int r = -1;
+                for (int k = b + 1; b >= 0 && k < h.rows() && r < 0; ++k)
+                    if (h.row(k).find("▢ far") != std::string::npos) r = k;
+                if (r >= 0) h.type("\x1b[<35;" + std::to_string(h.column_of(r, "far") + 1) + ";" + std::to_string(r + 1) + "M");
+                EXPECT(h.until([&] { return h.screen_has("⇄ far") && h.screen_has("@ box") && h.screen_has("FAR-AWAY"); }, 3000),
+                       "box's window isn't shown as cards with its screen");
+                if (!h.screen_has("⇄ far")) h.dump();
+            }
             if (std::getenv("ZERO_E2E_DEBUG")) h.dump();
             h.type("/far");
             EXPECT(h.until([&] { return h.screen_has(" find ") && h.screen_has("on box"); }), "find doesn't offer box's windows");
@@ -1411,6 +1509,36 @@ int main() {
         d.click(d.column_of(r, "CARD-ONE") + 1, r + 1);
         EXPECT(d.until([&] { return !d.screen_has("Detach"); }), "clicking a card didn't open it");
         EXPECT(d.until([&] { return d.screen_has("CARD-ONE") && !d.screen_has("CARD-THREE"); }), "the card's tab isn't the one shown");
+        // many tabs: the cards stay readable, the rest are named on a "+N more" card
+        for (int k = 0; k < 9; ++k) {
+            const std::string want = std::to_string(k + 4) + " ";
+            d.type(kPrefix);
+            d.type("c");
+            d.until([&] { return d.bar().find(want) != std::string::npos; }, 2000);
+            d.drain(100);
+        }
+        EXPECT(d.until([&] { return d.bar().find("12") != std::string::npos || d.bar().find("›") != std::string::npos; }), "12 tabs: '%s'", d.bar().c_str());
+        d.type(kPrefix);
+        d.type("s");
+        EXPECT(d.until([&] { return d.screen_has("Detach"); }), "menu didn't open");
+        {  // up to the window's own row: ↑ until it shows the window's cards
+            d.drain(200);
+            if (std::getenv("ZERO_E2E_DEBUG")) d.dump();
+            for (int k = 0; k < 14 && !d.screen_has("click a tab to open it"); ++k) {
+                const std::string before = d.screen_text();
+                d.type("\x1b[A");
+                d.until([&] { return d.screen_text() != before; }, 1500);  // (each move redraws: wait for it, slow builds too)
+            }
+        }
+        EXPECT(d.until([&] { return d.screen_has("click a tab to open it") && d.screen_has("╭─ 12  "); }, 6000),
+               "12 tabs on a 120×35 terminal: every one should get a card");
+        if (!d.screen_has("╭─ 12  ")) d.dump();
+        // a smaller terminal: the cards stay readable, the rest are named on a "+N more" card
+        d.resize(90, 24);
+        EXPECT(d.until([&] { return d.screen_has("click a tab to open it") && d.screen_has(" more"); }, 3000), "12 tabs, small: no '+N more' card");
+        if (!d.screen_has(" more")) d.dump();
+        d.type("\x1b");
+        EXPECT(d.until([&] { return !d.screen_has("Detach"); }), "menu didn't close");
         d.type(kPrefix);
         d.type("d");
         EXPECT(d.until([&] { return d.exited(); }), "detach should end it");

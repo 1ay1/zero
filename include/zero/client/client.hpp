@@ -121,6 +121,8 @@ struct Client {
         bool sel_moved = false;          // this press has become a drag (one cell isn't a selection)
         // panes: the server says where a press may select (PaneSelect); until it does, where it went
         bool pane_down = false;          // the left button is held (in split mode)
+        std::uint32_t pane_seq = 0;      // the latest left press's number (PaneSelect answers it)
+        bool pane_up = false;            // ...let go before the answer came (select, then finish at once)
         int pane_px = -1, pane_py = -1;  // where it was pressed (0-based)
         int pane_lx = -1, pane_ly = -1;  // where the pointer is now
         int pane_top = 0, pane_bottom = 0;  // the selecting pane's rows

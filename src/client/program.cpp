@@ -84,7 +84,19 @@ std::vector<ui::Machine> machine_rows(const Model& m) {
                     std::string d = std::to_string(w.tabs) + (w.tabs == 1 ? " tab" : " tabs");
                     d += w.clients ? " · open" : " · waiting";
                     if (w.active_ms) d += " · " + ago_text(w.active_ms);
-                    mc.windows.push_back({w.name, d, w.tabs_text});
+                    ui::RemoteWin rw{w.name, d, w.tabs_text, {}};
+                    std::uint32_t id = 1;
+                    for (const auto& t : w.tab_info) {
+                        proto::TabInfo ti;
+                        ti.id = id++;
+                        ti.label = t.label;
+                        ti.cwd = t.cwd;
+                        ti.active_ms = 0;
+                        for (const auto& line : t.lines) ti.screen.rows.push_back({proto::Run{line}});
+                        ti.screen.cols = 80;
+                        rw.cards.push_back(std::move(ti));
+                    }
+                    mc.windows.push_back(std::move(rw));
                 }
             }
         }
@@ -314,7 +326,16 @@ void refresh_found(Model& m);
 
 /// How many list rows the menu shows, for `items` rows of it.
 int list_rows(const Model& m, int items) {
-    if (m.staged) return std::max(1, ui::stage_card(m.outer.full().cols, m.panel_h, items).h - 3);
+    if (m.staged) {
+        // a window's row selected: its cards take the room, the list is compact (as ui::staged draws it)
+        bool compact = false;
+        if (m.mode == PanelMode::list && !m.zoom) {
+            const auto its = ui::panel_items(m.windows, machine_rows(m));
+            if (m.selected >= 0 && m.selected < static_cast<int>(its.size()))
+                compact = its[static_cast<std::size_t>(m.selected)].tab < 0;
+        }
+        return std::max(1, ui::stage_card(m.outer.full().cols, m.panel_h, items, compact).h - 3);
+    }
     return ui::panel_list_rows(m.panel_h, m.outer.full().cols, items);
 }
 
@@ -1653,6 +1674,17 @@ Outer::Span hv_word(const Model& m, int y, int c) {
 /// A URL in the view's text under (y, c): http(s)://, file://, mailto:.
 std::optional<Outer::Link> hv_link(const Model& m, int y, int c) {
     if (!m.hview) return std::nullopt;
+    if (y >= 0 && y < static_cast<int>(m.hview->shot.rows.size())) {  // an OSC 8 hyperlink there: the run that carries it
+        int col = 0;
+        for (const auto& run : m.hview->shot.rows[static_cast<std::size_t>(y)]) {
+            const int w = ui::text_width(run.text);
+            if (!run.link.empty() && c >= col && c < col + w) {
+                const int r = y - m.hview->offset;
+                return Outer::Link{run.link, {r, col, r, col + w - 1}};
+            }
+            col += w;
+        }
+    }
     const auto cells = hv_cells(m, y);
     const int n = static_cast<int>(cells.size());
     if (c < 0 || c >= n) return std::nullopt;
@@ -2122,16 +2154,24 @@ void live_mouse(Model& m, const Mouse& ev, std::string& out, Fx& fx) {
         if (ev.press()) fx.out += clear_selection(m);
         // a left press may become a selection (the server answers PaneSelect): note where
         if (ev.press() && ev.button() == 0) {
+            const bool again = m.now_ms - m.last_click_ms < 400 && std::abs(x0 - m.last_click_x) <= 1 && y0 == m.last_click_y;
+            m.clicks = again ? m.clicks % 3 + 1 : 1;
+            m.last_click_ms = m.now_ms;
+            m.last_click_x = x0;
+            m.last_click_y = y0;
             m.pane_down = true;
+            m.pane_up = false;
+            ++m.pane_seq;
             m.pane_px = m.pane_lx = x0;
             m.pane_py = m.pane_ly = y0;
             m.sel_anchor.block = ev.alt();
         } else if (ev.motion() && !ev.buttons_up()) {
             m.pane_lx = x0, m.pane_ly = y0;
         } else if (ev.release || ev.buttons_up()) {
+            if (m.pane_down) m.pane_up = true;  // (the answer may still be on its way)
             m.pane_down = false;
         }
-        fx.send(proto::PaneMouse{ev.b, ev.x, ev.y, ev.release});
+        fx.send(proto::PaneMouse{ev.b, ev.x, ev.y, ev.release, m.pane_seq});
         return;
     }
 
@@ -2359,6 +2399,37 @@ void live_input(Model& m, std::string_view input, Fx& fx) {
             m.resize_until = m.now_ms + 800;
             i += 6;
             continue;
+        }
+        // A selection on screen (made with the mouse): shift+arrows move its end,
+        // shift+home/end along the line, ↵ copies -- as in an editor. With no
+        // selection those keys are the program's, untouched.
+        if (!m.in_paste && m.selected_any && !m.selecting && !m.sel.block && m.sel.right < 0) {
+            struct Move {
+                std::string_view seq;
+                int dr, dc;
+            };
+            static constexpr Move moves[] = {{"\x1b[1;2A", -1, 0}, {"\x1b[1;2B", 1, 0},       {"\x1b[1;2D", 0, -1},
+                                             {"\x1b[1;2C", 0, 1},  {"\x1b[1;2H", 0, -99999}, {"\x1b[1;2F", 0, 99999}};
+            if (const auto mv = std::ranges::find_if(moves, [&](const Move& x) { return rest.starts_with(x.seq); }); mv != std::end(moves)) {
+                // forward keys move the end, backward ones the start (the selection's own direction isn't known after a click)
+                const bool head_last = mv->dr > 0 || mv->dc > 0;
+                int r = head_last ? m.sel.r1 : m.sel.r0, c = head_last ? m.sel.c1 : m.sel.c0;
+                r = std::clamp(r + mv->dr, 0, sel_last_row(m));
+                c = std::clamp(c + mv->dc, 0, m.outer.full().cols - 1);
+                const Outer::Span a = head_last ? Outer::Span{m.sel.r0, m.sel.c0, m.sel.r0, m.sel.c0} : Outer::Span{m.sel.r1, m.sel.c1, m.sel.r1, m.sel.c1};
+                m.sel_anchor = a;
+                m.clicks = 1;
+                paint_sel(m, ordered(a, {r, c, r, c}), fx);
+                i += mv->seq.size();
+                continue;
+            }
+            if (rest.starts_with("\r")) {  // ↵: copy it (and the key isn't the program's)
+                m.selecting = true;
+                finish_selection(m, fx);
+                fx.out += clear_selection(m);
+                ++i;
+                continue;
+            }
         }
         // Mouse reports are always zero's (it holds the mouse in SGR).
         if (!m.in_paste && rest.starts_with("\x1b[<")) {
@@ -2703,17 +2774,27 @@ Cmd Client::update(Model& m, FromServer f) {
                 if (m.outer.fullscreen() && !m.open) scroll_by(m, msg.delta, fx);
             } else if constexpr (std::is_same_v<T, proto::PaneSelect>) {
                 // the press in that pane selects: from where it was, to where the pointer is now
-                if (!m.split || m.open || m.history || !m.pane_down || msg.w <= 0 || msg.h <= 0) return;
+                if (!m.split || m.open || m.history || msg.seq != m.pane_seq || !(m.pane_down || m.pane_up) || msg.w <= 0 || msg.h <= 0) return;
+                const bool released = m.pane_up;
+                m.pane_up = false;
                 const int right = msg.x + msg.w - 1;
                 m.pane_top = msg.y;
                 m.pane_bottom = std::min(msg.y + msg.h - 1, m.outer.program_size().rows - 1);
                 const int r = std::clamp(m.pane_py, m.pane_top, m.pane_bottom), c = std::clamp(m.pane_px, msg.x, right);
-                m.clicks = 1;
-                m.sel_anchor = {r, c, r, c, m.sel_anchor.block, msg.x, right};
+                m.sel_anchor = {r, c, r, c, m.sel_anchor.block && m.clicks == 1, msg.x, right};
                 m.sel_pushed = m.outer.pushed_rows();
                 m.selecting = true;
                 m.sel_moved = false;
                 m.pane_down = false;
+                if (m.clicks > 1) {  // a word (double) or the pane's line (triple), never past its edges
+                    Outer::Span u = m.clicks == 2 ? unit_at(m, r, c) : Outer::Span{r, msg.x, r, right};
+                    u.c0 = std::clamp(u.c0, msg.x, right);
+                    u.c1 = std::clamp(u.c1, msg.x, right);
+                    u.r0 = u.r1 = r;
+                    u.left = msg.x;
+                    u.right = right;
+                    paint_sel(m, u, fx);
+                }
                 if (m.pane_lx != m.pane_px || m.pane_ly != m.pane_py) {  // it moved meanwhile: catch up
                     Mouse ev;
                     ev.b = 32;
@@ -2722,6 +2803,7 @@ Cmd Client::update(Model& m, FromServer f) {
                     std::string none;
                     live_mouse(m, ev, none, fx);
                 }
+                if (released) finish_selection(m, fx);  // it was let go already: copy what it took
             } else if constexpr (std::is_same_v<T, proto::HistoryView>) {
                 if (!m.history || m.open) return;  // back to live meanwhile
                 m.hist_inflight = false;

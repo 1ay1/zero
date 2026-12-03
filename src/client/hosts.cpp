@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <utility>
 #include <sys/stat.h>
 
 namespace zero::client {
@@ -92,6 +93,26 @@ std::vector<RemoteWindow> parse_remote(std::string_view tsv) {
             std::string cwd{f[3]};
             if (home && *home && cwd.starts_with(home)) cwd = "~" + cwd.substr(std::string_view(home).size());
             out.back().tabs_text.push_back(std::string(f[1]) + (cwd.empty() ? "" : "  " + cwd));
+            RemoteWindow::Tab t{std::string(f[1]), cwd, {}};
+            if (f.size() >= 5) {  // its last lines: "\n" between them, "\\" a backslash
+                std::string cur;
+                const std::string_view s = f[4];
+                for (std::size_t i = 0; i < s.size(); ++i) {
+                    if (s[i] == '\\' && i + 1 < s.size()) {
+                        if (s[i + 1] == 'n') {
+                            t.lines.push_back(std::exchange(cur, {}));
+                        } else {
+                            cur += s[i + 1];
+                        }
+                        ++i;
+                    } else {
+                        cur += s[i];
+                    }
+                }
+                if (!cur.empty() || !t.lines.empty()) t.lines.push_back(std::move(cur));
+                if (t.lines.size() > 12) t.lines.erase(t.lines.begin(), t.lines.end() - 12);
+            }
+            out.back().tab_info.push_back(std::move(t));
         }
     }
     return out;

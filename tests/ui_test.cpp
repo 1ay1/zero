@@ -4,6 +4,14 @@
 using zero::ui::fit_path;
 using zero::ui::text_width;
 
+TEST("stage_card: compact leaves the cards room, never collapses") {
+    const auto a = zero::ui::stage_card(120, 35, 16, false), b = zero::ui::stage_card(120, 35, 16, true);
+    CHECK(a.h >= 12 && a.y + a.h <= 35);
+    CHECK(b.h >= 7 && b.h < a.h && b.y > a.y);
+    const auto c = zero::ui::stage_card(120, 35, 2, true);
+    CHECK(c.h >= 7);
+}
+
 TEST("fit_path: the last folder survives, whatever the width") {
     CHECK(fit_path("~/Projects/zero", 40) == "~/Projects/zero");
     CHECK(fit_path("~/Projects/zero", 15) == "~/Projects/zero");

@@ -132,16 +132,38 @@ int list(bool tsv) {
     auto c = Conn::open(false);
     if (tsv) {
         // W  name  tabs  terminals-showing-it  last-active-ms
-        // T  label program cwd (one per tab, under its window)
+        // T  label program cwd  last-lines (its screen's last few lines, \n as "\n"; older readers ignore it)
         if (!c) return c.error() == "no server running" ? 0 : fail(c.error());
+        c->send(proto::Watch{true});  // (the listing then carries each tab's screen)
         auto s = c->sync();
         if (!s) return fail(s.error());
+        const auto tail = [](const proto::ScreenShot& sh) {
+            int last = static_cast<int>(sh.rows.size()) - 1;
+            const auto text = [&](int r) {
+                std::string t;
+                for (const auto& run : sh.rows[static_cast<std::size_t>(r)]) t += run.text;
+                while (!t.empty() && t.back() == ' ') t.pop_back();
+                return t;
+            };
+            while (last >= 0 && text(last).empty()) --last;
+            std::string out;
+            for (int r = std::max(0, last - 7); r <= last; ++r) {
+                std::string t = text(r).substr(0, 160);
+                for (char& ch : t)
+                    if (ch == '\t' || ch == '\r' || static_cast<unsigned char>(ch) < 0x20) ch = ' ';
+                std::string esc;
+                for (char ch : t) esc += ch == '\\' ? std::string("\\\\") : std::string(1, ch);
+                if (!out.empty()) out += "\\n";
+                out += esc;
+            }
+            return out;
+        };
         for (const auto& w : s->list) {
             std::int64_t active = 0;
             for (const auto& t : w.tabs) active = std::max(active, t.active_ms);
             std::printf("W\t%s\t%zu\t%u\t%lld\n", clean(w.name).c_str(), w.tabs.size(), w.clients, static_cast<long long>(active));
             for (const auto& t : w.tabs)
-                std::printf("T\t%s\t%s\t%s\n", clean(t.label).c_str(), clean(t.program).c_str(), clean(t.cwd).c_str());
+                std::printf("T\t%s\t%s\t%s\t%s\n", clean(t.label).c_str(), clean(t.program).c_str(), clean(t.cwd).c_str(), tail(t.screen).c_str());
         }
         return 0;
     }

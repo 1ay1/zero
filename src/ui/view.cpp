@@ -1146,12 +1146,13 @@ Canvas panel(const PanelView& v, int width, int height) {
 // over the bottom as a card with a shadow, and a pill at the top says what
 // you're looking at. Zoomed, the card steps away.
 
-CardRect stage_card(int width, int height, int items) {
+CardRect stage_card(int width, int height, int items, bool compact) {
     CardRect r;
     r.w = std::min(width, std::clamp(width * 7 / 10, 72, 100));
     const int want = items + 1 + 3;  // its rows, the "new window" row, borders and buttons
-    // as tall as it needs, up to 60% of the window: the stage keeps the top
-    r.h = std::min(height - 1, std::clamp(want, 7, std::max(7, height * 60 / 100)));
+    // as tall as it needs, up to 60% of the window (35% while a window's cards show above it)
+    const int cap = compact && height >= 20 ? height * 35 / 100 : height * 60 / 100;
+    r.h = std::min(height - 1, std::clamp(want, 7, std::max(7, cap)));
     r.x = (width - r.w) / 2;
     r.y = std::max(0, height - r.h - 1);  // a row of the stage under it, for the shadow
     return r;
@@ -1431,29 +1432,69 @@ namespace {
 /// `items` maps each card to its menu item (a click there opens it).
 void tab_grid(Canvas& cv, const proto::WindowInfo& w, const std::vector<int>& item_of, int x0, int y0, int W, int H,
               const Target& hover, std::int64_t now_ms, bool own, std::uint32_t own_tab, const proto::ScreenShot* here) {
-    const int n = static_cast<int>(w.tabs.size());
-    if (n == 0 || W < 12 || H < 4) return;
-    // the layout whose cards are biggest (by area), keeping them wider than tall and at least 16 wide
+    const int total = static_cast<int>(w.tabs.size());
+    if (total == 0 || W < 12 || H < 4) return;
+    constexpr int kMinW = 22, kMinH = 5;  // smaller and a card can't be read: show fewer, and say how many more
+    // how many cards fit at a readable size
+    int room = 0;
+    for (int k = 1; k <= total; ++k) {
+        const int cwk = (W - (k - 1) * 2) / k;
+        if (cwk < kMinW) break;
+        const int rmax = (H + 1) / (kMinH + 1);
+        room = std::max(room, std::min(total, k * std::max(rmax, 0)));
+    }
+    room = std::max(room, 1);
+    // which tabs get a card: all of them, or (too many) a run of them around the one shown / hovered
+    std::vector<int> picks;
+    const bool overflow = room < total;
+    const int slots = overflow ? std::max(1, room - 1) : total;  // (the last slot: "+N more")
+    {
+        int focus = 0;
+        for (int i = 0; i < total; ++i) {
+            if (w.tabs[static_cast<std::size_t>(i)].id == w.active) focus = i;
+            if (hover.hit == Hit::card && item_of[static_cast<std::size_t>(i)] == hover.index) focus = i;
+        }
+        const int start = std::clamp(focus - slots / 2, 0, std::max(0, total - slots));
+        for (int i = start; i < start + slots && i < total; ++i) picks.push_back(i);
+    }
+    const int n = static_cast<int>(picks.size()) + (overflow ? 1 : 0);
+    // the layout whose cards are biggest (by area), keeping them wider than tall and readable
     int cols = 1;
     long best = -1;
     for (int k = 1; k <= n; ++k) {
         const int rws = (n + k - 1) / k;
         const int cw = (W - (k - 1) * 2) / k, ch = std::min((H - (rws - 1)) / rws, cw / 2 + 3);
-        if (cw < 16 || ch < 4) continue;
+        if (cw < kMinW || ch < kMinH) continue;
         const long area = static_cast<long>(cw) * ch;
         if (area > best) best = area, cols = k;
     }
-    if (best < 0) cols = std::max(1, std::min(n, W / 18));
+    if (best < 0) cols = std::max(1, std::min(n, W / (kMinW + 2)));
     const int rws = (n + cols - 1) / cols;
     const int cw = (W - (cols - 1) * 2) / cols, ch = std::min((H - (rws - 1)) / rws, cw / 2 + 3);
     const int gw = cols * cw + (cols - 1) * 2, gh = rws * ch + (rws - 1);
     const int gx = x0 + (W - gw) / 2, gy = y0 + std::max(0, (H - gh) / 2);
-    for (int i = 0; i < n; ++i) {
-        const auto& t = w.tabs[static_cast<std::size_t>(i)];
-        const int row = i / cols, col = i % cols;
+    for (int slot = 0; slot < n; ++slot) {
+        const int row = slot / cols, col = slot % cols;
         const int in_row = row == rws - 1 ? n - row * cols : cols;  // the last row, centred
         const int rx = gx + (cols - in_row) * (cw + 2) / 2;
         const int x = rx + col * (cw + 2), y = gy + row * (ch + 1);
+        if (slot == static_cast<int>(picks.size())) {  // "+N more": the rest, by name
+            const Style b{c::surface2, c::base};
+            for (int r = y; r < y + ch; ++r) cv.fill(x, r, cw, Style{c::subtext0, c::base});
+            for (int k = x + 1; k < x + cw - 1; ++k) cv.text(k, y, "╌", b), cv.text(k, y + ch - 1, "╌", b);
+            for (int r = y + 1; r < y + ch - 1; ++r) cv.text(x, r, "╎", b), cv.text(x + cw - 1, r, "╎", b);
+            const int more = total - static_cast<int>(picks.size());
+            cv.text(x + 2, y + 1, "+" + std::to_string(more) + " more", Style{c::text, c::base, true});
+            int yy = y + 2;
+            for (int i = 0; i < total && yy < y + ch - 1; ++i) {
+                if (std::ranges::find(picks, i) != picks.end()) continue;
+                cv.text(x + 2, yy++, std::to_string(i + 1) + " " + fit(w.tabs[static_cast<std::size_t>(i)].label, cw - 6),
+                        Style{c::overlay1, c::base}, Target{Hit::card, item_of[static_cast<std::size_t>(i)]}, x + cw - 1);
+            }
+            continue;
+        }
+        const int i = picks[static_cast<std::size_t>(slot)];
+        const auto& t = w.tabs[static_cast<std::size_t>(i)];
         const Target tt{Hit::card, item_of[static_cast<std::size_t>(i)]};
         const bool lifted = hover == tt, shown = t.id == w.active;
         const std::uint32_t edge = lifted ? acc : shown ? blend(acc, c::surface2, 0.35f) : c::surface1;
@@ -1553,6 +1594,9 @@ Canvas staged(const PanelView& v, int W, int H) {
     // a window (not one of its tabs): every tab of it, as cards, over its shown tab dimmed far back
     const bool win_row = real && !zoom && show >= 0 && show < n && items[static_cast<std::size_t>(show)].tab < 0 &&
                          items[static_cast<std::size_t>(show)].machine < 0 && win && !win->tabs.empty();
+    // the list's height goes by the selection (the client scrolls it the same way), not the hover
+    const bool compact_list = v.mode == PanelMode::list && !zoom && v.selected >= 0 && v.selected < n &&
+                              items[static_cast<std::size_t>(v.selected)].tab < 0;
     if (tab) {
         // this terminal's own tab, before the server's preview of it arrives: the screen it's showing
         const bool own = win && win->id == v.current_window && tab->id == v.current_tab;
@@ -1562,7 +1606,7 @@ Canvas staged(const PanelView& v, int W, int H) {
     if (!real) cv.shade(0, 0, W, H, c::crust, 0.6f);
     if (win_row) {
         cv.shade(0, 0, W, H, c::crust, 0.82f);
-        const CardRect r = stage_card(W, H, search ? nfound : n);
+        CardRect r = stage_card(W, H, search ? nfound : n, compact_list);
         std::vector<int> item_of(win->tabs.size(), show);
         for (int i = 0; i < n; ++i)
             if (items[static_cast<std::size_t>(i)].window == items[static_cast<std::size_t>(show)].window && items[static_cast<std::size_t>(i)].tab >= 0 &&
@@ -1622,8 +1666,38 @@ Canvas staged(const PanelView& v, int W, int H) {
         cv.shade(x0 + 1, 1, pw, 1, c::crust, 0.35f);  // a soft shadow under it
     }
 
+    // a window on another machine, with its tabs' last lines: those, as cards
+    const RemoteWin* remote = nullptr;
+    std::string remote_host;
+    if (!real && !aside && !zoom && show >= 0 && show < n) {
+        const Item& it = items[static_cast<std::size_t>(show)];
+        if (it.machine >= 0 && it.remote >= 0 && it.machine < static_cast<int>(machines.size())) {
+            const Machine& mc = machines[static_cast<std::size_t>(it.machine)];
+            if (it.remote < static_cast<int>(mc.windows.size()) && !mc.windows[static_cast<std::size_t>(it.remote)].cards.empty()) {
+                remote = &mc.windows[static_cast<std::size_t>(it.remote)];
+                remote_host = mc.host;
+            }
+        }
+    }
+    if (remote) {
+        proto::WindowInfo w;
+        w.name = remote->name;
+        w.tabs = remote->cards;
+        w.active = 0;
+        const CardRect r = stage_card(W, H, search ? nfound : n, compact_list);
+        std::vector<int> item_of(w.tabs.size(), show);  // (a click on any of them opens the window there)
+        tab_grid(cv, w, item_of, 2, 2, W - 4, std::max(6, r.y - 3), v.hover, 0, false, 0, nullptr);
+        const std::string name = " ⇄ " + fit(remote->name, 20) + " ", where = " @ " + fit(remote_host, 24) + " · " + remote->detail + " ";
+        const int pw = text_width(name) + text_width(where);
+        int x = std::max(0, (W - pw) / 2);
+        const int x0 = x;
+        x = cv.text(x, 0, name, Style{c::crust, c::teal, true});
+        cv.text(x, 0, where, Style{c::subtext1, c::surface0});
+        cv.shade(x0 + 1, 1, std::min(pw, W - x0 - 1), 1, c::crust, 0.35f);
+    }
+
     // what has no screen: a box that says what ↵ will do
-    if (!real && !aside) {
+    if (!real && !aside && !remote) {
         const int bw = std::min(W - 8, 72), bh = std::min(12, std::max(6, H / 2 - 2));
         const int bx = (W - bw) / 2, by = std::max(1, (H - stage_card(W, H, search ? nfound : n).h) / 2 - bh / 2);
         box(cv, bx, by, bw, bh);
@@ -1658,9 +1732,9 @@ Canvas staged(const PanelView& v, int W, int H) {
         cv.shade(bx + bw, by + 1, 2, bh, c::crust, 0.5f);
     }
 
-    // the list, floating over the bottom (zoomed: out of the way)
+    // the list, floating over the bottom (zoomed: out of the way; a window's cards: a compact list, the cards get the room)
     if (!zoom) {
-        CardRect r = stage_card(W, H, search ? nfound : n);
+        CardRect r = stage_card(W, H, search ? nfound : n, compact_list);
         if (aside) {  // keys and settings: a taller card, centred
             const int rows = v.mode == PanelMode::keys ? 29 : (v.settings ? static_cast<int>(v.settings->size()) : 10) + 7;
             r.w = std::min(W, 100);

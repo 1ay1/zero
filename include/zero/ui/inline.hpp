@@ -125,6 +125,7 @@ struct Item {
 struct RemoteWin {
     std::string name, detail;           // "far", "2 tabs · open"
     std::vector<std::string> tabs;      // "label  ~/cwd"
+    std::vector<proto::TabInfo> cards;  // the same, as tabs with their last lines (shown as cards)
 };
 struct Machine {
     std::string host, window, when;
@@ -220,7 +221,8 @@ struct PanelLayout {
 struct CardRect {
     int x = 0, y = 0, w = 0, h = 0;
 };
-[[nodiscard]] CardRect stage_card(int width, int height, int items);
+/// `compact`: a window's row is selected, its tabs' cards take the room above.
+[[nodiscard]] CardRect stage_card(int width, int height, int items, bool compact = false);
 /// A terminal big enough to stage the preview behind the menu.
 [[nodiscard]] constexpr bool can_stage(int cols, int rows) { return cols >= 60 && rows >= 14; }
 

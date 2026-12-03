@@ -73,6 +73,12 @@ once the screen is full. Everything works with the mouse:
   falls back to a list with a preview beside it). Each tab's row says what
   it last ran and how it went: `◌ cargo build 42s` (timer live),
   `✓ make`, `✗ make deploy`, `▣ nvim`, and its folder as `~/…/api`
+- select a **window** in the menu and every tab of it shows at once, as
+  live cards: each tab's real screen, its name and what it's doing on the
+  top edge, its folder and `● live` on the bottom; the tab the window
+  shows is ringed, the one under the mouse lifts. Click a card to go there.
+  Too many to read? The rest are named on a `+N more` card. Windows on
+  machines you `zero ssh` to show their tabs' last lines the same way
 - click a preview (or press space) to **zoom**: the tab takes the whole
   window at its real size, with a header (`⚡ 2/5  work › api  ◌ cargo
   build 42s  ● live`), ‹ › handles at the edges and a dock of every tab
@@ -96,14 +102,15 @@ zero holds the mouse (unless a program asks for it, or you set Mouse =
 terminal) and does what your terminal would, plus a little:
 
 - **select**: drag; double click a word, triple click a line (all of it,
-  even where it wrapped); alt+drag a block; shift+click extends. It copies
+  even where it wrapped); alt+drag a block; shift+click extends, and
+  shift+arrows move its ends from the keyboard (↵ copies). It copies
   with OSC 52, so it reaches your clipboard over ssh too. A plain click is
   a click, never a one-character copy. A selection stays on its text as
   output scrolls it up, and ends when that text changes
 - **paste**: middle click pastes what zero copied (bracketed when the
   program wants it)
 - **links**: an OSC 8 hyperlink or a URL in the text underlines under the
-  pointer; ctrl+click opens it (`xdg-open` / `open`, or `ZERO_OPENER`;
+  pointer -- in scrollback too, hyperlinks included; ctrl+click opens it (`xdg-open` / `open`, or `ZERO_OPENER`;
   over ssh it's copied instead). Only web, file and mail links are opened
 - **the pointer** changes shape: an I-beam over text, a hand over links and
   the bar, a grabbing hand while you drag a tab (OSC 22: kitty, foot,
@@ -149,11 +156,11 @@ Pick in ✦ Settings → Mode (it switches live):
 
 `⌃B |` splits the tab side by side, `⌃B -` top and bottom (or find "split"
 with `/`). Each pane is a shell of its own. Click a pane to type in it
-(or `⌃B ←→↑↓`), drag in a pane to select its text (it stops at the
-border; shift+drag in a pane whose program uses the mouse), drag a border
+(or `⌃B ←→↑↓`), drag in a pane to select its text, double click a
+word, triple a line (it stops at the border; shift+drag in a pane whose
+program uses the mouse), `⌃B z` to zoom a pane, drag a border
 to resize (`⌃B ⇧←→` from the keyboard,
-double-click a border to even it out), `⌃B z` or a double-click zooms a
-pane to fill the tab, `⌃B x` closes it. The menu's preview of a split tab
+double-click a border to even it out), `⌃B x` closes a pane. The menu's preview of a split tab
 shows all its panes. The bar shows a split tab as `zero ⊞3`. The wheel
 scrolls the pane under it -- its program if it uses the mouse, else its
 history. Panes need the whole window, so a split tab is shown fullscreen
@@ -300,7 +307,9 @@ scrollback, and that the tab bar and panel and full-screen programs leave it unt
 It drives the mouse as raw SGR reports too: clicks, drags with lost
 releases, word / line / block selection, links, scrolling back and
 coming back, selection inside panes. It opens links through a fake opener,
-so it never starts a browser.
+so it never starts a browser. Each section has a 45 s limit: a hang names
+its section and stops that run's processes instead of waiting forever
+(`ZERO_E2E_TIMES=1` prints how long each took).
 `tests/snapshot_test.cpp` checks resync fidelity the same way: render
 terminal A, fold the result into a fresh terminal B, and compare them cell
 for cell.

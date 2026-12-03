@@ -1122,14 +1122,7 @@ struct OnClient {
         if (!r) return;
         Tab* p = find_tab(m, r->pane);
         if (!p) return;
-        if (twice && r->pane == root->focus && p->term->screen.mouse_mode() == toe::term::Screen::MouseMode::off) {
-            // double click on a pane whose program doesn't use the mouse: zoom it (again: back)
-            root->zoom = !root->zoom;
-            apply_layout(m, *root, fx);
-            repaint(m, *root, fx);
-            m.dirty = true;
-            return;
-        }
+        // (a double click in a pane is the client's: it selects a word, as any terminal does; ⌃B z zooms)
         // a left press where the program doesn't take the mouse (or with shift): the
         // client selects there, inside this pane (it gets the keys too)
         const bool left_press = press && (pm.b & 3) == 0;
@@ -1138,11 +1131,11 @@ struct OnClient {
             root->focus = r->pane;
             repaint(m, *root, fx);
             m.dirty = true;
-            if (selects) fx.send(c, proto::PaneSelect{r->x, r->y, r->w, r->h});
+            if (selects) fx.send(c, proto::PaneSelect{r->x, r->y, r->w, r->h, pm.seq});
             return;
         }
         if (selects) {
-            fx.send(c, proto::PaneSelect{r->x, r->y, r->w, r->h});
+            fx.send(c, proto::PaneSelect{r->x, r->y, r->w, r->h, pm.seq});
             return;
         }
         std::string bytes = term::mouse_bytes(*p->term, pm.b, x0 - r->x + 1, y0 - r->y + 1, pm.release);

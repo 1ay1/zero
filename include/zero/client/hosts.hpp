@@ -21,6 +21,11 @@ struct RemoteWindow {
     int tabs = 0, clients = 0;
     std::int64_t active_ms = 0;
     std::vector<std::string> tabs_text;  // "label · ~/cwd", one per tab
+    struct Tab {
+        std::string label, cwd;
+        std::vector<std::string> lines;  // its screen's last lines (newer servers send them)
+    };
+    std::vector<Tab> tab_info;
 };
 /// What we know of a machine's windows: still asking, the answer, or no answer.
 struct RemoteState {
