@@ -923,6 +923,35 @@ int main() {
             f.type("\x1b[<65;10;5M");
             f.drain(100);
         }
+        {  // a line that wrapped: a triple click takes all of it, copied as one line; shift+arrows select too
+            f.type("x\x7f");  // live again
+            EXPECT(f.until([&] { return !f.screen_has("lines up"); }), "not live");
+            f.type("printf 'W%.0s' $(seq 1 130); echo; echo after-wrap; for i in $(seq 1 3); do echo pad$i; done\r");
+            EXPECT(f.until([&] { return f.screen_has("pad3"); }), "no wrapped output");
+            f.drain();
+            for (int k = 0; k < 1; ++k) f.type("\x1b[<64;10;5M");  // 3 rows up: the wrapped line's both rows in view
+            EXPECT(f.until([&] { return f.screen_has("lines up"); }), "no history");
+            f.drain(150);
+            int wr = -1;  // the wrapped line's second row
+            for (int k = 1; k < f.rows() - 1; ++k)
+                if (f.row(k).starts_with("WWWW") && k > 0 && f.row(k - 1).starts_with("WWWW")) wr = k;
+            EXPECT(wr > 0, "the wrapped line isn't in view");
+            f.clear_raw();
+            for (int k = 0; k < 3; ++k) f.click(3, wr + 1);
+            EXPECT(f.until([&] { return f.raw().find("\x1b]52;c;") != std::string::npos; }), "triple click didn't copy");
+            {
+                const auto at = f.raw().rfind("\x1b]52;c;") + 7;
+                const auto end = f.raw().find_first_of("\x1b\a", at);
+                const std::size_t b64 = end - at;  // 130 W's: 176 base64 chars (no newline in it)
+                EXPECT(b64 == 176, "the wrapped line wasn't copied whole, as one line (%zu base64 chars)", b64);
+            }
+            f.clear_raw();
+            f.type("\x1b[1;2D");  // shift+left: a keyboard selection starts at the last text
+            f.type("\x1b[1;2D");
+            f.type("\r");
+            EXPECT(f.until([&] { return f.raw().find("\x1b]52;c;") != std::string::npos; }), "shift+arrows then ↵ didn't copy");
+            EXPECT(f.screen_has("lines up"), "↵ after a keyboard selection should stay scrolled back");
+        }
         f.type("x");  // typing: back to live, and the key goes to the shell
         EXPECT(f.until([&] { return !f.screen_has("lines up") && f.screen_has("hist200"); }), "typing didn't return to live");
         f.type("\x7f");
@@ -936,10 +965,12 @@ int main() {
         EXPECT(f.until([&] { return f.screen_has("lines up"); }), "shift+pgup didn't scroll");
         f.type("/hist12");
         const auto lit = [&](std::string_view what, std::uint32_t colour) {
-            const int r = f.find_row(std::string(what) + (what.size() < 7 ? "" : ""));
-            for (int y = 0; y < f.rows(); ++y)
-                if (f.row(y) == what) return f.bg_at(y, 0) == colour;
-            (void)r;
+            for (int y = 0; y < f.rows(); ++y) {
+                std::string row = f.row(y);
+                if (row.ends_with("▐")) row.resize(row.size() - std::string_view("▐").size());  // (the scrollbar)
+                while (!row.empty() && row.back() == ' ') row.pop_back();
+                if (row == what) return f.bg_at(y, 0) == colour;
+            }
             return false;
         };
         EXPECT(f.until([&] { return f.screen_has("/ hist12") && lit("hist129", 0xfab387); }), "typing didn't find the newest match (hist129)");

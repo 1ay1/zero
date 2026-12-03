@@ -85,6 +85,7 @@ struct Run {
 /// and where the cursor is. Sent only to terminals with the panel open.
 struct ScreenShot {
     std::vector<std::vector<Run>> rows;
+    std::vector<std::uint8_t> wrapped;  // per row: 1 if it goes on into the next (soft wrap); may be empty
     std::uint16_t cols = 0;          // the tab's width
     std::uint16_t cursor_row = 0, cursor_col = 0;
     bool cursor = false;             // shown

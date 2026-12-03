@@ -1541,6 +1541,7 @@ void end_scroll(Model& m, Fx& fx) {
     m.hist_cv = {};
     m.hselecting = m.hselected = false;
     m.hlink.reset();
+    m.hkeys = false;
     m.hist_pushed = 0;
     m.hist_inflight = m.hist_stale = false;
     m.scroll_off = 0;
@@ -1598,11 +1599,18 @@ std::vector<std::string> hv_cells(const Model& m, int y) {
     return out;
 }
 
-/// The selected text of the view (rows out of view are left out).
+/// View row y goes on (soft-wrapped) into the next.
+bool hv_wrapped(const Model& m, int y) {
+    return m.hview && y >= 0 && y < static_cast<int>(m.hview->shot.wrapped.size()) && m.hview->shot.wrapped[static_cast<std::size_t>(y)];
+}
+
+/// The selected text of the view (rows out of view are left out); a line
+/// that wrapped comes out whole, as it was written.
 std::string hv_text(const Model& m, Outer::Span s) {
     if (!m.hview) return {};
     const int off = m.hview->offset, cols = m.outer.full().cols;
     std::string out;
+    bool joined = true;  // the next row goes straight on (first row, or after a soft wrap)
     for (int r = s.r0; r <= s.r1; ++r) {
         const int y = r + off;
         if (y < 0 || y >= static_cast<int>(m.hview->shot.rows.size())) continue;
@@ -1611,9 +1619,12 @@ std::string hv_text(const Model& m, Outer::Span s) {
         const int to = s.block ? std::max(s.c0, s.c1) : r == s.r1 ? s.c1 : cols - 1;
         std::string line;
         for (int c = std::max(from, 0); c <= std::min(to, cols - 1); ++c) line += cells[static_cast<std::size_t>(c)];
-        while (!line.empty() && line.back() == ' ') line.pop_back();
-        if (!out.empty() || r > s.r0) out += '\n';
+        const bool soft = !s.block && r < s.r1 && to >= cols - 1 && hv_wrapped(m, y);
+        if (!soft)
+            while (!line.empty() && line.back() == ' ') line.pop_back();
+        if (!joined) out += '\n';
         out += line;
+        joined = soft;
     }
     return out;
 }
@@ -1685,6 +1696,7 @@ void draw_history(Model& m, Fx& fx, bool whole) {
             for (int x = 0; x < W; ++x) {
                 if (m.hselected && hv_in(m.hsel, y - off, x)) cv.invert(x, y);
                 if (m.hlink && hv_in(m.hlink->span, y - off, x)) cv.underline(x, y);
+                if (m.hkeys && y - off == m.hkey_r && x == m.hkey_c) cv.recolor(x, y, 0x11111b, m.settings.accent());  // the moving end
             }
     };
     ui::Canvas cv = ui::history(*m.hview, W, H, m.settings.accent(), m.find, m.find_typing, mark, !m.held_output.empty());
@@ -1704,7 +1716,12 @@ void hist_mouse(Model& m, const Mouse& ev, Fx& fx) {
     const int off = m.hview->offset, r = y - off;
     const auto unit = [&](int row, int col) -> Outer::Span {  // row: stable
         if (m.clicks == 2) return hv_word(m, row + off, col);
-        if (m.clicks >= 3) return {row, 0, row, W - 1};
+        if (m.clicks >= 3) {  // the whole line, across the rows it wrapped onto
+            int y0 = row + off, y1 = row + off;
+            while (y0 > 0 && hv_wrapped(m, y0 - 1)) --y0;
+            while (y1 + 1 < H && hv_wrapped(m, y1)) ++y1;
+            return {y0 - off, 0, y1 - off, W - 1};
+        }
         return {row, col, row, col};
     };
     const auto finish = [&] {
@@ -1815,6 +1832,71 @@ void begin_find(Model& m, Fx& fx) {
 /// / searches, n/N jump; esc / q go back; anything else goes back AND goes
 /// to the program.
 void hist_mouse(Model& m, const Mouse& ev, Fx& fx);
+void draw_history(Model& m, Fx& fx, bool whole);
+std::string hv_text(const Model& m, Outer::Span s);
+
+/// Selecting with the keyboard, as in an editor (letters still type and go
+/// back to live): shift+arrows start a selection at the end of the text
+/// shown (or at the end of the one the mouse made) and move its end,
+/// shift+home/end go to the line's ends; ↵ or y copies; esc drops it.
+/// Returns whether `r`'s first key was this; `i` moves past it.
+bool keyboard_select(Model& m, std::string_view r, std::size_t& i, Fx& fx) {
+    if (!m.hview) return false;
+    struct Move {
+        std::string_view seq;
+        int dr, dc;
+    };
+    static constexpr Move moves[] = {{"\x1b[1;2A", -1, 0}, {"\x1b[1;2B", 1, 0},      {"\x1b[1;2D", 0, -1},
+                                     {"\x1b[1;2C", 0, 1},  {"\x1b[1;2H", 0, -99999}, {"\x1b[1;2F", 0, 99999}};
+    const int W = m.outer.full().cols, H = m.outer.program_size().rows, off = m.hview->offset;
+    if (m.hkeys) {
+        if (r == "\x1b" || r.starts_with("\r") || r.starts_with("y")) {
+            i += 1;
+            if (r != "\x1b") {
+                const std::string text = hv_text(m, m.hsel);
+                if (!text.empty()) {
+                    fx.out += osc52(text);
+                    m.clip = text;
+                    toast(m, "copied " + std::to_string(text.size()) + (text.size() == 1 ? " char" : " chars"), fx);
+                }
+            }
+            m.hkeys = m.hselected = false;
+            draw_history(m, fx, false);
+            return true;
+        }
+    }
+    const auto mv = std::ranges::find_if(moves, [&](const Move& x) { return r.starts_with(x.seq); });
+    if (mv == std::end(moves)) return false;
+    i += mv->seq.size();
+    if (!m.hkeys) {  // start: from the end of a selection, else after the last text shown
+        m.hkeys = true;
+        if (m.hselected) {
+            m.hkey_r = m.hsel.r1;
+            m.hkey_c = m.hsel.c1;
+            m.hanchor = {m.hsel.r0, m.hsel.c0, m.hsel.r0, m.hsel.c0};
+        } else {
+            int y = H - 1;
+            while (y > 0 && hv_text(m, {y - off, 0, y - off, W - 1}).empty()) --y;
+            m.hkey_r = y - off;
+            m.hkey_c = std::min(W - 1, ui::text_width(hv_text(m, {y - off, 0, y - off, W - 1})));
+            m.hanchor = {m.hkey_r, m.hkey_c, m.hkey_r, m.hkey_c};
+        }
+        toast(m, "selecting · shift+arrows · ↵ copy · esc", fx);
+    }
+    m.hkey_r += mv->dr;
+    m.hkey_c = std::clamp(m.hkey_c + mv->dc, 0, W - 1);
+    // past the top or bottom of the view: the view follows (it stays scrolled back)
+    const int y = m.hkey_r + off;
+    if (y < 0) scroll_by(m, -y, fx);
+    else if (y > H - 1) {
+        if (m.scroll_off > 1) scroll_by(m, -std::min(y - (H - 1), m.scroll_off - 1), fx);
+        else m.hkey_r = H - 1 - off;
+    }
+    m.hsel = ordered(m.hanchor, {m.hkey_r, m.hkey_c, m.hkey_r, m.hkey_c});
+    m.hselected = true;
+    draw_history(m, fx, false);
+    return true;
+}
 
 void scroll_input(Model& m, std::string_view input, Fx& fx, std::string& rest) {
     const int page = std::max(1, m.outer.program_size().rows - 2);
@@ -1899,6 +1981,7 @@ void scroll_input(Model& m, std::string_view input, Fx& fx, std::string& rest) {
             ++i;
             continue;
         }
+        if (keyboard_select(m, r, i, fx)) continue;
         if (key("\x1b[A", 1) || key("\x1bOA", 1) || key("k", 1) || key("\x1b[B", -1) || key("\x1bOB", -1) || key("j", -1) ||
             key("\x1b[5;2~", page) || key("\x1b[6;2~", -page) || key("\x1b[5~", page) || key("\x1b[6~", -page) ||
             key(" ", -page) || key("g", 1 << 30) || key("G", 0) || key("q", 0))

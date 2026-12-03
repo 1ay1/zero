@@ -659,8 +659,10 @@ proto::ScreenShot history_shot(const toe::term::Model& m, int& offset, int rows,
     total = static_cast<int>(live_top);
     offset = std::clamp(offset, 0, total);
     const std::int64_t first = live_top - offset, end = live_top + s.size().rows;
-    for (std::int64_t a = first; a < std::min<std::int64_t>(first + rows, end); ++a)
+    for (std::int64_t a = first; a < std::min<std::int64_t>(first + rows, end); ++a) {
         out.rows.push_back(runs_of(s, s.on_alt_screen() ? s.row(toe::Row{static_cast<int>(a)}) : s.abs_row_cells(a), max_cols));
+        out.wrapped.push_back(!s.on_alt_screen() && s.wrapped_abs(a) ? 1 : 0);
+    }
     return out;
 }
 
