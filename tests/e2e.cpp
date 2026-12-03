@@ -224,6 +224,11 @@ public:
         kitty_at_ = 0;
     }
     bool on_alt() const { return model_.screen.on_alt_screen(); }
+    /// What the terminal's keys send: kitty keyboard flags, modifyOtherKeys,
+    /// and the kitty levels pushed on the screen it shows.
+    int kitty_flags() const { return model_.screen.kitty_keyboard_flags(); }
+    int modify_other_keys() const { return model_.screen.modify_other_keys(); }
+    std::size_t kitty_depth() const { return model_.screen.kitty_keyboard_stack(on_alt()).size() - 1; }
     /// The window was resized: the terminal reflows, the program gets SIGWINCH.
     void resize(int cols, int rows) {
         toe::term::resize(model_, toe::Extent{cols, rows});
@@ -233,6 +238,7 @@ public:
         ::ioctl(fd_.get(), TIOCSWINSZ, &ws);
     }
     bool exited() const { return exited_; }
+    pid_t pid() const { return pid_; }
     void dump() const {
         if (const char* p = std::getenv("ZERO_E2E_RAW")) {
             static int n = 0;
@@ -1957,6 +1963,49 @@ int main() {
         EXPECT(d.until([&] { return d.exited(); }), "detach should end it");
         run_zero({"close", "cards"});
         set_config("");
+    }
+
+    {
+        section("the keyboard is never left broken: a program's key modes don't outlive it, a tab, or zero (even killed)");
+        Term k({zero_bin(), "open", "keys"});
+        EXPECT(k.wait_text("$"), "no prompt");
+        // an editor: the alternate screen, kitty keyboard flags pushed, modifyOtherKeys on -- then killed
+        k.type("printf '\\033[?1049h\\033[>11u\\033[>4;2mEDITOR'; sleep 1; kill -9 $$\r");
+        EXPECT(k.until([&] { return k.screen_has("EDITOR"); }), "the editor didn't start");
+        EXPECT(k.until([&] { return k.kitty_flags() == 11 && k.modify_other_keys() == 2; }),
+               "the program should get the keys it asked for (kitty %d, modifyOtherKeys %d)", k.kitty_flags(), k.modify_other_keys());
+        EXPECT(k.kitty_depth() == 0, "zero pushed a kitty level onto the terminal (%zu): a program dying would leave it", k.kitty_depth());
+        // the shell dies with it, the tab closes: the window's gone and zero with it
+        EXPECT(k.until([&] { return k.exited(); }, 6000), "the window should close with its only tab");
+        EXPECT(k.kitty_flags() == 0 && k.kitty_depth() == 0, "Esc / ⌃Q would send escape codes after zero (kitty %d, depth %zu)",
+               k.kitty_flags(), k.kitty_depth());
+        EXPECT(k.modify_other_keys() == 0, "⌃Q would send an escape code after zero (modifyOtherKeys %d)", k.modify_other_keys());
+
+        // two tabs: one asks for kitty keys; switching to the other gives the plain keys back
+        Term t({zero_bin(), "open", "keys2"});
+        EXPECT(t.wait_text("$"), "no prompt");
+        t.type("printf '\\033[>1u\\033[>4;1m'; echo KEYS-ON\r");
+        EXPECT(t.until([&] { return t.kitty_flags() == 1 && t.modify_other_keys() == 1; }), "the tab's key modes didn't reach the terminal");
+        t.type(kPrefix);
+        t.type("c");
+        EXPECT(t.until([&] { return t.bar().find("2 ") != std::string::npos; }), "no second tab");
+        EXPECT(t.until([&] { return t.kitty_flags() == 0 && t.modify_other_keys() == 0; }),
+               "another tab kept the first tab's key modes (kitty %d, modifyOtherKeys %d)", t.kitty_flags(), t.modify_other_keys());
+        t.type(kPrefix);
+        t.type("p");
+        EXPECT(t.until([&] { return t.kitty_flags() == 1 && t.modify_other_keys() == 1; }), "back on the first tab, its key modes didn't come back");
+        // zero killed outright (SIGTERM, then a crash): the terminal still gets its keys back
+        ::kill(t.pid(), SIGTERM);
+        EXPECT(t.until([&] { return t.exited(); }, 4000), "zero didn't leave on SIGTERM");
+        EXPECT(t.kitty_flags() == 0 && t.modify_other_keys() == 0 && t.kitty_depth() == 0, "SIGTERM left the key modes on");
+        Term c({zero_bin(), "open", "keys2"});
+        EXPECT(c.until([&] { return c.screen_has("KEYS-ON"); }), "no window to come back to");
+        EXPECT(c.until([&] { return c.kitty_flags() == 1; }), "reattached, the tab's key modes didn't come back");
+        ::kill(c.pid(), SIGSEGV);  // (as a crash would)
+        EXPECT(c.until([&] { return c.exited(); }, 4000), "zero didn't die of the crash");
+        EXPECT(c.kitty_flags() == 0 && c.modify_other_keys() == 0, "a crash left the key modes on (kitty %d, modifyOtherKeys %d)",
+               c.kitty_flags(), c.modify_other_keys());
+        run_zero({"close", "keys2"});
     }
 
     {

@@ -188,8 +188,11 @@ std::string Outer::resize(proto::Size full) {
 
 void Outer::reset_tab() {
     // The resync that follows repaints the program rows; keep modes the
-    // mirror tracked, and the region.
+    // mirror tracked, and the region -- but not the old tab's keyboard: its
+    // pushed levels mustn't come back when the new tab's program pops (the
+    // repaint says the new one's flags).
     carry_.clear();
+    feed("\x1b[<99u\x1b[=0;1u\x1b[>4m");
     bar_ver_ = ~0ull;
 }
 
@@ -343,6 +346,22 @@ std::string Outer::program(std::string_view bytes) {
         const bool csi_ok = seq.size() >= 3 && static_cast<unsigned char>(seq.back()) >= 0x40 && static_cast<unsigned char>(seq.back()) <= 0x7e;
         if (seq[1] == '[' && csi_ok) {
             const Csi c = parse_csi(seq);
+            // Keyboard modes are zero's too: the kitty keyboard protocol
+            // (CSI > u push, < u pop, = u set) and xterm's XTMODKEYS (CSI > m,
+            // CSI > n) change what every key sends. The mirror keeps them, per
+            // screen; the terminal is only ever told the state in effect now
+            // (CSI = flags u, never a push), so a program that dies -- or a tab
+            // you leave -- can't leave Esc and ⌃Q sending escape codes to the
+            // next one, or to your shell after zero.
+            if (c.inter.empty() && ((c.final == 'u' && (c.marker == '>' || c.marker == '<' || c.marker == '=' || c.marker == '?')) ||
+                                    (c.marker == '>' && (c.final == 'm' || c.final == 'n')))) {
+                flush(esc);
+                if (c.marker != '?') feed(seq);  // (a query: the server's emulator answers it)
+                out += sync_keyboard();
+                flushed = esc + len;
+                i = esc + len;
+                continue;
+            }
             if (c.marker == '?' && c.inter.empty() && (c.final == 'h' || c.final == 'l')) {
                 // Mouse modes are zero's: the program's requests are recorded
                 // (fed to the mirror) but its mouse arrives through zero.
@@ -361,6 +380,7 @@ std::string Outer::program(std::string_view bytes) {
                         dropped = screen_switch = true;
                         continue;
                     }
+                    if (mode == 47 || mode == 1047 || mode == 1049) kb_sent_ = {-1, -1};  // the terminal's other screen: its own keyboard flags
                     if (!keep.empty()) keep += ';';
                     keep += p;
                 }
@@ -453,6 +473,7 @@ std::string Outer::program(std::string_view bytes) {
             out += r;
             feed(r);
             if (capture_) out += "\x1b[?1003h\x1b[?1006h";  // RIS dropped zero's mouse
+            kb_sent_ = {-1, -1};                                // ...and reset the keyboard
             bar_ver_ = ~0ull;  // and the bar: draw it again
         }
         i = esc + len;
@@ -462,6 +483,18 @@ std::string Outer::program(std::string_view bytes) {
     const std::size_t tail = utf8_tail(bytes.substr(flushed));
     flush(bytes.size() - tail);
     if (tail) carry_.assign(bytes.substr(bytes.size() - tail));
+    out += sync_keyboard();  // (after everything: a screen switch that went by wants that screen's flags)
+    return out;
+}
+
+std::string Outer::sync_keyboard() {
+    if (!m_) return {};
+    const int flags = m_->screen.kitty_keyboard_flags(), mok = m_->screen.modify_other_keys();
+    std::string out;
+    if (flags != kb_sent_.first) out += "\x1b[=" + std::to_string(flags) + ";1u";
+    // modifyOtherKeys off: back to the terminal's own setting (no value), not a forced 0
+    if (mok != kb_sent_.second) out += mok ? "\x1b[>4;" + std::to_string(mok) + "m" : std::string("\x1b[>4m");
+    kb_sent_ = {flags, mok};
     return out;
 }
 

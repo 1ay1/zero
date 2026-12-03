@@ -166,6 +166,10 @@ public:
     [[nodiscard]] std::string adopt();
 
 private:
+    /// Tell the terminal the keyboard modes in effect (kitty flags, xterm
+    /// modifyOtherKeys) if they changed: as plain sets, never a push, so the
+    /// terminal's stack never holds anything a program could leave behind.
+    [[nodiscard]] std::string sync_keyboard();
     [[nodiscard]] std::string query(std::string_view q) const;
     void feed(std::string_view bytes);
     [[nodiscard]] std::string region_keeping_cursor() const;
@@ -173,6 +177,7 @@ private:
     std::unique_ptr<toe::term::Model> m_;
     proto::Size full_{80, 24};
     std::string carry_;
+    std::pair<int, int> kb_sent_{0, 0};  // the keyboard modes the terminal has: kitty flags, modifyOtherKeys (-1: not known)
     std::uint64_t bar_ver_ = 0;
     int bar_ = -1;  // row the bar is drawn on, -1: not on screen
     bool capture_ = false;

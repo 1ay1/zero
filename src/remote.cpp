@@ -125,7 +125,7 @@ void out(std::string_view s) { sys::write_all(1, s.data(), s.size()); }
 /// the connection was gone), undone: region, modes, mouse, keyboard flags.
 void reset_terminal() {
     out("\x1b[?2026l\x1b[r\x1b[0m\x1b[?1049l\x1b[?25h\x1b[0 q\x1b[?2004l\x1b[?1l\x1b>"
-        "\x1b[?9l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1004l\x1b[<99u\x1b[=0;1u");
+        "\x1b[?9l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1004l\x1b[<99u\x1b[=0;1u\x1b[>4m");
 }
 
 /// The status line, on the terminal's last row: zero's bar, saying what's up.

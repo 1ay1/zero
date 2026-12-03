@@ -36,6 +36,60 @@ std::string screen_row(std::string_view bytes, int r) {
 
 }  // namespace
 
+// ── the keyboard: never left in a state your keys don't work in ───────────────────────
+
+namespace {
+/// A terminal that took `bytes`: what its keys send now.
+struct KeyState {
+    int kitty = 0, mok = 0;
+    std::size_t depth = 0;  // kitty levels pushed on its current screen
+};
+KeyState keys_after(std::string_view bytes) {
+    toe::term::Model m{toe::term::Config{}, toe::Extent{80, 24}};
+    (void)toe::term::feed_output(m, bytes);
+    return {m.screen.kitty_keyboard_flags(), m.screen.modify_other_keys(),
+            m.screen.kitty_keyboard_stack(m.screen.on_alt_screen()).size() - 1};
+}
+}  // namespace
+
+TEST("outer: a program's keyboard modes reach the terminal as plain sets, never pushes") {
+    for (std::size_t chunk : {0, 1, 3, 7}) {
+        const std::string out = through("\x1b[>11u\x1b[>4;2mhello", chunk);
+        CHECK(out.find("\x1b[>11u") == std::string::npos);  // no push
+        const KeyState k = keys_after(out);
+        CHECK(k.kitty == 11 && k.mok == 2 && k.depth == 0);  // ...but the keys work as the program asked
+    }
+}
+
+TEST("outer: an editor that dies on the alternate screen leaves the shell's keys alone") {
+    // the shell is plain; an editor pushes kitty flags and modifyOtherKeys,
+    // then is killed -- no pop, no reset -- and the shell's screen comes back
+    const std::string out = through("\x1b[?1049h\x1b[>31u\x1b[>4;2m~\x1b[?1049l$ ");
+    const KeyState k = keys_after(out);
+    CHECK(k.kitty == 0);  // Esc is Esc again
+    CHECK(k.depth == 0);
+}
+
+TEST("outer: however many levels a program pushes, the terminal holds none of them") {
+    std::string in;
+    for (int i = 0; i < 50; ++i) in += "\x1b[>" + std::to_string(i % 31 + 1) + "u";
+    in += "\x1b[<3u";
+    const std::string out = through(in, 5);
+    CHECK(keys_after(out).depth == 0);
+    CHECK(keys_after(out + std::string(term::reset_modes())).kitty == 0);
+}
+
+TEST("outer: leaving gives the keys back -- kitty flags and modifyOtherKeys off") {
+    const std::string out = through("\x1b[>1u\x1b[>4;2m");
+    const KeyState k = keys_after(out + std::string(term::reset_modes()));
+    CHECK(k.kitty == 0 && k.mok == 0 && k.depth == 0);
+}
+
+TEST("outer: keyboard queries are the emulator's to answer, never the terminal's") {
+    const std::string out = through("\x1b[?u\x1b[>4;2m");
+    CHECK(out.find("\x1b[?u") == std::string::npos);
+}
+
 TEST("outer: the program's mouse modes never reach the terminal, however split") {
     const std::string in = "a\x1b[?1000;1006hb\x1b[?1003lc";
     for (std::size_t chunk : {0, 1, 2, 3, 5}) {

@@ -176,6 +176,13 @@ void modes(std::string& out, const toe::term::Model& m, std::string_view title_p
     out += "\x1b[=";
     num(out, s.kitty_keyboard_flags());
     out += ";1u";
+    if (const int mok = s.modify_other_keys(); mok) {
+        out += "\x1b[>4;";
+        num(out, mok);
+        out += 'm';
+    } else {
+        out += "\x1b[>4m";  // (the terminal's own setting)
+    }
     out += "\x1b]2;";
     out += title_prefix;
     out += m.title;
@@ -513,8 +520,11 @@ std::string sgr_for(const toe::term::Pen& p) {
 }
 
 std::string_view reset_modes() noexcept {
+    // every mode a program can change what keys send with, back to the
+    // terminal's own: cursor keys, keypad, kitty flags (every level), and
+    // xterm's modifyOtherKeys -- left on, ⌃Q and friends arrive as escape codes
     return "\x1b[?2026l\x1b[0m\x1b[?1049l\x1b[?25h\x1b[0 q\x1b[?2004l\x1b[?1l\x1b>"
-           "\x1b[?9l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1004l\x1b[<99u\x1b[=0;1u";
+           "\x1b[?9l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1004l\x1b[<99u\x1b[=0;1u\x1b[>4m";
 }
 
 std::vector<std::string> plain_tail(const toe::term::Model& m, int n, int max_cols) {
