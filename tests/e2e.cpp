@@ -2213,6 +2213,7 @@ int main() {
                    "the window came back without its output (state %zu bytes before the restart, %zu now)", before_restart, saved().size());
             if (!r.screen_has("BEFORE-THE-CRASH") && !r.history_has("BEFORE-THE-CRASH")) {
                 r.dump();
+                std::filesystem::copy_file(sock_dir + "/sock.state", "e2e-failed-restore.state", std::filesystem::copy_options::overwrite_existing);
                 if (FILE* f = std::fopen((sock_dir + "/sock.log").c_str(), "r")) {
                     std::string lg;
                     char buf[4096];
