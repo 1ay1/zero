@@ -46,6 +46,9 @@ enum class Hit : std::uint8_t {
     native_setup,   // settings: set up the terminal's native scrollback (or copy how)
     theme,          // the gallery: a theme's row, index = its place in the filtered list
     btn_theme,      // settings: the theme's name -- opens the gallery
+    setting_section,  // settings: a section in the sidebar, index = section
+    setting_reset,    // settings: ↺ back to the default, index = row
+    btn_edit_config,  // settings: open zero.vibe in your editor, in a new tab
 };
 struct Target {
     Hit hit = Hit::none;
@@ -181,11 +184,17 @@ struct Found {
 inline constexpr int kChoiceStride = 1024;
 struct SettingRow {
     std::string section;  // its group's title (a header shows where it changes)
+    int sec = 0;          // ...and its index in PanelView::sections
     std::string label, help;
     std::vector<std::string> choices;
-    int picked = 0;
+    int picked = 0;       // 0 is the default
     std::vector<std::uint32_t> swatches;  // per choice, for colour options
     std::vector<std::uint32_t> strip;     // a theme: the picked one's colours (a ramp of swatches, ‹ name ›)
+};
+/// A group of settings: a page of its own, with a place in the sidebar.
+struct SettingSection {
+    std::string key, title, short_title, icon, about;
+    int changed = 0;  // its settings not at their default
 };
 
 struct PanelView {
@@ -201,6 +210,7 @@ struct PanelView {
     std::int64_t now_ms = 0;
     std::uint32_t accent = 0xcba6f7, accent2 = 0xf5c2e7;
     const std::vector<SettingRow>* settings = nullptr;
+    const std::vector<SettingSection>* sections = nullptr;
     std::string_view settings_path;
     std::string_view settings_problem;  // the file didn't parse, or named something zero doesn't know
     // the terminal's native scrollback: how the wheel works here

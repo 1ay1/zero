@@ -618,6 +618,257 @@ Element themes_view(const PanelView& v, int inner_w, int rows) {
     return vstack().grow(1).bg(col(c::base))(std::move(lines));
 }
 
+// ── settings ────────────────────────────────────────────────────────────────────
+//
+//   ⚙ General        │ ◐ Look · colours and motion
+//  ▌◐ Look        ●1  │
+//   ▭ Bar            │ ▌ Theme                         ●  ↺ zero
+//   ◎ Mouse         !  │     ‹ Gruvbox Dark ›  Aa ●●●●●●  12/616   ↵ gallery
+//   ⊞ Tabs           │     zero's colours: its own, or any of the 615 ...
+//   ◔ Notify         │
+//                     │   Accent
+//                     │     [●] ●  ●  ●  ●  ●  ●  ●   mauve
+//  ✓ ~/.config/zero/zero.vibe · read the moment you save it      ✎ Edit  e
+//
+// One section at a time, picked in the sidebar (narrow: a row of tabs).
+// Each setting is a card: its name, its choices -- click one, or ←→ -- and
+// what it does. A setting you've changed says so (●) with a ↺ to put the
+// default back, and its section counts them.
+
+/// `s` in lines of at most `w` cells, broken at spaces.
+std::vector<std::string> wrap(std::string_view s, int w) {
+    std::vector<std::string> out;
+    std::string line;
+    std::size_t i = 0;
+    while (i < s.size()) {
+        std::size_t j = s.find(' ', i);
+        if (j == s.npos) j = s.size();
+        const std::string word(s.substr(i, j - i));
+        if (!line.empty() && text_width(line) + 1 + text_width(word) > w) out.push_back(std::exchange(line, {}));
+        line += (line.empty() ? "" : " ") + word;
+        i = j + 1;
+    }
+    if (!line.empty()) out.push_back(line);
+    for (auto& l : out) l = fit(l, w);
+    return out;
+}
+
+Element settings_view(const PanelView& v, int inner_w, int rows) {
+    // (an empty box has no height: a blank row needs something in it)
+    const auto blank = [](int w, std::uint32_t bg) { return cell_box(w, bg, {span(" ", ink(bg, bg))}); };
+    static const std::vector<SettingRow> none_r;
+    static const std::vector<SettingSection> none_s;
+    const auto& rs = v.settings ? *v.settings : none_r;
+    const auto& ss = v.sections ? *v.sections : none_s;
+    const auto hov = [&](Target t) { return v.hover == t; };
+    const int n = static_cast<int>(rs.size());
+    const int selected = std::clamp(v.selected, 0, std::max(0, n - 1));
+    const int cur_sec = n ? rs[static_cast<std::size_t>(selected)].sec : 0;
+    const bool side = inner_w >= 72;
+    const int side_w = side ? 25 : 0;
+    const int page_w = inner_w - side_w - (side ? 1 : 0);
+    const int body_h = rows - 1 - (side ? 0 : 1);  // (the last row: the file; narrow, the first: the sections)
+
+    // ── the sections: a sidebar, or a row of tabs when narrow
+    Element nav;
+    {
+        const auto badge = [&](std::size_t s) -> std::pair<std::string, std::uint32_t> {
+            if (ss[s].key == "mouse" && v.native_state == 1) return {"!", c::yellow};  // something to set up there
+            if (ss[s].changed) return {"●" + std::to_string(ss[s].changed), acc};
+            return {"", c::text};
+        };
+        if (side) {
+            std::vector<Element> col_;
+            col_.push_back(blank(side_w, c::mantle));
+            for (std::size_t s = 0; s < ss.size(); ++s) {
+                const Target t{Hit::setting_section, static_cast<int>(s)};
+                const bool on = static_cast<int>(s) == cur_sec, h = hov(t);
+                const std::uint32_t bg = on ? c::surface0 : h ? c::base : c::mantle;
+                const auto [b, bfg] = badge(s);
+                col_.push_back(cell_box(side_w, bg,
+                                        {span(on ? "▌" : " ", ink(acc, bg)), span(ss[s].icon + " ", ink(on ? acc : c::overlay1, bg, true)),
+                                         span(fit(ss[s].title, side_w - 8), ink(on ? c::text : c::subtext0, bg, on)), spacer(bg),
+                                         span(b + " ", ink(bfg, bg, true))},
+                                        t));
+            }
+            while (static_cast<int>(col_.size()) < body_h) col_.push_back(blank(side_w, c::mantle));
+            nav = vstack().width(m::Dimension::fixed(side_w)).bg(col(c::mantle))(std::move(col_));
+        } else {
+            std::vector<Element> k;
+            for (std::size_t s = 0; s < ss.size(); ++s) {
+                const Target t{Hit::setting_section, static_cast<int>(s)};
+                const bool on = static_cast<int>(s) == cur_sec, h = hov(t);
+                const auto [b, bfg] = badge(s);
+                k.push_back(span(" " + ss[s].short_title + (b.empty() ? "" : " ") + " ",
+                                 ink(on ? c::crust : h ? c::text : c::subtext0, on ? acc : h ? c::surface1 : c::mantle, on), t));
+                if (!b.empty()) k.push_back(span(b, ink(on ? c::crust : bfg, on ? acc : c::mantle, true), t));
+                k.push_back(span(" ", ink(c::text, c::mantle)));
+            }
+            k.push_back(spacer(c::mantle));
+            nav = cell_box(inner_w, c::mantle, std::move(k));
+        }
+    }
+
+    // ── the page: the section's settings, as cards
+    std::vector<std::vector<Element>> cards;  // each: its rows
+    std::vector<int> card_of;                 // setting index per card
+    std::vector<Element> head;
+    const int pad = 2, inner = page_w - pad - 1;
+    if (cur_sec < static_cast<int>(ss.size())) {
+        const auto& sec = ss[static_cast<std::size_t>(cur_sec)];
+        head.push_back(cell_box(page_w, c::base, {span(std::string(pad - 1, ' ') + sec.icon + " ", ink(acc, c::base, true)),
+                                                  span(sec.title, ink(c::text, c::base, true)),
+                                                  span("  " + fit(sec.about, std::max(4, page_w - text_width(sec.title) - 8)), ink(c::overlay1, c::base))}));
+        head.push_back(blank(page_w, c::base));
+        if (sec.key == "mouse") {  // how the wheel scrolls in this terminal, and a button to make it native
+            const std::string term = v.term_name.empty() ? std::string("this terminal") : std::string(v.term_name);
+            std::string state, how;
+            std::uint32_t dot = c::yellow;
+            switch (v.native_state) {
+                case 3: state = "native scrollback, clicks work while scrolled"; dot = c::green; break;
+                case 2: state = "asking " + term + "…"; dot = c::overlay1; break;
+                case 1: state = "wheel lends the mouse for a moment"; how = " ✦ Set up native scrolling  s "; break;
+                default: state = "the wheel is " + term + "'s own"; dot = c::green; break;
+            }
+            const Target st{Hit::native_setup, -1};
+            std::vector<Element> k;
+            k.push_back(span(std::string(pad - 1, ' ') + "● ", ink(dot, c::mantle, true)));
+            k.push_back(span(term + "  ", ink(c::text, c::mantle, true)));
+            k.push_back(span(fit(state, std::max(8, page_w - text_width(term) - text_width(how) - 6)), ink(c::subtext0, c::mantle)));
+            k.push_back(spacer(c::mantle));
+            if (!how.empty()) k.push_back(span(how, ink(hov(st) ? c::crust : acc, hov(st) ? acc : c::surface0, true), st));
+            k.push_back(span(" ", ink(c::text, c::mantle)));
+            head.push_back(cell_box(page_w, c::mantle, std::move(k)));
+            head.push_back(blank(page_w, c::base));
+        }
+    }
+    for (int i = 0; i < n; ++i) {
+        const auto& r = rs[static_cast<std::size_t>(i)];
+        if (r.sec != cur_sec) continue;
+        const bool sel = i == selected;
+        const Target row_t{Hit::setting, i};
+        const bool h = hov(row_t);
+        const std::uint32_t rb = sel ? c::surface0 : h ? c::mantle : c::base;
+        const std::string bar = sel ? "▌" : " ";
+        std::vector<Element> card;
+        // its name, and -- changed -- a mark and the way back
+        {
+            std::vector<Element> k;
+            k.push_back(span(bar, ink(acc, rb)));
+            k.push_back(span(" " + r.label, ink(sel ? c::text : c::subtext1, rb, true)));
+            if (r.picked != 0) k.push_back(span("  ●", ink(acc, rb, true)));
+            k.push_back(spacer(rb));
+            if (r.picked != 0 && !r.choices.empty()) {
+                const Target rt{Hit::setting_reset, i};
+                k.push_back(span(" ↺ " + fit(r.choices[0], 18) + " ", ink(hov(rt) ? c::crust : c::overlay1, hov(rt) ? acc : rb, hov(rt)), rt));
+            }
+            k.push_back(span(" ", ink(c::text, rb)));
+            card.push_back(cell_box(page_w, rb, std::move(k), row_t));
+        }
+        // its choices
+        {
+            std::vector<Element> k;
+            k.push_back(span(bar + "   ", ink(acc, rb)));
+            if (!r.strip.empty()) {
+                // a theme: ‹ its name › and its colours, ground first -- ←→ steps, ↵ the gallery
+                const int nc = static_cast<int>(r.choices.size());
+                const Target prev{Hit::setting_choice, i * kChoiceStride + (r.picked + nc - 1) % nc};
+                const Target next{Hit::setting_choice, i * kChoiceStride + (r.picked + 1) % nc};
+                const Target open{Hit::btn_theme, -1};
+                k.push_back(span(" ‹ ", ink(hov(prev) ? c::crust : c::overlay1, hov(prev) ? acc : c::surface0, true), prev));
+                k.push_back(span(" " + fit(r.choices[static_cast<std::size_t>(r.picked)], 22) + " ", ink(c::crust, acc, true), open));
+                k.push_back(span(" › ", ink(hov(next) ? c::crust : c::overlay1, hov(next) ? acc : c::surface0, true), next));
+                k.push_back(span("  ", ink(c::text, rb)));
+                if (r.strip.size() >= 8) {
+                    k.push_back(span(" Aa ", ink(r.strip[1], r.strip[0], true), open));
+                    for (std::size_t s = 2; s < 8; ++s) k.push_back(span("●", ink(r.strip[s], r.strip[0]), open));
+                    k.push_back(span(" ", ink(r.strip[1], r.strip[0]), open));
+                }
+                k.push_back(span("  " + std::to_string(r.picked + 1) + "/" + std::to_string(nc) + "  ", ink(c::overlay0, rb)));
+                k.push_back(span(" ▤ all ", ink(hov(open) ? c::crust : acc, hov(open) ? acc : c::surface0, true), open));
+            } else if (!r.swatches.empty()) {
+                for (int ci = 0; ci < static_cast<int>(r.choices.size()); ++ci) {  // colours: a swatch each, ringed when chosen
+                    const Target t{Hit::setting_choice, i * kChoiceStride + ci};
+                    const bool on = ci == r.picked;
+                    const std::uint32_t sw = r.swatches[static_cast<std::size_t>(ci)];
+                    k.push_back(span(on ? "▐" : " ", ink(c::surface2, rb), t));
+                    k.push_back(span("●", ink(sw, on ? c::surface2 : hov(t) ? c::surface1 : rb, true), t));
+                    k.push_back(span(on ? "▌" : " ", ink(c::surface2, rb), t));
+                }
+                k.push_back(span("  " + r.choices[static_cast<std::size_t>(r.picked)], ink(c::subtext0, rb)));
+            } else {
+                for (int ci = 0; ci < static_cast<int>(r.choices.size()); ++ci) {
+                    const Target t{Hit::setting_choice, i * kChoiceStride + ci};
+                    const bool on = ci == r.picked, hc = hov(t);
+                    k.push_back(span((on ? " ● " : " ○ ") + r.choices[static_cast<std::size_t>(ci)] + " ",
+                                     ink(on ? c::crust : hc ? c::text : c::subtext0, on ? acc : hc ? c::surface1 : c::surface0, on), t));
+                    k.push_back(span(" ", ink(c::text, rb)));
+                }
+            }
+            k.push_back(spacer(rb));
+            card.push_back(cell_box(page_w, rb, std::move(k), row_t));
+        }
+        // what it does: in full when it's the one you're on
+        {
+            const auto lines = wrap(r.help, inner - 4);
+            const int show = sel ? std::min<int>(3, static_cast<int>(lines.size())) : 1;
+            for (int l = 0; l < show && l < static_cast<int>(lines.size()); ++l) {
+                std::string text = lines[static_cast<std::size_t>(l)];
+                if (!sel && lines.size() > 1) text = fit(text + " …", inner - 4);
+                if (sel && l == 2 && lines.size() > 3) text = fit(text + " …", inner - 4);
+                card.push_back(cell_box(page_w, rb, {span(bar + "    ", ink(acc, rb)), span(text, ink(sel ? c::subtext0 : c::overlay0, rb).with_italic())}, row_t));
+            }
+        }
+        card.push_back(blank(page_w, c::base));
+        cards.push_back(std::move(card));
+        card_of.push_back(i);
+    }
+    // what fits: from the first card, or later so the one you're on shows
+    std::vector<Element> page = std::move(head);
+    {
+        const int room = body_h - static_cast<int>(page.size());
+        std::size_t first = 0, sel_card = 0;
+        for (std::size_t k = 0; k < card_of.size(); ++k)
+            if (card_of[k] == selected) sel_card = k;
+        const auto height = [&](std::size_t a, std::size_t b) {
+            int hgt = 0;
+            for (std::size_t k = a; k <= b && k < cards.size(); ++k) hgt += static_cast<int>(cards[k].size());
+            return hgt;
+        };
+        while (first < sel_card && height(first, sel_card) > room) ++first;
+        if (first > 0) page.push_back(cell_box(page_w, c::base, {span(std::string(pad + 2, ' ') + "▲ more", ink(c::overlay0, c::base))}));
+        for (std::size_t k = first; k < cards.size(); ++k)
+            for (auto& e : cards[k])
+                if (static_cast<int>(page.size()) < body_h) page.push_back(std::move(e));
+        while (static_cast<int>(page.size()) < body_h) page.push_back(blank(page_w, c::base));
+    }
+    Element page_col = vstack().width(m::Dimension::fixed(page_w)).bg(col(c::base))(std::move(page));
+
+    // ── the file, last: where it is (or what's wrong with it), and a way into it
+    Element file;
+    {
+        const Target ed{Hit::btn_edit_config, -1};
+        const std::string btn = " ✎ Edit zero.vibe  e ";
+        std::string path(v.settings_path);
+        if (const char* home = std::getenv("HOME"); home && *home && path.starts_with(home)) path = "~" + path.substr(std::string_view(home).size());
+        std::vector<Element> k;
+        if (!v.settings_problem.empty())
+            k.push_back(span(" ⚠ " + fit(std::string(v.settings_problem), inner_w - text_width(btn) - 5), ink(c::peach, c::mantle, true)));
+        else
+            k.push_back(span(" ✓ " + fit(path + " · every change is saved there, and it's read the moment you save it", inner_w - text_width(btn) - 5),
+                             ink(c::overlay1, c::mantle)));
+        k.push_back(spacer(c::mantle));
+        k.push_back(span(btn, ink(hov(ed) ? c::crust : c::text, hov(ed) ? acc : c::surface0, true), ed));
+        k.push_back(span(" ", ink(c::text, c::mantle)));
+        file = cell_box(inner_w, c::mantle, std::move(k));
+    }
+
+    if (side)
+        return vstack().grow(1).bg(col(c::base))(
+            hstack().bg(col(c::base))(std::move(nav), span(" ", ink(c::text, c::base)), std::move(page_col)), std::move(file));
+    return vstack().grow(1).bg(col(c::base))(std::move(nav), std::move(page_col), std::move(file));
+}
+
 // ── the live preview ──────────────────────────────────────────────────────
 //
 // A tab's real screen, in its real colours: the server sends the rows that
@@ -877,114 +1128,7 @@ Canvas panel(const PanelView& v, int width, int height) {
     if (v.mode == PanelMode::keys) {
         body = keys_view(v, inner_w, rows);
     } else if (v.mode == PanelMode::settings) {
-        // One row per setting under its section's header: its name, its
-        // choices as chips (click to pick, applied and saved at once), and
-        // what it does under the selected row. On top, how the wheel scrolls
-        // in this terminal -- and a button to make it native where it can be.
-        static const std::vector<SettingRow> none;
-        const auto& rs = v.settings ? *v.settings : none;
-        std::vector<Element> lines;
-        const int label_w = 20;
-        {
-            const std::string term = v.term_name.empty() ? std::string("this terminal") : std::string(v.term_name);
-            std::string state, how;
-            std::uint32_t dot = c::yellow;
-            switch (v.native_state) {
-                case 3: state = "native scrollback, clicks work while scrolled"; dot = c::green; break;
-                case 2: state = "asking " + term + "…"; dot = c::overlay1; break;
-                case 1: state = "wheel lends the mouse for a moment"; how = " ✦ Set up native scrolling  s "; break;
-                default: state = "wheel lends the mouse for a moment (" + term + " has no way to be scrolled for zero)"; break;
-            }
-            const Target st{Hit::native_setup, -1};
-            std::vector<Element> k;
-            k.push_back(span(" ● ", ink(dot, c::mantle, true)));
-            k.push_back(span(term + "  ", ink(c::text, c::mantle, true)));
-            k.push_back(span(fit(state, std::max(8, inner_w - text_width(term) - text_width(how) - 8)), ink(c::subtext0, c::mantle)));
-            k.push_back(spacer(c::mantle));
-            if (!how.empty()) k.push_back(span(how, ink(hov(st) ? c::crust : acc, hov(st) ? acc : c::surface0, true), st));
-            k.push_back(span(" ", ink(c::text, c::mantle)));
-            lines.push_back(cell_box(inner_w, c::mantle, std::move(k)));
-        }
-        std::string last_section;
-        // the first row shown: as given, or later so the selected row and its help fit
-        int first = std::clamp(v.scroll, 0, std::max(0, static_cast<int>(rs.size()) - 1));
-        const auto rows_from = [&](int f) {  // screen rows from f's row through the selection's help line
-            int used = 1;  // (the status card)
-            std::string sec;
-            for (int i = f; i <= v.selected && i < static_cast<int>(rs.size()); ++i) {
-                if (rs[static_cast<std::size_t>(i)].section != sec) sec = rs[static_cast<std::size_t>(i)].section, ++used;
-                ++used;
-            }
-            return used + 1;  // + the help line
-        };
-        if (v.selected < first) first = v.selected;
-        while (first < v.selected && rows_from(first) > rows - 1) ++first;
-        for (int i = first; i < static_cast<int>(rs.size()) && static_cast<int>(lines.size()) < rows - 1; ++i) {
-            const auto& r = rs[static_cast<std::size_t>(i)];
-            if (r.section != last_section) {  // where a section starts: its title
-                last_section = r.section;
-                lines.push_back(cell_box(inner_w, c::base, {span(" " + r.section, ink(acc, c::base, true)),
-                                                           span(" " + std::string(static_cast<std::size_t>(std::max(0, inner_w - text_width(r.section) - 3)), ' '),
-                                                                ink(c::surface1, c::base))}));
-                if (static_cast<int>(lines.size()) >= rows - 1) break;
-            }
-            const bool sel = i == v.selected;
-            const bool hv = hov(Target{Hit::setting, i});
-            const std::uint32_t rb = sel ? c::surface0 : hv ? c::mantle : c::base;
-            std::vector<Element> k;
-            k.push_back(span(sel ? "▌" : " ", ink(acc, rb)));
-            k.push_back(cell_box(label_w, rb, {span(" " + r.label, ink(sel ? c::text : c::subtext1, rb, sel))}));
-            if (!r.strip.empty()) {
-                // a theme: ‹ its name › and its colours, ground first -- ←→ steps, ↵ the gallery
-                const int n = static_cast<int>(r.choices.size());
-                const Target prev{Hit::setting_choice, i * kChoiceStride + (r.picked + n - 1) % n};
-                const Target next{Hit::setting_choice, i * kChoiceStride + (r.picked + 1) % n};
-                const Target open{Hit::btn_theme, -1};
-                k.push_back(span(" ‹ ", ink(hov(prev) ? c::crust : c::overlay1, hov(prev) ? acc : rb, true), prev));
-                k.push_back(span(" " + fit(r.choices[static_cast<std::size_t>(r.picked)], 24) + " ",
-                                 ink(hov(open) ? c::crust : c::text, hov(open) ? acc : c::surface1, true), open));
-                k.push_back(span(" › ", ink(hov(next) ? c::crust : c::overlay1, hov(next) ? acc : rb, true), next));
-                k.push_back(span(" ", ink(c::text, rb)));
-                // a tiny card in the theme's own colours: its text, then its six hues, on its ground
-                if (r.strip.size() >= 8) {
-                    k.push_back(span(" Aa ", ink(r.strip[1], r.strip[0], true), open));
-                    for (std::size_t s = 2; s < 8; ++s) k.push_back(span("●", ink(r.strip[s], r.strip[0]), open));
-                    k.push_back(span(" ", ink(r.strip[1], r.strip[0]), open));
-                }
-                k.push_back(span("  " + std::to_string(r.picked + 1) + "/" + std::to_string(n), ink(c::overlay0, rb)));
-            }
-            for (int ci = 0; r.strip.empty() && ci < static_cast<int>(r.choices.size()); ++ci) {
-                const Target t{Hit::setting_choice, i * kChoiceStride + ci};
-                const bool on = ci == r.picked, h = hov(t);
-                if (!r.swatches.empty()) {
-                    // colours: a swatch, ringed when chosen
-                    const std::uint32_t sw = r.swatches[static_cast<std::size_t>(ci)];
-                    k.push_back(span(on ? "[" : " ", ink(c::text, rb, true), t));
-                    k.push_back(span(" ● ", ink(sw, h ? c::surface1 : rb, true), t));
-                    k.push_back(span(on ? "]" : " ", ink(c::text, rb, true), t));
-                    continue;
-                }
-                k.push_back(span(" " + r.choices[static_cast<std::size_t>(ci)] + " ",
-                                 ink(on ? c::crust : h ? c::text : c::subtext0, on ? acc : h ? c::surface1 : c::surface0, on), t));
-                k.push_back(span(" ", ink(c::text, rb)));
-            }
-            if (!r.swatches.empty()) k.push_back(span("  " + r.choices[static_cast<std::size_t>(r.picked)], ink(c::overlay1, rb)));
-            k.push_back(spacer(rb));
-            lines.push_back(cell_box(inner_w, rb, std::move(k), Target{Hit::setting, i}));
-            if (sel && static_cast<int>(lines.size()) < rows)
-                lines.push_back(cell_box(inner_w, c::base, {span(std::string(static_cast<std::size_t>(label_w + 1), ' ') +
-                                                                     fit(r.help, inner_w - label_w - 2),
-                                                                 ink(c::overlay1, c::base).with_italic())}));
-        }
-        while (static_cast<int>(lines.size()) < rows - 1) lines.push_back(cell_box(inner_w, c::base, {}));
-        // (the panel's last row: the file -- or what's wrong with it)
-        if (static_cast<int>(lines.size()) < rows) {
-            if (!v.settings_problem.empty())
-                lines.push_back(cell_box(inner_w, c::base, {span(" ⚠ " + fit(std::string(v.settings_problem), inner_w - 4), ink(c::peach, c::base, true))}));
-            else
-                lines.push_back(cell_box(inner_w, c::base, {span(" ✓ " + std::string(v.settings_path) + " · edit it anywhere, it's read on save", ink(c::surface2, c::base))}));
-        }
-        body = vstack().grow(1).bg(col(c::base))(std::move(lines));
+        body = settings_view(v, inner_w, rows);
     } else if (v.mode == PanelMode::themes) {
         body = themes_view(v, inner_w, rows);
     } else if (zoom) {
@@ -1241,7 +1385,7 @@ Canvas panel(const PanelView& v, int width, int height) {
         foot.push_back(spacer(c::base));
         const std::string hint = v.mode == PanelMode::keys       ? "esc back "
                                  : search                        ? "↑↓ pick  ↵ go  esc back "
-                                 : v.mode == PanelMode::settings ? "↑↓ ←→ change  esc back "
+                                 : v.mode == PanelMode::settings ? "↑↓ pick  ←→ change  ⇥ section  ⌫ default  esc "
                                  : v.mode == PanelMode::themes   ? "type to filter  ↑↓ try  ↵ keep  esc back "
                                  : zoom                          ? "↑↓ flip  ↵ open  space back "
                                                                  : "↑↓ move  ␣ zoom  ↵ open  esc ";

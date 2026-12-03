@@ -89,10 +89,15 @@ once the screen is full. Everything works with the mouse:
   actions ("new tab", "detach") and every setting choice ("accent pink",
   "clock on") in one list; ↵ does it. Nothing matches? ↵ opens a new
   window by that name
-- **✦ Settings** (in the menu, or `⌃B o`): everything, grouped -- General,
-  Look, Tab bar, Mouse & scrolling, Tabs, Notifications. Click a choice
-  (or ↑↓ ←→) and it applies at once, and is saved. On top: how the wheel
-  scrolls in *this* terminal, with a button to make it native (below).
+- **✦ Settings** (in the menu, or `⌃B o`): a page per section -- General,
+  Look, Tab bar, Mouse & scrolling, Tabs, Notifications -- in a sidebar
+  (⇥ or a click moves between them; each counts what you've changed).
+  Every setting is a card with its choices and what it does: click one,
+  or ←→ / 1-9, and it applies at once and is saved. A changed setting is
+  marked ● with a ↺ to put the default back (⌫ does it too), and
+  ✎ Edit zero.vibe (`e`) opens the file in your `$EDITOR` in a new tab.
+  Mouse & scrolling says how the wheel works in *this* terminal, with a
+  button to make it native (below).
   `/` finds any setting too ("accent pink", "clock on", "theme nord").
 - **Themes**: zero's own (Catppuccin Mocha) or any of the 615 schemes
   [maya](https://github.com/1ay1/maya) ships -- Gruvbox, Nord, Dracula,

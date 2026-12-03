@@ -46,8 +46,12 @@ std::vector<Choice> theme_choices() {
 
 const std::vector<Section>& sections() {
     static const std::vector<Section> s = {
-        {"general", "General"}, {"look", "Look"}, {"bar", "Tab bar"}, {"mouse", "Mouse & scrolling"},
-        {"tabs", "Tabs"},       {"notify", "Notifications"},
+        {"general", "General", "General", "⚙", "how zero runs, and the key that starts everything"},
+        {"look", "Look", "Look", "◐", "colours and motion"},
+        {"bar", "Tab bar", "Bar", "▭", "where the tab bar sits and what it shows"},
+        {"mouse", "Mouse & scrolling", "Mouse", "◎", "who holds the mouse, and what the wheel scrolls"},
+        {"tabs", "Tabs", "Tabs", "⊞", "what a new tab is, and closing one"},
+        {"notify", "Notifications", "Notify", "◔", "hearing from tabs you're not looking at"},
     };
     return s;
 }
@@ -69,7 +73,7 @@ const std::vector<Option>& options() {
           {"peach", "peach"}, {"pink", "pink"}, {"red", "red"}, {"lavender", "lavender"}}},
         {"look", "motion", "motion", "Motion", "a short fade as the menu opens and as you zoom · off: everything appears at once",
          {{"on", "on"}, {"off", "off"}}},
-        {"bar", "position", "bar", "Tab bar", "inline: right under your output, like a prompt · bottom: always on the last row",
+        {"bar", "position", "bar", "Position", "inline: right under your output, like a prompt · bottom: always on the last row",
          {{"inline", "inline"}, {"bottom", "bottom"}}},
         {"bar", "clock", "clock", "Clock", "a clock at the right end of the tab bar", {{"off", "off"}, {"on", "on"}}},
         {"mouse", "owner", "mouse", "Mouse",

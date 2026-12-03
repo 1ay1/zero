@@ -173,8 +173,8 @@ std::vector<ui::SettingRow> setting_rows(const Model& m) {
     const auto& opts = options();
     for (std::size_t o = 0; o < opts.size(); ++o) {
         ui::SettingRow r;
-        for (const auto& s : sections())
-            if (std::string_view(s.key) == opts[o].section) r.section = s.title;
+        for (std::size_t s = 0; s < sections().size(); ++s)
+            if (std::string_view(sections()[s].key) == opts[o].section) r.section = sections()[s].title, r.sec = static_cast<int>(s);
         r.label = opts[o].label;
         r.help = opts[o].help;
         for (const auto& c : opts[o].choices) r.choices.emplace_back(c.label);
@@ -191,6 +191,35 @@ std::vector<ui::SettingRow> setting_rows(const Model& m) {
         out.push_back(std::move(r));
     }
     return out;
+}
+
+/// The page's sections, each with how many of its settings you've changed.
+std::vector<ui::SettingSection> setting_sections(const Model& m) {
+    std::vector<ui::SettingSection> out;
+    for (const auto& s : sections()) out.push_back({s.key, s.title, s.short_title, s.icon, s.about, 0});
+    const auto& opts = options();
+    for (std::size_t o = 0; o < opts.size(); ++o)
+        if (m.settings.get(static_cast<Opt>(o)) != 0)
+            for (auto& s : out)
+                if (s.key == opts[o].section) ++s.changed;
+    return out;
+}
+
+/// The first setting of section `s` (for a click on it in the sidebar, or ⇥).
+int first_of_section(int s) {
+    const auto& opts = options();
+    const auto& secs = sections();
+    s = (s % static_cast<int>(secs.size()) + static_cast<int>(secs.size())) % static_cast<int>(secs.size());
+    for (std::size_t o = 0; o < opts.size(); ++o)
+        if (std::string_view(opts[o].section) == secs[static_cast<std::size_t>(s)].key) return static_cast<int>(o);
+    return 0;
+}
+
+int section_of(int o) {
+    const auto& secs = sections();
+    for (std::size_t s = 0; s < secs.size(); ++s)
+        if (std::string_view(secs[s].key) == options()[static_cast<std::size_t>(o)].section) return static_cast<int>(s);
+    return 0;
 }
 
 proto::NewTab new_tab(const Model& m) {
@@ -496,8 +525,7 @@ void draw_panel(Model& m, Fx& fx) {
     const int below = m.outer.full().rows - 1 - bar, above = bar;
     int want = ui::panel_height(item_count(m), pr, m.outer.full().cols);
     if (m.mode == PanelMode::keys) want = std::min(std::max(want, 29), std::max(8, pr - 1));  // 6 mouse + 17 key lines + chrome
-    if (m.mode == PanelMode::settings)
-        want = std::min(std::max(want, static_cast<int>(options().size() + sections().size()) + 8), std::max(8, pr - 1));
+    if (m.mode == PanelMode::settings) want = std::min(std::max(want, 22), std::max(8, pr - 1));  // the biggest section's cards, and the file
     if (m.mode == PanelMode::themes) want = std::min(std::max(want, 24), std::max(8, pr - 1));
     if (m.zoom && m.mode == PanelMode::list) want = std::max(8, pr - 1);  // zoomed: as big as the screen allows
     int top, h;
@@ -535,6 +563,8 @@ void draw_panel(Model& m, Fx& fx) {
     const std::vector<ui::SettingRow> rows = setting_rows(m);
     const std::string spath = Settings::path();
     v.settings = &rows;
+    const std::vector<ui::SettingSection> secs = setting_sections(m);
+    v.sections = &secs;
     v.themes = &m.theme_list;
     v.theme_saved = m.settings.theme();
     v.settings_path = spath;
@@ -938,6 +968,23 @@ void activate(Model& m, ui::Target t, Fx& fx) {
             break;
         case Hit::native_setup: setup_native(m, fx); break;
         case Hit::btn_theme: open_themes(m, fx); break;
+        case Hit::setting_section:
+            m.selected = first_of_section(t.index);
+            draw(m, fx);
+            break;
+        case Hit::setting_reset:
+            m.selected = t.index;
+            change_setting(m, static_cast<Opt>(t.index), 0, fx);
+            break;
+        case Hit::btn_edit_config: {
+            // your editor, on the file, in a new tab: save, and every zero applies it
+            if (::access(Settings::path().c_str(), F_OK) != 0) m.settings.save();
+            proto::NewTab nt;
+            nt.command = {"/bin/sh", "-c", "exec ${VISUAL:-${EDITOR:-vi}} \"$0\"", Settings::path()};
+            close_panel(m, fx);
+            fx.send(nt);
+            break;
+        }
         case Hit::theme:  // a click in the gallery: that one, kept
             theme_select(m, t.index, fx);
             close_themes(m, true, fx);
@@ -1266,17 +1313,27 @@ void panel_key(Model& m, const Key& k, Fx& fx) {
     }
     if (m.mode == PanelMode::settings) {
         const int n = static_cast<int>(options().size());
+        const Opt here = static_cast<Opt>(m.selected);
         m.hover = {};
         if (k.special == Special::up || k.cp == U'k') m.selected = std::max(0, m.selected - 1);
-        else if (k.special == Special::down || k.special == Special::tab || k.cp == U'j') m.selected = std::min(n - 1, m.selected + 1);
+        else if (k.special == Special::down || k.cp == U'j') m.selected = std::min(n - 1, m.selected + 1);
+        else if (k.special == Special::tab || k.cp == U']') m.selected = first_of_section(section_of(m.selected) + 1);  // the next section
+        else if (k.special == Special::backtab || k.cp == U'[') m.selected = first_of_section(section_of(m.selected) - 1);
         else if (k.special == Special::home || k.cp == U'g') m.selected = 0;
         else if (k.special == Special::end || k.cp == U'G') m.selected = n - 1;
         else if (k.special == Special::left || k.cp == U'h')
-            return change_setting(m, static_cast<Opt>(m.selected), m.settings.get(static_cast<Opt>(m.selected)) - 1, fx);
+            return change_setting(m, here, m.settings.get(here) - 1, fx);
         else if (k.cp == U's' && !k.ctrl && !k.alt) return setup_native(m, fx);  // the page's ✦ Set up button
-        else if (static_cast<Opt>(m.selected) == Opt::theme && (k.special == Special::enter || k.cp == U' ')) return open_themes(m, fx);
+        else if (k.cp == U'e' && !k.ctrl && !k.alt) return activate(m, {Hit::btn_edit_config, -1}, fx);
+        else if ((k.special == Special::backspace || k.special == Special::del || k.cp == U'r') && m.settings.get(here) != 0)
+            return change_setting(m, here, 0, fx);  // back to the default
+        else if (here == Opt::theme && (k.special == Special::enter || k.cp == U' ')) return open_themes(m, fx);
         else if (k.special == Special::right || k.special == Special::enter || k.cp == U'l' || k.cp == U' ')
-            return change_setting(m, static_cast<Opt>(m.selected), m.settings.get(static_cast<Opt>(m.selected)) + 1, fx);
+            return change_setting(m, here, m.settings.get(here) + 1, fx);
+        else if (k.cp >= U'1' && k.cp <= U'9') {  // a number: that choice
+            const int c = static_cast<int>(k.cp - U'1');
+            if (c < static_cast<int>(options()[static_cast<std::size_t>(m.selected)].choices.size())) return change_setting(m, here, c, fx);
+        }
         return draw(m, fx);
     }
 

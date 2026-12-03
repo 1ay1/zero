@@ -48,6 +48,9 @@ enum class Opt : int { mode, prefix, theme, accent, motion, bar, clock, mouse, w
 struct Section {
     const char* key;
     const char* title;
+    const char* short_title;  // for a narrow page's tab row
+    const char* icon;
+    const char* about;        // what's in it, in a few words
 };
 [[nodiscard]] const std::vector<Section>& sections();
 

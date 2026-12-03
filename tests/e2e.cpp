@@ -1009,23 +1009,43 @@ int main() {
             b.click(sc + 1, r + 1);
             b.drain(300);
             if (std::getenv("ZERO_E2E_DEBUG")) b.dump();
-            EXPECT(b.until([&] { return b.screen_has("Prefix key") && b.screen_has("Clock"); }), "settings page not shown");
+            EXPECT(b.until([&] { return b.screen_has("Prefix key") && b.screen_has("Tab bar") && b.screen_has("Notifications"); }),
+                   "settings page not shown, with its sections");
+            if (std::getenv("ZERO_E2E_DEBUG")) b.dump();
+            // a section in the sidebar: its settings, as the page
+            {
+                const int sr = b.find_row("Tab bar");
+                b.click(b.column_of(sr, "Tab bar") + 1, sr + 1);
+            }
+            EXPECT(b.until([&] { return b.screen_has("Clock") && !b.screen_has("Prefix key"); }), "clicking a section didn't show its page");
             if (std::getenv("ZERO_E2E_DEBUG")) b.dump();
             // the clock: click "on"
-            const int cr = b.find_row("Clock");
-            const int col = b.column_of(cr, " on ");
+            int cr = -1;
+            for (int y = b.find_row("Clock") + 1; y < b.rows() && cr < 0; ++y)
+                if (b.row(y).find(" on ") != std::string::npos) cr = y;
+            const int col = cr >= 0 ? b.column_of(cr, " on ") : -1;
             EXPECT(col > 0, "no clock choices");
             b.click(col + 1, cr + 1);
             EXPECT(b.until([&] { return b.screen_has("Clock: on · saved"); }), "change not confirmed");
             const std::string conf = read_config();
             EXPECT(conf.find("clock on") != std::string::npos, "settings file not written:\n%s", conf.c_str());
             EXPECT(conf.find("# Clock: off | on") != std::string::npos, "the file doesn't say what each setting can be:\n%s", conf.c_str());
-            // the keyboard walks the page, which scrolls: the last section comes into view
-            for (int k = 0; k < 14; ++k) {  // down past the end: it stops on the last setting
-                b.type("\x1b[B");
+            // changed: it says so, in the sidebar too, and ↺ puts the default back
+            EXPECT(b.until([&] { return b.screen_has("↺ off") && b.screen_has("●1"); }), "a changed setting isn't marked, with a way back");
+            {
+                const int rr = b.find_row("↺ off");
+                b.click(b.column_of(rr, "↺ off") + 1, rr + 1);
+            }
+            EXPECT(b.until([&] { return b.screen_has("Clock: off · saved") && !b.screen_has("↺ off"); }), "↺ didn't put the default back");
+            b.type("l");  // and on again, by key
+            EXPECT(b.until([&] { return b.screen_has("Clock: on · saved"); }), "→ didn't change the setting");
+            // ⇥ walks the sections: two on from the tab bar's, the tabs'
+            for (int k = 0; k < 2; ++k) {
+                b.type("\t");
                 b.drain(40);
             }
-            EXPECT(b.until([&] { return b.screen_has("Closing a tab") && b.screen_has("Notifications"); }), "the settings page didn't scroll to its end");
+            EXPECT(b.until([&] { return b.screen_has("Closing a tab") && b.screen_has("New tabs open in"); }), "⇥ didn't go to the next sections");
+            if (std::getenv("ZERO_E2E_DEBUG")) b.dump();
             // keyboard too: down to "Tab bar" and flip it with →
             b.type("\x1b");  // back to windows
             EXPECT(b.until([&] { return b.screen_has("New window"); }), "esc didn't go back to the windows list");
@@ -1071,9 +1091,10 @@ int main() {
             EXPECT(mocha == 0x181825, "the bar isn't in zero's own colours to start: %06x", mocha);
             b.type(kPrefix);
             b.type("o");
-            EXPECT(b.until([&] { return b.screen_has("Prefix key") && b.screen_has("Theme"); }), "no Theme on the settings page");
+            EXPECT(b.until([&] { return b.screen_has("Prefix key"); }), "no settings page");
             b.type("\x1b[B");
             b.type("\x1b[B");
+            EXPECT(b.until([&] { return b.screen_has("Theme") && b.screen_has("Accent"); }), "↓ didn't reach the theme");
             b.drain(60);
             b.type("\r");
             EXPECT(b.until([&] { return b.screen_has(" themes ") && b.screen_has("type to filter"); }), "↵ on Theme didn't open the gallery");
@@ -1099,7 +1120,7 @@ int main() {
             b.type("\x1b[B");
             EXPECT(b.until([&] { return logo_bg() != gruv; }, 3000), "↓ didn't try the next theme on");
             b.type("\x1b");
-            EXPECT(b.until([&] { return b.screen_has("Prefix key"); }), "esc didn't go back to settings");
+            EXPECT(b.until([&] { return b.screen_has("Accent") && !b.screen_has(" themes "); }), "esc didn't go back to settings");
             EXPECT(b.until([&] { return logo_bg() == gruv; }, 3000), "esc didn't put the kept theme back: %06x", logo_bg());
             // and home again, by name
             b.type("\r");
@@ -1353,6 +1374,8 @@ int main() {
         n.type("x\x7f");
         n.type(kPrefix);
         n.type("o");
+        EXPECT(n.until([&] { return n.screen_has("Prefix key"); }), "no settings page");
+        for (int k = 0; k < 3; ++k) n.type("\t");  // to Mouse & scrolling
         EXPECT(n.until([&] { return n.screen_has("Set up native scrolling"); }), "no setup button on the settings page");
         n.drain(300);  // (the fade, and the page settled: the click lands on what's drawn)
         {
