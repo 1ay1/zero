@@ -116,6 +116,7 @@ public:
             return false;
         }
         raw_.append(buf, static_cast<std::size_t>(n));
+        kitty_seen();
         for (auto& c : toe::term::feed_output(model_, std::string_view(buf, static_cast<std::size_t>(n))))
             if (auto* w = std::get_if<toe::WriteChild>(&c)) {  // answer queries like a terminal
                 if (steady_clock::now() < mute_until_) held_ += w->bytes;  // (a slow one: later)
@@ -213,7 +214,10 @@ public:
     bool mouse_on() const { return model_.screen.mouse_mode() != toe::term::Screen::MouseMode::off; }
     bool mouse_sgr() const { return model_.screen.mouse_sgr(); }
     const std::string& raw() const { return raw_; }
-    void clear_raw() { raw_.clear(); }
+    void clear_raw() {
+        raw_.clear();
+        kitty_at_ = 0;
+    }
     bool on_alt() const { return model_.screen.on_alt_screen(); }
     /// The window was resized: the terminal reflows, the program gets SIGWINCH.
     void resize(int cols, int rows) {
@@ -234,6 +238,42 @@ public:
         }
         std::fprintf(stderr, "    ┌ screen (%s, history %d)\n", on_alt() ? "alt" : "primary", history_rows());
         for (int r = 0; r < model_.screen.size().rows; ++r) std::fprintf(stderr, "    │%s\n", row(r).c_str());
+    }
+
+public:
+    /// Play kitty: answer remote-control commands (`allow`: as kitty.conf
+    /// permits scroll-window, or as it refuses) and keep its scroll position.
+    void be_kitty(bool allow) {
+        kitty_ = true;
+        kitty_allow_ = allow;
+    }
+    int kitty_up() const { return kitty_up_; }   // rows its view is scrolled up
+    int kitty_cmds() const { return kitty_n_; }  // commands seen
+
+private:
+    bool kitty_ = false, kitty_allow_ = false;
+    int kitty_up_ = 0, kitty_n_ = 0;
+    std::size_t kitty_at_ = 0;
+    void kitty_seen() {
+        if (!kitty_) return;
+        for (;;) {
+            const auto at = raw_.find("\x1bP@kitty-cmd", kitty_at_);
+            if (at == std::string::npos) return;
+            const auto end = raw_.find("\x1b\\", at);
+            if (end == std::string::npos) return;
+            kitty_at_ = end + 2;
+            const std::string body = raw_.substr(at, end - at);
+            ++kitty_n_;
+            if (kitty_allow_) {
+                if (body.find("\"end\"") != std::string::npos) {
+                    kitty_up_ = 0;
+                } else if (const auto a = body.find("\"amount\":["); a != std::string::npos) {
+                    kitty_up_ = std::max(0, kitty_up_ - std::atoi(body.c_str() + a + 10));
+                }
+            }
+            if (body.find("no_response") == std::string::npos)
+                type(kitty_allow_ ? "\x1bP@kitty-cmd{\"ok\": true}\x1b\\" : "\x1bP@kitty-cmd{\"ok\": false, \"error\": \"Remote control is disabled\"}\x1b\\");
+        }
     }
 
 private:
@@ -381,6 +421,13 @@ int main() {
 
     {
         section("attach starts a server and a shell, the tab bar inline right under the prompt");
+        {  // these tests scroll back in zero's own view (Settings → Wheel = zero); kitty's native one is tested below
+            std::filesystem::create_directories(sock_dir + "/.config/zero");
+            if (FILE* fp = std::fopen((sock_dir + "/.config/zero/settings").c_str(), "w")) {
+                std::fputs("wheel = zero\n", fp);
+                std::fclose(fp);
+            }
+        }
         Term a({zero_bin(), "attach", "work"});
         EXPECT(a.wait_text("$"), "no prompt");
         EXPECT(a.until([&] { return a.bar().find("⚡ work") != std::string::npos && a.bar().find("＋") != std::string::npos; }),
@@ -1087,7 +1134,57 @@ int main() {
     }
 
     {
-        section("inline, Wheel = terminal: the terminal's own scrollback; typing, or a moment, takes the mouse back");
+        section("inline in kitty: the wheel scrolls kitty's own scrollback, zero keeps the mouse, a click comes back");
+        setenv_for_terms = {"TERM=xterm-kitty"};
+        Term k({zero_bin(), "open", "kit"});
+        k.be_kitty(true);
+        setenv_for_terms.clear();
+        EXPECT(k.wait_text("$"), "no prompt");
+        EXPECT(k.until([&] { return k.kitty_cmds() >= 1; }), "zero never asked kitty whether it may scroll it");
+        k.type("for i in $(seq 1 80); do echo kit$i; done\r");
+        EXPECT(k.until([&] { return k.screen_has("kit80"); }), "no output");
+        k.drain();
+        for (int n = 0; n < 4; ++n) k.type("\x1b[<64;10;5M");  // wheel up ×4
+        EXPECT(k.until([&] { return k.kitty_up() == 12; }), "kitty wasn't scrolled 12 rows up (%d)", k.kitty_up());
+        EXPECT(k.mouse_on(), "zero should keep the mouse: clicks work while kitty is scrolled back");
+        EXPECT(!k.screen_has("lines up"), "zero's own history view shouldn't show: this is the terminal's scrollback");
+        k.type("\x1b[<65;10;5M");  // wheel down: 3 rows
+        EXPECT(k.until([&] { return k.kitty_up() == 9; }), "wheel down didn't scroll kitty down (%d)", k.kitty_up());
+        // a click: back to the bottom, and the click isn't a selection or the program's
+        k.clear_raw();
+        k.click(20, 6);
+        EXPECT(k.until([&] { return k.kitty_up() == 0 && k.kitty_cmds() >= 1; }), "a click didn't bring kitty back to the bottom");
+        k.drain(150);
+        EXPECT(k.raw().find("\x1b]52;") == std::string::npos, "the returning click copied something");
+        // the next click is a click again: double click selects
+        k.clear_raw();
+        const int r = k.find_row("kit80");
+        k.click(3, r + 1);
+        k.click(3, r + 1);
+        EXPECT(k.until([&] { return k.raw().find("\x1b]52;c;") != std::string::npos; }), "after coming back, clicks don't select");
+        k.type(kPrefix);
+        k.type("d");
+        EXPECT(k.until([&] { return k.exited(); }), "detach should end it");
+
+        // kitty that hasn't allowed it: the mouse is lent (as elsewhere), and zero says how to allow it
+        setenv_for_terms = {"TERM=xterm-kitty"};
+        Term n({zero_bin(), "open", "kit"});
+        n.be_kitty(false);
+        setenv_for_terms.clear();
+        EXPECT(n.wait_text("$"), "no prompt");
+        n.drain(300);
+        n.type("\x1b[<64;10;5M");
+        EXPECT(n.until([&] { return !n.mouse_on(); }), "refused: the wheel should lend the mouse");
+        EXPECT(n.until([&] { return n.bar().find("kitty: see zero") != std::string::npos; }),
+               "no hint about kitty.conf: '%s'", n.bar().c_str());
+        n.type(kPrefix);
+        n.type("d");
+        EXPECT(n.until([&] { return n.exited(); }), "detach should end it");
+        run_zero({"close", "kit"});
+    }
+
+    {
+        section("inline, Wheel = terminal (not kitty): the mouse is lent; typing, or a moment, takes it back");
         if (FILE* fp = std::fopen((sock_dir + "/.config/zero/settings").c_str(), "w")) {
             std::fputs("wheel = terminal\n", fp);
             std::fclose(fp);

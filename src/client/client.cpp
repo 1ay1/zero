@@ -421,6 +421,8 @@ int attach(const AttachOptions& opt) {
 
     const std::string term = hello.term;
     model.notify_style = term == "xterm-kitty" ? "99" : term.starts_with("foot") ? "777" : "9";
+    // kitty (here, or the one this ssh session sits in: TERM travels): ask, on attach, whether it lets us scroll it
+    if (term == "xterm-kitty" || std::getenv("KITTY_WINDOW_ID")) model.kitty = Client::Model::KittyRc::asking;
 
     Host host{std::move(*sock), raw};
     jaal::run_options ro;

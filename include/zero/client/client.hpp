@@ -144,6 +144,15 @@ struct Client {
         std::int64_t last_click_ms = 0;  // double / triple click
         int last_click_x = -1, last_click_y = -1, clicks = 0;
         std::uint64_t lend_gen = 0;      // which lend the Recapture timer belongs to
+        // kitty can scroll its own scrollback on request (remote control, in band:
+        // through ssh too), so zero keeps the mouse -- clicks keep working --
+        // and turns each wheel tick into a scroll of the terminal's own view
+        enum class KittyRc : std::uint8_t { none, asking, ok, no } kitty = KittyRc::none;
+        std::string kitty_rest;          // a reply split across reads
+        int native_up = 0;               // rows kitty's view is scrolled up (0: live)
+        bool native_swallow = false;     // the press that returned to live: its release isn't anyone's
+        bool kitty_hint = false;         // the "kitty.conf can make this better" note was shown
+        bool kitty_sent = false;         // the probe went out
         int lend_ms = 0;                 // how long the current lend lasts (grows while you keep scrolling)
         std::int64_t lend_back_ms = 0;   // when the timer last took the mouse back (steady clock), 0 = not by the timer
         int anim = 0;                    // the menu's fade: steps still to go, 0 = done

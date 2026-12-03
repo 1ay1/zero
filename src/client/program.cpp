@@ -1450,6 +1450,70 @@ void keep_selection(Model& m, Fx& fx) {
     fx.out += m.outer.ui_begin() + m.outer.paint_selection(m.sel) + m.outer.ui_end();
 }
 
+// ── kitty: its own scrollback, scrolled by zero ─────────────────────────────────────────
+//
+// No terminal lets a program take clicks but leave it the wheel: mouse
+// reporting is all or nothing. kitty though takes remote-control commands
+// in band (DCS @kitty-cmd, through ssh too), and one of them scrolls the
+// window's own scrollback. So zero keeps the mouse and says "scroll up 3"
+// for each wheel tick: the terminal's native scrollback moves, and a click
+// (or a key: kitty does that itself) brings it back to the bottom. It needs
+// one line in kitty.conf (an empty-password grant for scroll-window alone);
+// zero asks once at attach, and without it falls back to lending the mouse.
+
+std::string kitty_cmd(std::string_view payload, bool reply) {
+    std::string s = "\x1bP@kitty-cmd{\"cmd\":\"scroll-window\",\"version\":[0,14,2],";
+    if (!reply) s += "\"no_response\":true,";
+    s += "\"payload\":{\"amount\":";
+    s += payload;
+    s += "}}\x1b\\";
+    return s;
+}
+
+/// kitty's view up (dy < 0) or down by |dy| rows; to the bottom when it gets there.
+void native_scroll(Model& m, int dy, Fx& fx) {
+    if (dy > 0 && m.native_up <= 0) return;  // live already
+    m.native_up = std::max(0, m.native_up - dy);
+    if (m.native_up == 0) fx.out += kitty_cmd("[\"end\",null]", false);  // exactly the bottom (the count may be off)
+    else fx.out += kitty_cmd("[" + std::to_string(dy) + ",\"l\"]", false);
+    fx.out += unlink(m) + clear_selection(m);  // (their rows aren't where the pointer sees them now)
+}
+
+/// Back to live: kitty's view to the bottom.
+void native_live(Model& m, Fx& fx) {
+    if (m.native_up <= 0) return;
+    m.native_up = 0;
+    fx.out += kitty_cmd("[\"end\",null]", false);
+}
+
+/// kitty's answers to zero's commands: taken out of the input (never the
+/// program's), and the probe's answer remembered.
+void kitty_replies(Model& m, std::string& in) {
+    if (m.kitty == Model::KittyRc::none && m.kitty_rest.empty()) return;
+    in.insert(0, std::exchange(m.kitty_rest, {}));
+    static constexpr std::string_view head = "\x1bP@kitty-cmd";
+    for (std::size_t at; (at = in.find(head)) != std::string::npos;) {
+        const auto end = in.find("\x1b\\", at);
+        if (end == std::string::npos) {  // the rest is on its way
+            if (in.size() - at < 4096) m.kitty_rest = in.substr(at);
+            in.resize(at);
+            return;
+        }
+        const std::string_view body = std::string_view(in).substr(at + head.size(), end - at - head.size());
+        if (m.kitty == Model::KittyRc::asking)
+            m.kitty = body.find("\"ok\": true") != body.npos || body.find("\"ok\":true") != body.npos ? Model::KittyRc::ok : Model::KittyRc::no;
+        in.erase(at, end + 2 - at);
+    }
+    // a reply's first bytes at the very end of a read (only the probe is answered: only then)
+    if (m.kitty != Model::KittyRc::asking) return;
+    for (std::size_t k = std::min(in.size(), head.size() - 1); k >= 2; --k)
+        if (std::string_view(in).ends_with(head.substr(0, k))) {
+            m.kitty_rest = in.substr(in.size() - k);
+            in.resize(in.size() - k);
+            break;
+        }
+}
+
 void lend_mouse(Model& m, Fx& fx) {
     fx.out += unlink(m) + reset_pointer(m);
     fx.out += m.outer.set_capture(false);
@@ -2034,6 +2098,21 @@ void live_mouse(Model& m, const Mouse& ev, std::string& out, Fx& fx) {
     const int cols = m.outer.full().cols, rows = m.outer.program_size().rows;
     const bool program = m.outer.program_wants_mouse() && !ev.shift();
 
+    // kitty's view scrolled back: the pointer is over history, not the live
+    // screen. A press (any button) brings it back to live -- as typing does --
+    // and is spent on that; motion means nothing until then.
+    if (m.native_swallow && (ev.release || ev.buttons_up())) {
+        m.native_swallow = false;
+        return;
+    }
+    if (m.native_up > 0 && !ev.wheel()) {
+        if (ev.press() || ev.extra()) {
+            native_live(m, fx);
+            m.native_swallow = !ev.extra();
+        }
+        return;
+    }
+
     // ── gestures in progress. Each ends on its release -- or, when the release
     // never comes (let go outside the window; a terminal that drops one),
     // on the first motion with no button held, or the next press.
@@ -2187,7 +2266,13 @@ void live_mouse(Model& m, const Mouse& ev, std::string& out, Fx& fx) {
         } else if (m.outer.fullscreen() || m.settings.wheel_zero()) {
             fx.out += unlink(m);
             scroll_by(m, (ev.b & 1) ? -3 : 3, fx);  // the tab's own history, shown by zero (clicks keep working)
+        } else if (m.kitty == Model::KittyRc::ok && !m.settings.wheel_zero()) {
+            native_scroll(m, (ev.b & 1) ? 3 : -3, fx);  // kitty's own scrollback; zero keeps the mouse
         } else {
+            if (m.kitty == Model::KittyRc::no && !m.kitty_hint) {
+                m.kitty_hint = true;
+                toast(m, "kitty: see zero's README to keep clicks while scrolled", fx);
+            }
             lend_mouse(m, fx);  // the terminal's own scrollback takes it from here
         }
         return;
@@ -2245,9 +2330,11 @@ void live_input(Model& m, std::string_view input, Fx& fx) {
     std::string out;
     std::size_t i = 0;
     const auto keystroke = [&] {
-        // typing: the mouse comes back to zero, a selection goes away
+        // typing: the mouse comes back to zero, a selection goes away (and kitty's
+        // view comes to the bottom by itself, as on any key)
         take_mouse(m, fx);
         fx.out += clear_selection(m);
+        m.native_up = 0;
     };
     while (i < in.size()) {
         if (m.armed) {
@@ -2487,6 +2574,20 @@ void live_input(Model& m, std::string_view input, Fx& fx) {
 /// Program output, live: pass it through the outer terminal, redraw the bar
 /// if the program wrote over it.
 void program_output(Model& m, std::string_view bytes, Fx& fx) {
+    // kitty's view scrolled back: it stays on its text as lines scroll into
+    // history (kitty bumps it), and goes live on a screen switch or a cleared
+    // scrollback -- zero's count follows suit
+    struct NativeTrack {
+        Model& m;
+        std::uint64_t pushed;
+        bool alt;
+        ~NativeTrack() {
+            if (m.native_up <= 0) return;
+            if (m.outer.screen().on_alt_screen() != alt) m.native_up = 0;
+            else m.native_up += static_cast<int>(std::min<std::uint64_t>(m.outer.pushed_rows() - pushed, 1u << 20));
+        }
+    } track{m, m.outer.pushed_rows(), m.outer.screen().on_alt_screen()};
+    if (m.native_up > 0 && bytes.find("\x1b[3J") != std::string_view::npos) m.native_up = 0;
     // Mid-frame (the program began a synchronized update and hasn't ended
     // it): let it finish, or the terminal would sit frozen behind the menu.
     if ((m.open || m.history) && m.outer.screen().sync_active()) {
@@ -2531,6 +2632,8 @@ void program_output(Model& m, std::string_view bytes, Fx& fx) {
 Cmd Client::update(Model& m, Stdin s) {
     m.now_ms = s.now_ms;
     Fx fx;
+    kitty_replies(m, s.bytes);
+    if (s.bytes.empty()) return fx.done(m);
     if (m.open) {
         panel_input(m, s.bytes, fx);
     } else if (m.history) {
@@ -2706,6 +2809,11 @@ Cmd Client::update(Model& m, FromServer f) {
                     if (m.welcome && !m.windows.list.empty()) offer_waiting(m, fx);
                 }
             } else if constexpr (std::is_same_v<T, proto::Attached>) {
+                if (m.kitty == Model::KittyRc::asking && !m.kitty_sent) {  // may we scroll kitty's own scrollback?
+                    m.kitty_sent = true;
+                    fx.out += kitty_cmd("[0,\"l\"]", true);  // (scrolls nothing; the answer says yes or no)
+                }
+                if (msg.tab != m.tab) native_live(m, fx);  // another tab: its screen is live
                 const bool other_window = m.window && m.window != msg.window;
                 if (msg.tab != m.tab) {
                     // Another tab: the old one's history view, held output and

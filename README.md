@@ -124,7 +124,34 @@ terminal) and does what your terminal would, plus a little:
 
 ## Scrollback
 
-The wheel (or Shift+PgUp) scrolls back right where you are -- no copy mode:
+Inline, every line goes to your terminal's own scrollback, so its
+scrollbar, Shift+PgUp, search and the wheel are all native.
+
+**The wheel and your terminal's own scrollback.** By default (Settings →
+Wheel = terminal) the wheel scrolls the terminal's native scrollback. No
+terminal lets a program take clicks and leave it the wheel -- mouse
+reporting is all or nothing -- so zero does what it can per terminal:
+
+- **kitty**: zero keeps the mouse and turns each wheel tick into kitty's
+  own "scroll this window" command (in band, so it works over ssh too).
+  It's kitty's real scrollback moving, and a click -- or any key --
+  brings you back to the bottom. It needs one line in `kitty.conf`,
+  allowing only that command (nothing else can be sent without asking):
+
+  ```
+  remote_control_password "" scroll-window
+  ```
+
+  zero asks kitty once when it attaches; without the line it falls back
+  to the way below, and says so once.
+- **elsewhere**: zero lends the terminal the mouse so the wheel is
+  native, and takes it back 1.2 s after you stop (longer while you keep
+  scrolling) or the moment you type. Clicks in that moment are the
+  terminal's.
+
+**zero's own view** -- fullscreen mode always, inline with Settings →
+Wheel = zero: the wheel (or Shift+PgUp) scrolls back right where you are,
+drawn by zero, no copy mode:
 
 - a slim scrollbar on the right and `↑ 18 lines up · type or click to
   return` say where you are
@@ -133,13 +160,8 @@ The wheel (or Shift+PgUp) scrolls back right where you are -- no copy mode:
 - everything above works in it: select (also shift+arrows from the
   keyboard, ↵ or `y` copies), links, middle click
 - **typing, a click, esc, or the wheel to the bottom** takes you back live
-- `/` (or ⌃B h) searches as you type: every match in view lit, n / N for
-  older and newer
-
-Inline, your terminal's own scrollback still gets every line, so its
-scrollbar, Shift+PgUp and search keep working too. Settings → Wheel =
-terminal hands the wheel to it instead (zero lends the terminal the mouse
-and takes it back a moment after you stop; it can't see clicks meanwhile).
+- `/` (or ⌃B h, in either mode) searches as you type: every match in view
+  lit, n / N for older and newer
 
 ## Inline or fullscreen
 
