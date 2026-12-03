@@ -2206,10 +2206,21 @@ int main() {
             w.until([&] { return w.exited(); });
             EXPECT(kill_server_hard(), "couldn't find the server to kill");
             for (int i = 0; i < 100 && kill_server_hard(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));  // until it's gone
+            const std::size_t before_restart = saved().size();
 
             Term r({zero_bin(), "open", "keep"});
             EXPECT(r.until([&] { return r.screen_has("BEFORE-THE-CRASH") || r.history_has("BEFORE-THE-CRASH"); }),
-                   "the window came back without its output");
+                   "the window came back without its output (state %zu bytes before the restart, %zu now)", before_restart, saved().size());
+            if (!r.screen_has("BEFORE-THE-CRASH") && !r.history_has("BEFORE-THE-CRASH")) {
+                r.dump();
+                if (FILE* f = std::fopen((sock_dir + "/sock.log").c_str(), "r")) {
+                    std::string lg;
+                    char buf[4096];
+                    for (std::size_t k; (k = std::fread(buf, 1, sizeof buf, f)) > 0;) lg.append(buf, k);
+                    std::fprintf(stderr, "    server log (tail): %s\n", lg.substr(lg.size() > 3000 ? lg.size() - 3000 : 0).c_str());
+                    std::fclose(f);
+                }
+            }
             EXPECT(r.until([&] { return r.screen_has("zero restarted"); }), "no note that the shell is new");
             r.type("pwd\r");
             EXPECT(r.until([&] { return r.screen_has("/sub"); }), "the tab came back in another folder");
