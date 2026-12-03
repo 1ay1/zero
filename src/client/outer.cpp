@@ -617,14 +617,42 @@ std::string Outer::mouse_for_program(int b, int x, int y, bool release) const {
 }
 
 std::string Outer::paint_selection(Span s) const {
-    return term::paint_selection(*m_, {s.r0, s.c0, std::min(s.r1, program_size().rows - 1), s.c1});
+    return term::paint_selection(*m_, {s.r0, s.c0, std::min(s.r1, program_size().rows - 1), s.c1, s.block});
 }
 std::string Outer::selection_text(Span s) const {
-    return term::selection_text(*m_, {s.r0, s.c0, std::min(s.r1, program_size().rows - 1), s.c1});
+    return term::selection_text(*m_, {s.r0, s.c0, std::min(s.r1, program_size().rows - 1), s.c1, s.block});
 }
 Outer::Span Outer::word_at(int row, int col) const {
     const auto w = term::word_at(*m_, row, col);
     return {w.r0, w.c0, w.r1, w.c1};
 }
+bool Outer::wrapped(int row) const { return m_ && row >= 0 && row < full_.rows && m_->screen.wrapped_abs(m_->screen.viewport_to_abs(row)); }
+std::uint64_t Outer::pushed_rows() const { return m_ ? m_->screen.pushed_rows() : 0; }
+
+std::optional<Outer::Link> Outer::link_at(int row, int col) const {
+    if (!m_ || row < 0 || row >= program_size().rows || col < 0 || col >= full_.cols) return std::nullopt;
+    const auto& s = m_->screen;
+    const auto cells = s.row(toe::Row{row});
+    const int n = static_cast<int>(cells.size());
+    if (col >= n) return std::nullopt;
+    // an OSC 8 hyperlink: the run of cells carrying its id
+    if (const std::uint16_t id = cells[static_cast<std::size_t>(col)].link; id != 0) {
+        const std::string_view url = s.link_at(row, col);
+        if (url.empty()) return std::nullopt;
+        int a = col, b = col;
+        while (a > 0 && cells[static_cast<std::size_t>(a - 1)].link == id) --a;
+        while (b + 1 < n && cells[static_cast<std::size_t>(b + 1)].link == id) ++b;
+        return Link{std::string(url), {row, a, row, b}};
+    }
+    // a URL written as text: find where it starts and ends on this row
+    const std::string url(s.url_at(row, col));
+    if (url.empty()) return std::nullopt;
+    int a = col, b = col;
+    while (a > 0 && s.url_at(row, a - 1) == url) --a;
+    while (b + 1 < n && s.url_at(row, b + 1) == url) ++b;
+    return Link{url, {row, a, row, b}};
+}
+
+std::string Outer::paint_link(Span s) const { return term::paint_underline(*m_, {s.r0, s.c0, s.r1, s.c1}); }
 
 }  // namespace zero::client

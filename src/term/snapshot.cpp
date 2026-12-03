@@ -384,24 +384,27 @@ std::string paint_rows(const toe::term::Model& m, int first, int last) {
 namespace {
 bool selected(const Selection& s, int r, int c) {
     if (r < s.r0 || r > s.r1) return false;
+    if (s.block) return c >= std::min(s.c0, s.c1) && c <= std::max(s.c0, s.c1);
     if (r == s.r0 && c < s.c0) return false;
     if (r == s.r1 && c > s.c1) return false;
     return true;
 }
 }  // namespace
 
-std::string paint_selection(const toe::term::Model& m, const Selection& sel) {
+namespace {
+/// paint_rows over `sel`'s rows, with `mark` applied to the cells inside it.
+template <class Mark>
+std::string paint_marked(const toe::term::Model& m, const Selection& sel, Mark mark) {
     const Screen& s = m.screen;
     const int cols = s.size().cols;
     std::string out;
     RowWriter w{out, s};
     for (int r = std::max(sel.r0, 0); r <= std::min(sel.r1, s.size().rows - 1); ++r) {
-        // Each cell keeps its colours, reversed where selected (as terminals
-        // draw their own selection). Rows are written whole so the
-        // highlight covers trailing blanks inside the selection too.
+        // Rows are written whole so a highlight covers trailing blanks
+        // inside the span too.
         std::vector<Cell> row(s.row(toe::Row{r}).begin(), s.row(toe::Row{r}).end());
         for (int c = 0; c < static_cast<int>(row.size()); ++c)
-            if (selected(sel, r, c)) row[static_cast<std::size_t>(c)].pen.attr = row[static_cast<std::size_t>(c)].pen.attr ^ Attr::Reverse;
+            if (selected(sel, r, c)) mark(row[static_cast<std::size_t>(c)].pen.attr);
         cup(out, r, 0);
         const int printed = w.write(row, cols, true);
         w.plain();
@@ -410,14 +413,25 @@ std::string paint_selection(const toe::term::Model& m, const Selection& sel) {
     w.plain();
     return out;
 }
+}  // namespace
+
+std::string paint_selection(const toe::term::Model& m, const Selection& sel) {
+    // each cell keeps its colours, reversed (as terminals draw their own selection)
+    return paint_marked(m, sel, [](Attr& a) { a = a ^ Attr::Reverse; });
+}
+
+std::string paint_underline(const toe::term::Model& m, const Selection& sel) {
+    return paint_marked(m, sel, [](Attr& a) { a = a | Attr::Underline; });
+}
 
 std::string selection_text(const toe::term::Model& m, const Selection& sel) {
     const Screen& s = m.screen;
     std::string out;
     for (int r = std::max(sel.r0, 0); r <= std::min(sel.r1, s.size().rows - 1); ++r) {
         const auto row = s.row(toe::Row{r});
-        const int from = r == sel.r0 ? sel.c0 : 0;
-        const int to = r == sel.r1 ? std::min(sel.c1, static_cast<int>(row.size()) - 1) : static_cast<int>(row.size()) - 1;
+        const int last = static_cast<int>(row.size()) - 1;
+        const int from = sel.block ? std::min(sel.c0, sel.c1) : r == sel.r0 ? sel.c0 : 0;
+        const int to = sel.block ? std::min(std::max(sel.c0, sel.c1), last) : r == sel.r1 ? std::min(sel.c1, last) : last;
         std::string line;
         for (int c = std::max(from, 0); c <= to; ++c) {
             const Cell& cell = row[static_cast<std::size_t>(c)];
@@ -425,7 +439,7 @@ std::string selection_text(const toe::term::Model& m, const Selection& sel) {
             append_utf8(line, cell.cp < 0x20 ? U' ' : cell.cp);
             for (char32_t mk : s.marks_of(cell)) append_utf8(line, mk);
         }
-        const bool soft = r < sel.r1 && s.wrapped_abs(s.viewport_to_abs(r)) && to == static_cast<int>(row.size()) - 1;
+        const bool soft = !sel.block && r < sel.r1 && s.wrapped_abs(s.viewport_to_abs(r)) && to == last;
         if (!soft)
             while (!line.empty() && line.back() == ' ') line.pop_back();
         out += line;

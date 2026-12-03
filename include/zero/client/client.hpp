@@ -44,10 +44,12 @@ struct Send     { proto::ClientMsg msg; };
 struct Farewell { std::string text; std::string restore = {}; std::vector<std::string> exec = {}; };
 struct Remember { std::string path; std::string text; };          // write a small file (the resume token's window)
 struct Probe    { std::string host; };                            // ask a machine for its windows, in the background
+struct OpenUrl  { std::string url; };                             // open a link with the desktop's handler, detached
 
 using write_tty = jaal::pure_fx<WriteTty, "write_tty">;
 using to_server = jaal::pure_fx<Send, "to_server">;
 using farewell  = jaal::pure_fx<Farewell, "farewell">;
+using open_url  = jaal::pure_fx<OpenUrl, "open_url">;
 using probe     = jaal::pure_fx<Probe, "probe">;
 using remember  = jaal::pure_fx<Remember, "remember">;
 
@@ -107,10 +109,17 @@ struct Client {
         // the mouse, in live mode (zero holds it; see Outer::set_capture)
         ui::Target bar_hover;            // what the pointer is over on the bar
         bool program_drag = false;       // a press went to the program: so do its motion and release
+        int press_b = 0;                 // ...that press's button code (to release it if its release is lost)
         int tab_drag = -1, tab_drop = -1;  // a bar tab pressed (index), and where it would land
         bool selecting = false;          // left-drag over the program: zero's own selection
         bool selected_any = false;       // a selection is painted
         Outer::Span sel, sel_anchor;
+        std::string sel_text;            // what the painted selection says (it stays while the text does)
+        std::uint64_t sel_pushed = 0;    // Outer::pushed_rows() when sel was placed: output moves it up
+        bool sel_moved = false;          // this press has become a drag (one cell isn't a selection)
+        std::string clip;                // the last text zero copied: a middle click pastes it
+        std::optional<Outer::Link> link; // the link under the pointer, underlined
+        std::string pointer;             // the pointer shape zero asked for (OSC 22), "" = the terminal's
         std::int64_t last_click_ms = 0;  // double / triple click
         int last_click_x = -1, last_click_y = -1, clicks = 0;
         std::uint64_t lend_gen = 0;      // which lend the Recapture timer belongs to
@@ -123,7 +132,7 @@ struct Client {
 
     using Msg = std::variant<Stdin, FromServer, Winch, ServerLost, EscTimeout, Tick, Recapture, Pulse, RemoteList>;
     // jaal wants the effect row sorted by name.
-    using Cmd = jaal::Cmd<Msg, farewell, probe, remember, to_server, write_tty>;
+    using Cmd = jaal::Cmd<Msg, farewell, open_url, probe, remember, to_server, write_tty>;
 
     static Cmd update(Model&, Stdin);
     static Cmd update(Model&, FromServer);

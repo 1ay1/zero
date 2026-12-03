@@ -29,6 +29,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -99,10 +100,26 @@ public:
     /// zero's own selection over the program's rows (0-based, ordered).
     struct Span {
         int r0 = 0, c0 = 0, r1 = 0, c1 = 0;
+        bool block = false;  // a rectangle (alt+drag), not a stream of text
+        constexpr bool operator==(const Span&) const = default;
     };
     [[nodiscard]] std::string paint_selection(Span s) const;
     [[nodiscard]] std::string selection_text(Span s) const;
     [[nodiscard]] Span word_at(int row, int col) const;
+    /// Row `row` goes on (soft-wrapped) into the next one.
+    [[nodiscard]] bool wrapped(int row) const;
+    /// Rows the program's output has scrolled off the top so far: what was
+    /// on row r is on row r - (now - then) after it.
+    [[nodiscard]] std::uint64_t pushed_rows() const;
+
+    /// A link under (row, col): an OSC 8 hyperlink, else a URL in the text.
+    struct Link {
+        std::string url;
+        Span span;  // its cells on that row
+        constexpr bool operator==(const Link&) const = default;
+    };
+    [[nodiscard]] std::optional<Link> link_at(int row, int col) const;
+    [[nodiscard]] std::string paint_link(Span s) const;
 
     /// The bar is inline: it sits on the row right under the program's
     /// content (its lowest non-blank row, or the cursor), and pins to the

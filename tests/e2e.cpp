@@ -49,7 +49,7 @@ std::vector<std::string> setenv_for_terms;  // extra environment for the next Te
 std::vector<std::string> base_env() {
     std::vector<std::string> extra = setenv_for_terms;
     std::vector<std::string> env = {"ZERO_SOCKET=" + sock_dir + "/sock", "SHELL=/bin/sh", "TERM=xterm-256color", "PS1=$ ",
-            "ENV=", "HOME=" + sock_dir, "ZERO_WINDOW=", "ZERO_PREFIX="};
+            "ENV=", "HOME=" + sock_dir, "ZERO_WINDOW=", "ZERO_PREFIX=", "ZERO_OPENER=" + sock_dir + "/opener"};
     env.insert(env.end(), extra.begin(), extra.end());
     return env;
 }
@@ -149,6 +149,10 @@ public:
         return false;
     }
     int history_rows() const { return model_.screen.history_rows(); }
+    std::vector<toe::term::Cell> cells(int r) const {
+        const auto row = model_.screen.row(toe::Row{r});
+        return {row.begin(), row.end()};
+    }
     int rows() const { return model_.screen.size().rows; }
     /// The bar's row (0-based): it floats right under the content, inline.
     int bar_row() const {
@@ -332,6 +336,11 @@ void section(const char* name) { std::printf("\x1b[1m▸ %s\x1b[0m\n", name); }
 int main() {
     char tmpl[] = "/tmp/zero-e2e-XXXXXX";
     sock_dir = ::mkdtemp(tmpl);
+    if (FILE* f = std::fopen((sock_dir + "/opener").c_str(), "w")) {  // "opens" a link: notes it (never a real browser)
+        std::fprintf(f, "#!/bin/sh\nprintf '%%s' \"$1\" > '%s/opened'\n", sock_dir.c_str());
+        std::fclose(f);
+        ::chmod((sock_dir + "/opener").c_str(), 0755);
+    }
     std::signal(SIGPIPE, SIG_IGN);
     const auto t_start = steady_clock::now();
 
@@ -417,6 +426,114 @@ int main() {
             EXPECT(a.until([&] { return a.raw().find("\x1b]52;c;") != std::string::npos; }), "no OSC 52 copy after a drag");
             EXPECT(a.raw().find("\x1b]52;c;JCA=") != std::string::npos || a.raw().find("\x1b]52;c;JA==") != std::string::npos,
                    "copied the wrong text");
+            a.drain();
+        }
+
+        section("inline mouse: a click isn't a copy, a lost release is survived, a selection outlives output");
+        {
+            a.type("echo alpha beta gamma\r");
+            EXPECT(a.wait_text("alpha beta gamma"), "no echo");
+            a.drain();
+            int r = -1;  // the output row (not the command line)
+            for (int k = 0; k < a.rows(); ++k)
+                if (a.row(k).starts_with("alpha beta gamma")) r = k;
+            EXPECT(r >= 0, "output row not found");
+            const std::string row1 = std::to_string(r + 1);
+            // a plain click (press, release, same cell): nothing copied, nothing painted
+            a.clear_raw();
+            a.click(3, r + 1);
+            a.drain(150);
+            EXPECT(a.raw().find("\x1b]52;") == std::string::npos, "a click copied something");
+            // a drag whose release never arrives (let go outside the window): the
+            // next motion with no button held ends it, and it copies what was dragged
+            a.clear_raw();
+            a.type("\x1b[<0;1;" + row1 + "M");
+            a.type("\x1b[<32;5;" + row1 + "M");
+            a.type("\x1b[<35;9;" + row1 + "M");  // motion, no button: the release was lost
+            EXPECT(a.until([&] { return a.raw().find("\x1b]52;c;") != std::string::npos; }), "a lost release left the drag hanging");
+            EXPECT(a.raw().find("\x1b]52;c;YWxwaGE=") != std::string::npos, "copied the wrong text after a lost release");
+            // a middle click pastes it, as the terminal would (bracketed or not)
+            a.type("\x1b[<1;10;" + row1 + "M");
+            a.type("\x1b[<1;10;" + row1 + "m");
+            EXPECT(a.until([&] { return a.bar_row() > 0 && a.row(a.bar_row() - 1).find("alpha") != std::string::npos; }),
+                   "middle click didn't paste: '%s'", a.bar_row() > 0 ? a.row(a.bar_row() - 1).c_str() : "");
+            a.type("\x15");  // (^U: drop the pasted text)
+            a.drain();
+            // select "beta" by double click while a command is still to print:
+            // its output comes after, and the selection stays on its word
+            a.type("sleep 0.7; echo one; echo two\r");
+            a.drain(100);
+            for (int k = 0; k < a.rows(); ++k)
+                if (a.row(k).starts_with("alpha beta gamma")) r = k;
+            const int bc = a.column_of(r, "beta") + 2;
+            a.click(bc, r + 1);
+            a.click(bc, r + 1);
+            a.drain(150);
+            const auto lit = [&](int row, int col) {  // reversed: zero's selection paint
+                const auto& cells = a.cells(row);
+                return col < static_cast<int>(cells.size()) && (cells[static_cast<std::size_t>(col)].pen.attr & toe::term::Attr::Reverse) != toe::term::Attr::None;
+            };
+            EXPECT(lit(r, bc - 1), "double click didn't select the word");
+            EXPECT(a.until([&] { for (int k = 0; k < a.rows(); ++k) if (a.row(k).starts_with("two")) return true; return false; }, 3000),
+                   "no output");
+            a.drain(200);
+            int r2 = -1;
+            for (int k = 0; k < a.rows(); ++k)
+                if (a.row(k).starts_with("alpha beta gamma")) r2 = k;
+            EXPECT(r2 >= 0 && lit(r2, bc - 1), "the selection didn't stay on its word after output (row %d → %d)", r, r2);
+            EXPECT(r2 >= 0 && !lit(r2, 0), "the selection grew");
+            a.type("x\x7f");  // typing ends it
+            a.drain(150);
+            EXPECT(r2 < 0 || !lit(r2, bc - 1), "typing didn't clear the selection");
+        }
+
+        section("inline mouse: alt+drag selects a block; a link underlines under the pointer and opens");
+        {
+            a.type("printf 'ab12\\ncd34\\nef56\\n'; echo see https://example.com/x for more\r");
+            EXPECT(a.wait_text("for more"), "no output");
+            a.drain();
+            int r = -1;
+            for (int k = 0; k < a.rows(); ++k)
+                if (a.row(k).starts_with("ab12")) r = k;
+            EXPECT(r >= 0, "block rows not found");
+            a.clear_raw();
+            a.type("\x1b[<8;3;" + std::to_string(r + 1) + "M");   // alt+press on '1'
+            a.type("\x1b[<40;4;" + std::to_string(r + 3) + "M");  // alt+drag to '6'
+            a.type("\x1b[<8;4;" + std::to_string(r + 3) + "m");
+            EXPECT(a.until([&] { return a.raw().find("\x1b]52;c;") != std::string::npos; }), "no copy after a block drag");
+            EXPECT(a.raw().find("\x1b]52;c;MTIKMzQKNTY=") != std::string::npos, "the block copied the wrong text (want 12/34/56)");
+            a.type("x\x7f");
+            a.drain(150);
+            // the URL: hover underlines it, ctrl+click opens it (ZERO_OPENER records it)
+            int u = -1;
+            for (int k = 0; k < a.rows(); ++k)
+                if (a.row(k).starts_with("see https://")) u = k;
+            EXPECT(u >= 0, "url row not found");
+            const int uc = a.column_of(u, "example") + 1;
+            a.clear_raw();
+            a.type("\x1b[<35;" + std::to_string(uc) + ";" + std::to_string(u + 1) + "M");
+            const auto underlined = [&](int col) {
+                const auto& cells = a.cells(u);
+                return (cells[static_cast<std::size_t>(col)].pen.attr & toe::term::Attr::Underline) != toe::term::Attr::None;
+            };
+            EXPECT(a.until([&] { return underlined(uc); }), "hovering the link didn't underline it");
+            EXPECT(underlined(a.column_of(u, "https")) && !underlined(0), "the underline should cover the link, only the link");
+            EXPECT(a.raw().find("\x1b]22;pointer") != std::string::npos, "no hand pointer over the link");
+            a.type("\x1b[<35;1;" + std::to_string(u + 1) + "M");  // off it
+            EXPECT(a.until([&] { return !underlined(uc); }), "leaving the link didn't take the underline off");
+            a.type("\x1b[<16;" + std::to_string(uc) + ";" + std::to_string(u + 1) + "M");  // ctrl+click
+            a.type("\x1b[<16;" + std::to_string(uc) + ";" + std::to_string(u + 1) + "m");
+            const std::string opened = sock_dir + "/opened";
+            std::string got;
+            for (int k = 0; k < 40 && got.empty(); ++k) {
+                a.pump(50);
+                if (FILE* f = std::fopen(opened.c_str(), "r")) {
+                    char buf[256];
+                    got.assign(buf, std::fread(buf, 1, sizeof buf, f));
+                    std::fclose(f);
+                }
+            }
+            EXPECT(got.find("https://example.com/x") != std::string::npos, "ctrl+click didn't open the link: '%s'", got.c_str());
             a.drain();
         }
 

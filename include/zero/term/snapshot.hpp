@@ -103,9 +103,12 @@ struct SnapshotOptions {
 /// both 0-based, already ordered. `line` selects whole rows.
 struct Selection {
     int r0 = 0, c0 = 0, r1 = 0, c1 = 0;
+    bool block = false;  // the rectangle r0..r1 x c0..c1, not a stream
 };
 /// paint_rows over the selection's rows, its cells drawn highlighted.
 [[nodiscard]] std::string paint_selection(const toe::term::Model& m, const Selection& s);
+/// paint_rows over the span's rows, its cells underlined (a link under the pointer).
+[[nodiscard]] std::string paint_underline(const toe::term::Model& m, const Selection& s);
 /// The selected text: rows joined with '\n' (not across soft wraps),
 /// trailing blanks dropped.
 [[nodiscard]] std::string selection_text(const toe::term::Model& m, const Selection& s);

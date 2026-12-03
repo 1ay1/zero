@@ -223,6 +223,32 @@ public:
         }
     }
     void handle(Send s) { send_frame(sock_.get(), s.msg); }
+    /// A link clicked in a tab: the desktop opens it (xdg-open / open), in a
+    /// grandchild with its own session and no tty -- it can't touch this
+    /// terminal or outlive anything zero waits for. ZERO_OPENER overrides.
+    void handle(OpenUrl o) {
+        if (o.url.empty() || o.url.size() > 4096 || o.url.find_first_of(std::string_view("\0\n\r", 3)) != std::string::npos) return;
+        const char* env = std::getenv("ZERO_OPENER");
+#ifdef __APPLE__
+        const std::string opener = env && *env ? env : "open";
+#else
+        const std::string opener = env && *env ? env : "xdg-open";
+#endif
+        const pid_t pid = ::fork();
+        if (pid < 0) return;
+        if (pid == 0) {
+            ::setsid();
+            if (::fork() != 0) ::_exit(0);  // the grandchild runs it; init reaps it
+            const int nul = ::open("/dev/null", O_RDWR);
+            ::dup2(nul, 0);
+            ::dup2(nul, 1);
+            ::dup2(nul, 2);
+            const char* argv[] = {opener.c_str(), o.url.c_str(), nullptr};
+            ::execvp(argv[0], const_cast<char* const*>(argv));
+            ::_exit(127);
+        }
+        ::waitpid(pid, nullptr, 0);  // (the child exits at once)
+    }
     void handle(Remember r) {
         for (std::size_t i = 1; i < r.path.size(); ++i)
             if (r.path[i] == '/') ::mkdir(r.path.substr(0, i).c_str(), 0700);
