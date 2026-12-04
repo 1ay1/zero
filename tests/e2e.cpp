@@ -1952,10 +1952,11 @@ int main() {
             EXPECT(!r.mouse_on() && !r.on_alt(), "the dead session's modes were left on the terminal");
             if (std::getenv("ZERO_E2E_DEBUG")) r.dump();
             EXPECT(r.until([&] { return r.screen_has("still unreachable"); }, 6000), "it should keep trying while the network is down");
+            EXPECT(r.find_row("⌃B  menu") < 0, "the dead window's bar is still on screen (it looks live, and isn't)");
 
             network_up();
             r.type("\r");  // ↵: try now
-            EXPECT(r.until([&] { return r.bar().find("⚡ far") != std::string::npos && r.screen_has("IN-TAB-TWO"); }, 8000),
+            EXPECT(r.until([&] { return !r.screen_has("esc stop") && r.bar().find("⚡ far") != std::string::npos && r.screen_has("IN-TAB-TWO"); }, 8000),
                    "didn't come back into the same tab: '%s'", r.bar().c_str());
             EXPECT(r.until([&] { return r.bar().find("   2 ") != std::string::npos; }), "the second tab is gone after reconnecting");
             r.type("echo STILL-HERE\r");  // straight away: keys typed as it reconnects mustn't be lost
