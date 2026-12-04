@@ -92,20 +92,22 @@ public:
     void shade(int x, int y, int w, int h, std::uint32_t into, float t);
     [[nodiscard]] Target hit(int x, int y) const;
     /// Bytes that draw the canvas with its top-left at screen row `row0`
-    /// (0-based), column 0. Assumes origin mode off and a plain state.
+    /// (0-based), column 0 -- maya's (maya::placed). Assumes origin mode
+    /// off and a plain state.
     [[nodiscard]] std::string render(int row0) const;
     /// Only the rows that differ from `prev` (drawn at the same place):
     /// what changes when the selection moves, not the whole window again.
     [[nodiscard]] std::string render_diff(const Canvas& prev, int row0) const;
 
-private:
+    /// One cell, as maya reads it.
     struct Cell {
         char32_t cp = U' ';
         std::uint8_t width = 1;  // 0 = right half of a wide glyph
         Style st;
         constexpr bool operator==(const Cell&) const = default;
     };
-    [[nodiscard]] std::string render_rows(int row0, const std::vector<bool>& which) const;
+
+private:
     int w_ = 0, h_ = 0;
     std::vector<Cell> cells_;
     std::vector<Target> hits_;

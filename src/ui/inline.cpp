@@ -5,7 +5,9 @@
 #include "zero/ui/theme.hpp"
 
 #include <algorithm>
+#include <span>
 
+#include <maya/render/placed.hpp>  // the bytes: maya draws zero's cells
 #include <toe/term/width.hpp>
 
 namespace zero::ui {
@@ -24,24 +26,6 @@ std::size_t decode(std::string_view s, std::size_t i, char32_t& cp) {
     cp = b & (0x7f >> n);
     for (std::size_t k = 1; k < n; ++k) cp = (cp << 6) | (static_cast<unsigned char>(s[i + k]) & 0x3f);
     return n;
-}
-
-void put_utf8(std::string& out, char32_t cp) {
-    if (cp < 0x80) {
-        out += static_cast<char>(cp);
-    } else if (cp < 0x800) {
-        out += static_cast<char>(0xC0 | (cp >> 6));
-        out += static_cast<char>(0x80 | (cp & 0x3F));
-    } else if (cp < 0x10000) {
-        out += static_cast<char>(0xE0 | (cp >> 12));
-        out += static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
-        out += static_cast<char>(0x80 | (cp & 0x3F));
-    } else {
-        out += static_cast<char>(0xF0 | (cp >> 18));
-        out += static_cast<char>(0x80 | ((cp >> 12) & 0x3F));
-        out += static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
-        out += static_cast<char>(0x80 | (cp & 0x3F));
-    }
 }
 
 int cp_width(char32_t cp) {
@@ -279,59 +263,28 @@ Target Canvas::hit(int x, int y) const {
     return hits_[static_cast<std::size_t>(y * w_ + x)];
 }
 
-std::string Canvas::render(int row0) const { return render_rows(row0, std::vector<bool>(static_cast<std::size_t>(h_), true)); }
+// The bytes are maya's (maya::placed): zero's cells, read where they lie.
+namespace {
+struct View {
+    static maya::placed::Pen pen(const Canvas::Cell& c) {
+        const auto col = [](std::uint32_t v) { return v == proto::kDefaultColor ? maya::placed::kDefault : v; };
+        return {col(c.st.fg), col(c.st.bg), c.st.bold, c.st.dim, c.st.italic, c.st.underline};
+    }
+    static char32_t glyph(const Canvas::Cell& c) { return c.cp; }
+    static int width(const Canvas::Cell& c) { return c.width; }
+};
+}  // namespace
+
+std::string Canvas::render(int row0) const {
+    std::string out;
+    maya::placed::emit(out, std::span<const Cell>(cells_), w_, h_, row0, View{});
+    return out;
+}
 
 std::string Canvas::render_diff(const Canvas& prev, int row0) const {
     if (prev.w_ != w_ || prev.h_ != h_) return render(row0);
-    std::vector<bool> which(static_cast<std::size_t>(h_), false);
-    bool any = false;
-    for (int y = 0; y < h_; ++y)
-        for (int x = 0; x < w_ && !which[static_cast<std::size_t>(y)]; ++x)
-            if (!(cells_[static_cast<std::size_t>(y * w_ + x)] == prev.cells_[static_cast<std::size_t>(y * w_ + x)]))
-                which[static_cast<std::size_t>(y)] = any = true;
-    return any ? render_rows(row0, which) : std::string{};
-}
-
-std::string Canvas::render_rows(int row0, const std::vector<bool>& which) const {
     std::string out;
-    out.reserve(static_cast<std::size_t>(w_ * h_) * 6);
-    const auto sgr = [&](const Style& s) {
-        out += "\x1b[0";
-        if (s.bold) out += ";1";
-        if (s.dim) out += ";2";
-        if (s.italic) out += ";3";
-        if (s.underline) out += ";4";
-        // proto::kDefaultColor: the terminal's own default (SGR 39 / 49)
-        if (s.fg == proto::kDefaultColor) out += ";39";
-        else out += ";38;2;" + std::to_string(s.fg >> 16) + ";" + std::to_string((s.fg >> 8) & 255) + ";" + std::to_string(s.fg & 255);
-        if (s.bg == proto::kDefaultColor) out += ";49m";
-        else out += ";48;2;" + std::to_string(s.bg >> 16) + ";" + std::to_string((s.bg >> 8) & 255) + ";" + std::to_string(s.bg & 255) + "m";
-    };
-    for (int y = 0; y < h_; ++y) {
-        if (!which[static_cast<std::size_t>(y)]) continue;
-        out += "\x1b[" + std::to_string(row0 + y + 1) + ";1H";
-        const Style* cur = nullptr;
-        for (int x = 0; x < w_; ++x) {
-            const auto& cell = cells_[static_cast<std::size_t>(y * w_ + x)];
-            // the right half of a wide glyph: printed with it -- unless its
-            // left half is gone, then a space (a row never comes out short)
-            if (cell.width == 0 && x > 0 && cells_[static_cast<std::size_t>(y * w_ + x - 1)].width == 2) continue;
-            if (cell.width == 0) {
-                if (!cur || !(*cur == cell.st)) {
-                    sgr(cell.st);
-                    cur = &cell.st;
-                }
-                out += ' ';
-                continue;
-            }
-            if (!cur || !(*cur == cell.st)) {
-                sgr(cell.st);
-                cur = &cell.st;
-            }
-            put_utf8(out, cell.cp);
-        }
-    }
-    out += "\x1b[0m";
+    maya::placed::emit_changed(out, std::span<const Cell>(cells_), std::span<const Cell>(prev.cells_), w_, h_, row0, View{});
     return out;
 }
 
