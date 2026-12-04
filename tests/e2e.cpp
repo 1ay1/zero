@@ -564,8 +564,12 @@ int main() {
         // ...and it always comes back: a key
         o.type("x\x7f");
         EXPECT(o.until([&] { return o.mouse_on(); }), "typing should take the mouse back");
-        // a click back into the window (focus)
+        // at the bottom, a wheel-down has nothing to scroll: zero keeps the mouse (the next click works)
         o.type("\x1b[<65;10;5M");
+        o.drain(150);
+        EXPECT(o.mouse_on(), "a wheel-down with the view at the bottom shouldn't hand the mouse over");
+        // a click back into the window (focus)
+        o.type("\x1b[<64;10;5M");
         EXPECT(o.until([&] { return !o.mouse_on(); }), "the wheel again");
         o.type("\x1b[O\x1b[I");
         EXPECT(o.until([&] { return o.mouse_on(); }), "focus coming back should take the mouse back");
@@ -1623,7 +1627,7 @@ int main() {
         Term w({zero_bin(), "open", "wt"});
         EXPECT(w.wait_text("$"), "no prompt");
         w.drain();
-        w.type("\x1b[<65;10;1M");  // wheel over the program
+        w.type("\x1b[<64;10;1M");  // wheel over the program
         EXPECT(w.until([&] { return !w.mouse_on(); }), "the wheel should hand the mouse to the terminal");
         EXPECT(w.bar().find("scrollback") != std::string::npos, "the bar should say the mouse is lent: '%s'", w.bar().c_str());
         w.type(" ");

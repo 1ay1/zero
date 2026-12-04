@@ -2065,9 +2065,21 @@ void lend_mouse(Model& m, Fx& fx) {
     fx.out += m.outer.set_capture(false);
     fx.out += "\x1b[?1004h";  // focus reports: a click back into this window takes the mouse back (zero filters them)
     ++m.lend_gen;
-    const bool still = m.lend_back_ms > 0 && steady_ms() - m.lend_back_ms < kStillScrolling;
-    m.lend_ms = still ? std::min(std::max(m.lend_ms, kLendFirst) * 2, kLendMax) : kLendFirst;
+    // Still scrolling? (a tick within moments of the timer taking it back)
+    const bool still = m.lend_timed_out && m.lend_back_ms > 0 && steady_ms() - m.lend_back_ms < kStillScrolling;
+    if (still) {
+        // the first lend was too short for how you scroll: next time, longer
+        if (++m.gesture_lends == 1) m.first_lend_ms = std::min(m.first_lend_ms * 3 / 2, 2500);
+        m.lend_ms = std::min(std::max(m.lend_ms, m.first_lend_ms) * 2, kLendMax);
+    } else {
+        // a new gesture; the last one ended within its first lend: that can be shorter
+        if (m.gesture_lends == 0 && m.lend_timed_out) m.first_lend_ms = std::max(m.first_lend_ms * 7 / 8, 500);
+        m.gesture_lends = 0;
+        m.lend_ms = m.first_lend_ms;
+    }
+    m.lend_timed_out = false;
     m.lend_back_ms = 0;
+    m.view_bottom = false;
     fx.cmds.push_back(Cmd::after("lend", std::chrono::milliseconds(m.lend_ms), Recapture{m.lend_gen}));
     m.bar_hover = {};
     draw_bar(m, fx);
@@ -2077,6 +2089,7 @@ void take_mouse(Model& m, Fx& fx) {
     if (!m.lent) return;
     m.lent = false;
     m.orphan_release = true;  // a release with no press: the click that straddled the hand-back
+    m.orphan_until_ms = steady_ms() + 500;  // (later, it was a drag of the terminal's ending: not a click)
     if (m.outer.captured()) return;
     sync_mouse(m, fx);
     draw_bar(m, fx);
@@ -2807,12 +2820,13 @@ void live_mouse(Model& m, const Mouse& ev, std::string& out, Fx& fx) {
             // The mouse came back mid-click (the press went to the terminal
             // while it was lent, the release came to zero): it's the click
             // you meant -- on a button of the bar, do it.
-            if (ev.release && ev.button() == 0 && m.orphan_release && t.hit != Hit::none && t.hit != Hit::tab) {
+            const bool orphan = m.orphan_release && steady_ms() < m.orphan_until_ms;
+            if (ev.release && ev.button() == 0 && orphan && t.hit != Hit::none && t.hit != Hit::tab) {
                 m.orphan_release = false;
                 fx.out += clear_selection(m);
                 return activate(m, t, fx);
             }
-            if (ev.release && ev.button() == 0 && m.orphan_release && t.hit == Hit::tab && t.index >= 0 && t.index < tab_count(m)) {
+            if (ev.release && ev.button() == 0 && orphan && t.hit == Hit::tab && t.index >= 0 && t.index < tab_count(m)) {
                 m.orphan_release = false;
                 return select_tab(m, t.index, fx);
             }
@@ -2896,6 +2910,16 @@ void live_mouse(Model& m, const Mouse& ev, std::string& out, Fx& fx) {
                 m.kitty_hint = true;
                 toast(m, "✦ Settings › Set up native scrolling: clicks keep working while scrolled", fx);
             }
+            // Down, with the terminal's view at the bottom already: there's
+            // nothing to scroll -- handing the mouse over would only cost the
+            // next click. (A second one quickly: the view wasn't, after all.)
+            if ((ev.b & 1) && m.view_bottom) {
+                const std::int64_t now = steady_ms();
+                const bool again = m.bottom_down_ms > 0 && now - m.bottom_down_ms < 500;
+                m.bottom_down_ms = now;
+                if (!again) return;
+            }
+            m.bottom_down_ms = 0;
             lend_mouse(m, fx);  // the terminal's own scrollback takes it from here
         }
         return;
@@ -2960,6 +2984,8 @@ void live_input(Model& m, std::string_view input, Fx& fx) {
     std::string out;
     std::size_t i = 0;
     const auto keystroke = [&] {
+        // typing: the terminal brings its view to the bottom (as nearly all do)
+        m.view_bottom = true;
         // typing: the mouse comes back to zero, a selection goes away (and kitty's
         // view comes to the bottom by itself, as on any key)
         take_mouse(m, fx);
@@ -3419,6 +3445,7 @@ Cmd Client::update(Model& m, Recapture r) {
     if (r.gen == m.lend_gen && m.lent && !m.open) {
         take_mouse(m, fx);
         m.lend_back_ms = steady_ms();  // (a wheel right now: you're still scrolling)
+        m.lend_timed_out = true;
     }
     return fx.done(m);
 }

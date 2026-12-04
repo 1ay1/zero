@@ -141,13 +141,22 @@ Mouse & scrolling → Set up), once, with a backup.
 3. zero takes the mouse back (`take_mouse`) on the first of:
    - **a key** — you're typing again, the terminal snaps to the bottom;
    - **focus-in** — a click back into the window from elsewhere;
-   - **a timer** — `kLendFirst` = 0.9 s. If a wheel tick comes within
-     `kStillScrolling` = 0.9 s of taking it back, you were still scrolling:
-     the next lend doubles, up to `kLendMax` = 6 s.
-4. **A click cut in two is not lost**: if your press went to the terminal
+   - **a timer** whose length zero **learns from how you scroll**: it
+     starts at 0.9 s; a scroll that outlasted it (a tick right after the
+     timer took the mouse back) makes the next first lend 1.5× longer (up to
+     2.5 s) and the lend in progress double (up to 6 s); scrolls that fit in
+     one lend shorten it by ⅛ (down to 0.5 s). Short flicks get short
+     lends -- clicks come back sooner; long reading scrolls stop hitching.
+4. **A wheel-down with the view at the bottom isn't handed over.** When
+   zero knows the terminal's view is at the bottom (since attach, or since
+   you typed: terminals snap down on a key), there's nothing to scroll, so
+   it keeps the mouse and the next click works. A second wheel-down within
+   half a second is handed over anyway (a terminal that didn't snap down).
+5. **A click cut in two is not lost**: if your press went to the terminal
    just before zero took the mouse back, its release arrives at zero alone;
-   zero treats that lone release on the bar as the click you meant
-   (`orphan_release`).
+   within half a second of the hand-back, zero treats that lone release on
+   the bar as the click you meant (`orphan_release`). Later, it's the end of
+   a selection drag of the terminal's, and ignored.
 
 Shift+drag is always the terminal's (zero passes it on untouched).
 
@@ -254,7 +263,8 @@ real terminal model, and can play kitty and WezTerm. Today it checks:
 
 - with no config, a click on the bar works first thing;
 - a wheel tick hands the mouse over; a key, focus-in and a pause each take it
-  back; a click cut in two by the hand-back still lands; leaving gives it back;
+  back; a wheel-down at the bottom keeps it; a click cut in two by the
+  hand-back still lands; leaving gives it back;
 - a terminal with passive tracking (2029, played by the harness): zero holds
   passively, a tick changes nothing, a program wanting the mouse or the menu
   switch to a full hold and back, leaving turns 2029 off;
