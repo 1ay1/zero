@@ -524,7 +524,7 @@ std::string_view reset_modes() noexcept {
     // terminal's own: cursor keys, keypad, kitty flags (every level), and
     // xterm's modifyOtherKeys -- left on, ⌃Q and friends arrive as escape codes
     return "\x1b[?2026l\x1b[0m\x1b[?1049l\x1b[?25h\x1b[0 q\x1b[?2004l\x1b[?1l\x1b>"
-           "\x1b[?9l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1004l\x1b[<99u\x1b[=0;1u\x1b[>4m";
+           "\x1b[?9l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?2029l\x1b[?1004l\x1b[<99u\x1b[=0;1u\x1b[>4m";
 }
 
 std::vector<std::string> plain_tail(const toe::term::Model& m, int n, int max_cols) {

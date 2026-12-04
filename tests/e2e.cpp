@@ -225,6 +225,15 @@ public:
         kitty_at_ = 0;
     }
     bool on_alt() const { return model_.screen.on_alt_screen(); }
+    /// Play Contour: passive mouse tracking (DECSET 2029) is known; set
+    /// before zero asks (right after the Term is made).
+    void be_contour() { model_.screen.set_passive_mouse_capable(true); }
+    bool mouse_passive() const { return model_.screen.passive_mouse(); }
+    /// A click in the classic encoding (a terminal without SGR).
+    void click_classic(int x, int y) {
+        type(std::string("\x1b[M") + static_cast<char>(32 + 0) + static_cast<char>(32 + x) + static_cast<char>(32 + y));
+        type(std::string("\x1b[M") + static_cast<char>(32 + 3) + static_cast<char>(32 + x) + static_cast<char>(32 + y));
+    }
     /// What the terminal's keys send: kitty keyboard flags, modifyOtherKeys,
     /// and the kitty levels pushed on the screen it shows.
     int kitty_flags() const { return model_.screen.kitty_keyboard_flags(); }
@@ -560,6 +569,17 @@ int main() {
         EXPECT(o.until([&] { return !o.mouse_on(); }), "the wheel again");
         o.type("\x1b[O\x1b[I");
         EXPECT(o.until([&] { return o.mouse_on(); }), "focus coming back should take the mouse back");
+        {  // a click cut in two: its press went to the terminal while lent, its release comes to zero
+            const int br = o.bar_row(), c = o.column_of(br, "＋");
+            o.type("\x1b[<0;" + std::to_string(c + 1) + ";" + std::to_string(br + 1) + "m");
+            EXPECT(o.until([&] { return o.bar().find("3 ") != std::string::npos; }), "a click that straddled the hand-back was lost: '%s'", o.bar().c_str());
+            o.type(kPrefix);
+            o.type("x");
+            o.until([&] { return o.bar().find("3 ") == std::string::npos; });
+            o.type(kPrefix);
+            o.type("1");
+            o.drain(200);
+        }
         // a pause in the scrolling
         o.type("\x1b[<64;10;5M");
         EXPECT(o.until([&] { return !o.mouse_on(); }), "the wheel once more");
@@ -584,6 +604,60 @@ int main() {
         EXPECT(o.until([&] { return o.exited(); }), "detach should end it");
         EXPECT(!o.mouse_on(), "leaving should give the terminal its mouse back");
         run_zero({"close", "native"});
+    }
+
+    {
+        section("a terminal with passive mouse tracking (2029): zero holds clicks, the wheel and selection never leave the terminal");
+        Term o({zero_bin(), "open", "passive"});
+        o.be_contour();
+        EXPECT(o.wait_text("$"), "no prompt");
+        o.drain(300);
+        EXPECT(o.until([&] { return o.mouse_passive(); }), "zero should ask a passive-capable terminal for passive tracking");
+        {  // a click on the bar works
+            const int br = o.bar_row(), c = o.column_of(br, "＋");
+            o.click(c + 1, br + 1);
+            EXPECT(o.until([&] { return o.bar().find("2 ") != std::string::npos; }), "a click on ＋ didn't open a tab: '%s'", o.bar().c_str());
+        }
+        // the wheel: nothing to lend -- zero keeps holding, passively
+        o.type("\x1b[<64;10;5M");
+        o.drain(300);
+        EXPECT(o.mouse_passive(), "a wheel tick shouldn't change how zero holds the mouse");
+        // a program that wants the mouse: zero holds it fully while it runs, passively after
+        o.type("printf '\\033[?1000h'; echo WANTS; sleep 1; printf '\\033[?1000l'\r");
+        EXPECT(o.until([&] { return o.screen_has("WANTS") && o.mouse_on() && !o.mouse_passive(); }, 3000),
+               "a program asking for the mouse needs zero to hold it fully (its wheel too)");
+        EXPECT(o.until([&] { return o.mouse_passive(); }, 4000), "when the program let go, passive again");
+        // the menu: zero needs the wheel there
+        o.type(kPrefix);
+        o.type("s");
+        EXPECT(o.until([&] { return o.screen_has("Detach") && o.mouse_on() && !o.mouse_passive(); }), "the menu should hold the mouse fully");
+        o.type("\x1b");
+        EXPECT(o.until([&] { return !o.screen_has("Detach") && o.mouse_passive(); }), "after the menu, passive again");
+        o.type(kPrefix);
+        o.type("d");
+        EXPECT(o.until([&] { return o.exited(); }), "detach should end it");
+        EXPECT(!o.mouse_on() && !o.mouse_passive(), "leaving should turn passive tracking off");
+        run_zero({"close", "passive"});
+    }
+
+    {
+        section("a terminal without SGR mouse (the Linux console): the classic encoding, clicks still work");
+        setenv_for_terms = {"TERM=linux"};
+        Term o({zero_bin(), "open", "console"});
+        EXPECT(o.wait_text("$"), "no prompt");
+        o.drain(300);
+        EXPECT(o.until([&] { return o.mouse_on() && !o.mouse_sgr(); }), "on the console zero should ask for the classic encoding");
+        const int br = o.bar_row(), c = o.column_of(br, "＋");
+        o.click_classic(c + 1, br + 1);
+        EXPECT(o.until([&] { return o.bar().find("2 ") != std::string::npos; }), "a classic click on ＋ didn't open a tab: '%s'", o.bar().c_str());
+        o.type("echo STILL-TYPING\r");
+        EXPECT(o.until([&] { return o.count_rows("STILL-TYPING") >= 2; }), "no stray mouse bytes should reach the shell");
+        EXPECT(!o.screen_has("[M"), "a mouse report leaked into the shell");
+        o.type(kPrefix);
+        o.type("d");
+        EXPECT(o.until([&] { return o.exited(); }), "detach should end it");
+        setenv_for_terms.clear();
+        run_zero({"close", "console"});
     }
 
     {

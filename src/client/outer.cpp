@@ -378,7 +378,7 @@ std::string Outer::program(std::string_view bytes) {
                 for (const auto p : split(c.params, ';')) {
                     const int mode = to_int(p, -1);
                     if (mode == 9 || mode == 1000 || mode == 1001 || mode == 1002 || mode == 1003 || mode == 1005 ||
-                        mode == 1006 || mode == 1015 || mode == 1016) {
+                        mode == 1006 || mode == 1015 || mode == 1016 || mode == 2029) {
                         dropped = true;
                         continue;
                     }
@@ -478,7 +478,7 @@ std::string Outer::program(std::string_view bytes) {
             const std::string r = region_keeping_cursor();
             out += r;
             feed(r);
-            if (capture_) out += "\x1b[?1003h\x1b[?1006h";  // RIS dropped zero's mouse
+            if (capture_) out += mouse_request(grab_);  // RIS dropped zero's mouse
             kb_sent_ = {-1, -1};                                // ...and reset the keyboard
             bar_ver_ = ~0ull;  // and the bar: draw it again
         }
@@ -644,12 +644,38 @@ std::string Outer::set_covered(bool on) {
 }
 
 std::string Outer::set_capture(bool on) {
-    if (on == capture_) return {};
+    const Grab want = !on ? Grab::off : passive_ && passive_ok() ? Grab::passive : Grab::full;
+    if (want == grab_) return {};
+    grab_ = want;
     capture_ = on;
+    return mouse_request(want);
+}
+
+bool Outer::passive_ok() const {
+    // a program that wants the mouse (vim, htop) wants its wheel too, and a
+    // full-screen program has no scrollback to give the wheel to
+    return m_ && !need_wheel_ && !covered_ && !fullscreen_ && !m_->screen.on_alt_screen() &&
+           m_->screen.mouse_mode() == toe::term::Screen::MouseMode::off;
+}
+
+std::string Outer::refresh_capture() {
+    if (grab_ == Grab::off) return {};
+    return set_capture(true);
+}
+
+std::string Outer::mouse_request(Grab g) const {
     // Everything off first: terminals keep the last mode set, and a stale
     // encoding would garble the reports zero parses.
-    std::string out = "\x1b[?1003l\x1b[?1002l\x1b[?1000l\x1b[?9l\x1b[?1005l\x1b[?1015l\x1b[?1016l";
-    out += on ? "\x1b[?1003h\x1b[?1006h" : "\x1b[?1006l";
+    std::string out = std::string(passive_ ? "\x1b[?2029l" : "") + "\x1b[?1003l\x1b[?1002l\x1b[?1000l\x1b[?9l\x1b[?1005l\x1b[?1015l\x1b[?1016l";
+    if (g == Grab::off) return out + "\x1b[?1006l";
+    // passive: clicks and motion to zero, the wheel and selection stay the terminal's
+    if (g == Grab::passive) return out + "\x1b[?2029;1003h";
+    // 1000, 1002, 1003 in turn: each replaces the last, so a terminal that
+    // doesn't know any-motion still keeps drags, and one that knows neither
+    // still sends clicks. SGR where there is SGR; zero reads the classic
+    // encoding too, for terminals without it (the Linux console).
+    out += "\x1b[?1000h\x1b[?1002h\x1b[?1003h";
+    if (!legacy_) out += "\x1b[?1006h";
     return out;
 }
 

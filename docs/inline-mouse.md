@@ -61,7 +61,55 @@ Each is measurable, and each will be an e2e check (§7).
 
 ---
 
-## 3. The trick, as built (v0.2)
+## 3. The trick, as built (v0.3)
+
+### 3.0 What the field has (research, 2026)
+
+- **No standard way.** xterm's modes 1000/1002/1003 (+1006 SGR) take every
+  button, wheel included. DECSET 1007 (alternate scroll) only turns the
+  wheel into arrow keys on the *alternate* screen. Nothing standard lets an
+  app take clicks and leave the terminal its scrollback.
+- **Passive mouse tracking, DECSET 2029** (Contour's vt-extensions,
+  `contour-terminal/vt-extensions/passive-mouse-tracking.md`): exactly the
+  primitive zero needs -- the app gets clicks and motion in SGR (with a 4th
+  field saying whether the terminal itself acted on it, e.g. a selection),
+  while the wheel scrolls the viewport and selection stays native. Detected
+  with DECRQM (`CSI ? 2029 $ p`). Shipped in **Contour**; nobody else yet.
+- **kitty**: no such mode (its author points apps at OSC 133 click events
+  for shells instead). Its remote control *can* scroll its window in band.
+- **WezTerm**: a user var a few lines of Lua act on.
+- **Ghostty, foot, VTE, Alacritty, iTerm2, Windows Terminal**: nothing in
+  band; Shift bypasses mouse reporting for *selection* in most of them,
+  never for the wheel in Ghostty.
+- **The Linux console / old xterms**: no SGR (1006); the classic encoding
+  only.
+
+### 3.1 Per terminal, best first -- detected, never configured
+
+At attach zero asks, in one round trip piggybacked on the cursor query it
+makes anyway: XTVERSION (`CSI > 0 q`), DECRQM 2029 and DECRQM 1006. Then:
+
+| Terminal | How zero holds the mouse | The wheel | Clicks during a scroll |
+|---|---|---|---|
+| supports **2029** (Contour, and any that ship it) | passive (`CSI ? 2029 ; 1003 h`) | the terminal's own, always -- nothing is ever lent | always zero's |
+| **kitty / WezTerm**, set up | full | zero tells the terminal to scroll its view | always zero's |
+| **everything else** (Ghostty, foot, VTE, Alacritty, iTerm2, xterm, Konsole, Windows Terminal, tmux) | full, cascading 1000→1002→1003 + SGR | lent to the terminal on the first tick | the first after a scroll is caught (3.3) |
+| **no SGR** (Linux console, old xterm) | full, classic encoding (zero decodes `CSI M`) | as above | as above |
+
+Passive is used only while zero has nothing of its own that needs the
+wheel: the menu, zoom, zero's history view, panes, fullscreen mode, and
+any program that asked for the mouse (vim, htop -- they want their wheel)
+switch to a full hold, and back to passive the moment they're gone.
+
+### 3.2 Cascading modes and both encodings: every terminal answers
+
+zero asks for 1000, then 1002, then 1003 (each replaces the last), so a
+terminal that doesn't know any-motion still keeps drags and one that knows
+neither still sends clicks. It reads SGR and the classic encoding alike;
+where SGR isn't there (DECRQM says so, or `TERM=linux`) it asks for the
+classic one. Late answers to its questions are filtered, never typed.
+
+### 3.3 The hand-off, where there's no better way
 
 zero holds the mouse inline (any-motion + SGR) — that's what makes clicks
 and hover work. The wheel is handled per terminal, best first:
@@ -93,9 +141,13 @@ Mouse & scrolling → Set up), once, with a backup.
 3. zero takes the mouse back (`take_mouse`) on the first of:
    - **a key** — you're typing again, the terminal snaps to the bottom;
    - **focus-in** — a click back into the window from elsewhere;
-   - **a timer** — `kLendFirst` = 1.2 s. If a wheel tick comes within
-     `kStillScrolling` = 0.8 s of taking it back, you were still scrolling:
+   - **a timer** — `kLendFirst` = 0.9 s. If a wheel tick comes within
+     `kStillScrolling` = 0.9 s of taking it back, you were still scrolling:
      the next lend doubles, up to `kLendMax` = 6 s.
+4. **A click cut in two is not lost**: if your press went to the terminal
+   just before zero took the mouse back, its release arrives at zero alone;
+   zero treats that lone release on the bar as the click you meant
+   (`orphan_release`).
 
 Shift+drag is always the terminal's (zero passes it on untouched).
 
@@ -110,7 +162,8 @@ own history view (selection, links, search inside it).
 
 ## 4. Where the seams still show
 
-Honest list, worst first. On kitty/WezTerm-with-setup, none of these apply.
+Honest list, worst first. With **2029** or kitty/WezTerm-with-setup, none of
+these apply; the rows below are the hand-off on every other terminal.
 
 | # | Seam | Why | Felt as |
 |---|------|-----|---------|
@@ -163,16 +216,13 @@ what you meant: scroll up 3 lines. Options, best first:
 
 ### 5.3 Make the perfect path need no setup (S6)
 
-- **Ask, don't configure.** Probe once per terminal (XTVERSION, already
-  done) and use the in-band scroll where the terminal allows it *without*
-  config. Track which terminals gain such a mechanism; add each one the day
-  it ships.
-- **Upstream the missing primitive.** The real fix is a terminal feature:
-  either *"report buttons but not the wheel"* (a new DECSET), or *"scroll
-  your viewport by N"* (an escape, permission-free for the foreground
-  program). Write the proposal, with zero as the reference client, to kitty,
-  Ghostty, foot, WezTerm and VTE. One terminal shipping it makes that
-  terminal perfect for zero with no config at all.
+- **Done: ask, don't configure.** DECRQM 2029 at attach; a terminal that
+  has passive tracking gets it with nothing set up (3.1).
+- **Upstream the missing primitive.** 2029 exists and is specified; what's
+  missing is adoption. Propose it -- with zero as the reference client and
+  the Contour spec as the text -- to kitty, Ghostty, foot, WezTerm, VTE and
+  Alacritty. Each terminal that ships it becomes perfect for zero with no
+  config, the day it ships.
 
 ### 5.4 Prove it (§7)
 
@@ -203,7 +253,12 @@ real terminal model, and can play kitty and WezTerm. Today it checks:
 
 - with no config, a click on the bar works first thing;
 - a wheel tick hands the mouse over; a key, focus-in and a pause each take it
-  back; leaving gives it back;
+  back; a click cut in two by the hand-back still lands; leaving gives it back;
+- a terminal with passive tracking (2029, played by the harness): zero holds
+  passively, a tick changes nothing, a program wanting the mouse or the menu
+  switch to a full hold and back, leaving turns 2029 off;
+- a terminal without SGR (`TERM=linux`): the classic encoding, a click on
+  the bar works, nothing leaks into the shell;
 - kitty / WezTerm: ticks scroll the terminal's view and clicks keep working;
 - no report bytes leak at exit, over a slow link, or split across reads.
 

@@ -93,6 +93,20 @@ public:
     /// the terminal (native wheel scrollback and selection) for a while.
     [[nodiscard]] std::string set_capture(bool on);
     [[nodiscard]] bool captured() const noexcept { return capture_; }
+    /// How to ask this terminal for the mouse. `passive`: DECSET 2029 (the
+    /// terminal keeps its wheel and selection, zero still gets clicks and
+    /// motion -- nothing to lend, ever). `legacy`: the terminal has no SGR
+    /// (the Linux console): ask in the classic encoding (zero decodes both).
+    void set_mouse_protocol(bool passive, bool legacy) noexcept { passive_ = passive, legacy_ = legacy; }
+    [[nodiscard]] bool passive_mouse() const noexcept { return passive_; }
+    /// Held passively right now (the terminal keeps the wheel and selection).
+    [[nodiscard]] bool grabbed_passive() const noexcept { return grab_ == Grab::passive; }
+    /// The program's mouse wishes changed (it asked for the mouse, or a full
+    /// screen came or went): re-ask the terminal in the right way.
+    [[nodiscard]] std::string refresh_capture();
+    /// zero itself wants the wheel right now (its menu, history, a zoom):
+    /// no passive hold then -- the wheel must come to zero.
+    void set_need_wheel(bool on) noexcept { need_wheel_ = on; }
     /// An SGR event (button code `b`, 1-based x/y) re-encoded for the
     /// program, or "" when its mouse mode doesn't report this kind of event.
     [[nodiscard]] std::string mouse_for_program(int b, int x, int y, bool release) const;
@@ -178,6 +192,11 @@ private:
     /// modifyOtherKeys) if they changed: as plain sets, never a push, so the
     /// terminal's stack never holds anything a program could leave behind.
     [[nodiscard]] std::string sync_keyboard();
+    enum class Grab : std::uint8_t { off, full, passive };
+    [[nodiscard]] std::string mouse_request(Grab g) const;
+    [[nodiscard]] bool passive_ok() const;
+    Grab grab_ = Grab::off;
+    bool need_wheel_ = false;
     [[nodiscard]] std::string query(std::string_view q) const;
     void feed(std::string_view bytes);
     [[nodiscard]] std::string region_keeping_cursor() const;
@@ -189,6 +208,7 @@ private:
     std::uint64_t bar_ver_ = 0;
     int bar_ = -1;  // row the bar is drawn on, -1: not on screen
     bool capture_ = false;
+    bool passive_ = false, legacy_ = false;  // set_mouse_protocol
     bool pinned_ = false;
     bool fullscreen_ = false;
     bool covered_ = false;

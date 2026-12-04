@@ -315,21 +315,41 @@ namespace {
 /// (you typing as zero reconnects) goes to `typed`, not into the void.
 bool got_cpr = false;  // the terminal answered the cursor query in time
 
-int cursor_row(proto::Size size, std::string& typed, std::string* version = nullptr) {
+/// What the terminal said about itself while zero asked where the cursor is.
+struct TermCaps {
+    std::string version;  // XTVERSION ("kitty(0.36)", "WezTerm 2024", ...)
+    int passive = 0;      // DECRQM ?2029 (passive mouse tracking): 1/2 supported, 0 not
+    int sgr = -1;         // DECRQM ?1006 (SGR mouse): 0 not supported, -1 didn't say
+};
+
+int cursor_row(proto::Size size, std::string& typed, TermCaps* caps = nullptr) {
     got_cpr = false;
-    // XTVERSION first (what terminal is this? kitty, WezTerm, foot, Ghostty and
-    // xterm say, over ssh too); the cursor report, which every terminal sends,
-    // after -- so by the time it's here, any version reply is too.
-    const std::string ask = version ? "\x1b[>0q\x1b[6n" : "\x1b[6n";
+    // XTVERSION and DECRQM first (what terminal is this, and which mouse
+    // protocols does it have? -- over ssh too), the cursor report, which
+    // every terminal sends, after: replies come in order, so by the time it's
+    // here every answer that's coming is too. A terminal that knows none of
+    // the questions just answers the last.
+    const std::string ask = caps ? "\x1b[>0q\x1b[?2029$p\x1b[?1006$p\x1b[6n" : "\x1b[6n";
     sys::write_all(1, ask.data(), ask.size());
     std::string got;
-    const auto take_version = [&] {
-        if (!version) return;
+    const auto take_replies = [&] {
+        if (!caps) return;
         if (const auto v = got.find("\x1bP>|"); v != got.npos)
             if (const auto e = got.find("\x1b\\", v); e != got.npos) {
-                *version = got.substr(v + 4, e - v - 4);
+                caps->version = got.substr(v + 4, e - v - 4);
                 got.erase(v, e + 2 - v);
             }
+        for (std::size_t at; (at = got.find("\x1b[?")) != got.npos;) {  // DECRPM: ESC [ ? mode ; value $ y
+            const auto e = got.find("$y", at);
+            if (e == got.npos) break;
+            int mode = 0, value = 0;
+            const char* p = got.data() + at + 3;
+            auto r = std::from_chars(p, got.data() + e, mode);
+            if (r.ec == std::errc{} && r.ptr < got.data() + e && *r.ptr == ';') std::from_chars(r.ptr + 1, got.data() + e, value);
+            if (mode == 2029) caps->passive = value == 1 || value == 2 ? value : 0;
+            if (mode == 1006) caps->sgr = value;
+            got.erase(at, e + 2 - at);
+        }
     };
     for (int i = 0; i < 20; ++i) {  // up to ~400 ms
         pollfd p{0, POLLIN, 0};
@@ -338,13 +358,15 @@ int cursor_row(proto::Size size, std::string& typed, std::string* version = null
             const ssize_t n = ::read(0, buf, sizeof buf);
             if (n > 0) got.append(buf, static_cast<std::size_t>(n));
         }
-        take_version();
-        const auto r = got.find("\x1b[");
-        const auto e = got.find('R', r == got.npos ? 0 : r);
-        if (r != got.npos && e != got.npos) {
+        take_replies();
+        // the cursor report: ESC [ digits ; digits R (nothing else of this shape is pending)
+        for (std::size_t r = got.find("\x1b["); r != got.npos; r = got.find("\x1b[", r + 1)) {
+            std::size_t j = r + 2;
+            while (j < got.size() && ((got[j] >= '0' && got[j] <= '9') || got[j] == ';')) ++j;
+            if (j == r + 2 || j >= got.size() || got[j] != 'R') continue;
             int row = 0;
-            std::from_chars(got.data() + r + 2, got.data() + e, row);
-            typed = got.substr(0, r) + got.substr(e + 1);
+            std::from_chars(got.data() + r + 2, got.data() + j, row);
+            typed = got.substr(0, r) + got.substr(j + 1);
             got_cpr = true;
             return std::clamp(row - 1, 0, size.rows - 1);
         }
@@ -411,9 +433,18 @@ int attach(const AttachOptions& opt) {
     {
         // Take the terminal: the last row becomes zero's bar, the program
         // gets the rows above it.
-        std::string typed, version;
+        std::string typed;
+        TermCaps caps;
         const bool fs = model.settings.fullscreen();
-        std::string setup = model.outer.attach(full, fs ? 0 : cursor_row(full, typed, &version), fs);
+        std::string setup = model.outer.attach(full, cursor_row(full, typed, &caps), fs);
+        const std::string& version = caps.version;
+        // The mouse, as this terminal can do it best (docs/inline-mouse.md):
+        // passive tracking where it exists (clicks to zero, the wheel and
+        // selection stay the terminal's); the classic encoding where SGR
+        // doesn't (the Linux console); SGR everywhere else.
+        const char* term_env = std::getenv("TERM");
+        const bool console = term_env && (std::string_view(term_env) == "linux" || std::string_view(term_env).starts_with("linux-"));
+        model.outer.set_mouse_protocol(caps.passive != 0 && !std::getenv("ZERO_NO_PASSIVE_MOUSE"), console || caps.sgr == 0);
         // inline: the rows above the cursor are the terminal's (your prompt,
         // what ran before). zero leaves them be; output pushes them up.
         if (!fs) model.outer.set_foreign(model.outer.screen().cursor().row.get());

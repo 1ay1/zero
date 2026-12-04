@@ -170,6 +170,8 @@ struct Client {
         int lend_ms = 0;                 // how long the current lend lasts (grows while you keep scrolling)
         std::int64_t lend_back_ms = 0;   // when the timer last took the mouse back (steady clock), 0 = not by the timer
         int anim = 0;                    // the menu's fade: steps still to go, 0 = done
+        int classic_down = -1;           // the classic mouse encoding: the button a release is of
+        bool orphan_release = false;     // the mouse just came back: a lone release is a click cut in two
         // the theme: the one shown (the gallery previews before it's kept), and
         // the cross-fade into it -- every colour zero draws, blended frame by frame
         int theme_shown = 0;

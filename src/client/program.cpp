@@ -1533,6 +1533,7 @@ void panel_key(Model& m, const Key& k, Fx& fx) {
 struct Mouse {
     int b = 0, x = 0, y = 0;  // SGR: button code, 1-based column and row
     bool release = false;
+    bool handled = false;     // passive tracking (DECSET 2029): the terminal acted on it itself (a selection)
     [[nodiscard]] bool motion() const { return b & 32; }
     [[nodiscard]] bool wheel() const { return (b & 64) && !(b & 128); }
     [[nodiscard]] bool hwheel() const { return wheel() && (b & 2); }  // 66 left, 67 right
@@ -1561,8 +1562,29 @@ std::optional<Mouse> parse_sgr_mouse(std::string_view seq) {  // "\e[<b;x;yM"
             break;
         }
         p.remove_prefix(semi + 1);
+        if (k == 2) ev.handled = p == "1";  // passive tracking's fourth field
     }
     if (ev.x < 1 || ev.y < 1 || ev.b < 0 || ev.b > 255) return std::nullopt;  // not a place on the screen
+    return ev;
+}
+
+/// The classic encoding: ESC [ M, then button, column, row, each + 32. Its
+/// release doesn't say which button (3): `down`, the one that went down.
+std::optional<Mouse> classic_mouse(std::string_view seq, int& down) {
+    if (seq.size() != 6) return std::nullopt;
+    Mouse ev;
+    ev.b = static_cast<unsigned char>(seq[3]) - 32;
+    ev.x = static_cast<unsigned char>(seq[4]) - 32;
+    ev.y = static_cast<unsigned char>(seq[5]) - 32;
+    if (ev.b < 0 || ev.x < 1 || ev.y < 1) return std::nullopt;
+    const bool motion = ev.b & 32, wheel = ev.b & 64;
+    if (!motion && !wheel && (ev.b & 3) == 3) {  // a release: of the button that was down
+        ev.release = true;
+        ev.b = (ev.b & ~3) | (down & 3);
+        down = -1;
+    } else if (!motion && !wheel) {
+        down = ev.b & 3;
+    }
     return ev;
 }
 
@@ -1629,7 +1651,10 @@ void panel_input(Model& m, std::string_view in, Fx& fx) {
     std::string_view s = buf;
     std::size_t i = 0;
     while (i < s.size()) {
-        const auto ms = s.find("\x1b[<", i);
+        auto ms = s.find("\x1b[<", i);
+        const auto cs = s.find("\x1b[M", i);  // the classic encoding (no SGR here)
+        const bool classic = cs != s.npos && cs < ms;
+        if (classic) ms = cs;
         const std::string_view keys_part = s.substr(i, ms == s.npos ? s.npos : ms - i);
         if (!keys_part.empty()) {
             std::string rest;
@@ -1645,6 +1670,16 @@ void panel_input(Model& m, std::string_view in, Fx& fx) {
             }
         }
         if (ms == s.npos) break;
+        if (classic) {
+            if (s.size() - ms < 6) {
+                m.key_rest.assign(s.substr(ms));
+                return;
+            }
+            if (auto ev = classic_mouse(s.substr(ms, 6), m.classic_down)) panel_mouse(m, *ev, fx);
+            i = ms + 6;
+            if (!m.open) return live_input(m, s.substr(i), fx);
+            continue;
+        }
         const std::size_t len = sgr_report_len(s.substr(ms));
         if (len == 0) {
             m.key_rest.assign(s.substr(ms));
@@ -1737,7 +1772,7 @@ void run_action(Model& m, keys::Action a, Fx& fx) {
 // see the wheel (or a click) meanwhile, so it takes it back soon -- a click
 // a moment after you stop scrolling is zero's again. A wheel turned right
 // after it came back means you were still scrolling: the next lend is longer.
-constexpr int kLendFirst = 1200, kLendMax = 6000, kStillScrolling = 800;
+constexpr int kLendFirst = 900, kLendMax = 6000, kStillScrolling = 900;
 
 std::int64_t steady_ms() {
     return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -2041,6 +2076,7 @@ void lend_mouse(Model& m, Fx& fx) {
 void take_mouse(Model& m, Fx& fx) {
     if (!m.lent) return;
     m.lent = false;
+    m.orphan_release = true;  // a release with no press: the click that straddled the hand-back
     if (m.outer.captured()) return;
     sync_mouse(m, fx);
     draw_bar(m, fx);
@@ -2071,9 +2107,15 @@ bool holds_mouse(const Model& m) {
 void sync_mouse(Model& m, Fx& fx) {
     const bool ui = m.open || m.armed || m.history || m.selecting || m.program_drag || m.tab_drag >= 0;
     const bool want = ui || (holds_mouse(m) && !m.lent);
-    if (want == m.outer.captured()) return;
-    if (!want) fx.out += unlink(m) + reset_pointer(m);
-    fx.out += m.outer.set_capture(want);
+    // zero wants the wheel itself while its own views are up (the menu's list,
+    // the history, a zoom): no passive hold then
+    m.outer.set_need_wheel(m.open || m.history || m.settings.wheel_zero() || m.split);
+    if (!want) {
+        if (m.outer.captured()) fx.out += unlink(m) + reset_pointer(m);
+        fx.out += m.outer.set_capture(false);
+        return;
+    }
+    fx.out += m.outer.set_capture(true);  // (re-asks if the way to hold it changed: passive or not)
 }
 
 int sel_last_row(const Model& m) {
@@ -2640,6 +2682,14 @@ void scroll_input(Model& m, std::string_view input, Fx& fx, std::string& rest) {
 }
 
 void live_mouse(Model& m, const Mouse& ev, std::string& out, Fx& fx) {
+    // (a press, or any button held: whatever comes next isn't a click cut in two)
+    struct Orphan {
+        Model& m;
+        const Mouse& ev;
+        ~Orphan() {
+            if (ev.press() || ev.release || (ev.motion() && !ev.buttons_up())) m.orphan_release = false;
+        }
+    } orphan{m, ev};
     const int x0 = ev.x - 1, y0 = ev.y - 1;
     const int cols = m.outer.full().cols, rows = m.outer.program_size().rows;
     const bool program = m.outer.program_wants_mouse() && !ev.shift();
@@ -2754,6 +2804,18 @@ void live_mouse(Model& m, const Mouse& ev, std::string& out, Fx& fx) {
         }
         if (ev.release || ev.button() != 0) {
             if (!ev.release && ev.button() == 2) open_panel(m, fx);  // right click: the menu
+            // The mouse came back mid-click (the press went to the terminal
+            // while it was lent, the release came to zero): it's the click
+            // you meant -- on a button of the bar, do it.
+            if (ev.release && ev.button() == 0 && m.orphan_release && t.hit != Hit::none && t.hit != Hit::tab) {
+                m.orphan_release = false;
+                fx.out += clear_selection(m);
+                return activate(m, t, fx);
+            }
+            if (ev.release && ev.button() == 0 && m.orphan_release && t.hit == Hit::tab && t.index >= 0 && t.index < tab_count(m)) {
+                m.orphan_release = false;
+                return select_tab(m, t.index, fx);
+            }
             return;
         }
         fx.out += clear_selection(m);
@@ -2801,6 +2863,7 @@ void live_mouse(Model& m, const Mouse& ev, std::string& out, Fx& fx) {
     }
 
     if (ev.wheel()) {
+        if (m.outer.grabbed_passive() && !program) return;  // (passive: the terminal scrolled already)
         if (program) {
             out += m.outer.mouse_for_program(ev.b, ev.x, ev.y, false);
         } else if (ev.hwheel() || ev.ctrl()) {
@@ -2850,6 +2913,13 @@ void live_mouse(Model& m, const Mouse& ev, std::string& out, Fx& fx) {
         return;
     }
     if (ev.extra()) return;  // back / forward: nothing here
+    // Passive hold: hover, selection, links and the clipboard over the text
+    // are the terminal's own (it reports them with "handled"); zero answers
+    // its bar, its menu and programs' clicks only.
+    if (m.outer.grabbed_passive()) {
+        if (ev.press() && ev.button() == 2 && !ev.handled) open_panel(m, fx);  // right click: the menu
+        return;
+    }
     if (ev.motion()) {  // the pointer over text: a link under it lights up
         auto link = m.outer.link_at(y0, x0);
         set_pointer(m, link ? "pointer" : "text", fx);
@@ -3001,6 +3071,14 @@ void live_input(Model& m, std::string_view input, Fx& fx) {
                 return j < rest.size() && finals.find(rest[j]) != finals.npos ? j + 1 + (fields << 16) : 0;
             };
             if (m.now_ms < m.late_cpr_until && rest.starts_with("\x1b[")) {
+                if (rest.starts_with("\x1b[?")) {  // a late mode report (DECRPM: ESC [ ? n ; v $ y), never typing
+                    std::size_t j = 3;
+                    while (j < rest.size() && ((rest[j] >= '0' && rest[j] <= '9') || rest[j] == ';')) ++j;
+                    if (j + 1 < rest.size() && rest[j] == '$' && rest[j + 1] == 'y') {
+                        i += j + 2;
+                        continue;
+                    }
+                }
                 if (const std::size_t r = report(2, "R"); r && (r >> 16) == 2) {
                     i += r & 0xffff;
                     m.late_cpr_until = 0;
@@ -3101,6 +3179,23 @@ void live_input(Model& m, std::string_view input, Fx& fx) {
             if (!m.outer.screen().report_focus(rest[2] == 'I').empty()) out.append(rest.substr(0, 3));
             i += 3;
             continue;
+        }
+        // The classic mouse encoding (ESC [ M Cb Cx Cy), from a terminal with
+        // no SGR (the Linux console): the same events, re-said in SGR.
+        if (!m.in_paste && m.outer.captured() && rest.starts_with("\x1b[M")) {
+            if (rest.size() < 6) {
+                m.key_rest.assign(rest);
+                break;
+            }
+            if (const auto ev = classic_mouse(rest.substr(0, 6), m.classic_down)) {
+                i += 6;
+                live_mouse(m, *ev, out, fx);
+                if (m.open) {
+                    if (!out.empty()) fx.send(proto::Input{std::exchange(out, {})});
+                    return panel_input(m, in.substr(i), fx);
+                }
+                continue;
+            }
         }
         // Mouse reports are always zero's (it holds the mouse in SGR).
         if (!m.in_paste && rest.starts_with("\x1b[<")) {
