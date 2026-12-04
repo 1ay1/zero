@@ -453,9 +453,8 @@ int ssh(const std::string& host_arg, const std::string& name_arg, const std::str
             // mouse reports the terminal sent the remote zero as it left are
             // still on their way: they're not your shell's
             if (have_tty) {
-                sys::RawMode raw{0};
                 out("\x1b[?1003l\x1b[?1002l\x1b[?1000l\x1b[?1006l");
-                sys::drain_reports(0);
+                maya::SharedTty::swallow_reports();
             }
             return rc;
         }
@@ -463,10 +462,7 @@ int ssh(const std::string& host_arg, const std::string& name_arg, const std::str
         // The connection dropped. Your window is still running over there.
         reset_terminal();
         out("\x1b[J\r\n");  // the dead window's bar goes: it looks clickable, and isn't
-        {
-            sys::RawMode raw{0};
-            sys::drain_reports(0);  // the dead session's last reports
-        }
+        maya::SharedTty::swallow_reports();  // the dead session's last reports
         auto ping = live;
         ping.insert(ping.end(), {"-oBatchMode=yes", host, "true"});
         if (!reconnect(label, host, std::move(ping))) {

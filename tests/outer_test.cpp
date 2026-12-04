@@ -2,6 +2,7 @@
 // The rules that keep zero's bar and mouse safe must hold however the
 // bytes are split across reads.
 
+#include <maya/runtime.hpp>  // maya::SharedTty::reset_modes: what leaving sends
 #include <toe/term/update.hpp>
 
 #include "zero/client/outer.hpp"
@@ -76,12 +77,12 @@ TEST("outer: however many levels a program pushes, the terminal holds none of th
     in += "\x1b[<3u";
     const std::string out = through(in, 5);
     CHECK(keys_after(out).depth == 0);
-    CHECK(keys_after(out + std::string(term::reset_modes())).kitty == 0);
+    CHECK(keys_after(out + std::string(maya::SharedTty::reset_modes())).kitty == 0);
 }
 
 TEST("outer: leaving gives the keys back -- kitty flags and modifyOtherKeys off") {
     const std::string out = through("\x1b[>1u\x1b[>4;2m");
-    const KeyState k = keys_after(out + std::string(term::reset_modes()));
+    const KeyState k = keys_after(out + std::string(maya::SharedTty::reset_modes()));
     CHECK(k.kitty == 0 && k.mok == 0 && k.depth == 0);
 }
 

@@ -55,10 +55,6 @@ struct SnapshotOptions {
 /// full-screen program.
 [[nodiscard]] std::string render_viewport(const toe::term::Model& m, proto::Size size);
 
-/// The modes a program can leave set in the outer terminal, switched off:
-/// what a detaching client writes so the shell it returns to is sane.
-[[nodiscard]] std::string_view reset_modes() noexcept;
-
 /// The last `n` non-blank lines of the screen as plain text, for previews.
 [[nodiscard]] std::vector<std::string> plain_tail(const toe::term::Model& m, int n, int max_cols);
 

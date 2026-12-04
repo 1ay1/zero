@@ -66,27 +66,7 @@ void bigger_buffers(int fd) noexcept;
 
 [[nodiscard]] proto::Size tty_size(int fd) noexcept;
 
-/// After turning the terminal's reports off (mouse, focus): swallow what it
-/// already sent -- reports in flight would otherwise be read by the next
-/// program on this terminal (the shell) as typed junk like `[<35;12;5M`.
-/// Waits until the input has been quiet for 40 ms (at most 300 ms), then
-/// discards everything pending. `fd` must be in raw mode.
-void drain_reports(int fd) noexcept;
-
-/// Puts a tty in raw mode for its lifetime and restores it after.
-class RawMode {
-public:
-    explicit RawMode(int fd);
-    ~RawMode();
-    RawMode(const RawMode&) = delete;
-    RawMode& operator=(const RawMode&) = delete;
-    [[nodiscard]] bool active() const noexcept { return ok_; }
-    void restore() noexcept;
-
-private:
-    int fd_;
-    bool ok_ = false;
-    alignas(8) unsigned char saved_[64]{};  // struct termios
-};
+// (Raw mode, swallowing in-flight reports and the crash rescue are maya's:
+// maya::SharedTty, <maya/runtime.hpp>.)
 
 }  // namespace zero::sys

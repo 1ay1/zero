@@ -28,9 +28,8 @@ namespace zero::client {
 namespace {
 
 using Registration = maya::platform::native_reactor::registration;
-constexpr std::uint64_t kStdin = 1;
-constexpr std::uint64_t kSock = 2;
-constexpr std::uint64_t kProbeBase = 16;  // and up: machines being asked for their windows
+constexpr std::uint64_t kSock = maya::shared_host<>::kFirstExtToken;
+constexpr std::uint64_t kProbeBase = kSock + 16;  // and up: machines being asked for their windows
 
 std::int64_t now_ms() {
     using namespace std::chrono;
@@ -78,7 +77,11 @@ std::string handle_path(const std::string& handle) {
     return dir + "/" + handle;
 }
 
-class Host {
+/// zero's part of the client's host: its server connection, the machines it
+/// asks about, and its own effects. The terminal -- raw mode, keys as typed,
+/// resizes, every byte out, giving it back -- is maya's (maya::shared_host,
+/// which this extends): zero -> maya -> jaal.
+class Zero {
 public:
     struct ProbeJob {
         std::string host;
@@ -89,31 +92,30 @@ public:
         std::chrono::steady_clock::time_point started;
     };
 
-    using event_type = std::variant<Stdin, FromServer, Winch, ServerLost, RemoteList>;
-    using Cx = maya::host_context<Host>;
+    using events = std::variant<FromServer, ServerLost, RemoteList>;
 
-    Host(Fd sock, sys::RawMode& raw) : sock_{std::move(sock)}, raw_{raw} {}
+    explicit Zero(Fd sock) : sock_{std::move(sock)} {}
+    Zero(Zero&&) = default;
 
+    template <class Cx>
     void attach(Cx& cx) {
-        cx_ = &cx;
+        watch_ = [&cx](int fd, std::uint64_t token) -> std::optional<Registration> {
+            auto r = cx.watch(fd, maya::platform::interest::read, token);
+            if (!r) return std::nullopt;
+            return std::optional<Registration>(std::move(*r));
+        };
+        emit_ = [&cx](RemoteList r) { cx.emit(std::move(r)); };
         sys::set_nonblocking(sock_.get());
-        auto a = cx.watch(0, maya::platform::interest::read, kStdin);
-        auto b = cx.watch(sock_.get(), maya::platform::interest::read, kSock);
-        if (!a || !b) { cx.stop(70); return; }
-        stdin_reg_.emplace(std::move(*a));
-        sock_reg_.emplace(std::move(*b));
+        auto s = cx.watch(sock_.get(), maya::platform::interest::read, kSock);
+        if (!s) { cx.stop(70); return; }
+        sock_reg_.emplace(std::move(*s));
     }
 
+    template <class Cx>
     void on_ready(Cx& cx, const maya::readiness& r) {
-        if (!probes_.empty()) reap_late_probes(cx);
+        if (!probes_.empty()) reap_late_probes();
         char* const buf = buf_.get();
-        if (r.token == kStdin) {
-            const ssize_t n = ::read(0, buf, kReadBuf);
-            if (n > 0) cx.emit(Stdin{std::string(buf, static_cast<std::size_t>(n)), now_ms()});
-            else if (n == 0 || (errno != EINTR && errno != EAGAIN)) cx.stop(0);  // terminal gone
-            return;
-        }
-        if (r.token >= kProbeBase) return probe_ready(cx, r.token);
+        if (r.token >= kProbeBase) return probe_ready(r.token);
         if (r.token != kSock) return;
         for (;;) {
             const ssize_t n = ::read(sock_.get(), buf, kReadBuf);
@@ -135,18 +137,12 @@ public:
         }
     }
 
-    void on_signal(Cx& cx, maya::sig s) {
-        if (s == maya::sig::resize) cx.emit(Winch{sys::tty_size(1)});
-    }
-
-    void handle(WriteTty w) { sys::write_all(1, w.bytes.data(), w.bytes.size()); }
-
     // ── asking other machines for their windows (zero ls --tsv over ssh) ──
     // In the background: a child with its own session (it can't touch this
     // terminal), stdin from /dev/null, batch mode (it can't prompt); its
     // output is read as it comes and reported when it ends.
     void handle(Probe p) {
-        if (!cx_) return;
+        if (!watch_) return;
         for (const auto& [_, q] : probes_)
             if (q.host == p.host) return;  // already asking
         int fds[2];
@@ -174,7 +170,7 @@ public:
         ::close(fds[1]);
         sys::set_nonblocking(fds[0]);
         const std::uint64_t token = kProbeBase + next_probe_++;
-        auto reg = cx_->watch(fds[0], maya::platform::interest::read, token);
+        auto reg = watch_(fds[0], token);
         if (!reg) {
             ::close(fds[0]);
             ::kill(pid, SIGKILL);
@@ -184,7 +180,7 @@ public:
         probes_.emplace(token, ProbeJob{p.host, pid, Fd{fds[0]}, std::move(*reg), {}, std::chrono::steady_clock::now()});
     }
 
-    void probe_ready(Cx& cx, std::uint64_t token) {
+    void probe_ready(std::uint64_t token) {
         auto it = probes_.find(token);
         if (it == probes_.end()) return;
         char* const buf = buf_.get();
@@ -198,12 +194,12 @@ public:
             if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return;
             break;  // EOF: it's done
         }
-        finish_probe(cx, it);
+        finish_probe(it);
     }
 
     /// The asking is over (its output ended, or it took too long): reap it
     /// -- never blocking: a straggler is killed first -- and say what came.
-    void finish_probe(Cx& cx, std::map<std::uint64_t, ProbeJob>::iterator it, bool late = false) {
+    void finish_probe(std::map<std::uint64_t, ProbeJob>::iterator it, bool late = false) {
         int st = 0;
         if (late || ::waitpid(it->second.pid, &st, WNOHANG) == 0) {
             ::kill(-it->second.pid, SIGKILL);
@@ -211,16 +207,16 @@ public:
             ::waitpid(it->second.pid, &st, 0);
         }
         const bool ok = !late && WIFEXITED(st) && WEXITSTATUS(st) == 0;
-        cx.emit(RemoteList{it->second.host, std::move(it->second.out), ok});
+        emit_(RemoteList{it->second.host, std::move(it->second.out), ok});
         probes_.erase(it);
     }
 
     /// Probes that outstayed 10 s: the machine counts as unreachable.
-    void reap_late_probes(Cx& cx) {
+    void reap_late_probes() {
         const auto now = std::chrono::steady_clock::now();
         for (auto it = probes_.begin(); it != probes_.end();) {
             auto next = std::next(it);
-            if (now - it->second.started > std::chrono::seconds(10)) finish_probe(cx, it, true);
+            if (now - it->second.started > std::chrono::seconds(10)) finish_probe(it, true);
             it = next;
         }
     }
@@ -268,43 +264,44 @@ public:
         done_ = true;
     }
 
-    void release() {
+    /// What zero says last, before maya gives the terminal back (every mode
+    /// reset, reports swallowed, cooked mode): drop zero's scroll region,
+    /// clear the bar row, and leave the cursor where the shell's prompt goes
+    /// (right under the content when the program said where that is; else
+    /// the last row). Every way out comes here: detach, server gone, a signal.
+    std::string goodbye() {
         for (auto& [_, q] : probes_) {  // still asking somewhere: stop
             ::kill(-q.pid, SIGKILL);
             ::kill(q.pid, SIGKILL);
             ::waitpid(q.pid, nullptr, 0);
         }
         probes_.clear();
-        // Give the terminal back on every path out (detach, server gone, a
-        // signal): drop zero's scroll region, clear the bar row, and leave
-        // the cursor where the shell's prompt goes (right under the content
-        // when the program said where that is; else the last row).
         const proto::Size sz = sys::tty_size(1);
         std::string out = !restore_.empty() ? restore_
                                             : "\x1b[?2026l\x1b[r\x1b[" + std::to_string(sz.rows) + ";1H\x1b[0m\x1b[2K";
-        out += term::reset_modes();
         out += "\x1b]7777;zero;off\x1b\\";  // a zero outside (we were nested in its tab): we're gone
-        sys::write_all(1, out.data(), out.size());
-        sys::drain_reports(0);  // mouse reports already on their way: not the shell's
-        raw_.restore();
+        return out;
+    }
+    /// The terminal is the shell's again: say why zero left, if it did.
+    void after_release() {
         if (!farewell_.empty()) std::fprintf(stderr, "\x1b[2m[zero]\x1b[0m %s\r\n", farewell_.c_str());
     }
 
 private:
     Fd sock_;
-    sys::RawMode& raw_;
     // Read scratch, allocated once and never zero-filled. As a local array,
     // C++26 (erroneous behaviour) would memset all 64 KiB on every wake --
     // the largest cost of a keystroke's echo.
     static constexpr std::size_t kReadBuf = 64 * 1024;
     std::unique_ptr<char[]> buf_ = std::make_unique_for_overwrite<char[]>(kReadBuf);
-    std::optional<Registration> stdin_reg_, sock_reg_;
+    std::optional<Registration> sock_reg_;
     wire::FrameReader<proto::ServerMsg> frames_;
     std::string farewell_;
     std::string restore_;  // the program's own goodbye bytes, if it sent any
     std::map<std::uint64_t, ProbeJob> probes_;
     std::uint64_t next_probe_ = 0;
-    Cx* cx_ = nullptr;
+    std::function<std::optional<Registration>(int, std::uint64_t)> watch_;  // the loop's, once attached
+    std::function<void(RemoteList)> emit_;
     std::vector<std::string> exec_;  // run this in the terminal next (going to another machine)
 
 public:
@@ -345,8 +342,9 @@ int attach(const AttachOptions& opt) {
         }
     }
 
-    sys::RawMode raw{0};
-    if (!raw.active()) {
+    // The terminal is maya's: raw, rescued on a crash, handed back clean.
+    maya::SharedTty tty;
+    if (!tty.open()) {
         std::fprintf(stderr, "zero: couldn't put the terminal in raw mode\n");
         return 1;
     }
@@ -369,7 +367,8 @@ int attach(const AttachOptions& opt) {
             if (n > 0) window.assign(buf, n);
         }
     model.welcome = window.empty() && opt.command.empty();
-    proto::Size full = sys::tty_size(1);
+    const auto tsz = tty.size();
+    proto::Size full{static_cast<std::uint16_t>(tsz.cols), static_cast<std::uint16_t>(tsz.rows)};
     if (full.rows < 4) full.rows = 24;
     // Take the terminal -- inside the program: here zero only asks the
     // terminal its questions (where's the cursor, what can you do); the
@@ -378,10 +377,7 @@ int attach(const AttachOptions& opt) {
     model.asking.on = true;
     model.asking.full = full;
     model.late_cpr_until = now_ms() + 5000;  // (answers that come later still aren't typing)
-    {
-        const std::string ask = "\x1b[>0q\x1b[?2029$p\x1b[?1006$p\x1b[6n";
-        sys::write_all(1, ask.data(), ask.size());
-    }
+    tty.write("\x1b[>0q\x1b[?2029$p\x1b[?1006$p\x1b[6n");
 
     proto::Hello& hello = model.asking.hello;
     hello.mode = proto::HelloMode::attach;
@@ -397,7 +393,7 @@ int attach(const AttachOptions& opt) {
     model.notify_style = term == "xterm-kitty" ? "99" : term.starts_with("foot") ? "777" : "9";
     model.config_stamp = config_stamp();
 
-    Host host{std::move(*sock), raw};
+    maya::shared_host<Zero> host{tty, Zero{std::move(*sock)}};
     maya::run_options ro;
     ro.default_signal_exit = true;
     // stderr is your terminal: nothing of zero's own may land on it (a slow

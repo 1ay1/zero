@@ -45,7 +45,9 @@ struct ProbeEnd {};     // the terminal didn't answer every attach question in t
 struct ReplyFlush { std::uint64_t gen = 0; };  // what looked like the start of a terminal reply never finished: it was typing
 
 // ── program → host ────────────────────────────────────────────────────────
-struct WriteTty { std::string bytes; };
+// The terminal is maya's (a maya::shared_host): bytes for it go out as
+// maya::Relay, in order -- the program's output and zero's own drawing alike.
+using WriteTty = maya::Relay;
 struct Send     { proto::ClientMsg msg; };
 // restore: bytes that give the tty back; exec: what to run in this terminal next (zero ssh host)
 struct Farewell { std::string text; std::string restore = {}; std::vector<std::string> exec = {}; };
@@ -53,7 +55,7 @@ struct Remember { std::string path; std::string text; };          // write a sma
 struct Probe    { std::string host; };                            // ask a machine for its windows, in the background
 struct OpenUrl  { std::string url; };                             // open a link with the desktop's handler, detached
 
-using write_tty = maya::pure_fx<WriteTty, "write_tty">;
+using write_tty = maya::relay;
 using to_server = maya::pure_fx<Send, "to_server">;
 using farewell  = maya::pure_fx<Farewell, "farewell">;
 using open_url  = maya::pure_fx<OpenUrl, "open_url">;
@@ -213,7 +215,7 @@ struct Client {
 
     using Msg = std::variant<Stdin, FromServer, Winch, ServerLost, EscTimeout, Tick, Recapture, Pulse, RemoteList, Frame, ClickEnd, ConfigCheck, ThemeStep, ProbeEnd, ReplyFlush>;
     // jaal wants the effect row sorted by name.
-    using Cmd = maya::Cmd<Msg, farewell, open_url, probe, remember, to_server, write_tty>;
+    using Cmd = maya::Cmd<Msg, farewell, open_url, probe, write_tty /* maya::relay */, remember, to_server>;
 
     static Cmd update(Model&, Stdin);
     static Cmd update(Model&, FromServer);
@@ -235,6 +237,12 @@ struct Client {
         requires std::constructible_from<Msg, E>
     static std::optional<Msg> on(const Model&, const E& e) { return Msg{e}; }
     static std::optional<Msg> on(const Model&, maya::sig) { return std::nullopt; }
+    // The terminal, as maya's shared host reports it.
+    static std::optional<Msg> on(const Model&, const maya::TtyInput& e) { return Msg{Stdin{e.bytes, e.at_ms}}; }
+    static std::optional<Msg> on(const Model&, const maya::TtyResize& e) {
+        return Msg{Winch{proto::Size{static_cast<std::uint16_t>(e.cols), static_cast<std::uint16_t>(e.rows)}}};
+    }
+    static std::optional<Msg> on(const Model&, const maya::TtyGone&) { return std::nullopt; }  // (the host ends the run)
 };
 
 struct AttachOptions {
