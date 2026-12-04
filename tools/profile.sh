@@ -37,7 +37,8 @@ def env_of(p):
 server = [p for p in os.listdir("/proc") if p.isdigit() and f"{d}/sock".encode() in env_of(p)[0] and b"server" in env_of(p)[1]][0]
 procs = []
 for name, p in (("server", server), ("client", str(pid))):
-    procs.append(subprocess.Popen(["perf", "record", "-g", "--call-graph", "dwarf,16384", "-F", "2000", "-p", p, "-o", f"{d}/{name}.data"],
+    # user-space cycles, flat: call graphs need perf_event_paranoid < 2
+    procs.append(subprocess.Popen(["perf", "record", "-e", "cycles:u", "-F", "4000", "-p", p, "-o", f"{d}/{name}.data"],
                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
 time.sleep(0.5)
 os.write(fd, f"cat {d}/big.txt; printf 'ZB%sDONE\\n' X\r".encode())
@@ -47,6 +48,6 @@ for p in procs: p.wait()
 os.kill(pid, signal.SIGKILL); os.kill(int(server), signal.SIGKILL)
 EOF
 for n in server client; do
-    perf report -i "$D/$n.data" --no-children --stdio --percent-limit 1.5 -g none 2>/dev/null | grep -v '^#' | grep -v '^$' | head -40 > "$D/$n.txt"
+    perf report -i "$D/$n.data" --no-children --stdio --percent-limit 1.5 2>/dev/null | grep -v '^#' | grep -v '^$' | head -40 > "$D/$n.txt"
 done
 echo "reports: $D/server.txt $D/client.txt"

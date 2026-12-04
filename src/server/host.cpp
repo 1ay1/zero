@@ -8,6 +8,7 @@
 #include <cstring>
 #include <fstream>
 #include <map>
+#include <memory>
 #include <set>
 #include <sstream>
 #include <sys/stat.h>
@@ -230,12 +231,12 @@ private:
 
     /// false when the connection is gone
     bool read_client(Cx& cx, ClientId id) {
-        char buf[64 * 1024];
+        char* const buf = buf_.get();
         for (;;) {
             auto it = conns_.find(id);
             if (it == conns_.end()) return false;
             Conn& c = it->second;
-            const ssize_t n = ::read(c.fd.get(), buf, sizeof buf);
+            const ssize_t n = ::read(c.fd.get(), buf, kClientRead);
             if (n == 0) { gone(cx, id); return false; }
             if (n < 0) {
                 if (errno == EINTR) continue;
@@ -343,9 +344,9 @@ private:
         // the cap keeps a firehose from starving keystrokes.
         std::string data;
         bool closed = false;
-        char buf[128 * 1024];
+        char* const buf = buf_.get();
         while (data.size() < (1u << 20)) {
-            const ssize_t n = ::read(it->second.master.get(), buf, sizeof buf);
+            const ssize_t n = ::read(it->second.master.get(), buf, kPtyRead);
             if (n > 0) { data.append(buf, static_cast<std::size_t>(n)); continue; }
             if (n < 0 && errno == EINTR) continue;
             if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) break;
@@ -391,6 +392,11 @@ private:
 
     Fd listen_;
     std::optional<Registration> listen_reg_;
+    // Read scratch, allocated once and never zero-filled. As local arrays,
+    // C++26 (erroneous behaviour) would memset 64 + 128 KiB on every
+    // keystroke's round trip -- the largest cost of its echo.
+    static constexpr std::size_t kClientRead = 64 * 1024, kPtyRead = 128 * 1024;
+    std::unique_ptr<char[]> buf_ = std::make_unique_for_overwrite<char[]>(kPtyRead);
     Cx* cx_ = nullptr;
     std::map<ClientId, Conn> conns_;
     std::map<TabId, Pty> ptys_;

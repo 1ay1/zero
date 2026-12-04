@@ -11,6 +11,7 @@
 #include <cstring>
 #include <poll.h>
 #include <map>
+#include <memory>
 #include <sys/wait.h>
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -105,9 +106,9 @@ public:
 
     void on_ready(Cx& cx, const maya::readiness& r) {
         if (!probes_.empty()) reap_late_probes(cx);
-        char buf[64 * 1024];
+        char* const buf = buf_.get();
         if (r.token == kStdin) {
-            const ssize_t n = ::read(0, buf, sizeof buf);
+            const ssize_t n = ::read(0, buf, kReadBuf);
             if (n > 0) cx.emit(Stdin{std::string(buf, static_cast<std::size_t>(n)), now_ms()});
             else if (n == 0 || (errno != EINTR && errno != EAGAIN)) cx.stop(0);  // terminal gone
             return;
@@ -115,7 +116,7 @@ public:
         if (r.token >= kProbeBase) return probe_ready(cx, r.token);
         if (r.token != kSock) return;
         for (;;) {
-            const ssize_t n = ::read(sock_.get(), buf, sizeof buf);
+            const ssize_t n = ::read(sock_.get(), buf, kReadBuf);
             if (n == 0) { cx.emit(ServerLost{"connection closed"}); return; }
             if (n < 0) {
                 if (errno == EINTR) continue;
@@ -186,9 +187,9 @@ public:
     void probe_ready(Cx& cx, std::uint64_t token) {
         auto it = probes_.find(token);
         if (it == probes_.end()) return;
-        char buf[16384];
+        char* const buf = buf_.get();
         for (;;) {
-            const ssize_t n = ::read(it->second.fd.get(), buf, sizeof buf);
+            const ssize_t n = ::read(it->second.fd.get(), buf, kReadBuf);
             if (n > 0) {
                 if (it->second.out.size() < (1u << 20)) it->second.out.append(buf, static_cast<std::size_t>(n));
                 continue;
@@ -292,6 +293,11 @@ public:
 private:
     Fd sock_;
     sys::RawMode& raw_;
+    // Read scratch, allocated once and never zero-filled. As a local array,
+    // C++26 (erroneous behaviour) would memset all 64 KiB on every wake --
+    // the largest cost of a keystroke's echo.
+    static constexpr std::size_t kReadBuf = 64 * 1024;
+    std::unique_ptr<char[]> buf_ = std::make_unique_for_overwrite<char[]>(kReadBuf);
     std::optional<Registration> stdin_reg_, sock_reg_;
     wire::FrameReader<proto::ServerMsg> frames_;
     std::string farewell_;
