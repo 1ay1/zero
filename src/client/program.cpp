@@ -3379,8 +3379,7 @@ void attach_settle(Model& m, Fx& fx) {
     m.outer.set_pinned(m.settings.pinned());
     if (m.settings.mouse()) setup += m.outer.set_capture(true);  // the bar is clickable from the start
     fx.out += setup;
-    m.key_rest = std::move(g);  // typed while we connected: it goes first
-    if (!m.key_rest.empty()) fx.cmds.push_back(Cmd::after("esc", std::chrono::milliseconds(25), EscTimeout{}));
+    m.key_rest = std::move(g);  // typed while we connected: it goes first, once the window is there (Attached)
     // the window, sized for what's left above the bar
     a.hello.size = m.outer.program_size();
     a.hello.cursor_row = fs ? -1 : m.outer.screen().cursor().row.get();

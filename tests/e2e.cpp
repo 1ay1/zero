@@ -1948,6 +1948,14 @@ int main() {
             r.type("echo STILL-HERE\r");  // straight away: keys typed as it reconnects mustn't be lost
             EXPECT(r.until([&] { return r.count_rows("STILL-HERE") >= 2; }), "the resumed session doesn't type");
             if (r.count_rows("STILL-HERE") < 2) {
+                r.dump();
+                if (FILE* f = std::fopen((sock_dir + "/sock.log").c_str(), "r")) {
+                    std::string lg;
+                    char buf[4096];
+                    for (std::size_t k; (k = std::fread(buf, 1, sizeof buf, f)) > 0;) lg.append(buf, k);
+                    std::fprintf(stderr, "    server log (tail): %s\n", lg.substr(lg.size() > 2000 ? lg.size() - 2000 : 0).c_str());
+                    std::fclose(f);
+                }
                 std::string raw = r.raw().substr(r.raw().size() > 1500 ? r.raw().size() - 1500 : 0);
                 for (auto& ch : raw) if (ch == 0x1b) ch = '~';
                 std::fprintf(stderr, "    raw tail: %s\n", raw.c_str());
