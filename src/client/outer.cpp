@@ -512,6 +512,7 @@ std::string Outer::region_keeping_cursor() const {
 
 std::string Outer::ui_begin() const {
     const auto& s = m_->screen;
+    drew_ = true;  // (this frame has zero's drawing in it: frame() holds the terminal still for it)
     std::string out;
     out += "\x1b[?25l";
     if (s.insert_mode()) out += "\x1b[4l";
@@ -585,6 +586,10 @@ std::string Outer::ui_end() const {
 
 std::string Outer::frame(std::string body) const {
     if (body.empty()) return body;
+    // Only a frame zero drew into (the bar, the menu) needs the terminal to
+    // hold still while it lands. Plain program output goes as it came -- a
+    // typed key's echo is the key, byte for byte, as in a native terminal.
+    if (!std::exchange(drew_, false)) return body;
     std::string out = "\x1b[?2026h";
     out += body;
     if (!m_ || !m_->screen.sync_active()) out += "\x1b[?2026l";

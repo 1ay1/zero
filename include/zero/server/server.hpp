@@ -21,7 +21,7 @@
 #include <variant>
 #include <vector>
 
-#include <jaal/jaal.hpp>
+#include <maya/runtime.hpp>  // the runtime, through maya: zero -> maya -> jaal
 
 #include "zero/core/id.hpp"
 #include "zero/proto/protocol.hpp"
@@ -58,13 +58,13 @@ struct Spawn      { TabId id; sys::SpawnSpec spec; };
 struct Hangup     { TabId id; };
 struct Persist    { std::string bytes; };  // write the saved state (atomically)
 
-using to_client   = jaal::pure_fx<ToClient, "to_client">;
-using drop_client = jaal::pure_fx<DropClient, "drop_client">;
-using to_pty      = jaal::pure_fx<ToPty, "to_pty">;
-using size_pty    = jaal::pure_fx<SizePty, "size_pty">;
-using spawn       = jaal::pure_fx<Spawn, "spawn">;
-using hangup      = jaal::pure_fx<Hangup, "hangup">;
-using persist     = jaal::pure_fx<Persist, "persist">;
+using to_client   = maya::pure_fx<ToClient, "to_client">;
+using drop_client = maya::pure_fx<DropClient, "drop_client">;
+using to_pty      = maya::pure_fx<ToPty, "to_pty">;
+using size_pty    = maya::pure_fx<SizePty, "size_pty">;
+using spawn       = maya::pure_fx<Spawn, "spawn">;
+using hangup      = maya::pure_fx<Hangup, "hangup">;
+using persist     = maya::pure_fx<Persist, "persist">;
 
 /// A split tab's layout: a tree of splits (stored flat, root at 0) whose
 /// leaves are panes -- each pane a Tab of its own (a shell), not listed in
@@ -153,8 +153,8 @@ struct Server {
     using Msg = std::variant<Accepted, FromClient, ClientGone, PtyData, PtyClosed, Spawned, SpawnFailed,
                              Foreground, Tick, Push, SaveTick>;
     // jaal wants the effect row sorted by name (one canonical type per set).
-    using Cmd = jaal::Cmd<Msg, drop_client, hangup, persist, size_pty, spawn, to_client, to_pty>;
-    using Sub = jaal::Sub<Msg>;
+    using Cmd = maya::Cmd<Msg, drop_client, hangup, persist, size_pty, spawn, to_client, to_pty>;
+    using Sub = maya::Sub<Msg>;
 
     static Cmd update(Model&, Accepted);
     static Cmd update(Model&, FromClient);
@@ -185,7 +185,7 @@ struct Server {
     template <class E>
         requires std::constructible_from<Msg, E>
     static std::optional<Msg> on(const Model&, const E& e) { return Msg{e}; }
-    static std::optional<Msg> on(const Model&, jaal::sig) { return std::nullopt; }
+    static std::optional<Msg> on(const Model&, maya::sig) { return std::nullopt; }
 };
 
 /// Run the server on the default socket until the last tab closes.

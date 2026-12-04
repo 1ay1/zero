@@ -49,7 +49,10 @@ add_library(zero_core STATIC
 )
 target_include_directories(zero_core PUBLIC include)
 target_compile_options(zero_core PUBLIC -freflection -Wall -Wextra)
-target_link_libraries(zero_core PUBLIC toe::toe jaal::jaal)
+# zero -> maya -> jaal, strictly: zero's code names maya (its runtime is
+# maya::runtime, its view maya::maya); jaal is maya's implementation and
+# never zero's dependency. tools/hierarchy.sh keeps it true.
+target_link_libraries(zero_core PUBLIC toe::toe maya::runtime)
 
 if(EXISTS ${PROJECT_SOURCE_DIR}/src/main.cpp)
     include(cmake/zero_targets.cmake)

@@ -26,7 +26,7 @@ namespace zero::client {
 
 namespace {
 
-using Registration = jaal::platform::native_reactor::registration;
+using Registration = maya::platform::native_reactor::registration;
 constexpr std::uint64_t kStdin = 1;
 constexpr std::uint64_t kSock = 2;
 constexpr std::uint64_t kProbeBase = 16;  // and up: machines being asked for their windows
@@ -89,21 +89,21 @@ public:
     };
 
     using event_type = std::variant<Stdin, FromServer, Winch, ServerLost, RemoteList>;
-    using Cx = jaal::host_context<Host>;
+    using Cx = maya::host_context<Host>;
 
     Host(Fd sock, sys::RawMode& raw) : sock_{std::move(sock)}, raw_{raw} {}
 
     void attach(Cx& cx) {
         cx_ = &cx;
         sys::set_nonblocking(sock_.get());
-        auto a = cx.watch(0, jaal::interest::read, kStdin);
-        auto b = cx.watch(sock_.get(), jaal::interest::read, kSock);
+        auto a = cx.watch(0, maya::platform::interest::read, kStdin);
+        auto b = cx.watch(sock_.get(), maya::platform::interest::read, kSock);
         if (!a || !b) { cx.stop(70); return; }
         stdin_reg_.emplace(std::move(*a));
         sock_reg_.emplace(std::move(*b));
     }
 
-    void on_ready(Cx& cx, const jaal::readiness& r) {
+    void on_ready(Cx& cx, const maya::readiness& r) {
         if (!probes_.empty()) reap_late_probes(cx);
         char buf[64 * 1024];
         if (r.token == kStdin) {
@@ -134,8 +134,8 @@ public:
         }
     }
 
-    void on_signal(Cx& cx, jaal::sig s) {
-        if (s == jaal::sig::resize) cx.emit(Winch{sys::tty_size(1)});
+    void on_signal(Cx& cx, maya::sig s) {
+        if (s == maya::sig::resize) cx.emit(Winch{sys::tty_size(1)});
     }
 
     void handle(WriteTty w) { sys::write_all(1, w.bytes.data(), w.bytes.size()); }
@@ -173,7 +173,7 @@ public:
         ::close(fds[1]);
         sys::set_nonblocking(fds[0]);
         const std::uint64_t token = kProbeBase + next_probe_++;
-        auto reg = cx_->watch(fds[0], jaal::interest::read, token);
+        auto reg = cx_->watch(fds[0], maya::platform::interest::read, token);
         if (!reg) {
             ::close(fds[0]);
             ::kill(pid, SIGKILL);
@@ -309,71 +309,6 @@ private:
 };
 
 namespace {
-/// Where the shell left the cursor: CPR from the terminal, waited for
-/// briefly (0-based row; the last row if the terminal doesn't answer).
-/// Ask the terminal where the cursor is. Anything else that arrives meanwhile
-/// (you typing as zero reconnects) goes to `typed`, not into the void.
-bool got_cpr = false;  // the terminal answered the cursor query in time
-
-/// What the terminal said about itself while zero asked where the cursor is.
-struct TermCaps {
-    std::string version;  // XTVERSION ("kitty(0.36)", "WezTerm 2024", ...)
-    int passive = 0;      // DECRQM ?2029 (passive mouse tracking): 1/2 supported, 0 not
-    int sgr = -1;         // DECRQM ?1006 (SGR mouse): 0 not supported, -1 didn't say
-};
-
-int cursor_row(proto::Size size, std::string& typed, TermCaps* caps = nullptr) {
-    got_cpr = false;
-    // XTVERSION and DECRQM first (what terminal is this, and which mouse
-    // protocols does it have? -- over ssh too), the cursor report, which
-    // every terminal sends, after: replies come in order, so by the time it's
-    // here every answer that's coming is too. A terminal that knows none of
-    // the questions just answers the last.
-    const std::string ask = caps ? "\x1b[>0q\x1b[?2029$p\x1b[?1006$p\x1b[6n" : "\x1b[6n";
-    sys::write_all(1, ask.data(), ask.size());
-    std::string got;
-    const auto take_replies = [&] {
-        if (!caps) return;
-        if (const auto v = got.find("\x1bP>|"); v != got.npos)
-            if (const auto e = got.find("\x1b\\", v); e != got.npos) {
-                caps->version = got.substr(v + 4, e - v - 4);
-                got.erase(v, e + 2 - v);
-            }
-        for (std::size_t at; (at = got.find("\x1b[?")) != got.npos;) {  // DECRPM: ESC [ ? mode ; value $ y
-            const auto e = got.find("$y", at);
-            if (e == got.npos) break;
-            int mode = 0, value = 0;
-            const char* p = got.data() + at + 3;
-            auto r = std::from_chars(p, got.data() + e, mode);
-            if (r.ec == std::errc{} && r.ptr < got.data() + e && *r.ptr == ';') std::from_chars(r.ptr + 1, got.data() + e, value);
-            if (mode == 2029) caps->passive = value == 1 || value == 2 ? value : 0;
-            if (mode == 1006) caps->sgr = value;
-            got.erase(at, e + 2 - at);
-        }
-    };
-    for (int i = 0; i < 20; ++i) {  // up to ~400 ms
-        pollfd p{0, POLLIN, 0};
-        if (::poll(&p, 1, 20) > 0) {
-            char buf[256];
-            const ssize_t n = ::read(0, buf, sizeof buf);
-            if (n > 0) got.append(buf, static_cast<std::size_t>(n));
-        }
-        take_replies();
-        // the cursor report: ESC [ digits ; digits R (nothing else of this shape is pending)
-        for (std::size_t r = got.find("\x1b["); r != got.npos; r = got.find("\x1b[", r + 1)) {
-            std::size_t j = r + 2;
-            while (j < got.size() && ((got[j] >= '0' && got[j] <= '9') || got[j] == ';')) ++j;
-            if (j == r + 2 || j >= got.size() || got[j] != 'R') continue;
-            int row = 0;
-            std::from_chars(got.data() + r + 2, got.data() + j, row);
-            typed = got.substr(0, r) + got.substr(j + 1);
-            got_cpr = true;
-            return std::clamp(row - 1, 0, size.rows - 1);
-        }
-    }
-    typed = got;
-    return size.rows - 1;
-}
 }  // namespace
 
 int attach(const AttachOptions& opt) {
@@ -430,71 +365,34 @@ int attach(const AttachOptions& opt) {
     model.welcome = window.empty() && opt.command.empty();
     proto::Size full = sys::tty_size(1);
     if (full.rows < 4) full.rows = 24;
+    // Take the terminal -- inside the program: here zero only asks the
+    // terminal its questions (where's the cursor, what can you do); the
+    // answers arrive as input, and Client::update settles the window on them
+    // (attach_settle). Nothing blocks before the loop runs.
+    model.asking.on = true;
+    model.asking.full = full;
+    model.late_cpr_until = now_ms() + 5000;  // (answers that come later still aren't typing)
     {
-        // Take the terminal: the last row becomes zero's bar, the program
-        // gets the rows above it.
-        std::string typed;
-        TermCaps caps;
-        const bool fs = model.settings.fullscreen();
-        std::string setup = model.outer.attach(full, cursor_row(full, typed, &caps), fs);
-        const std::string& version = caps.version;
-        // The mouse, as this terminal can do it best (docs/inline-mouse.md):
-        // passive tracking where it exists (clicks to zero, the wheel and
-        // selection stay the terminal's); the classic encoding where SGR
-        // doesn't (the Linux console); SGR everywhere else.
-        const char* term_env = std::getenv("TERM");
-        const bool console = term_env && (std::string_view(term_env) == "linux" || std::string_view(term_env).starts_with("linux-"));
-        model.outer.set_mouse_protocol(caps.passive != 0 && !std::getenv("ZERO_NO_PASSIVE_MOUSE"), console || caps.sgr == 0);
-        // inline: the rows above the cursor are the terminal's (your prompt,
-        // what ran before). zero leaves them be; output pushes them up.
-        if (!fs) model.outer.set_foreign(model.outer.screen().cursor().row.get());
-        model.term_name = version.substr(0, version.find_first_of(" ("));
-        setup += "\x1b]7777;zero;on\x1b\\";  // a zero outside us (we're in one of its tabs, over ssh): steps aside
-        model.key_rest = typed;  // typed while we connected: it goes first
-        if (!fs && !got_cpr) model.late_cpr_until = now_ms() + 5000;  // the reply may yet come: it isn't typing
-        model.outer.set_pinned(model.settings.pinned());
-        if (model.settings.mouse()) setup += model.outer.set_capture(true);  // the bar is clickable from the start (auto: decided as the first bar draws)
-        sys::write_all(1, setup.data(), setup.size());
+        const std::string ask = "\x1b[>0q\x1b[?2029$p\x1b[?1006$p\x1b[6n";
+        sys::write_all(1, ask.data(), ask.size());
     }
 
-    proto::Hello hello;
+    proto::Hello& hello = model.asking.hello;
     hello.mode = proto::HelloMode::attach;
-    hello.size = model.outer.program_size();
     hello.window = window;
     hello.create = opt.create;
     hello.history = opt.history ? opt.history : model.settings.fullscreen() ? 1 : 0;  // fullscreen: the screen, not history
-    hello.cursor_row = model.settings.fullscreen() ? -1 : model.outer.screen().cursor().row.get();
     hello.command = opt.command.empty() ? model.settings.shell_command() : opt.command;
     if (char cwd[PATH_MAX]; ::getcwd(cwd, sizeof cwd)) hello.cwd = cwd;
     if (const char* t = std::getenv("TERM")) hello.term = t;
     if (const char* t = std::getenv("COLORTERM")) hello.colorterm = t;
-    send_frame(sock->get(), hello);
-    send_frame(sock->get(), proto::List{});
 
     const std::string term = hello.term;
     model.notify_style = term == "xterm-kitty" ? "99" : term.starts_with("foot") ? "777" : "9";
-    // Which terminal: what the environment says (it names the terminal around
-    // us -- over ssh, TERM and LC_TERMINAL travel), else what it said (XTVERSION).
-    {
-        const char* tp = std::getenv("TERM_PROGRAM");
-        std::string env_name;
-        if (term == "xterm-kitty" || std::getenv("KITTY_WINDOW_ID")) env_name = "kitty";
-        else if (std::getenv("WEZTERM_PANE") || (tp && std::string_view(tp) == "WezTerm")) env_name = "WezTerm";
-        else if (tp && *tp && std::string_view(tp) != "tmux" && std::string_view(tp) != "zero") env_name = tp;
-        else if (term.starts_with("foot")) env_name = "foot";
-        else if (std::getenv("VTE_VERSION")) env_name = "VTE";
-        if (!env_name.empty()) model.term_name = env_name;
-        if (model.term_name == "xterm-kitty" || model.term_name.starts_with("kitty")) model.term_name = "kitty";
-        if (model.term_name.starts_with("WezTerm") || model.term_name.starts_with("wezterm")) model.term_name = "WezTerm";
-    }
-    // kitty and WezTerm scroll their own view for us when set up: ask once (Attached sends it)
-    if (model.term_name == "kitty") model.native = Client::Model::Native::kitty;
-    if (model.term_name == "WezTerm") model.native = Client::Model::Native::wezterm;
-    if (model.native != Client::Model::Native::none) model.kitty = Client::Model::KittyRc::asking;
     model.config_stamp = config_stamp();
 
     Host host{std::move(*sock), raw};
-    jaal::run_options ro;
+    maya::run_options ro;
     ro.default_signal_exit = true;
     // stderr is your terminal: nothing of zero's own may land on it (a slow
     // frame is worth knowing about, in the log you asked for, not your shell)
@@ -506,9 +404,10 @@ int attach(const AttachOptions& opt) {
                 std::fclose(f);
             }
     };
-    jaal::durable<Client> d;
+    maya::durable<Client> d;
     d.resume = std::move(model);
-    const int rc = jaal::run<Client>(host, std::move(ro), std::move(d));
+    d.resume_cmd = Client::Cmd::after("probe-end", std::chrono::milliseconds(400), ProbeEnd{});  // a terminal that doesn't answer
+    const int rc = maya::run_on<Client>(host, std::move(ro), std::move(d));
     if (!host.exec().empty()) {  // on to another machine, in this same terminal
         std::vector<char*> argv;
         for (const auto& a : host.exec()) argv.push_back(const_cast<char*>(a.c_str()));

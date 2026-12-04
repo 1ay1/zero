@@ -3295,6 +3295,100 @@ void live_input(Model& m, std::string_view input, Fx& fx) {
     if (!out.empty()) fx.send(proto::Input{std::move(out)});
 }
 
+// ── attaching: settled on the terminal's answers, in the loop ─────────────────────────────────
+
+/// The cursor report is in: every answer before it is too (replies come in
+/// order, and the cursor question went last).
+bool attach_answered(const Model& m) {
+    const std::string& g = m.asking.got;
+    for (std::size_t r = g.find("\x1b["); r != g.npos; r = g.find("\x1b[", r + 1)) {
+        std::size_t j = r + 2;
+        while (j < g.size() && ((g[j] >= '0' && g[j] <= '9') || g[j] == ';')) ++j;
+        if (j > r + 2 && j < g.size() && g[j] == 'R') return true;
+    }
+    return false;
+}
+
+/// Take the terminal, on what it said: the cursor row (inline, the window
+/// starts there), XTVERSION (which terminal), DECRQM 2029 / 1006 (how to
+/// hold the mouse). Then ask for the window. What was typed meanwhile goes
+/// on, in order, once the window is there.
+void attach_settle(Model& m, Fx& fx) {
+    auto& a = m.asking;
+    a.on = false;
+    std::string g = std::exchange(a.got, {});
+    std::string version;
+    int passive = 0, sgr = -1, row = -1;
+    if (const auto v = g.find("\x1bP>|"); v != g.npos)
+        if (const auto e = g.find("\x1b\\", v); e != g.npos) {
+            version = g.substr(v + 4, e - v - 4);
+            g.erase(v, e + 2 - v);
+        }
+    for (std::size_t at; (at = g.find("\x1b[?")) != g.npos;) {  // DECRPM: ESC [ ? mode ; value $ y
+        const auto e = g.find("$y", at);
+        if (e == g.npos) break;
+        int mode = 0, value = 0;
+        const char* p = g.data() + at + 3;
+        const auto r = std::from_chars(p, g.data() + e, mode);
+        if (r.ec == std::errc{} && r.ptr < g.data() + e && *r.ptr == ';') std::from_chars(r.ptr + 1, g.data() + e, value);
+        if (mode == 2029) passive = value == 1 || value == 2 ? value : 0;
+        if (mode == 1006) sgr = value;
+        g.erase(at, e + 2 - at);
+    }
+    for (std::size_t r = g.find("\x1b["); r != g.npos; r = g.find("\x1b[", r + 1)) {  // CPR: ESC [ row ; col R
+        std::size_t j = r + 2;
+        while (j < g.size() && ((g[j] >= '0' && g[j] <= '9') || g[j] == ';')) ++j;
+        if (j == r + 2 || j >= g.size() || g[j] != 'R') continue;
+        std::from_chars(g.data() + r + 2, g.data() + j, row);
+        g.erase(r, j + 1 - r);
+        m.late_cpr_until = 0;
+        break;
+    }
+    const proto::Size full = a.full;
+    const bool fs = m.settings.fullscreen();
+    const int cursor = row > 0 ? std::clamp(row - 1, 0, full.rows - 1) : full.rows - 1;
+    std::string setup = m.outer.attach(full, cursor, fs);
+    // The mouse, as this terminal can do it best (docs/inline-mouse.md)
+    const char* term_env = std::getenv("TERM");
+    const bool console = term_env && (std::string_view(term_env) == "linux" || std::string_view(term_env).starts_with("linux-"));
+    m.outer.set_mouse_protocol(passive != 0 && !std::getenv("ZERO_NO_PASSIVE_MOUSE"), console || sgr == 0);
+    // inline: the rows above the cursor are the terminal's (your prompt, what
+    // ran before). zero leaves them be; output pushes them up.
+    if (!fs) m.outer.set_foreign(m.outer.screen().cursor().row.get());
+    // Which terminal: what the environment says (it names the terminal around
+    // us -- over ssh, TERM and LC_TERMINAL travel), else what it said (XTVERSION).
+    m.term_name = version.substr(0, version.find_first_of(" ("));
+    {
+        const std::string term = a.hello.term;
+        const char* tp = std::getenv("TERM_PROGRAM");
+        std::string env_name;
+        if (term == "xterm-kitty" || std::getenv("KITTY_WINDOW_ID")) env_name = "kitty";
+        else if (std::getenv("WEZTERM_PANE") || (tp && std::string_view(tp) == "WezTerm")) env_name = "WezTerm";
+        else if (tp && *tp && std::string_view(tp) != "tmux" && std::string_view(tp) != "zero") env_name = tp;
+        else if (term.starts_with("foot")) env_name = "foot";
+        else if (std::getenv("VTE_VERSION")) env_name = "VTE";
+        if (!env_name.empty()) m.term_name = env_name;
+        if (m.term_name == "xterm-kitty" || m.term_name.starts_with("kitty")) m.term_name = "kitty";
+        if (m.term_name.starts_with("WezTerm") || m.term_name.starts_with("wezterm")) m.term_name = "WezTerm";
+    }
+    // kitty and WezTerm scroll their own view for us when set up: ask once (Attached sends it)
+    if (m.term_name == "kitty") m.native = Model::Native::kitty;
+    if (m.term_name == "WezTerm") m.native = Model::Native::wezterm;
+    if (m.native != Model::Native::none) m.kitty = Model::KittyRc::asking;
+    setup += "\x1b]7777;zero;on\x1b\\";  // a zero outside us (we're in one of its tabs, over ssh): steps aside
+    m.outer.set_pinned(m.settings.pinned());
+    if (m.settings.mouse()) setup += m.outer.set_capture(true);  // the bar is clickable from the start
+    fx.out += setup;
+    m.key_rest = std::move(g);  // typed while we connected: it goes first
+    if (!m.key_rest.empty()) fx.cmds.push_back(Cmd::after("esc", std::chrono::milliseconds(25), EscTimeout{}));
+    // the window, sized for what's left above the bar
+    a.hello.size = m.outer.program_size();
+    a.hello.cursor_row = fs ? -1 : m.outer.screen().cursor().row.get();
+    fx.send(std::move(a.hello));
+    fx.send(proto::List{});
+    fx.cmds.push_back(Cmd::cancel("probe-end"));
+}
+
 /// Program output, live: pass it through the outer terminal, redraw the bar
 /// if the program wrote over it.
 void program_output(Model& m, std::string_view bytes, Fx& fx) {
@@ -3351,11 +3445,22 @@ void program_output(Model& m, std::string_view bytes, Fx& fx) {
 
 }  // namespace
 
-// ── update ────────────────────────────────────────────────────────────────
+// ── update ────────────────────────────────────────────────────────────────────────
+
+Cmd Client::update(Model& m, ProbeEnd) {
+    Fx fx;
+    if (m.asking.on) attach_settle(m, fx);  // a terminal that didn't answer everything: go with what it said
+    return fx.done(m);
+}
 
 Cmd Client::update(Model& m, Stdin s) {
     m.now_ms = s.now_ms;
     Fx fx;
+    if (m.asking.on) {  // attaching: the terminal's answers (and anything typed meanwhile)
+        m.asking.got += s.bytes;
+        if (attach_answered(m)) attach_settle(m, fx);
+        return fx.done(m);
+    }
     kitty_replies(m, s.bytes);
     if (s.bytes.empty()) return fx.done(m);
     if (m.open) {
@@ -3730,6 +3835,10 @@ Cmd Client::update(Model& m, FromServer f) {
 }
 
 Cmd Client::update(Model& m, Winch w) {
+    if (m.asking.on) {  // still attaching: the window will be laid out at this size
+        if (w.size.cols >= 10 && w.size.rows >= 4) m.asking.full = w.size;
+        return Cmd::none();
+    }
     if (w.size == m.outer.full() || w.size.cols < 10 || w.size.rows < 4) return Cmd::none();
     Fx fx;
     const bool was_open = m.open;

@@ -198,6 +198,7 @@ private:
     [[nodiscard]] bool passive_ok() const;
     Grab grab_ = Grab::off;
     bool need_wheel_ = false;
+    mutable bool drew_ = false;  // zero drew into the frame being built (ui_begin): frame() syncs it
     [[nodiscard]] std::string query(std::string_view q) const;
     void feed(std::string_view bytes);
     [[nodiscard]] std::string region_keeping_cursor() const;

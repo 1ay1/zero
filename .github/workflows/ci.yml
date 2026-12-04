@@ -23,6 +23,8 @@ jobs:
         run: pacman -Syu --noconfirm --needed base-devel gcc cmake ninja git bash
       - uses: actions/checkout@v4
         with: { submodules: recursive }
+      - name: zero -> maya -> jaal
+        run: sh tools/hierarchy.sh
       - name: build
         run: |
           git config --global --add safe.directory '*'

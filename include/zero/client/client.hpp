@@ -16,7 +16,7 @@
 #include <variant>
 #include <vector>
 
-#include <jaal/jaal.hpp>
+#include <maya/runtime.hpp>  // the runtime, through maya: zero -> maya -> jaal
 
 #include "zero/client/hosts.hpp"
 #include "zero/client/outer.hpp"
@@ -41,6 +41,7 @@ struct Frame      {};  // the next step of the menu's fade
 struct ClickEnd   { std::uint64_t gen = 0; };  // a lone click on the history, not the start of a double one: back to live
 struct ConfigCheck {};  // look at the config file: saved since?
 struct ThemeStep {};    // the next frame of a theme's cross-fade
+struct ProbeEnd {};     // the terminal didn't answer every attach question in time: go with what it said
 
 // ── program → host ────────────────────────────────────────────────────────
 struct WriteTty { std::string bytes; };
@@ -51,12 +52,12 @@ struct Remember { std::string path; std::string text; };          // write a sma
 struct Probe    { std::string host; };                            // ask a machine for its windows, in the background
 struct OpenUrl  { std::string url; };                             // open a link with the desktop's handler, detached
 
-using write_tty = jaal::pure_fx<WriteTty, "write_tty">;
-using to_server = jaal::pure_fx<Send, "to_server">;
-using farewell  = jaal::pure_fx<Farewell, "farewell">;
-using open_url  = jaal::pure_fx<OpenUrl, "open_url">;
-using probe     = jaal::pure_fx<Probe, "probe">;
-using remember  = jaal::pure_fx<Remember, "remember">;
+using write_tty = maya::pure_fx<WriteTty, "write_tty">;
+using to_server = maya::pure_fx<Send, "to_server">;
+using farewell  = maya::pure_fx<Farewell, "farewell">;
+using open_url  = maya::pure_fx<OpenUrl, "open_url">;
+using probe     = maya::pure_fx<Probe, "probe">;
+using remember  = maya::pure_fx<Remember, "remember">;
 
 struct Client {
     struct Model {
@@ -93,6 +94,15 @@ struct Client {
         bool history = false;            // the tab's history is shown (scrolled, or searching)
         bool split = false;              // the tab shown is split into panes (fullscreen while it is)
         std::int64_t late_cpr_until = 0;    // the attach-time cursor reply may still arrive (not typing)
+        // Attaching: zero asked the terminal where the cursor is and what it
+        // can do (XTVERSION, DECRQM); until the answers are in, input is
+        // collected here and the window isn't asked for yet.
+        struct Asking {
+            bool on = false;
+            std::string got;     // what came in meanwhile (answers, and anything typed)
+            proto::Hello hello;  // to send once it's settled (with the cursor row)
+            proto::Size full{};
+        } asking;
         std::int64_t mouse_tail_until = 0;  // a split mouse report's start was dropped: its tail isn't typing
         int mouse_tail_fields = 0;          // ...and how many b;x;y fields that tail has
         std::int64_t resize_until = 0;   // ⌃B Shift+arrow: more Shift+arrows until then keep resizing
@@ -195,9 +205,9 @@ struct Client {
         bool painted = false;            // the window's first repaint has arrived            // bare `zero`: offer the other windows on the first listing
     };
 
-    using Msg = std::variant<Stdin, FromServer, Winch, ServerLost, EscTimeout, Tick, Recapture, Pulse, RemoteList, Frame, ClickEnd, ConfigCheck, ThemeStep>;
+    using Msg = std::variant<Stdin, FromServer, Winch, ServerLost, EscTimeout, Tick, Recapture, Pulse, RemoteList, Frame, ClickEnd, ConfigCheck, ThemeStep, ProbeEnd>;
     // jaal wants the effect row sorted by name.
-    using Cmd = jaal::Cmd<Msg, farewell, open_url, probe, remember, to_server, write_tty>;
+    using Cmd = maya::Cmd<Msg, farewell, open_url, probe, remember, to_server, write_tty>;
 
     static Cmd update(Model&, Stdin);
     static Cmd update(Model&, FromServer);
@@ -212,11 +222,12 @@ struct Client {
     static Cmd update(Model&, ClickEnd);
     static Cmd update(Model&, ConfigCheck);
     static Cmd update(Model&, ThemeStep);
+    static Cmd update(Model&, ProbeEnd);
 
     template <class E>
         requires std::constructible_from<Msg, E>
     static std::optional<Msg> on(const Model&, const E& e) { return Msg{e}; }
-    static std::optional<Msg> on(const Model&, jaal::sig) { return std::nullopt; }
+    static std::optional<Msg> on(const Model&, maya::sig) { return std::nullopt; }
 };
 
 struct AttachOptions {

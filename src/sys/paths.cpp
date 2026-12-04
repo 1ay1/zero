@@ -91,6 +91,12 @@ Result<Fd> listen_unix(const std::string& path) {
     return fd;
 }
 
+void bigger_buffers(int fd) noexcept {
+    const int sz = 1 << 20;
+    ::setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &sz, sizeof sz);
+    ::setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &sz, sizeof sz);
+}
+
 Result<Fd> connect_unix(const std::string& path) {
     auto addr = make_addr(path);
     if (!addr) return std::unexpected(addr.error());
@@ -98,6 +104,7 @@ Result<Fd> connect_unix(const std::string& path) {
     if (!fd) return std::unexpected(errno_text("socket"));
     if (::connect(fd.get(), reinterpret_cast<const sockaddr*>(&*addr), sizeof *addr) != 0)
         return std::unexpected(errno_text("connect"));
+    bigger_buffers(fd.get());
     return fd;
 }
 

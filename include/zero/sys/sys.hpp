@@ -56,6 +56,9 @@ bool set_pty_size(int master, proto::Size size) noexcept;
 
 [[nodiscard]] Result<Fd> listen_unix(const std::string& path);
 [[nodiscard]] Result<Fd> connect_unix(const std::string& path);
+/// Room for a burst of output in flight between server and client (1 MiB
+/// each way): fewer wakeups, and a flood never stalls on a full socket.
+void bigger_buffers(int fd) noexcept;
 /// Connect, starting a server daemon first if none is listening.
 [[nodiscard]] Result<Fd> connect_or_spawn_server();
 

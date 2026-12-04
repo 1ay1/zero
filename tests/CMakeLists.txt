@@ -20,6 +20,11 @@ target_link_options(zero_tests PRIVATE -fuse-ld=bfd)
 add_test(NAME zero_tests COMMAND zero_tests)
 set_tests_properties(zero_tests PROPERTIES TIMEOUT 60)
 
+# the hot path, alone, for MB/s and profiling (not a test)
+add_executable(zero_bench_path bench_path.cpp)
+target_link_libraries(zero_bench_path PRIVATE zero_client)
+target_link_options(zero_bench_path PRIVATE -fuse-ld=bfd)
+
 if(TARGET zero)
     add_executable(zero_e2e e2e.cpp)
     target_link_libraries(zero_e2e PRIVATE zero_core)

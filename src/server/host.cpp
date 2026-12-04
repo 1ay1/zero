@@ -21,8 +21,8 @@ namespace zero::server {
 
 namespace {
 
-using jaal::readiness;
-using Registration = jaal::platform::native_reactor::registration;
+using maya::readiness;
+using Registration = maya::platform::native_reactor::registration;
 
 constexpr std::uint64_t kListen = 1;
 constexpr std::uint64_t kClientBit = 1ull << 32;
@@ -75,13 +75,13 @@ std::string handshake_bytes() {
 class Host {
 public:
     using event_type = std::variant<Accepted, FromClient, ClientGone, PtyData, PtyClosed, Foreground>;
-    using Cx = jaal::host_context<Host>;
+    using Cx = maya::host_context<Host>;
 
     explicit Host(Fd listen) : listen_{std::move(listen)} {}
 
     void attach(Cx& cx) {
         cx_ = &cx;
-        auto reg = cx.watch(listen_.get(), jaal::interest::read, kListen);
+        auto reg = cx.watch(listen_.get(), maya::platform::interest::read, kListen);
         if (!reg) { cx.stop(70); return; }
         listen_reg_.emplace(std::move(*reg));
         // shells started before the loop ran (windows brought back at start)
@@ -96,8 +96,8 @@ public:
         if (r.token & kClientBit) return client_ready(cx, ClientId{id}, r);
     }
 
-    void on_signal(Cx&, jaal::sig s) {
-        if (s != jaal::sig::child) return;
+    void on_signal(Cx&, maya::sig s) {
+        if (s != maya::sig::child) return;
         int st = 0;
         while (::waitpid(-1, &st, WNOHANG) > 0) {}  // reap; a tab ends when its pty closes
     }
@@ -200,6 +200,7 @@ private:
     void accept_all(Cx& cx) {
         for (;;) {
             const int fd = ::accept4(listen_.get(), nullptr, nullptr, SOCK_NONBLOCK | SOCK_CLOEXEC);
+            if (fd >= 0) sys::bigger_buffers(fd);
             if (fd < 0) {
                 if (errno == EINTR) continue;
                 return;  // EAGAIN, or out of fds: try again on the next wake
@@ -207,7 +208,7 @@ private:
             const ClientId id{next_client_++};
             Conn& c = conns_[id];
             c.fd.reset(fd);
-            auto reg = cx.watch(fd, jaal::interest::read, kClientBit | id.v);
+            auto reg = cx.watch(fd, maya::platform::interest::read, kClientBit | id.v);
             if (!reg) { conns_.erase(id); continue; }
             c.reg.emplace(std::move(*reg));
             c.out = handshake_bytes();
@@ -292,7 +293,7 @@ private:
         }
         const bool want = c.pending() > 0;
         if (want != c.watching_write && c.reg &&
-            c.reg->modify(want ? jaal::interest::read_write : jaal::interest::read))
+            c.reg->modify(want ? maya::platform::interest::read_write : maya::platform::interest::read))
             c.watching_write = want;
         if (!want) maybe_resume(c.tab);
     }
@@ -301,7 +302,7 @@ private:
 
     void watch_pty(TabId id, Pty& p) {
         if (!cx_ || p.paused) return;
-        const auto what = p.out.empty() ? jaal::interest::read : jaal::interest::read_write;
+        const auto what = p.out.empty() ? maya::platform::interest::read : maya::platform::interest::read_write;
         auto reg = cx_->watch(p.master.get(), what, kPtyBit | id.v);
         if (reg) p.reg.emplace(std::move(*reg));
         p.watching_write = !p.out.empty();
@@ -383,7 +384,7 @@ private:
         }
         const bool want = !p.out.empty();
         if (want != p.watching_write && p.reg &&
-            p.reg->modify(want ? jaal::interest::read_write : jaal::interest::read))
+            p.reg->modify(want ? maya::platform::interest::read_write : maya::platform::interest::read))
             p.watching_write = want;
         (void)id;
     }
@@ -410,7 +411,7 @@ int run_server(bool foreground) {
     }
     if (!foreground) std::fprintf(stderr, "zero: server %d listening on %s\n", ::getpid(), path->c_str());
     Host host{std::move(*fd)};
-    jaal::run_options opt;
+    maya::run_options opt;
     opt.kernel.fold_budget_time = std::chrono::milliseconds(100);
     // Bring back the windows of the last run (reboot, crash, kill -9).
     std::string saved;
@@ -421,12 +422,12 @@ int run_server(bool foreground) {
         saved = ss.str();
     }
     auto [model, start] = Server::restore(saved, now_ms());
-    if (model.windows.empty()) return jaal::run<Server>(host, std::move(opt));
+    if (model.windows.empty()) return maya::run_on<Server>(host, std::move(opt));
     std::fprintf(stderr, "zero: brought back %zu window(s)\n", model.windows.size());
-    jaal::durable<Server> d;
+    maya::durable<Server> d;
     d.resume = std::move(model);
     d.resume_cmd = std::move(start);
-    return jaal::run<Server>(host, std::move(opt), std::move(d));
+    return maya::run_on<Server>(host, std::move(opt), std::move(d));
 }
 
 }  // namespace zero::server

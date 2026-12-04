@@ -20,7 +20,7 @@ target_link_libraries(zero_client PUBLIC zero_core zero_ui vibe)
 
 add_executable(zero src/main.cpp src/remote.cpp)
 target_compile_definitions(zero PRIVATE ZERO_VERSION="${PROJECT_VERSION}")
-target_link_libraries(zero PRIVATE zero_server zero_client)
+target_link_libraries(zero PRIVATE zero_server zero_client maya::app)
 if(ZERO_STATIC)
     target_link_options(zero PRIVATE -static)
 endif()
