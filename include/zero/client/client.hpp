@@ -42,6 +42,7 @@ struct ClickEnd   { std::uint64_t gen = 0; };  // a lone click on the history, n
 struct ConfigCheck {};  // look at the config file: saved since?
 struct ThemeStep {};    // the next frame of a theme's cross-fade
 struct ProbeEnd {};     // the terminal didn't answer every attach question in time: go with what it said
+struct ReplyFlush { std::uint64_t gen = 0; };  // what looked like the start of a terminal reply never finished: it was typing
 
 // ── program → host ────────────────────────────────────────────────────────
 struct WriteTty { std::string bytes; };
@@ -103,6 +104,11 @@ struct Client {
             proto::Hello hello;  // to send once it's settled (with the cursor row)
             proto::Size full{};
         } asking;
+        // The start of what may be a terminal's reply (to zero's questions,
+        // or to a program's that ran before it here), held until it ends --
+        // a reply is never typing -- or until a moment passes and it wasn't one.
+        std::string reply_hold;
+        std::uint64_t reply_gen = 0;
         std::int64_t mouse_tail_until = 0;  // a split mouse report's start was dropped: its tail isn't typing
         int mouse_tail_fields = 0;          // ...and how many b;x;y fields that tail has
         std::int64_t resize_until = 0;   // ⌃B Shift+arrow: more Shift+arrows until then keep resizing
@@ -205,7 +211,7 @@ struct Client {
         bool painted = false;            // the window's first repaint has arrived            // bare `zero`: offer the other windows on the first listing
     };
 
-    using Msg = std::variant<Stdin, FromServer, Winch, ServerLost, EscTimeout, Tick, Recapture, Pulse, RemoteList, Frame, ClickEnd, ConfigCheck, ThemeStep, ProbeEnd>;
+    using Msg = std::variant<Stdin, FromServer, Winch, ServerLost, EscTimeout, Tick, Recapture, Pulse, RemoteList, Frame, ClickEnd, ConfigCheck, ThemeStep, ProbeEnd, ReplyFlush>;
     // jaal wants the effect row sorted by name.
     using Cmd = maya::Cmd<Msg, farewell, open_url, probe, remember, to_server, write_tty>;
 
@@ -223,6 +229,7 @@ struct Client {
     static Cmd update(Model&, ConfigCheck);
     static Cmd update(Model&, ThemeStep);
     static Cmd update(Model&, ProbeEnd);
+    static Cmd update(Model&, ReplyFlush);
 
     template <class E>
         requires std::constructible_from<Msg, E>

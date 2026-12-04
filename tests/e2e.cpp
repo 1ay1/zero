@@ -654,6 +654,19 @@ int main() {
         o.type("\x1b[?1006;1$y\x1b[?2029;2$y");  // the answers, late
         o.type("echo AFTER-LATE\r");
         EXPECT(o.until([&] { return o.count_rows("AFTER-LATE") >= 2; }), "typing after a late answer didn't work");
+        // other replies, late, some split mid-way, OSC and DCS ones too: never typed, never in the way
+        o.type("\x1b]11;rgb:1e1e/1e1e/2e2e\x1b\\\x1bP>|kitty(0.36)");
+        o.drain(50);
+        o.type("\x1b\\\x1b[?62;22c\x1b[?0uecho AFTER-REPLIES\r");
+        EXPECT(o.until([&] { return o.count_rows("AFTER-REPLIES") >= 2; }), "keys after late replies were held up or lost");
+        EXPECT(!o.screen_has("rgb:") && !o.screen_has("kitty(") && !o.screen_has("62;22"), "a late reply was typed into the shell");
+        // Alt+] (ESC ]) on its own is typing: it reaches the program
+        o.type("cat -v\r");
+        o.drain(150);
+        o.type("\x1b]x\r");
+        EXPECT(o.until([&] { return o.screen_has("^[]x"); }, 2000), "Alt+] was swallowed as if it were a reply");
+        o.type("\x03");
+        o.drain(150);
         EXPECT(!o.screen_has("2029") && !o.screen_has("$y"), "a late answer was typed into the shell");
         EXPECT(o.until([&] { return o.mouse_passive(); }), "a late yes to passive tracking should switch to it");
         o.type(kPrefix);

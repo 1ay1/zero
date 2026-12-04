@@ -3096,33 +3096,6 @@ void live_input(Model& m, std::string_view input, Fx& fx) {
                 }
                 return j < rest.size() && finals.find(rest[j]) != finals.npos ? j + 1 + (fields << 16) : 0;
             };
-            // A mode report (DECRPM: ESC [ ? n ; v $ y) is never typing -- no
-            // key sends one: an answer to zero's attach questions that came
-            // late or out of order (through tmux, a slow ssh). A late "yes" to
-            // passive mouse tracking still counts.
-            if (rest.starts_with("\x1b[?")) {
-                std::size_t j = 3;
-                while (j < rest.size() && ((rest[j] >= '0' && rest[j] <= '9') || rest[j] == ';')) ++j;
-                if (j == rest.size() && rest.size() < 24) {  // (it may still be arriving)
-                    m.key_rest.assign(rest);
-                    break;
-                }
-                if (j + 1 < rest.size() && rest[j] == '$' && rest[j + 1] == 'y') {
-                    int mode = 0, value = 0;
-                    const auto r = std::from_chars(rest.data() + 3, rest.data() + j, mode);
-                    if (r.ptr < rest.data() + j && *r.ptr == ';') std::from_chars(r.ptr + 1, rest.data() + j, value);
-                    if (mode == 2029 && (value == 1 || value == 2) && !m.outer.passive_mouse() && !std::getenv("ZERO_NO_PASSIVE_MOUSE")) {
-                        m.outer.set_passive(true);
-                        fx.out += m.outer.refresh_capture();
-                    }
-                    i += j + 2;
-                    continue;
-                }
-                if (j + 1 == rest.size() && rest[j] == '$') {
-                    m.key_rest.assign(rest);
-                    break;
-                }
-            }
             if (m.now_ms < m.late_cpr_until && rest.starts_with("\x1b[")) {
                 if (const std::size_t r = report(2, "R"); r && (r >> 16) == 2) {
                     i += r & 0xffff;
@@ -3295,6 +3268,85 @@ void live_input(Model& m, std::string_view input, Fx& fx) {
     if (!out.empty()) fx.send(proto::Input{std::move(out)});
 }
 
+// ── terminal replies: never typing ──────────────────────────────────────────────────────────────────
+//
+// A terminal answers questions with escape sequences no key sends: OSC
+// replies (ESC ] n ; ... BEL|ST: colours, clipboard), DCS replies (ESC P ...
+// ST: XTVERSION, DECRQSS) and private-marker reports (ESC [ ? ... : DA1,
+// DECRPM, kitty's flags). They can come late -- answers to zero's own
+// questions, or to those of a program that asked and left (a TUI that gave
+// up waiting) -- and then they'd be typed into the shell, or, half arrived,
+// hold up every key behind them. So they're taken out of the input first,
+// whenever they come. What's held as a reply's start and never finishes is
+// let through after a moment: it was Alt+] or Esc P after all.
+
+constexpr auto kReplyWait = std::chrono::milliseconds(300);
+
+/// The reply at s[0], if it is one: its length; 0 when it isn't (yet)
+/// complete; npos when it isn't a reply at all.
+std::size_t reply_len(std::string_view s) {
+    constexpr auto no = std::string_view::npos;
+    if (s.size() < 2 || s[0] != '\x1b') return no;
+    if (s[1] == ']' || s[1] == 'P') {  // OSC with a number / DCS: up to BEL or ST
+        if (s.size() == 2) return 0;
+        if (s[1] == ']' && !(s[2] >= '0' && s[2] <= '9')) return no;
+        if (s[1] == 'P' && !(s[2] == '>' || s[2] == '!' || (s[2] >= '0' && s[2] <= '9'))) return no;
+        for (std::size_t i = 2; i < s.size(); ++i) {
+            if (s[1] == ']' && s[i] == '\a') return i + 1;
+            if (s[i] == '\x1b') return i + 1 < s.size() ? (s[i + 1] == '\\' ? i + 2 : no) : 0;
+        }
+        return s.size() < 8192 ? 0 : no;
+    }
+    if (s[1] == '[') {  // CSI ? ... final (and CSI > ... c, DA2): no key sends these
+        if (s.size() == 2) return 0;
+        if (s[2] != '?' && s[2] != '>') return no;
+        std::size_t j = 3;
+        while (j < s.size() && ((s[j] >= '0' && s[j] <= '9') || s[j] == ';' || s[j] == ':')) ++j;
+        if (j < s.size() && s[j] == '$') ++j;
+        if (j >= s.size()) return j < 48 ? 0 : no;
+        const char f = s[j];
+        if (s[2] == '>' && f != 'c') return no;  // (CSI > ... other: not a reply)
+        return (f >= 'a' && f <= 'z') || (f >= 'A' && f <= 'Z') ? j + 1 : no;
+    }
+    return no;
+}
+
+/// Take every complete reply out of `in`; an incomplete one at the end is
+/// held (and let through by ReplyFlush if it never finishes).
+void strip_replies(Model& m, std::string& in, Fx& fx) {
+    std::string out;
+    std::size_t i = 0;
+    while (i < in.size()) {
+        const auto e = in.find('\x1b', i);
+        if (e == std::string::npos) {
+            out.append(in, i, std::string::npos);
+            break;
+        }
+        out.append(in, i, e - i);
+        const std::string_view rest = std::string_view(in).substr(e);
+        const std::size_t n = reply_len(rest);
+        if (n == 0) {  // a reply's start, the rest on its way
+            m.reply_hold.assign(rest);
+            fx.cmds.push_back(Cmd::after("reply", kReplyWait, ReplyFlush{++m.reply_gen}));
+            in = std::move(out);
+            return;
+        }
+        if (n == std::string_view::npos) {
+            out += '\x1b';
+            i = e + 1;
+            continue;
+        }
+        // a late "yes" to passive mouse tracking still counts
+        if (rest.starts_with("\x1b[?2029;") && (rest.substr(0, n).ends_with(";1$y") || rest.substr(0, n).ends_with(";2$y")) &&
+            !m.outer.passive_mouse() && !std::getenv("ZERO_NO_PASSIVE_MOUSE") && !m.asking.on) {
+            m.outer.set_passive(true);
+            fx.out += m.outer.refresh_capture();
+        }
+        i = e + n;
+    }
+    in = std::move(out);
+}
+
 // ── attaching: settled on the terminal's answers, in the loop ─────────────────────────────────
 
 /// The cursor report is in: every answer before it is too (replies come in
@@ -3379,6 +3431,10 @@ void attach_settle(Model& m, Fx& fx) {
     m.outer.set_pinned(m.settings.pinned());
     if (m.settings.mouse()) setup += m.outer.set_capture(true);  // the bar is clickable from the start
     fx.out += setup;
+    // (what came with the answers: a late reply from whoever ran here before
+    // zero isn't typing either)
+    strip_replies(m, g, fx);
+    m.reply_hold.clear();
     m.key_rest = std::move(g);  // typed while we connected: it goes first, once the window is there (Attached)
     // the window, sized for what's left above the bar
     a.hello.size = m.outer.program_size();
@@ -3452,6 +3508,17 @@ Cmd Client::update(Model& m, ProbeEnd) {
     return fx.done(m);
 }
 
+/// What looked like a reply's start never finished: it was typing. On it goes.
+Cmd Client::update(Model& m, ReplyFlush r) {
+    if (r.gen != m.reply_gen || m.reply_hold.empty()) return Cmd::none();
+    std::string held = std::exchange(m.reply_hold, {});
+    // (as if it came now, minus the check that held it)
+    Fx fx;
+    m.key_rest += held;
+    fx.cmds.push_back(Cmd::after("esc", std::chrono::milliseconds(1), EscTimeout{}));
+    return fx.done(m);
+}
+
 Cmd Client::update(Model& m, Stdin s) {
     m.now_ms = s.now_ms;
     Fx fx;
@@ -3460,6 +3527,13 @@ Cmd Client::update(Model& m, Stdin s) {
         if (attach_answered(m)) attach_settle(m, fx);
         return fx.done(m);
     }
+    // replies first: whatever a terminal answers, it isn't typing (a paste is
+    // the user's, whatever it holds: left alone)
+    if (!m.reply_hold.empty()) {
+        s.bytes = std::exchange(m.reply_hold, {}) + s.bytes;
+        fx.cmds.push_back(Cmd::cancel("reply"));
+    }
+    if (!m.in_paste && s.bytes.find("\x1b[200~") == std::string::npos) strip_replies(m, s.bytes, fx);
     kitty_replies(m, s.bytes);
     if (s.bytes.empty()) return fx.done(m);
     if (m.open) {
