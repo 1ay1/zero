@@ -3070,15 +3070,34 @@ void live_input(Model& m, std::string_view input, Fx& fx) {
                 }
                 return j < rest.size() && finals.find(rest[j]) != finals.npos ? j + 1 + (fields << 16) : 0;
             };
-            if (m.now_ms < m.late_cpr_until && rest.starts_with("\x1b[")) {
-                if (rest.starts_with("\x1b[?")) {  // a late mode report (DECRPM: ESC [ ? n ; v $ y), never typing
-                    std::size_t j = 3;
-                    while (j < rest.size() && ((rest[j] >= '0' && rest[j] <= '9') || rest[j] == ';')) ++j;
-                    if (j + 1 < rest.size() && rest[j] == '$' && rest[j + 1] == 'y') {
-                        i += j + 2;
-                        continue;
-                    }
+            // A mode report (DECRPM: ESC [ ? n ; v $ y) is never typing -- no
+            // key sends one: an answer to zero's attach questions that came
+            // late or out of order (through tmux, a slow ssh). A late "yes" to
+            // passive mouse tracking still counts.
+            if (rest.starts_with("\x1b[?")) {
+                std::size_t j = 3;
+                while (j < rest.size() && ((rest[j] >= '0' && rest[j] <= '9') || rest[j] == ';')) ++j;
+                if (j == rest.size() && rest.size() < 24) {  // (it may still be arriving)
+                    m.key_rest.assign(rest);
+                    break;
                 }
+                if (j + 1 < rest.size() && rest[j] == '$' && rest[j + 1] == 'y') {
+                    int mode = 0, value = 0;
+                    const auto r = std::from_chars(rest.data() + 3, rest.data() + j, mode);
+                    if (r.ptr < rest.data() + j && *r.ptr == ';') std::from_chars(r.ptr + 1, rest.data() + j, value);
+                    if (mode == 2029 && (value == 1 || value == 2) && !m.outer.passive_mouse() && !std::getenv("ZERO_NO_PASSIVE_MOUSE")) {
+                        m.outer.set_passive(true);
+                        fx.out += m.outer.refresh_capture();
+                    }
+                    i += j + 2;
+                    continue;
+                }
+                if (j + 1 == rest.size() && rest[j] == '$') {
+                    m.key_rest.assign(rest);
+                    break;
+                }
+            }
+            if (m.now_ms < m.late_cpr_until && rest.starts_with("\x1b[")) {
                 if (const std::size_t r = report(2, "R"); r && (r >> 16) == 2) {
                     i += r & 0xffff;
                     m.late_cpr_until = 0;

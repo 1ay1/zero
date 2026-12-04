@@ -222,7 +222,8 @@ what you meant: scroll up 3 lines. Options, best first:
   missing is adoption. Propose it -- with zero as the reference client and
   the Contour spec as the text -- to kitty, Ghostty, foot, WezTerm, VTE and
   Alacritty. Each terminal that ships it becomes perfect for zero with no
-  config, the day it ships.
+  config, the day it ships. The text to send:
+  [proposal-passive-mouse.md](proposal-passive-mouse.md).
 
 ### 5.4 Prove it (§7)
 
@@ -259,6 +260,8 @@ real terminal model, and can play kitty and WezTerm. Today it checks:
   switch to a full hold and back, leaving turns 2029 off;
 - a terminal without SGR (`TERM=linux`): the classic encoding, a click on
   the bar works, nothing leaks into the shell;
+- answers that come late or out of order are never typed, and a late "yes"
+  to passive tracking switches to it;
 - kitty / WezTerm: ticks scroll the terminal's view and clicks keep working;
 - no report bytes leak at exit, over a slow link, or split across reads.
 

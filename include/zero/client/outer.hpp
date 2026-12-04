@@ -99,6 +99,7 @@ public:
     /// (the Linux console): ask in the classic encoding (zero decodes both).
     void set_mouse_protocol(bool passive, bool legacy) noexcept { passive_ = passive, legacy_ = legacy; }
     [[nodiscard]] bool passive_mouse() const noexcept { return passive_; }
+    void set_passive(bool on) noexcept { passive_ = on; }
     /// Held passively right now (the terminal keeps the wheel and selection).
     [[nodiscard]] bool grabbed_passive() const noexcept { return grab_ == Grab::passive; }
     /// The program's mouse wishes changed (it asked for the mouse, or a full

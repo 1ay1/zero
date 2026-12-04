@@ -641,6 +641,24 @@ int main() {
     }
 
     {
+        section("an answer that comes late or out of order (tmux, slow ssh) is never typed -- and a late yes to passive tracking counts");
+        Term o({zero_bin(), "open", "late"});
+        EXPECT(o.wait_text("$"), "no prompt");
+        o.drain(300);
+        EXPECT(!o.mouse_passive(), "this terminal said no to passive tracking");
+        o.be_contour();
+        o.type("\x1b[?1006;1$y\x1b[?2029;2$y");  // the answers, late
+        o.type("echo AFTER-LATE\r");
+        EXPECT(o.until([&] { return o.count_rows("AFTER-LATE") >= 2; }), "typing after a late answer didn't work");
+        EXPECT(!o.screen_has("2029") && !o.screen_has("$y"), "a late answer was typed into the shell");
+        EXPECT(o.until([&] { return o.mouse_passive(); }), "a late yes to passive tracking should switch to it");
+        o.type(kPrefix);
+        o.type("d");
+        EXPECT(o.until([&] { return o.exited(); }), "detach should end it");
+        run_zero({"close", "late"});
+    }
+
+    {
         section("a terminal without SGR mouse (the Linux console): the classic encoding, clicks still work");
         setenv_for_terms = {"TERM=linux"};
         Term o({zero_bin(), "open", "console"});
