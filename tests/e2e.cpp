@@ -538,6 +538,30 @@ int main() {
     }
 
     {
+        section("inline: after `clear`, the menu dropping over what was there before zero leaves nothing behind");
+        Term t({"/bin/sh", "-c", "for i in $(seq 1 20); do echo before$i; done; exec " + std::string(zero_bin()) + " open cleared"});
+        EXPECT(t.wait_text("$"), "no prompt");
+        t.drain(300);
+        t.type("clear\r");  // the prompt (and the bar under it) go to the top: rows zero once left be are the program's now
+        EXPECT(t.until([&] { return t.bar_row() <= 3 && !t.screen_has("before20"); }), "clear didn't take the screen: bar on row %d", t.bar_row());
+        t.drain(200);
+        t.type(kPrefix);
+        t.type("w");
+        EXPECT(t.until([&] { return t.screen_has("this window"); }), "the menu didn't open");
+        t.drain(200);
+        t.type("\x1b");
+        EXPECT(t.until([&] { return !t.screen_has("this window"); }, 3000), "the menu left itself behind on screen");
+        t.drain(200);
+        for (int r = t.bar_row() + 1; r < t.rows(); ++r)
+            EXPECT(t.row(r).find_first_not_of(' ') == std::string::npos, "row %d under the bar kept the menu: '%s'", r, t.row(r).c_str());
+        if (std::getenv("ZERO_E2E_DEBUG")) t.dump();
+        t.type(kPrefix);
+        t.type("d");
+        EXPECT(t.until([&] { return t.exited(); }), "detach should end it");
+        run_zero({"close", "cleared"});
+    }
+
+    {
         section("out of the box, inline: the bar answers the mouse any time; the wheel is the terminal's own scrollback; the mouse always comes back");
         std::remove((sock_dir + "/.config/zero/zero.vibe").c_str());  // no config at all
         Term o({zero_bin(), "open", "native"});

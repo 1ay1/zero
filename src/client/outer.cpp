@@ -136,6 +136,19 @@ void Outer::feed(std::string_view bytes) {
     if (m_) (void)toe::term::feed_output(*m_, bytes);  // replies: none expected (queries are filtered upstream)
 }
 
+void Outer::claim_foreign(std::string_view bytes) {
+    // The rows from before zero stop being the terminal's once the program
+    // takes them: `clear` / ctrl-L erase them for real, and a cursor that
+    // went up there writes over them. Left counted, the menu's rows over
+    // them would never be given back (restore_rows leaves foreign rows be).
+    if (!m_ || foreign_ <= 0 || fullscreen_ || m_->screen.on_alt_screen()) return;
+    if (bytes.find("\x1b[2J") != bytes.npos || bytes.find("\x1b[3J") != bytes.npos) {
+        set_foreign(0);
+    } else if (const int row = m_->screen.cursor().row.get(); row < foreign()) {
+        set_foreign(row);
+    }
+}
+
 std::string Outer::query(std::string_view q) const {
     std::string out;
     if (!m_) return out;
@@ -327,6 +340,7 @@ std::string Outer::program(std::string_view bytes) {
             const auto chunk = bytes.substr(flushed, upto - flushed);
             out.append(chunk);
             feed(chunk);
+            claim_foreign(chunk);
         }
         flushed = upto;
     };
@@ -468,6 +482,7 @@ std::string Outer::program(std::string_view bytes) {
             flush(esc);
             out += replacement;
             feed(replacement);
+            claim_foreign(replacement);
             flushed = esc + len;
         }
         if (after_reset) {

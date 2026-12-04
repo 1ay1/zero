@@ -201,6 +201,9 @@ private:
     mutable bool drew_ = false;  // zero drew into the frame being built (ui_begin): frame() syncs it
     [[nodiscard]] std::string query(std::string_view q) const;
     void feed(std::string_view bytes);
+    /// Program output that clears the screen or moves into the foreign rows
+    /// makes them the program's (so zero gives them back like any other).
+    void claim_foreign(std::string_view bytes);
     [[nodiscard]] std::string region_keeping_cursor() const;
 
     std::unique_ptr<toe::term::Model> m_;
