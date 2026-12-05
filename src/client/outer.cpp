@@ -15,6 +15,8 @@
 
 namespace zero::client {
 
+using R = maya::TtyModes;  // the real terminal's requests are maya's
+
 namespace {
 
 std::string cup(int row1, int col1) {
@@ -40,15 +42,6 @@ std::vector<std::string_view> split(std::string_view s, char sep) {
         i = j + 1;
     }
     return out;
-}
-
-/// The SGR parameters out of a DECRPSS reply ("\eP1$r0;1;31m\e\\").
-std::string_view dcs_body(std::string_view reply, std::string_view after) {
-    const auto at = reply.find(after);
-    if (at == reply.npos) return {};
-    auto body = reply.substr(at + after.size());
-    const auto end = body.find('\x1b');
-    return body.substr(0, end);
 }
 
 }  // namespace
@@ -81,14 +74,6 @@ void Outer::claim_foreign(std::string_view bytes) {
     }
 }
 
-std::string Outer::query(std::string_view q) const {
-    std::string out;
-    if (!m_) return out;
-    for (auto& c : toe::term::feed_output(*m_, q))
-        if (auto* w = std::get_if<toe::WriteChild>(&c)) out += w->bytes;
-    return out;
-}
-
 std::string Outer::attach(proto::Size full, int cursor_row, bool fullscreen) {
     full_ = full;
     fullscreen_ = fullscreen;
@@ -100,8 +85,8 @@ std::string Outer::attach(proto::Size full, int cursor_row, bool fullscreen) {
 
     std::string out;
     if (fullscreen) {  // the whole window, on the alternate screen
-        const std::string setup = "\x1b[1;" + std::to_string(program_size().rows) + "r\x1b[H";
-        out = "\x1b[?1049h\x1b[H\x1b[2J" + setup;
+        const std::string setup = R::region(0, program_size().rows - 1) + "\x1b[H";
+        out = std::string(R::enter_alt_screen()) + setup;
         feed(setup);
         bar_ver_ = ~0ull;
         return out;
@@ -113,7 +98,7 @@ std::string Outer::attach(proto::Size full, int cursor_row, bool fullscreen) {
         out += "\r\n";
         r = full.rows - 2;
     }
-    const std::string setup = "\x1b[1;" + std::to_string(program_size().rows) + "r" + cup(r + 1, 1);
+    const std::string setup = R::region(0, program_size().rows - 1) + cup(r + 1, 1);
     out += setup;
     feed(setup);
     bar_ver_ = ~0ull;  // draw the bar
@@ -124,7 +109,7 @@ std::string Outer::resize(proto::Size full) {
     full_ = full;
     if (!m_) return attach(full, full.rows - 1);
     toe::term::resize(*m_, toe::Extent{full.cols, full.rows});
-    const std::string region = "\x1b[1;" + std::to_string(program_size().rows) + "r";
+    const std::string region = R::region(0, program_size().rows - 1);
     feed(region);
     bar_ver_ = ~0ull;
     bar_ = -1;  // the terminal reflowed: its old row means nothing (the repaint covers it)
@@ -149,33 +134,34 @@ std::string Outer::set_fullscreen(bool on) {
     if (on) {
         // onto the alternate screen (the terminal keeps what was there), then
         // the program's screen as the mirror has it
-        out = "\x1b[?1049h\x1b[H\x1b[2J";
+        out = R::enter_alt_screen();
     } else if (!m_->screen.on_alt_screen()) {
         // back to the normal screen and its scrollback; the program's rows
         // are repainted over what was there when fullscreen began
-        out = "\x1b[?1049l";
+        out = R::leave_alt_screen();
     }
-    out += ui_begin() + "\x1b[1;" + std::to_string(pr) + "r" + term::paint_rows(*m_, 0, pr - 1) + ui_end();
+    out += ui_begin() + R::region(0, pr - 1) + term::paint_rows(*m_, 0, pr - 1) + ui_end();
     bar_ = -1;
     bar_ver_ = ~0ull;
     return out;
 }
 
 std::string Outer::detach() {
+    // (SharedTty::release resets every mode after this; here: where things go)
     if (fullscreen_) {
         // give the window back as it was before zero took it
-        return "\x1b[?2026l\x1b[r\x1b[0m\x1b[?1049l";
+        return "\x1b[?2026l" + std::string(R::no_region()) + std::string(R::leave_alt_screen());
     }
     // Drop the region (homes the cursor), then clear the bar's row and leave
     // the cursor on it: the shell's prompt goes right under the program's
     // last line, inline, wherever that is.
-    std::string out = "\x1b[?2026l";
+    std::string out = "\x1b[?2026l";  // (a frame left open would hold all this back)
     if (covered_) {  // (off zero's cover first: your screen, as it was)
-        out += "\x1b[?1049l";
+        out += R::leave_alt_screen();
         covered_ = false;
         bar_ = cover_bar_;
     }
-    out += "\x1b[r";
+    out += R::no_region();
     out += cup((bar_ >= 0 ? bar_ : want_bar_row()) + 1, 1);
     out += "\x1b[0m\x1b[2K";
     return out;
@@ -244,8 +230,8 @@ std::string Outer::program(std::string_view bytes) {
     // Inside a long string sequence (OSC 52, DCS, an APC image): until a
     // byte that could end it arrives, just keep it -- rescanning the whole
     // carry on every read would be quadratic.
-    if (carry_.size() > 64 && carry_[0] == '\x1b' && std::string_view("]P_^X").find(carry_[1]) != std::string_view::npos &&
-        bytes.find_first_of("\x1b\a") == std::string_view::npos && carry_.size() + bytes.size() < (16u << 20)) {
+    if (carry_.size() > 64 && carry_[0] == '\x1b' && toe::vt::opens_string(carry_[1]) &&
+        bytes.find_first_of("\x1b\a") == std::string_view::npos && carry_.size() + bytes.size() < toe::vt::kMaxString) {
         carry_.append(bytes);
         return {};
     }
@@ -276,7 +262,6 @@ std::string Outer::program(std::string_view bytes) {
         }
         flushed = upto;
     };
-    const auto origin_on = [&] { return query("\x1b[?6$p").find("?6;1$y") != std::string::npos; };
 
     std::size_t i = 0;
     while (i < bytes.size()) {
@@ -331,7 +316,7 @@ std::string Outer::program(std::string_view bytes) {
                         dropped = screen_switch = true;
                         continue;
                     }
-                    if (mode == 47 || mode == 1047 || mode == 1049) kb_sent_ = {-1, -1};  // the terminal's other screen: its own keyboard flags
+                    if (mode == 47 || mode == 1047 || mode == 1049) modes_.forget_keyboard();  // the terminal's other screen: its own keyboard flags
                     if (!keep.empty()) keep += ';';
                     keep += p;
                 }
@@ -376,7 +361,7 @@ std::string Outer::program(std::string_view bytes) {
                 } else if ((c.final == 'H' || c.final == 'f' || c.final == 'd') && !ps.empty() &&
                            to_int(ps[0], 1) > pr) {
                     flush(esc);
-                    if (!origin_on()) {  // absolute row past the program's last: clamp to it
+                    if (!m_->screen.cursor_state().origin) {  // absolute row past the program's last: clamp to it
                         replace = true;
                         replacement = "\x1b[" + std::to_string(pr);
                         if (c.final != 'd' && ps.size() > 1) replacement += ";" + std::string(ps[1]);
@@ -387,17 +372,13 @@ std::string Outer::program(std::string_view bytes) {
                     // they're bounded by the SCREEN, whose last row is the bar
                     flush(esc);
                     const int n = std::max(1, ps.empty() ? 1 : to_int(ps[0], 1));
+                    const auto st = m_->screen.cursor_state();
+                    const int row = st.pos.row.get();
                     // (CUD / CNL from inside the region stop at its bottom on
                     // their own -- never past the bar; clamping would move
                     // them below it. VPR isn't bounded by margins.)
-                    bool stops = false;
-                    if (c.final != 'e') {  // the region, asked of the mirror (DECRQSS)
-                        const std::string region_reply = query("\x1bP$qr\x1b\\");  // owns the bytes split() views
-                        const auto r = split(dcs_body(region_reply, "1$r"), ';');
-                        const int row1 = m_->screen.cursor().row.get() + 1;
-                        stops = r.size() >= 2 && row1 >= to_int(r[0], 1) && row1 <= to_int(r[1], pr);
-                    }
-                    if (!stops && m_->screen.cursor().row.get() + 1 + n > pr && !origin_on()) {
+                    const bool stops = c.final != 'e' && row >= st.top && row <= st.bottom;
+                    if (!stops && row + 1 + n > pr && !st.origin) {
                         replace = true;
                         replacement = "\x1b[" + std::to_string(pr) + (c.final == 'E' ? ";1H" : "d");
                     }
@@ -420,12 +401,12 @@ std::string Outer::program(std::string_view bytes) {
             flush(esc + len);
             // RIS also leaves the alternate screen zero lives on in fullscreen:
             // back onto it (the program's screen is blank after a reset anyway)
-            if (fullscreen_ && seq == "\x1b" "c") out += "\x1b[?1049h\x1b[H\x1b[2J";
+            if (fullscreen_ && seq == "\x1b" "c") out += R::enter_alt_screen();
             const std::string r = region_keeping_cursor();
             out += r;
             feed(r);
-            if (capture_) out += mouse_request(grab_);  // RIS dropped zero's mouse
-            kb_sent_ = {-1, -1};                                // ...and reset the keyboard
+            modes_.forget();                                   // RIS dropped zero's mouse and reset the keyboard
+            if (capture_) out += set_capture(true);
             bar_ver_ = ~0ull;  // and the bar: draw it again
         }
         i = esc + len;
@@ -441,92 +422,27 @@ std::string Outer::program(std::string_view bytes) {
 
 std::string Outer::sync_keyboard() {
     if (!m_) return {};
-    const int flags = m_->screen.kitty_keyboard_flags(), mok = m_->screen.modify_other_keys();
-    std::string out;
-    if (flags != kb_sent_.first) out += "\x1b[=" + std::to_string(flags) + ";1u";
-    // modifyOtherKeys off: back to the terminal's own setting (no value), not a forced 0
-    if (mok != kb_sent_.second) out += mok ? "\x1b[>4;" + std::to_string(mok) + "m" : std::string("\x1b[>4m");
-    kb_sent_ = {flags, mok};
-    return out;
+    return modes_.keyboard(m_->screen.kitty_keyboard_flags(), m_->screen.modify_other_keys());
 }
 
 std::string Outer::region_keeping_cursor() const {
     // DECSTBM homes the cursor: put it (and everything else) back.
     const std::string restore = ui_end();
-    return "\x1b[1;" + std::to_string(program_size().rows) + "r" + restore;
+    return R::region(0, program_size().rows - 1) + restore;
 }
 
 std::string Outer::ui_begin() const {
-    const auto& s = m_->screen;
     drew_ = true;  // (this frame has zero's drawing in it: frame() holds the terminal still for it)
     std::string out;
-    out += "\x1b[?25l";
-    if (s.insert_mode()) out += "\x1b[4l";
-    if (query("\x1b[?69$p").find("?69;1$y") != std::string::npos) out += "\x1b[?69l";
-    if (query("\x1b[?6$p").find("?6;1$y") != std::string::npos) out += "\x1b[?6l";
-    out += "\x1b(B\x0f\x1b[0m";
+    toe::term::neutral_state(out, m_->screen);
     return out;
 }
 
 std::string Outer::ui_end() const {
-    const auto& s = m_->screen;
-    // DECCIR: cursor position, wrap flag, origin, GL, designations.
-    const std::string cir = query("\x1b[1$w");
-    const auto f = split(dcs_body(cir, "1$u"), ';');
-    if (f.size() < 10) return "\x1b[0m\x1b[?25h";  // can't happen with toe; stay usable
-    const int row = to_int(f[0], 1), col = to_int(f[1], 1);
-    const int flags = f[5].empty() ? 0 : (static_cast<unsigned char>(f[5][0]) & 0x3f);
-    const bool wrap = flags & 8, origin = flags & 1;
-    const bool use_g1 = f[6] == "1";
-    const std::string_view desig = f[9];
-    const std::string sgr(dcs_body(query("\x1bP$qm\x1b\\"), "1$r"));  // "0;1;31m"
-    const bool autowrap = query("\x1b[?7$p").find("?7;1$y") != std::string::npos;
-    const bool lrmm = query("\x1b[?69$p").find("?69;1$y") != std::string::npos;
-
+    // back to exactly where the program left the terminal: what the mirror
+    // holds, restored by toe -- the program's own saved cursor untouched
     std::string out;
-    int top = 1, left = 1;
-    if (lrmm) {
-        const std::string margin_reply = query("\x1bP$qs\x1b\\");  // owns the bytes split() views
-        const auto m = split(dcs_body(margin_reply, "1$r"), ';');
-        out += "\x1b[?69h";
-        if (m.size() == 2) {
-            left = to_int(m[0], 1);
-            out += "\x1b[" + std::string(m[0]) + ";" + std::to_string(to_int(m[1], 1)) + "s";
-        }
-    }
-    if (origin) {
-        const std::string region_reply = query("\x1bP$qr\x1b\\");  // owns the bytes split() views
-        const auto r = split(dcs_body(region_reply, "1$r"), ';');
-        if (!r.empty()) top = to_int(r[0], 1);
-        out += "\x1b[?6h";  // homes the cursor; positioned next
-    }
-    const int rr = origin ? row - top + 1 : row;
-    const int cc = (origin && lrmm) ? col - left + 1 : col;
-    if (wrap && autowrap) {
-        // Re-create the pending wrap the way a terminal does: by writing the
-        // last column's glyph again (charset is ASCII, IRM is off here).
-        int pcol = col;
-        const auto cells = s.row(toe::Row{row - 1});
-        if (pcol >= 2 && static_cast<std::size_t>(pcol - 1) < cells.size() && cells[static_cast<std::size_t>(pcol - 1)].spacer())
-            --pcol;
-        out += cup(rr, cc - (col - pcol));
-        if (static_cast<std::size_t>(pcol - 1) < cells.size()) {
-            const auto& cell = cells[static_cast<std::size_t>(pcol - 1)];
-            toe::term::sgr(out, cell.pen);
-            toe::term::append_utf8(out, cell.cp < 0x20 ? U' ' : cell.cp);
-            for (char32_t mk : s.marks_of(cell)) toe::term::append_utf8(out, mk);
-        }
-    } else {
-        out += cup(rr, cc);
-    }
-    out += "\x1b[" + (sgr.empty() ? std::string("0m") : sgr);
-    if (s.insert_mode()) out += "\x1b[4h";
-    out += "\x1b(";
-    out += (desig.size() > 0 && desig[0] == '0') ? '0' : 'B';
-    out += "\x1b)";
-    out += (desig.size() > 1 && desig[1] == '0') ? '0' : 'B';
-    out += use_g1 ? '\x0e' : '\x0f';
-    if (s.cursor_shown()) out += "\x1b[?25h";
+    toe::term::paint_cursor_state(out, m_->screen);
     return out;
 }
 
@@ -536,10 +452,7 @@ std::string Outer::frame(std::string body) const {
     // hold still while it lands. Plain program output goes as it came -- a
     // typed key's echo is the key, byte for byte, as in a native terminal.
     if (!std::exchange(drew_, false)) return body;
-    std::string out = "\x1b[?2026h";
-    out += body;
-    if (!m_ || !m_->screen.sync_active()) out += "\x1b[?2026l";
-    return out;
+    return R::frame(body, m_ && m_->screen.sync_active());
 }
 
 std::string Outer::restore_rows(int top, int bottom) const {
@@ -581,25 +494,23 @@ std::string Outer::set_covered(bool on) {
         covered_ = true;
         cover_bar_ = bar_;
         bar_ver_ = ~0ull;
-        return "\x1b[?1049h\x1b[H\x1b[2J";
+        return std::string(R::enter_alt_screen());
     }
     covered_ = false;
     // your screen, as it was (the terminal kept it); the region and keyboard
     // as zero had them (some terminals keep those per screen)
-    std::string out = "\x1b[?1049l" + region_keeping_cursor();
+    std::string out = std::string(R::leave_alt_screen()) + region_keeping_cursor();
     bar_ = cover_bar_;
     bar_ver_ = ~0ull;
-    kb_sent_ = {-1, -1};
+    modes_.forget_keyboard();
     out += sync_keyboard();
     return out;
 }
 
 std::string Outer::set_capture(bool on) {
-    const Grab want = !on ? Grab::off : passive_ && passive_ok() ? Grab::passive : Grab::full;
-    if (want == grab_) return {};
-    grab_ = want;
+    using M = maya::TtyModes::Mouse;
     capture_ = on;
-    return mouse_request(want);
+    return modes_.mouse(!on ? M::off : passive_ && passive_ok() ? M::passive : M::full);
 }
 
 bool Outer::passive_ok() const {
@@ -610,24 +521,8 @@ bool Outer::passive_ok() const {
 }
 
 std::string Outer::refresh_capture() {
-    if (grab_ == Grab::off) return {};
+    if (modes_.mouse() == maya::TtyModes::Mouse::off) return {};
     return set_capture(true);
-}
-
-std::string Outer::mouse_request(Grab g) const {
-    // Everything off first: terminals keep the last mode set, and a stale
-    // encoding would garble the reports zero parses.
-    std::string out = std::string(passive_ ? "\x1b[?2029l" : "") + "\x1b[?1003l\x1b[?1002l\x1b[?1000l\x1b[?9l\x1b[?1005l\x1b[?1015l\x1b[?1016l";
-    if (g == Grab::off) return out + "\x1b[?1006l";
-    // passive: clicks and motion to zero, the wheel and selection stay the terminal's
-    if (g == Grab::passive) return out + "\x1b[?2029;1003h";
-    // 1000, 1002, 1003 in turn: each replaces the last, so a terminal that
-    // doesn't know any-motion still keeps drags, and one that knows neither
-    // still sends clicks. SGR where there is SGR; zero reads the classic
-    // encoding too, for terminals without it (the Linux console).
-    out += "\x1b[?1000h\x1b[?1002h\x1b[?1003h";
-    if (!legacy_) out += "\x1b[?1006h";
-    return out;
 }
 
 std::string Outer::mouse_for_program(int b, int x, int y, bool release) const {

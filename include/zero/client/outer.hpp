@@ -13,10 +13,10 @@
 // The mirror. A toe model of the outer terminal, fed every byte the program
 // sends it but NOT zero's own drawing. So it always knows what the terminal
 // would show without zero's UI, which is what lets zero:
-//   - draw its UI and then restore the cursor, pen, charsets, origin and
-//     pending-wrap state exactly (asked of the mirror through the terminal
-//     report protocol: DECCIR, DECRQSS, DECRQM), without touching the
-//     program's DECSC slot;
+//   - draw its UI and then restore the cursor, pen, charsets, margins,
+//     origin and pending-wrap state exactly (toe::term::neutral_state /
+//     paint_cursor_state, from Screen::cursor_state()), without touching
+//     the program's DECSC slot;
 //   - put back any rows a panel covered, cell for cell;
 //   - notice when the program wrote over the bar (ED, DECALN, a rectangle
 //     op) and redraw it.
@@ -32,6 +32,8 @@
 #include <optional>
 #include <string>
 #include <string_view>
+
+#include <maya/terminal/tty_modes.hpp>  // the real terminal's modes: maya's
 
 #include "zero/proto/protocol.hpp"
 
@@ -97,11 +99,18 @@ public:
     /// terminal keeps its wheel and selection, zero still gets clicks and
     /// motion -- nothing to lend, ever). `legacy`: the terminal has no SGR
     /// (the Linux console): ask in the classic encoding (zero decodes both).
-    void set_mouse_protocol(bool passive, bool legacy) noexcept { passive_ = passive, legacy_ = legacy; }
+    void set_mouse_protocol(bool passive, bool legacy) noexcept {
+        passive_ = passive;
+        modes_.set_passive_capable(passive);
+        modes_.set_legacy_mouse(legacy);
+    }
     [[nodiscard]] bool passive_mouse() const noexcept { return passive_; }
-    void set_passive(bool on) noexcept { passive_ = on; }
+    void set_passive(bool on) noexcept {
+        passive_ = on;
+        modes_.set_passive_capable(on);
+    }
     /// Held passively right now (the terminal keeps the wheel and selection).
-    [[nodiscard]] bool grabbed_passive() const noexcept { return grab_ == Grab::passive; }
+    [[nodiscard]] bool grabbed_passive() const noexcept { return modes_.mouse() == maya::TtyModes::Mouse::passive; }
     /// The program's mouse wishes changed (it asked for the mouse, or a full
     /// screen came or went): re-ask the terminal in the right way.
     [[nodiscard]] std::string refresh_capture();
@@ -193,13 +202,9 @@ private:
     /// modifyOtherKeys) if they changed: as plain sets, never a push, so the
     /// terminal's stack never holds anything a program could leave behind.
     [[nodiscard]] std::string sync_keyboard();
-    enum class Grab : std::uint8_t { off, full, passive };
-    [[nodiscard]] std::string mouse_request(Grab g) const;
     [[nodiscard]] bool passive_ok() const;
-    Grab grab_ = Grab::off;
     bool need_wheel_ = false;
     mutable bool drew_ = false;  // zero drew into the frame being built (ui_begin): frame() syncs it
-    [[nodiscard]] std::string query(std::string_view q) const;
     void feed(std::string_view bytes);
     /// Program output that clears the screen or moves into the foreign rows
     /// makes them the program's (so zero gives them back like any other).
@@ -209,11 +214,11 @@ private:
     std::unique_ptr<toe::term::Model> m_;
     proto::Size full_{80, 24};
     std::string carry_;
-    std::pair<int, int> kb_sent_{0, 0};  // the keyboard modes the terminal has: kitty flags, modifyOtherKeys (-1: not known)
+    maya::TtyModes modes_;  // what the terminal has been told: the mouse, the keyboard (maya says it, once)
     std::uint64_t bar_ver_ = 0;
     int bar_ = -1;  // row the bar is drawn on, -1: not on screen
     bool capture_ = false;
-    bool passive_ = false, legacy_ = false;  // set_mouse_protocol
+    bool passive_ = false;  // set_mouse_protocol: the terminal has passive tracking, and it's on
     bool pinned_ = false;
     bool fullscreen_ = false;
     bool covered_ = false;

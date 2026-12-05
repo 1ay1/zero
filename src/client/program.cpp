@@ -16,6 +16,8 @@
 #include <toe/term/paint.hpp>
 #include <toe/term/update.hpp>
 
+#include <maya/terminal/replies.hpp>  // the terminal's answers, told apart from typing: maya's
+
 #include "zero/client/client.hpp"
 #include "zero/client/keys.hpp"
 #include "zero/term/snapshot.hpp"
@@ -3281,35 +3283,6 @@ void live_input(Model& m, std::string_view input, Fx& fx) {
 
 constexpr auto kReplyWait = std::chrono::milliseconds(300);
 
-/// The reply at s[0], if it is one: its length; 0 when it isn't (yet)
-/// complete; npos when it isn't a reply at all.
-std::size_t reply_len(std::string_view s) {
-    constexpr auto no = std::string_view::npos;
-    if (s.size() < 2 || s[0] != '\x1b') return no;
-    if (s[1] == ']' || s[1] == 'P') {  // OSC with a number / DCS: up to BEL or ST
-        if (s.size() == 2) return 0;
-        if (s[1] == ']' && !(s[2] >= '0' && s[2] <= '9')) return no;
-        if (s[1] == 'P' && !(s[2] == '>' || s[2] == '!' || (s[2] >= '0' && s[2] <= '9'))) return no;
-        for (std::size_t i = 2; i < s.size(); ++i) {
-            if (s[1] == ']' && s[i] == '\a') return i + 1;
-            if (s[i] == '\x1b') return i + 1 < s.size() ? (s[i + 1] == '\\' ? i + 2 : no) : 0;
-        }
-        return s.size() < 8192 ? 0 : no;
-    }
-    if (s[1] == '[') {  // CSI ? ... final (and CSI > ... c, DA2): no key sends these
-        if (s.size() == 2) return 0;
-        if (s[2] != '?' && s[2] != '>') return no;
-        std::size_t j = 3;
-        while (j < s.size() && ((s[j] >= '0' && s[j] <= '9') || s[j] == ';' || s[j] == ':')) ++j;
-        if (j < s.size() && s[j] == '$') ++j;
-        if (j >= s.size()) return j < 48 ? 0 : no;
-        const char f = s[j];
-        if (s[2] == '>' && f != 'c') return no;  // (CSI > ... other: not a reply)
-        return (f >= 'a' && f <= 'z') || (f >= 'A' && f <= 'Z') ? j + 1 : no;
-    }
-    return no;
-}
-
 /// Take every complete reply out of `in`; an incomplete one at the end is
 /// held (and let through by ReplyFlush if it never finishes).
 void strip_replies(Model& m, std::string& in, Fx& fx) {
@@ -3323,20 +3296,21 @@ void strip_replies(Model& m, std::string& in, Fx& fx) {
         }
         out.append(in, i, e - i);
         const std::string_view rest = std::string_view(in).substr(e);
-        const std::size_t n = reply_len(rest);
+        const std::size_t n = maya::replies::reply_length(rest);
         if (n == 0) {  // a reply's start, the rest on its way
             m.reply_hold.assign(rest);
             fx.cmds.push_back(Cmd::after("reply", kReplyWait, ReplyFlush{++m.reply_gen}));
             in = std::move(out);
             return;
         }
-        if (n == std::string_view::npos) {
+        if (n == maya::replies::kNotAReply) {
             out += '\x1b';
             i = e + 1;
             continue;
         }
         // a late "yes" to passive mouse tracking still counts
-        if (rest.starts_with("\x1b[?2029;") && (rest.substr(0, n).ends_with(";1$y") || rest.substr(0, n).ends_with(";2$y")) &&
+        const auto said = maya::replies::decode(rest.substr(0, n));
+        if (said.kind == maya::replies::Reply::Kind::mode && said.mode == 2029 && (said.mode_value == 1 || said.mode_value == 2) &&
             !m.outer.passive_mouse() && !std::getenv("ZERO_NO_PASSIVE_MOUSE") && !m.asking.on) {
             m.outer.set_passive(true);
             fx.out += m.outer.refresh_capture();
@@ -3352,10 +3326,10 @@ void strip_replies(Model& m, std::string& in, Fx& fx) {
 /// order, and the cursor question went last).
 bool attach_answered(const Model& m) {
     const std::string& g = m.asking.got;
-    for (std::size_t r = g.find("\x1b["); r != g.npos; r = g.find("\x1b[", r + 1)) {
-        std::size_t j = r + 2;
-        while (j < g.size() && ((g[j] >= '0' && g[j] <= '9') || g[j] == ';')) ++j;
-        if (j > r + 2 && j < g.size() && g[j] == 'R') return true;
+    for (std::size_t r = g.find('\x1b'); r != g.npos; r = g.find('\x1b', r + 1)) {
+        const std::size_t n = maya::replies::reply_length(std::string_view(g).substr(r), true);
+        if (n && n != maya::replies::kNotAReply && maya::replies::decode(std::string_view(g).substr(r, n)).kind == maya::replies::Reply::Kind::cursor)
+            return true;
     }
     return false;
 }
@@ -3367,33 +3341,27 @@ bool attach_answered(const Model& m) {
 void attach_settle(Model& m, Fx& fx) {
     auto& a = m.asking;
     a.on = false;
-    std::string g = std::exchange(a.got, {});
+    const std::string got = std::exchange(a.got, {});
+    std::string g;  // what isn't an answer: typed while we connected
     std::string version;
     int passive = 0, sgr = -1, row = -1;
-    if (const auto v = g.find("\x1bP>|"); v != g.npos)
-        if (const auto e = g.find("\x1b\\", v); e != g.npos) {
-            version = g.substr(v + 4, e - v - 4);
-            g.erase(v, e + 2 - v);
+    for (std::size_t i = 0; i < got.size();) {
+        const std::size_t n = got[i] == '\x1b' ? maya::replies::reply_length(std::string_view(got).substr(i), row < 0) : maya::replies::kNotAReply;
+        if (n == 0 || n == maya::replies::kNotAReply) {
+            g += got[i++];
+            continue;
         }
-    for (std::size_t at; (at = g.find("\x1b[?")) != g.npos;) {  // DECRPM: ESC [ ? mode ; value $ y
-        const auto e = g.find("$y", at);
-        if (e == g.npos) break;
-        int mode = 0, value = 0;
-        const char* p = g.data() + at + 3;
-        const auto r = std::from_chars(p, g.data() + e, mode);
-        if (r.ec == std::errc{} && r.ptr < g.data() + e && *r.ptr == ';') std::from_chars(r.ptr + 1, g.data() + e, value);
-        if (mode == 2029) passive = value == 1 || value == 2 ? value : 0;
-        if (mode == 1006) sgr = value;
-        g.erase(at, e + 2 - at);
-    }
-    for (std::size_t r = g.find("\x1b["); r != g.npos; r = g.find("\x1b[", r + 1)) {  // CPR: ESC [ row ; col R
-        std::size_t j = r + 2;
-        while (j < g.size() && ((g[j] >= '0' && g[j] <= '9') || g[j] == ';')) ++j;
-        if (j == r + 2 || j >= g.size() || g[j] != 'R') continue;
-        std::from_chars(g.data() + r + 2, g.data() + j, row);
-        g.erase(r, j + 1 - r);
-        m.late_cpr_until = 0;
-        break;
+        using K = maya::replies::Reply::Kind;
+        const auto said = maya::replies::decode(std::string_view(got).substr(i, n));
+        if (said.kind == K::version) version = said.version;
+        if (said.kind == K::mode && said.mode == 2029) passive = said.mode_value == 1 || said.mode_value == 2 ? said.mode_value : 0;
+        if (said.kind == K::mode && said.mode == 1006) sgr = said.mode_value;
+        if (said.kind == K::cursor) {
+            row = said.row;
+            m.late_cpr_until = 0;
+        }
+        if (said.kind == K::other) g.append(got, i, n);  // (someone else's answer: strip_replies below)
+        i += n;
     }
     const proto::Size full = a.full;
     const bool fs = m.settings.fullscreen();

@@ -18,6 +18,8 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include <maya/terminal/replies.hpp>
+
 #include "zero/client/client.hpp"
 #include <toe/term/update.hpp>
 #include "zero/sys/sys.hpp"
@@ -377,7 +379,10 @@ int attach(const AttachOptions& opt) {
     model.asking.on = true;
     model.asking.full = full;
     model.late_cpr_until = now_ms() + 5000;  // (answers that come later still aren't typing)
-    tty.write("\x1b[>0q\x1b[?2029$p\x1b[?1006$p\x1b[6n");
+    {  // (the cursor last: when its answer is in, every answer is)
+        namespace q = maya::replies;
+        tty.write(std::string(q::ask_version) + q::ask_mode(2029) + q::ask_mode(1006) + std::string(q::ask_cursor));
+    }
 
     proto::Hello& hello = model.asking.hello;
     hello.mode = proto::HelloMode::attach;
