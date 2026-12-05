@@ -471,8 +471,10 @@ void resync(Model& m, Client& c, Tab& t, bool clear, Fx& fx, bool switched = fal
     const std::string tp = title_prefix(m, t);
     c.filter->reset();
     c.filter->set_title_prefix(tp);
-    term::SnapshotOptions o{.history = c.history, .title_prefix = tp};
-    if (!c.inline_mode) {
+    // fullscreen: the screen is all there is to send (the server keeps the
+    // history, zero scrolls it); inline: history streams into your scrollback
+    term::SnapshotOptions o{.history = c.mode_fullscreen ? 1u : c.history, .title_prefix = tp};
+    if (c.mode_fullscreen) {
         // fullscreen: zero's own alternate screen, nothing of yours to keep
         o.clear_scrollback = clear;
     } else if (c.fresh_tab == t.id) {
@@ -500,6 +502,15 @@ void resync(Model& m, Client& c, Tab& t, bool clear, Fx& fx, bool switched = fal
 }
 
 /// Show `t` in terminal `c`.
+/// How terminal `c` shows tab `t` (the one rule: proto::shows_fullscreen).
+bool fullscreen_now(const Client& c, const Tab& t) { return proto::shows_fullscreen(c.mode_fullscreen, is_split(t)); }
+
+/// Tell terminal `c` which tab it shows now, and its shape.
+void attached(Client& c, const Tab& t, std::string window_name, Fx& fx) {
+    c.told_split = is_split(t);
+    fx.send(c, proto::Attached{t.window.v, std::move(window_name), t.id.v, c.told_split});
+}
+
 void show(Model& m, Client& c, Tab& t, bool clear, Fx& fx) {
     const bool switched = c.tab != t.id;
     if (switched)
@@ -516,7 +527,7 @@ void show(Model& m, Client& c, Tab& t, bool clear, Fx& fx) {
     t.done = 0;
     resize_tab(m, t, c.size, fx);  // the terminal that looks is the one in charge
     const Window* w = find_window(m, t.window);
-    fx.send(c, proto::Attached{t.window.v, w ? w->name : std::string{}, t.id.v, is_split(t)});
+    attached(c, t, w ? w->name : std::string{}, fx);
     resync(m, c, t, clear, fx, switched);
 }
 
@@ -654,6 +665,13 @@ proto::Windows listing(const Model& m, bool previews) {
 void repaint(Model& m, Tab& root, Fx& fx) {
     each_viewer(m, root.id, [&](Client& o) {
         o.drag_node = -1;  // the layout changed under any border being dragged
+        // Split or joined: the terminal switches mode first (panes take the
+        // whole window, one pane is inline again: shows_fullscreen), then the
+        // tab comes, painted for that mode -- on the same socket, in order.
+        if (o.told_split != is_split(root)) {
+            o.told_split = is_split(root);
+            fx.send(o, proto::TabShape{root.id.v, o.told_split});
+        }
         if (o.synced) resync(m, o, root, true, fx);
         else o.dirty = true;
     });
@@ -716,11 +734,13 @@ void end_tab(Model& m, TabId tid, std::string_view why, Fx& fx) {
             for (auto& [_, c] : m.clients)
                 if (c.attach_mode && c.tab == tid) {
                     c.tab = heir;
-                    fx.send(c, proto::Attached{h->window.v, wname, heir.v, is_split(*h)});
                 }
             m.tabs.erase(it);
             if (h->layout.size() <= 1) unsplit(m, *h, fx);
             else apply_layout(m, *h, fx);
+            // its terminals are told after: the heir as it is now (one pane: inline)
+            for (auto& [_, c] : m.clients)
+                if (c.attach_mode && c.tab == heir) attached(c, *h, wname, fx);
             repaint(m, *h, fx);
             m.dirty = m.layout_dirty = true;
             return;
@@ -825,7 +845,7 @@ struct OnClient {
         c.term = h.term;
         c.colorterm = h.colorterm;
         c.history = h.history;
-        c.inline_mode = h.cursor_row >= 0;
+        c.mode_fullscreen = h.fullscreen;
         if (h.mode != proto::HelloMode::attach) return;
         c.attach_mode = true;
         Window* w = h.window.empty() ? most_recent_free(m) : find_window(m, h.window);
@@ -841,7 +861,7 @@ struct OnClient {
             // prompt, like any program. Its screen begins on the terminal's
             // cursor row; the rows above are yours and stay (zero never paints
             // them), going up into your scrollback as output comes.
-            if (c.inline_mode && h.cursor_row > 0 && h.cursor_row < h.size.rows) {
+            if (!c.mode_fullscreen && h.cursor_row > 0 && h.cursor_row < h.size.rows) {
                 (void)toe::term::feed_output(*t.term, "\x1b[" + std::to_string(h.cursor_row + 1) + ";1H");
                 c.fresh_tab = t.id;
             }
@@ -923,8 +943,7 @@ struct OnClient {
                 o.filter->set_title_prefix(title_prefix(m, *t));
                 fx.output(o, "\x1b]2;" + title_prefix(m, *t) + t->term->title + "\x1b\\");
             }
-            const Tab* ot = find_tab(m, o.tab);
-            fx.send(o, proto::Attached{w->id.v, w->name, o.tab.v, ot && is_split(*ot)});
+            if (Tab* ot = find_tab(m, o.tab)) attached(o, *ot, w->name, fx);
         });
         if (!c.attach_mode) fx.notice(c, proto::Level::success, w->name, "renamed to " + w->name);
     }
@@ -979,9 +998,11 @@ struct OnClient {
 
     void operator()(const proto::Watch& w) { c.watching = w.on; }
 
-    void operator()(const proto::SetHistory& h) {
-        c.history = h.rows;
-        c.inline_mode = !h.fullscreen;
+    void operator()(const proto::SetMode& sm) {
+        Tab* t = current();
+        const bool was = t && fullscreen_now(c, *t);
+        c.mode_fullscreen = sm.fullscreen;
+        if (t && fullscreen_now(c, *t) != was) resync(m, c, *t, true, fx);  // the terminal switched: the tab, in its new mode
     }
 
     void operator()(const proto::Scroll& sc) {
@@ -1258,7 +1279,7 @@ Cmd Server::update(Model& m, FromClient f) {
     if (!std::holds_alternative<proto::Input>(f.msg) && !std::holds_alternative<proto::Resize>(f.msg) &&
         !std::holds_alternative<proto::List>(f.msg) && !std::holds_alternative<proto::Redraw>(f.msg) &&
         !std::holds_alternative<proto::Watch>(f.msg) && !std::holds_alternative<proto::Scroll>(f.msg) &&
-        !std::holds_alternative<proto::SetHistory>(f.msg) && !std::holds_alternative<proto::PaneMouse>(f.msg) &&
+        !std::holds_alternative<proto::SetMode>(f.msg) && !std::holds_alternative<proto::PaneMouse>(f.msg) &&
         !std::holds_alternative<proto::ResizePane>(f.msg))
         m.dirty = m.layout_dirty = true;
     return fx.done();

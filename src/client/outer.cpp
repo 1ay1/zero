@@ -132,15 +132,14 @@ std::string Outer::set_fullscreen(bool on) {
     const int pr = program_size().rows;
     std::string out;
     if (on) {
-        // onto the alternate screen (the terminal keeps what was there), then
-        // the program's screen as the mirror has it
-        out = R::enter_alt_screen();
+        out = R::enter_alt_screen();  // onto the alternate screen (the terminal keeps what was there)
     } else if (!m_->screen.on_alt_screen()) {
-        // back to the normal screen and its scrollback; the program's rows
-        // are repainted over what was there when fullscreen began
-        out = R::leave_alt_screen();
+        out = R::leave_alt_screen();  // back to the normal screen and its scrollback
     }
-    out += ui_begin() + R::region(0, pr - 1) + term::paint_rows(*m_, 0, pr - 1) + ui_end();
+    // Only the switch: the server follows every switch with the tab painted
+    // for the new mode (repainting the mirror here would show, for a moment,
+    // what the old mode had -- a split's border on the inline screen).
+    out += ui_begin() + R::region(0, pr - 1) + ui_end();
     bar_ = -1;
     bar_ver_ = ~0ull;
     return out;

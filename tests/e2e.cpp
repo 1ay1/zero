@@ -1913,6 +1913,79 @@ int main() {
     }
 
     {
+        // The rule: a tab split into panes needs the whole window (fullscreen);
+        // a tab of one pane is inline, under your prompt, in your scrollback.
+        // It follows the tab you're looking at, whichever way it changes.
+        section("panes take the window, one pane gives it back: split -> fullscreen, joined -> inline, per tab");
+        Term p({zero_bin(), "open", "modes"}, 100, 30);
+        EXPECT(p.wait_text("$"), "no prompt");
+        p.type("echo BEFORE-SPLIT\r");
+        EXPECT(p.until([&] { return p.count_rows("BEFORE-SPLIT") >= 2; }), "no output");
+        const auto one_pane_inline = [&](const char* how, const char* text) {
+            EXPECT(p.until([&] { return !p.on_alt() && p.bar().find("⊞") == std::string::npos; }), "%s: not back inline", how);
+            p.drain(300);
+            EXPECT(p.count_rows("│") == 0, "%s: the panes' border was left on the inline screen", how);
+            EXPECT(p.screen_has(text) || p.history_has(text), "%s: the tab's text (%s) didn't come back", how, text);
+            if (std::getenv("ZERO_E2E_DEBUG")) p.dump();
+        };
+        const auto split = [&](const char* key) {
+            p.type(kPrefix);
+            p.type(key);
+            EXPECT(p.until([&] { return p.on_alt() && p.bar().find("⊞2") != std::string::npos; }), "⌃B %s didn't go fullscreen with 2 panes", key);
+            p.drain(300);
+        };
+
+        // 1. split, then the new pane's shell exits
+        split("|");
+        p.type("exit\r");
+        one_pane_inline("the new pane exited", "BEFORE-SPLIT");
+
+        // 2. split, then the FIRST pane's shell exits (the other pane becomes the tab)
+        split("-");
+        p.type("echo IN-THE-HEIR\r");  // (the new pane, focused: it lives on)
+        EXPECT(p.until([&] { return p.count_rows("IN-THE-HEIR") >= 2; }), "the new pane doesn't type");
+        p.click(5, 3);  // the top pane: the tab's own shell
+        p.drain(200);
+        p.type("exit\r");
+        one_pane_inline("the tab's own pane exited", "IN-THE-HEIR");
+
+        // 3. per tab: a split tab is fullscreen, its neighbour of one pane is inline
+        split("|");
+        p.type(kPrefix);
+        p.type("c");  // a new tab: one pane
+        EXPECT(p.until([&] { return !p.on_alt() && p.bar().find("2 ") != std::string::npos; }), "a one-pane tab next to a split one isn't inline");
+        p.drain(300);
+        p.type(kPrefix);
+        p.type("p");  // back to the split tab
+        EXPECT(p.until([&] { return p.on_alt() && p.bar().find("⊞2") != std::string::npos; }), "back on the split tab: not fullscreen");
+        p.drain(300);
+
+        // 4. ⌃B x closes a pane: one left, inline
+        p.type(kPrefix);
+        p.type("x");
+        one_pane_inline("⌃B x left one pane", "IN-THE-HEIR");
+        p.type("echo STILL-TYPING\r");
+        EXPECT(p.until([&] { return p.count_rows("STILL-TYPING") >= 2; }), "inline again, the tab doesn't type");
+
+        // 5. Mode set to fullscreen: joining keeps it fullscreen (the setting wins)
+        set_config("general { mode fullscreen }\n");
+        EXPECT(p.until([&] { return p.on_alt(); }, 4000), "Mode fullscreen didn't take the window");
+        split("|");
+        p.type(kPrefix);
+        p.type("x");
+        EXPECT(p.until([&] { return p.bar().find("⊞") == std::string::npos; }), "⌃B x didn't join");
+        p.drain(400);
+        EXPECT(p.on_alt(), "Mode fullscreen: one pane again should stay fullscreen");
+        set_config("");
+        EXPECT(p.until([&] { return !p.on_alt(); }, 4000), "Mode back to inline didn't give the window back");
+
+        p.type(kPrefix);
+        p.type("d");
+        EXPECT(p.until([&] { return p.exited(); }), "detach should end it");
+        run_zero({"close", "modes"});
+    }
+
+    {
         section("zero inside zero (over ssh): the prefix goes to the inner one, twice is the outer's");
         Term o({zero_bin(), "open", "outer"});
         EXPECT(o.wait_text("$"), "no prompt");

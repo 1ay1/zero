@@ -25,6 +25,15 @@ struct Size {
 
 enum class HelloMode : std::uint8_t { attach, query };
 
+/// THE rule for how a terminal shows a tab. Fullscreen -- zero's alternate
+/// screen, the whole window -- when the Mode setting says so, or when the tab
+/// is split into panes (they need the whole window). Otherwise inline: under
+/// your prompt, in your terminal's own scrollback. Splitting goes fullscreen,
+/// joining back to one pane comes back inline, per tab. Client and server both
+/// decide from the same two facts (the setting, the tab's shape) with this, so
+/// they never disagree about what the terminal is showing.
+[[nodiscard]] constexpr bool shows_fullscreen(bool mode_fullscreen, bool split) noexcept { return mode_fullscreen || split; }
+
 struct Hello {
     HelloMode mode = HelloMode::attach;
     Size size{};
@@ -33,7 +42,8 @@ struct Hello {
     std::string cwd;            // for a created window's first tab
     std::string term;           // the client's $TERM, exported into new tabs
     std::string colorterm;      // the client's $COLORTERM
-    std::uint32_t history = 0;  // scrollback rows to replay on attach; 0 = all
+    std::uint32_t history = 0;  // scrollback rows to replay on attach, inline; 0 = all
+    bool fullscreen = false;    // the Mode setting (see shows_fullscreen)
     std::int32_t cursor_row = -1;  // inline: the row the terminal's cursor is on (a new tab starts there); -1 unknown
     std::vector<std::string> command;  // for a created window's first tab; empty = login shell
 };
@@ -52,7 +62,7 @@ struct Redraw  {};                                      // repaint my screen in 
 struct Shutdown {};
 struct Watch   { bool on = false; };                    // the panel is open: send live previews
 struct MoveTab { std::uint32_t tab = 0; std::uint32_t to = 0; };  // reorder: tab to position `to` in its window
-struct SetHistory { std::uint32_t rows = 0; bool fullscreen = false; };  // history to replay on tab switches (0: all); the mode
+struct SetMode  { bool fullscreen = false; };          // the Mode setting changed (see shows_fullscreen)
 // Split panes (fullscreen): in my tab, the focused pane.
 struct Split     { bool down = false; std::vector<std::string> command; };  // a new pane beside (or below) it
 struct FocusPane { std::int8_t dir = 0; };              // 0 left, 1 right, 2 up, 3 down
@@ -68,7 +78,7 @@ struct PaneMouse { std::int32_t b = 0, x = 0, y = 0; bool release = false; std::
 struct Scroll  { std::int32_t offset = 0; std::uint16_t rows = 0; std::string find; std::int8_t dir = 0; std::int64_t from = -1; std::uint64_t pushed = 0; };
 
 using ClientMsg = std::variant<Hello, Input, Resize, SelectTab, NewTab, NewWindow, Open, Rename, Close, Cycle,
-                               Detach, List, Redraw, Shutdown, Watch, MoveTab, SetHistory, Scroll, Split, FocusPane,
+                               Detach, List, Redraw, Shutdown, Watch, MoveTab, SetMode, Scroll, Split, FocusPane,
                                ClosePane, ZoomPane, PaneMouse, ResizePane>;
 
 // ── server → client ───────────────────────────────────────────────────────
@@ -134,6 +144,9 @@ struct Attached {
     std::uint32_t tab = 0;
     bool split = false;          // the tab is split into panes (they need the whole window)
 };
+/// The tab this terminal shows was split into panes, or joined back into one:
+/// panes take the whole window (fullscreen), one pane is inline again.
+struct TabShape { std::uint32_t tab = 0; bool split = false; };
 struct Output   { std::string bytes; };  // write these to the terminal, verbatim
 struct Windows  { std::vector<WindowInfo> list; };
 enum class Level : std::uint8_t { info, success, warning, error };
@@ -160,7 +173,7 @@ struct Wheel { std::int32_t delta = 0; };
 /// shift): select there, within the pane's rectangle (0-based, in the tab's area).
 struct PaneSelect { std::int32_t x = 0, y = 0, w = 0, h = 0; std::uint32_t seq = 0; };
 
-using ServerMsg = std::variant<Attached, Output, Windows, Notice, Bye, HistoryView, Wheel, PaneSelect>;
+using ServerMsg = std::variant<Attached, Output, Windows, Notice, Bye, HistoryView, Wheel, PaneSelect, TabShape>;
 
 // ── saved state ───────────────────────────────────────────────────────────
 // What survives the server: written as it changes, read when it starts, so

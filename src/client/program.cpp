@@ -344,18 +344,17 @@ void settle_input(Model& m, Fx& fx) {
     m.selecting = false;
 }
 
-/// Inline or fullscreen: the setting, or fullscreen while the tab shown is
-/// split (panes need the whole window). Switches the terminal over now.
+/// Inline or fullscreen, by the one rule (proto::shows_fullscreen): the
+/// Mode setting, or fullscreen while the tab shown is split. Switches the
+/// terminal over now. The server decides the same from the same facts and
+/// sends the tab painted for the new mode right after (it's what told us the
+/// shape, or what we tell the setting) -- nothing to ask for here.
 void ensure_mode(Model& m, Fx& fx) {
-    const bool want = m.settings.fullscreen() || m.split;
+    const bool want = proto::shows_fullscreen(m.settings.fullscreen(), m.split);
     m.outer.set_pinned(want || m.settings.pinned() || (m.open && (m.staged || m.zoom)));
     if (m.outer.fullscreen() == want) return;
     end_scroll(m, fx);
     fx.out += m.outer.set_fullscreen(want);
-    // inline keeps a terminal's worth of history in native scrollback;
-    // fullscreen has none to keep (the server has it all)
-    fx.send(proto::SetHistory{want ? 1u : 0u, want});
-    fx.send(proto::Redraw{});
     draw_bar(m, fx);
 }
 
@@ -396,6 +395,7 @@ void apply_setting(Model& m, Opt o, Fx& fx) {
             const auto mode = m.mode;
             close_panel(m, fx);
             ensure_mode(m, fx);
+            fx.send(proto::SetMode{m.settings.fullscreen()});  // (the server repaints the tab for it)
             if (was_open) open_panel(m, fx, mode == PanelMode::settings ? PanelMode::settings : PanelMode::list);
             break;
         }
@@ -1719,8 +1719,6 @@ void run_action(Model& m, keys::Action a, Fx& fx) {
         case A::split_right:
         case A::split_down:
             close_panel(m, fx);
-            m.split = true;
-            ensure_mode(m, fx);  // fullscreen first: the panes arrive on the whole window
             fx.send(proto::Split{a == A::split_down, m.settings.shell_command()});
             break;
         case A::zoom_pane:
@@ -3732,6 +3730,13 @@ Cmd Client::update(Model& m, FromServer f) {
                     m.painted = true;  // the window is on screen: now it can be offered over
                     if (m.welcome && !m.windows.list.empty()) offer_waiting(m, fx);
                 }
+            } else if constexpr (std::is_same_v<T, proto::TabShape>) {
+                // the tab shown was split, or joined back into one pane: panes
+                // take the whole window, one pane is inline again (its repaint follows)
+                if (msg.tab != m.tab || msg.split == m.split) return;
+                if (m.open) close_panel(m, fx);
+                m.split = msg.split;
+                ensure_mode(m, fx);
             } else if constexpr (std::is_same_v<T, proto::Attached>) {
                 if (m.kitty == Model::KittyRc::asking && !m.kitty_sent) {  // may we scroll the terminal's own scrollback?
                     m.kitty_sent = true;
@@ -3795,10 +3800,6 @@ Cmd Client::update(Model& m, FromServer f) {
                         if (t.id == m.tab) m.seen[t.id] = t.active_ms;
                 if (m.open && m.windows.list.empty()) close_panel(m, fx);
                 schedule_menu_tick(m, fx);  // (keyed: one timer, however often the list comes)
-                if (const auto* t = current_tab(m); t && (t->panes > 1) != m.split) {  // split or joined meanwhile
-                    m.split = t->panes > 1;
-                    ensure_mode(m, fx);
-                }
                 if (m.welcome && m.window && m.painted) offer_waiting(m, fx);
                 draw(m, fx);
             } else if constexpr (std::is_same_v<T, proto::Notice>) {

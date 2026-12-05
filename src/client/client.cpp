@@ -388,7 +388,8 @@ int attach(const AttachOptions& opt) {
     hello.mode = proto::HelloMode::attach;
     hello.window = window;
     hello.create = opt.create;
-    hello.history = opt.history ? opt.history : model.settings.fullscreen() ? 1 : 0;  // fullscreen: the screen, not history
+    hello.history = opt.history;  // (0: all of it, inline)
+    hello.fullscreen = model.settings.fullscreen();
     hello.command = opt.command.empty() ? model.settings.shell_command() : opt.command;
     if (char cwd[PATH_MAX]; ::getcwd(cwd, sizeof cwd)) hello.cwd = cwd;
     if (const char* t = std::getenv("TERM")) hello.term = t;
