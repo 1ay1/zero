@@ -6,7 +6,10 @@
 #include <variant>
 #include <vector>
 
+#include <toe/input/mouse.hpp>  // a click for the program, as it asked for it
+#include <toe/term/paint.hpp>
 #include <toe/term/update.hpp>
+#include <toe/vt/sequence.hpp>  // where sequences end, what a CSI says
 
 #include "zero/term/snapshot.hpp"
 
@@ -37,77 +40,6 @@ std::vector<std::string_view> split(std::string_view s, char sep) {
         i = j + 1;
     }
     return out;
-}
-
-/// Length of the escape sequence at s[0] == ESC; 0 if incomplete.
-std::size_t seq_len(std::string_view s) {
-    if (s.size() < 2) return 0;
-    const unsigned char k = static_cast<unsigned char>(s[1]);
-    // ESC ESC: the first was abandoned; the second starts the real sequence
-    // (a terminal reads it so -- skipping both would let what follows
-    // through unexamined)
-    if (k == 0x1b) return 1;
-    if (k == '[') {
-        for (std::size_t i = 2; i < s.size(); ++i) {
-            const unsigned char c = static_cast<unsigned char>(s[i]);
-            if (c >= 0x40 && c <= 0x7e) return i + 1;
-            if (c < 0x20 || c > 0x7e || i >= 512) return i;  // malformed: hand it on as is
-        }
-        return 0;
-    }
-    if (k == ']' || k == 'P' || k == '_' || k == '^' || k == 'X') {
-        for (std::size_t i = 2; i < s.size(); ++i) {
-            if (k == ']' && s[i] == '\a') return i + 1;
-            if (s[i] == '\x1b') {
-                if (i + 1 >= s.size()) return 0;
-                return s[i + 1] == '\\' ? i + 2 : i;
-            }
-        }
-        return s.size() > (16u << 20) ? s.size() : 0;
-    }
-    if (k >= 0x20 && k <= 0x2f) {
-        for (std::size_t i = 2; i < s.size(); ++i) {
-            const unsigned char c = static_cast<unsigned char>(s[i]);
-            if (c >= 0x30 && c <= 0x7e) return i + 1;
-            if (c < 0x20 || i >= 64) return i;  // malformed: hand it on
-        }
-        return 0;
-    }
-    return 2;
-}
-
-/// Bytes at the end of `s` that start an incomplete UTF-8 sequence.
-std::size_t utf8_tail(std::string_view s) {
-    const std::size_t n = s.size();
-    for (std::size_t back = 1; back <= 3 && back <= n; ++back) {
-        const auto b = static_cast<unsigned char>(s[n - back]);
-        if ((b & 0xC0) == 0x80) continue;  // continuation
-        const std::size_t need = b >= 0xF0 ? 4 : b >= 0xE0 ? 3 : b >= 0xC0 ? 2 : 1;
-        return need > back ? back : 0;
-    }
-    return 0;
-}
-
-struct Csi {
-    char marker = 0;
-    std::string_view params, inter;
-    char final = 0;
-};
-
-Csi parse_csi(std::string_view seq) {
-    Csi c;
-    std::string_view b = seq.substr(2);
-    c.final = b.back();
-    b.remove_suffix(1);
-    if (!b.empty() && b[0] >= 0x3c && b[0] <= 0x3f) {
-        c.marker = b[0];
-        b.remove_prefix(1);
-    }
-    std::size_t pe = 0;
-    while (pe < b.size() && b[pe] >= 0x30 && b[pe] <= 0x3f) ++pe;
-    c.params = b.substr(0, pe);
-    c.inter = b.substr(pe);
-    return c;
 }
 
 /// The SGR parameters out of a DECRPSS reply ("\eP1$r0;1;31m\e\\").
@@ -353,7 +285,7 @@ std::string Outer::program(std::string_view bytes) {
             i = bytes.size();
             break;
         }
-        const std::size_t len = seq_len(bytes.substr(esc));
+        const std::size_t len = toe::vt::sequence_length(bytes.substr(esc));
         if (len == 0) {  // incomplete: wait for the rest
             flush(esc);
             carry_.assign(bytes.substr(esc));
@@ -363,9 +295,8 @@ std::string Outer::program(std::string_view bytes) {
         std::string replacement;
         bool replace = false, after_reset = false;
 
-        const bool csi_ok = seq.size() >= 3 && static_cast<unsigned char>(seq.back()) >= 0x40 && static_cast<unsigned char>(seq.back()) <= 0x7e;
-        if (seq[1] == '[' && csi_ok) {
-            const Csi c = parse_csi(seq);
+        if (toe::vt::is_csi(seq)) {
+            const toe::vt::Csi c = toe::vt::split_csi(seq);
             // Keyboard modes are zero's too: the kitty keyboard protocol
             // (CSI > u push, < u pop, = u set) and xterm's XTMODKEYS (CSI > m,
             // CSI > n) change what every key sends. The mirror keeps them, per
@@ -373,7 +304,7 @@ std::string Outer::program(std::string_view bytes) {
             // (CSI = flags u, never a push), so a program that dies -- or a tab
             // you leave -- can't leave Esc and ⌃Q sending escape codes to the
             // next one, or to your shell after zero.
-            if (c.inter.empty() && ((c.final == 'u' && (c.marker == '>' || c.marker == '<' || c.marker == '=' || c.marker == '?')) ||
+            if (c.intermediates.empty() && ((c.final == 'u' && (c.marker == '>' || c.marker == '<' || c.marker == '=' || c.marker == '?')) ||
                                     (c.marker == '>' && (c.final == 'm' || c.final == 'n')))) {
                 flush(esc);
                 if (c.marker != '?') feed(seq);  // (a query: the server's emulator answers it)
@@ -382,7 +313,7 @@ std::string Outer::program(std::string_view bytes) {
                 i = esc + len;
                 continue;
             }
-            if (c.marker == '?' && c.inter.empty() && (c.final == 'h' || c.final == 'l')) {
+            if (c.marker == '?' && c.intermediates.empty() && (c.final == 'h' || c.final == 'l')) {
                 // Mouse modes are zero's: the program's requests are recorded
                 // (fed to the mirror) but its mouse arrives through zero.
                 // Fullscreen: so is the alternate screen (zero is on it):
@@ -415,7 +346,7 @@ std::string Outer::program(std::string_view bytes) {
                     continue;
                 }
             }
-            if (fullscreen_ && !c.marker && c.inter.empty() && c.final == 'J' && to_int(c.params, 0) == 3) {
+            if (fullscreen_ && !c.marker && c.intermediates.empty() && c.final == 'J' && to_int(c.params, 0) == 3) {
                 // ED 3 would empty the terminal's scrollback -- yours, from
                 // before zero: not the program's to clear. (Its own history
                 // is zero's, and stays.)
@@ -424,7 +355,7 @@ std::string Outer::program(std::string_view bytes) {
                 i = esc + len;
                 continue;
             }
-            if (!c.marker && c.inter.empty()) {
+            if (!c.marker && c.intermediates.empty()) {
                 const auto ps = split(c.params, ';');
                 if (c.final == 'r') {  // DECSTBM: never let the region include the bar row
                     int t = ps.size() > 0 ? to_int(ps[0], 1) : 1;
@@ -471,7 +402,7 @@ std::string Outer::program(std::string_view bytes) {
                         replacement = "\x1b[" + std::to_string(pr) + (c.final == 'E' ? ";1H" : "d");
                     }
                 }
-            } else if (c.inter == "!" && c.final == 'p') {
+            } else if (c.intermediates == "!" && c.final == 'p') {
                 after_reset = true;  // DECSTR resets the margins
             }
         } else if (seq == "\x1b" "c") {
@@ -501,7 +432,7 @@ std::string Outer::program(std::string_view bytes) {
     }
     // Hold an incomplete UTF-8 character so zero's own drawing can never
     // land in the middle of one.
-    const std::size_t tail = utf8_tail(bytes.substr(flushed));
+    const std::size_t tail = toe::vt::incomplete_utf8_tail(bytes.substr(flushed));
     flush(bytes.size() - tail);
     if (tail) carry_.assign(bytes.substr(bytes.size() - tail));
     out += sync_keyboard();  // (after everything: a screen switch that went by wants that screen's flags)
@@ -581,9 +512,9 @@ std::string Outer::ui_end() const {
         out += cup(rr, cc - (col - pcol));
         if (static_cast<std::size_t>(pcol - 1) < cells.size()) {
             const auto& cell = cells[static_cast<std::size_t>(pcol - 1)];
-            out += term::sgr_for(cell.pen);
-            term::append_utf8(out, cell.cp < 0x20 ? U' ' : cell.cp);
-            for (char32_t mk : s.marks_of(cell)) term::append_utf8(out, mk);
+            toe::term::sgr(out, cell.pen);
+            toe::term::append_utf8(out, cell.cp < 0x20 ? U' ' : cell.cp);
+            for (char32_t mk : s.marks_of(cell)) toe::term::append_utf8(out, mk);
         }
     } else {
         out += cup(rr, cc);
@@ -700,53 +631,10 @@ std::string Outer::mouse_request(Grab g) const {
 }
 
 std::string Outer::mouse_for_program(int b, int x, int y, bool release) const {
-    using MM = toe::term::Screen::MouseMode;
     if (!m_) return {};
-    const auto& s = m_->screen;
-    const MM mode = s.mouse_mode();
-    if (mode == MM::off) return {};
-    const bool motion = b & 32, wheel = (b & 64) && !(b & 128);
-    const bool held = (b & 3) != 3;  // motion with a button down
-    if (motion && !wheel) {
-        if (mode == MM::any) {
-        } else if (mode == MM::button) {
-            if (!held) return {};
-        } else {
-            return {};
-        }
-    }
-    if (mode == MM::x10 && (release || wheel)) return {};
-    // the legacy encodings put a coordinate in one byte (32 + n): past 223 it
-    // can't be said, and xterm sends nothing (UTF-8 mode 1005 goes further)
-    if (s.mouse_encoding() != 1005 && s.mouse_encoding() != 1006 && s.mouse_encoding() != 1015 && s.mouse_encoding() != 1016 &&
-        (x > 223 || y > 223 || x < 1 || y < 1))
-        return {};
-    if (mode == MM::x10) b &= 3;  // X10: no modifiers
-    switch (s.mouse_encoding()) {
-        case 1006:
-            return "\x1b[<" + std::to_string(b) + ";" + std::to_string(x) + ";" + std::to_string(y) + (release ? "m" : "M");
-        case 1015:
-            return "\x1b[" + std::to_string(32 + (release && !wheel ? (b & ~3) | 3 : b)) + ";" + std::to_string(x) + ";" + std::to_string(y) + "M";
-        case 1016:  // SGR-pixels: zero only knows cells; report the cell's corner
-            return "\x1b[<" + std::to_string(b) + ";" + std::to_string(x) + ";" + std::to_string(y) + (release ? "m" : "M");
-        default: {
-            // X10 / normal / UTF-8 (1005) bytes: release is button 3
-            const int code = 32 + (release && !wheel ? (b & ~3) | 3 : b);
-            std::string out = "\x1b[M";
-            out += static_cast<char>(code);
-            const auto coord = [&](int v) {
-                v += 32;
-                if (s.mouse_encoding() == 1005) {
-                    term::append_utf8(out, static_cast<char32_t>(v));
-                } else {
-                    out += static_cast<char>(std::min(v, 255));
-                }
-            };
-            coord(x);
-            coord(y);
-            return out;
-        }
-    }
+    toe::MouseBuf buf;
+    const auto bytes = toe::encode_mouse({b, x, y, release}, m_->screen.mouse_context(), buf);
+    return std::string(bytes.data(), bytes.size());
 }
 
 std::string Outer::paint_selection(Span s) const {

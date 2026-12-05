@@ -4,6 +4,7 @@
 
 #include <chrono>
 
+#include <toe/term/paint.hpp>
 #include <toe/term/update.hpp>
 
 #include "zero/term/snapshot.hpp"
@@ -25,7 +26,7 @@ std::string row_text(const Model& m, std::int64_t abs) {
     std::string out;
     for (const auto& c : m.screen.abs_row_cells(abs)) {
         if (c.spacer()) continue;
-        term::append_utf8(out, c.cp);
+        toe::term::append_utf8(out, c.cp);
     }
     while (!out.empty() && out.back() == ' ') out.pop_back();
     return out;

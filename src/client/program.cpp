@@ -13,6 +13,7 @@
 #include "zero/sys/sys.hpp"
 #include "zero/ui/fuzzy.hpp"
 
+#include <toe/term/paint.hpp>
 #include <toe/term/update.hpp>
 
 #include "zero/client/client.hpp"
@@ -1382,7 +1383,7 @@ void edit_line(std::string& s, const Key& k) {
         while (!s.empty() && s.back() == ' ') s.pop_back();
         while (!s.empty() && s.back() != ' ') s.pop_back();
     } else if (!k.ctrl && !k.alt && k.special == Special::none && k.cp >= 0x20 && s.size() < 64) {
-        term::append_utf8(s, k.cp);
+        toe::term::append_utf8(s, k.cp);
     }
 }
 
@@ -2883,9 +2884,7 @@ void live_mouse(Model& m, const Mouse& ev, std::string& out, Fx& fx) {
         } else if (ev.hwheel() || ev.ctrl()) {
             // sideways, or ctrl (the terminal's zoom): nothing of zero's
         } else if (m.outer.screen().on_alt_screen()) {
-            const bool app = m.outer.screen().app_cursor_keys();
-            const std::string key = (ev.b & 1) ? (app ? "\x1bOB" : "\x1b[B") : (app ? "\x1bOA" : "\x1b[A");
-            for (int k = 0; k < 3; ++k) out += key;
+            out += term::wheel_keys(*m.outer.model(), ev.b & 1);  // less, man: the wheel is arrows
         } else if (m.outer.fullscreen() || m.settings.wheel_zero()) {
             fx.out += unlink(m);
             scroll_by(m, (ev.b & 1) ? -3 : 3, fx);  // the tab's own history, shown by zero (clicks keep working)

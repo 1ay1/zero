@@ -3,6 +3,7 @@
 // bytes are split across reads.
 
 #include <maya/runtime.hpp>  // maya::SharedTty::reset_modes: what leaving sends
+#include <toe/term/paint.hpp>
 #include <toe/term/update.hpp>
 
 #include "zero/client/outer.hpp"
@@ -30,7 +31,7 @@ std::string screen_row(std::string_view bytes, int r) {
     (void)toe::term::feed_output(m, bytes);
     std::string s;
     for (const auto& c : m.screen.row(toe::Row{r}))
-        if (!c.spacer()) term::append_utf8(s, c.cp);
+        if (!c.spacer()) toe::term::append_utf8(s, c.cp);
     while (!s.empty() && s.back() == ' ') s.pop_back();
     return s;
 }

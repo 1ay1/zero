@@ -37,6 +37,7 @@
 #include "zero/client/hosts.hpp"
 #include "zero/oneshot.hpp"
 #include "zero/sys/sys.hpp"
+#include <toe/term/paint.hpp>  // append_utf8
 #include "zero/term/snapshot.hpp"
 
 namespace zero::remote {
@@ -253,7 +254,7 @@ struct HostPicker {
         if (k.mods.ctrl && cp == 'n') return Down{};
         if (k.mods.ctrl || cp <= 0x20 || cp == 0x7f) return std::nullopt;
         std::string s;
-        term::append_utf8(s, cp);
+        toe::term::append_utf8(s, cp);
         return Type{std::move(s)};
     }
     static std::optional<Msg> on(const Model&, const maya::MouseEvent& e) {

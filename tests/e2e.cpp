@@ -24,6 +24,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <toe/term/paint.hpp>
 #include <toe/term/update.hpp>
 
 #include "zero/sys/sys.hpp"
@@ -139,7 +140,7 @@ public:
         std::string out;
         for (const auto& c : model_.screen.abs_row_cells(abs)) {
             if (c.spacer()) continue;
-            term::append_utf8(out, c.cp);
+            toe::term::append_utf8(out, c.cp);
         }
         while (!out.empty() && out.back() == ' ') out.pop_back();
         return out;
@@ -204,7 +205,7 @@ public:
             std::string rest;
             int k = col;
             for (const auto& d : model_.screen.row(toe::Row{r}).subspan(static_cast<std::size_t>(col))) {
-                if (!d.spacer()) term::append_utf8(rest, d.cp);
+                if (!d.spacer()) toe::term::append_utf8(rest, d.cp);
                 if (++k - col > 80) break;
             }
             if (rest.starts_with(s)) return col + 1;

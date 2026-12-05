@@ -12,6 +12,8 @@
 #include <optional>
 #include <cstdlib>
 #include <cstring>
+#include <toe/input/mouse.hpp>  // a click into a pane, as its program asked for it
+#include <toe/term/paint.hpp>
 #include <toe/term/update.hpp>
 
 #include "zero/server/server.hpp"
@@ -380,7 +382,7 @@ proto::ScreenShot split_shot(const Model& m, const Tab& root) {
             const C& cell = g[static_cast<std::size_t>(y * W + x)];
             if (runs.empty() || runs.back().fg != cell.fg || runs.back().bg != cell.bg || runs.back().attr != cell.attr)
                 runs.push_back({{}, cell.fg, cell.bg, cell.attr});
-            term::append_utf8(runs.back().text, cell.cp);
+            toe::term::append_utf8(runs.back().text, cell.cp);
         }
         out.rows.push_back(std::move(runs));
     }
@@ -1182,12 +1184,10 @@ struct OnClient {
             fx.send(c, proto::PaneSelect{r->x, r->y, r->w, r->h, pm.seq});
             return;
         }
-        std::string bytes = term::mouse_bytes(*p->term, pm.b, x0 - r->x + 1, y0 - r->y + 1, pm.release);
-        if (bytes.empty() && wheel && p->term->screen.on_alt_screen()) {  // less, man: the wheel is arrows
-            const bool app = p->term->screen.app_cursor_keys();
-            const std::string key = (pm.b & 1) ? (app ? "\x1bOB" : "\x1b[B") : (app ? "\x1bOA" : "\x1b[A");
-            for (int k = 0; k < 3; ++k) bytes += key;
-        }
+        toe::MouseBuf mb;
+        const auto enc = toe::encode_mouse({pm.b, x0 - r->x + 1, y0 - r->y + 1, pm.release}, p->term->screen.mouse_context(), mb);
+        std::string bytes(enc.data(), enc.size());
+        if (bytes.empty() && wheel && p->term->screen.on_alt_screen()) bytes = term::wheel_keys(*p->term, pm.b & 1);  // less, man
         if (!bytes.empty()) {
             fx.cmds.emplace_back(ToPty{p->id, std::move(bytes)});
             return;

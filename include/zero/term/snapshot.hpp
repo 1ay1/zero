@@ -1,5 +1,8 @@
 #pragma once
-// Turning a toe screen back into terminal bytes.
+// What zero shows of a tab, and when. The bytes are toe's: painting a
+// screen (toe/term/paint.hpp), framing and spotting queries
+// (toe/vt/sequence.hpp), the mouse (toe/input/mouse.hpp). Here: how much
+// history to replay, where a pane sits, the window's name in its title.
 //
 // zero's whole trick: the outer terminal is NOT a canvas zero repaints (that
 // is what breaks scrollback in tmux/screen). Live output goes to it verbatim,
@@ -18,7 +21,6 @@
 
 namespace toe::term {
 struct Model;
-struct Pen;
 }
 
 namespace zero::term {
@@ -96,10 +98,10 @@ struct SnapshotOptions {
 /// The model's modes (keys, paste, mouse, cursor shape, title) and its
 /// cursor, placed at (x, y) + its position: what the focused pane needs.
 [[nodiscard]] std::string pane_focus(const toe::term::Model& m, int x, int y, std::string_view title_prefix);
-/// A mouse event (SGR button code, 1-based x/y within the pane) encoded as
-/// the model's program asked for it, or "" when its mouse mode doesn't
-/// report this kind of event.
-[[nodiscard]] std::string mouse_bytes(const toe::term::Model& m, int b, int x, int y, bool release);
+/// The wheel over a full-screen program that doesn't take the mouse (less,
+/// man): three arrow presses, as most terminals do -- spelled the way the
+/// program's cursor-key mode wants (toe::encode_key).
+[[nodiscard]] std::string wheel_keys(const toe::term::Model& m, bool down);
 
 /// Repaint live rows [first, last] (0-based, inclusive) exactly as the model
 /// holds them, with absolute positioning (origin mode must be off). Leaves
@@ -123,10 +125,6 @@ struct Selection {
 /// The word (non-blank run, or run of the same class) around (row, col).
 [[nodiscard]] Selection word_at(const toe::term::Model& m, int row, int col);
 
-/// "\x1b[...m" that selects exactly this rendition.
-[[nodiscard]] std::string sgr_for(const toe::term::Pen& p);
-
-void append_utf8(std::string& out, char32_t cp);
 
 // ── passthrough filter ────────────────────────────────────────────────────
 
