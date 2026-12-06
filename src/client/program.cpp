@@ -3480,7 +3480,7 @@ void program_output(Model& m, std::string_view bytes, Fx& fx) {
         fx.out += m.outer.program(bytes);
         keep_selection(m, fx);
     } else {
-        fx.out += m.outer.program(bytes);
+        m.outer.program_into(fx.out, bytes);
     }
     if (m.outer.bar_damaged()) draw_bar(m, fx);
 }

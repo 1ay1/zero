@@ -32,16 +32,16 @@ int to_int(std::string_view s, int dflt = 0) {
     return v;
 }
 
-std::vector<std::string_view> split(std::string_view s, char sep) {
-    std::vector<std::string_view> out;
-    std::size_t i = 0;
-    for (;;) {
-        const auto j = s.find(sep, i);
-        out.push_back(s.substr(i, j == s.npos ? s.npos : j - i));
-        if (j == s.npos) break;
-        i = j + 1;
+// Parameter n of a CSI's params (to_int's overflow rule, not toe's default).
+int arg(std::string_view params, std::size_t n, int dflt = 0) {
+    std::size_t at = 0;
+    for (std::size_t k = 0; k < n; ++k) {
+        at = params.find(';', at);
+        if (at == params.npos) return dflt;
+        ++at;
     }
-    return out;
+    const auto end = params.find_first_of(";:", at);
+    return to_int(params.substr(at, end == params.npos ? params.npos : end - at), dflt);
 }
 
 }  // namespace
@@ -224,7 +224,7 @@ bool stays_on_row(std::string_view b, int col, int cols) {
 }
 }  // namespace
 
-std::string Outer::program(std::string_view bytes) {
+void Outer::program_into(std::string& out, std::string_view bytes) {
     std::string in;
     // Inside a long string sequence (OSC 52, DCS, an APC image): until a
     // byte that could end it arrives, just keep it -- rescanning the whole
@@ -232,7 +232,7 @@ std::string Outer::program(std::string_view bytes) {
     if (carry_.size() > 64 && carry_[0] == '\x1b' && toe::vt::opens_string(carry_[1]) &&
         bytes.find_first_of("\x1b\a") == std::string_view::npos && carry_.size() + bytes.size() < toe::vt::kMaxString) {
         carry_.append(bytes);
-        return {};
+        return;
     }
     if (!carry_.empty()) {
         in = std::move(carry_);
@@ -241,8 +241,8 @@ std::string Outer::program(std::string_view bytes) {
         bytes = in;
     }
     const int pr = program_size().rows;
-    std::string out;
-    out.reserve(bytes.size() + 16);
+
+    out.reserve(out.size() + bytes.size() + 16);
     if (bar_floating() && !stays_on_row(bytes, m_->screen.cursor().col.get(), full_.cols)) {
         // The bar sits inside the program's rows: lift it so a scroll can't
         // carry it into scrollback, nor the program's text mix with it.
@@ -273,13 +273,24 @@ std::string Outer::program(std::string_view bytes) {
         if (len == 0) {  // incomplete: wait for the rest
             flush(esc);
             carry_.assign(bytes.substr(esc));
-            return out;
+            return;
         }
         const std::string_view seq = bytes.substr(esc, len);
         std::string replacement;
         bool replace = false, after_reset = false;
 
-        if (toe::vt::is_csi(seq)) {
+        // Nearly every sequence a program writes is one zero passes as is (SGR
+        // above all: a colourful log is mostly those). Only these finals can be
+        // one zero acts on; anything else costs a byte compare, nothing more.
+        const char fin = seq.back();
+        const bool maybe = seq.size() >= 3 && seq[1] == '[' &&
+                           (fin == 'u' || fin == 'm' || fin == 'n' || fin == 'h' || fin == 'l' || fin == 'J' || fin == 'r' ||
+                            fin == 'H' || fin == 'f' || fin == 'd' || fin == 'e' || fin == 'B' || fin == 'E' || fin == 'p');
+        if (fin == 'm' && seq.size() >= 3 && seq[2] != '>') {  // SGR: always the program's
+            i = esc + len;
+            continue;
+        }
+        if (maybe && toe::vt::is_csi(seq)) {
             const toe::vt::Csi c = toe::vt::split_csi(seq);
             // Keyboard modes are zero's too: the kitty keyboard protocol
             // (CSI > u push, < u pop, = u set) and xterm's XTMODKEYS (CSI > m,
@@ -304,7 +315,10 @@ std::string Outer::program(std::string_view bytes) {
                 // the program's switch becomes a repaint of its rows.
                 std::string keep;
                 bool dropped = false, screen_switch = false;
-                for (const auto p : split(c.params, ';')) {
+                for (std::size_t k = 0, e; k <= c.params.size(); k = e + 1) {
+                    e = c.params.find(';', k);
+                    if (e == std::string_view::npos) e = c.params.size();
+                    const std::string_view p = c.params.substr(k, e - k);
                     const int mode = to_int(p, -1);
                     if (mode == 9 || mode == 1000 || mode == 1001 || mode == 1002 || mode == 1003 || mode == 1005 ||
                         mode == 1006 || mode == 1015 || mode == 1016 || mode == 2029) {
@@ -330,7 +344,7 @@ std::string Outer::program(std::string_view bytes) {
                     continue;
                 }
             }
-            if (fullscreen_ && !c.marker && c.intermediates.empty() && c.final == 'J' && to_int(c.params, 0) == 3) {
+            if (fullscreen_ && !c.marker && c.intermediates.empty() && c.final == 'J' && arg(c.params, 0, 0) == 3) {
                 // ED 3 would empty the terminal's scrollback -- yours, from
                 // before zero: not the program's to clear. (Its own history
                 // is zero's, and stays.)
@@ -340,11 +354,11 @@ std::string Outer::program(std::string_view bytes) {
                 continue;
             }
             if (!c.marker && c.intermediates.empty()) {
-                const auto ps = split(c.params, ';');
+                const auto nparams = c.params.empty() ? 0u : static_cast<std::size_t>(std::ranges::count(c.params, ';')) + 1;
                 if (c.final == 'r') {  // DECSTBM: never let the region include the bar row
-                    int t = ps.size() > 0 ? to_int(ps[0], 1) : 1;
+                    int t = arg(c.params, 0, 1);
                     if (t <= 0) t = 1;
-                    int b = ps.size() > 1 ? to_int(ps[1], 0) : 0;
+                    int b = arg(c.params, 1, 0);
                     const int asked = b <= 0 ? 1 << 30 : b;
                     if (t >= asked) {
                         // invalid as asked: a terminal ignores it, so do we
@@ -357,20 +371,20 @@ std::string Outer::program(std::string_view bytes) {
                         // squeezed to nothing by the bar: ignored too
                         replacement = t < b ? "\x1b[" + std::to_string(t) + ";" + std::to_string(b) + "r" : std::string{};
                     }
-                } else if ((c.final == 'H' || c.final == 'f' || c.final == 'd') && !ps.empty() &&
-                           to_int(ps[0], 1) > pr) {
+                } else if ((c.final == 'H' || c.final == 'f' || c.final == 'd') && nparams > 0 &&
+                           arg(c.params, 0, 1) > pr) {
                     flush(esc);
                     if (!m_->screen.cursor_state().origin) {  // absolute row past the program's last: clamp to it
                         replace = true;
                         replacement = "\x1b[" + std::to_string(pr);
-                        if (c.final != 'd' && ps.size() > 1) replacement += ";" + std::string(ps[1]);
+                        if (c.final != 'd' && nparams > 1) replacement += ";" + std::to_string(arg(c.params, 1, 1));
                         replacement += c.final;
                     }
                 } else if (c.final == 'e' || c.final == 'B' || c.final == 'E') {
                     // VPR / CUD / CNL: relative moves; below the region
                     // they're bounded by the SCREEN, whose last row is the bar
                     flush(esc);
-                    const int n = std::max(1, ps.empty() ? 1 : to_int(ps[0], 1));
+                    const int n = std::max(1, arg(c.params, 0, 1));
                     const auto st = m_->screen.cursor_state();
                     const int row = st.pos.row.get();
                     // (CUD / CNL from inside the region stop at its bottom on
@@ -416,6 +430,12 @@ std::string Outer::program(std::string_view bytes) {
     flush(bytes.size() - tail);
     if (tail) carry_.assign(bytes.substr(bytes.size() - tail));
     out += sync_keyboard();  // (after everything: a screen switch that went by wants that screen's flags)
+    return;
+}
+
+std::string Outer::program(std::string_view bytes) {
+    std::string out;
+    program_into(out, bytes);
     return out;
 }
 

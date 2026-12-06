@@ -76,6 +76,8 @@ public:
     /// where needed). Feeds the mirror. Holds back an incomplete trailing
     /// sequence until its next chunk.
     [[nodiscard]] std::string program(std::string_view bytes);
+    /// The same, appended to `out` (the flood path: no string per read).
+    void program_into(std::string& out, std::string_view bytes);
 
     /// Bracket zero's own drawing. `begin` hides the cursor and puts the
     /// terminal in a known state (origin off, IRM off, ASCII, plain pen);
