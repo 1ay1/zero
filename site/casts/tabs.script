@@ -14,7 +14,7 @@ run cd ../api && python3 -m http.server 4173
 wait 1500
 prefix c
 wait 500
-run ls --color=always ~/src/zero ~/src/zero/src
+run cd ~/src/zero && ls --color=always
 wait 1300
 prefix p
 wait 1100

@@ -225,22 +225,45 @@ def shot(name):
     if not os.path.exists(p): return f"<!-- no shot {name} -->"
     return '<figure class="window"><div class="bar"><i></i><i></i><i></i></div>' + open(p, encoding="utf-8").read() + "</figure>"
 
-def cast(base, name, title, caption):
-    """A demo: site/casts/<name>.cast (maya grid frames, by tools/zero_cast), played
-    by assets/player.js; a still of its last frame is the picture until it loads."""
-    if not os.path.exists(os.path.join(SITE, "casts", name + ".cast")): return f"<!-- no cast {name} -->"
-    alt = html.escape(caption, quote=True)
-    gif = f'<img src="{base}demos/{name}.png" alt="{alt}" loading="lazy">' if os.path.exists(os.path.join(SITE, "demos", name + ".png")) else ""
-    return (f'<figure class="cast" data-src="{base}casts/{name}.cast.gz" data-alt="{alt}">'
-            f'<div class="win"><div class="top"><i></i><i></i><i></i><span>zero · {html.escape(title)}</span></div>'
-            f'<div class="screen">{gif}</div>'
-            f'<div class="ctl"><button class="play" aria-label="Play or pause"></button><span class="progress"><b><i></i></b></span></div></div>'
-            f'<figcaption>{html.escape(caption)}</figcaption></figure>')
+DEMOS = [  # (name, caption): the home page's one demo box, in this order
+    ("tabs", "tabs under your prompt: ^B c opens one, ^B p / ^B n move between them; above the bar is your own scrollback"),
+    ("survive", "^B d leaves the test run going; zero list shows it waiting; zero comes back to it, further along"),
+    ("panes", "^B | and ^B - split a tab into vim, a build and a shell; ^B z zooms one and back"),
+    ("windows", "^B s: every window and tab on the machine, each previewed live as you move"),
+    ("themes", "^B o: settings, then 616 themes, each worn as the selection passes it"),
+]
+
+def demos(base):
+    """One box (like agentty.org's replay): site/casts/*.cast, maya grid frames by
+    tools/zero_cast, laid out as text by assets/player.js. A picker above it."""
+    have = [(n, c) for n, c in DEMOS if os.path.exists(os.path.join(SITE, "casts", n + ".cast"))]
+    if not have: return ""
+    data = html.escape(json.dumps([{"name": n, "src": f"{base}casts/{n}.cast.gz", "caption": c} for n, c in have]), quote=True)
+    picks = "".join(f'<button type="button">{n}</button>' for n, _ in have)
+    return (f'<figure class="home-demo demo" data-casts="{data}">'
+            f'<div class="demo-pick" role="tablist" aria-label="Demos">{picks}</div>'
+            f'<div class="replay"><div class="replay-screen"></div><kbd class="keycap"></kbd></div>'
+            f'<div class="scrub" aria-hidden="true"><i></i></div>'
+            f'<figcaption class="demo-caption">{html.escape(have[0][1])}</figcaption></figure>')
+
+# zero in the font's own block characters: agentty's logo, zero's letters
+LOGO = """▀▀▀█ █▀▀▀ █▀▀▄ ▄▀▀▄
+ ▄▀  █▀▀  █▀▀▄ █  █
+█▄▄▄ █▄▄▄ █  █ ▀▄▄▀"""
+
+def version():
+    try:
+        return subprocess.run(["git", "describe", "--tags", "--abbrev=0"], cwd=ROOT, capture_output=True, text=True, timeout=10).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+VERSION = version()
 
 def layout(base, title, desc, body, current="", canonical=""):
     t = open(os.path.join(SITE, "layout.html"), encoding="utf-8").read()
     return (t.replace("{{base}}", base).replace("{{title}}", html.escape(title)).replace("{{description}}", html.escape(desc))
              .replace("{{body}}", body).replace("{{canonical}}", canonical).replace("{{year}}", str(date.today().year))
+             .replace("{{version}}", html.escape(VERSION))
              .replace(f'data-nav="{current}"', f'data-nav="{current}" aria-current="page"'))
 
 def doc_page(base, page, pages, link):
@@ -280,27 +303,29 @@ def search_index(pages, base):
 
 # ── home ─────────────────────────────────────────────────────────────────────
 
-def bars(rows, unit, fmt):
-    top = max(v for _, v, _ in rows)
-    h = '<div class="bars">'
-    for name, v, note in rows:
-        w = max(0.6, 100 * v / top)
-        cls = "me" if name == "zero" else ""
-        h += (f'<div class="row {cls}"><span class="name">{name}</span><span class="track"><span class="fill" style="width:{w:.1f}%"></span></span>'
-              f'<span class="val">{fmt(v)}{unit}</span><span class="note">{note}</span></div>')
-    return h + "</div>"
+def bars(rows, fmt, notes={}):
+    """agentty's bars: a name, a thin bar, the value, and × against zero."""
+    top = max(v for _, v in rows)
+    me = dict(rows)["zero"]
+    h = "<ol>"
+    for name, v in rows:
+        w = max(1.2, 100 * v / top)
+        us = name == "zero"
+        x = "" if us or v <= me else f' <span class="x">{v / me:.1f}×</span>'
+        if name in notes: x += f' <span class="x">· {html.escape(notes[name])}</span>'
+        cls = ' class="is-us"' if us else ""
+        h += (f'<li{cls}><span class="bench-name">{html.escape(name)}</span>'
+              f'<span class="bench-bar"><i style="width:{w:.1f}%"></i><b>{fmt(v)}</b>{x}</span></li>')
+    return h + "</ol>"
 
 def home(base):
     b = json.load(open(os.path.join(SITE, "bench.json")))
     tp = sorted(b["cat_s"].items(), key=lambda kv: kv[1])
     lat = sorted(b["echo_us"].items(), key=lambda kv: kv[1])
-    zero_tp = b["cat_s"]["zero"]
-    notes = b.get("notes", {})
-    tput = bars([(n, v, notes.get(n, "" if n == "plain shell" else f'{v / zero_tp:.1f}× zero')) for n, v in tp], " s", lambda v: f"{v:.2f}")
-    echo = bars([(n, v, "") for n, v in lat], " µs", lambda v: f"{v:.0f}")
+    tput = bars(tp, lambda v: f"{v * 1000:.0f} ms" if v < 1 else f"{v:.1f} s", b.get("notes", {}))
+    echo = bars(lat, lambda v: f"{v:.0f} µs")
     t = open(os.path.join(SITE, "home.html"), encoding="utf-8").read()
-    t = re.sub(r"\{\{shot:(\w+)\}\}", lambda m: shot(m.group(1)), t)
-    t = re.sub(r"\{\{cast:(\w+)\|([^|}]*)\|([^}]*)\}\}", lambda m: cast(base, m.group(1), m.group(2), m.group(3)), t)
+    t = t.replace("{{demos}}", demos(base)).replace("{{logo}}", LOGO)
     t += f'\n<script src="{base}assets/player.js" defer></script>'
     t = (t.replace("{{bench:cat}}", tput).replace("{{bench:echo}}", echo).replace("{{bench:mb}}", str(b["mb"]))
           .replace("{{bench:machine}}", html.escape(b["machine"])).replace("{{bench:date}}", b["date"]).replace("{{base}}", base))
