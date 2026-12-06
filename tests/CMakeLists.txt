@@ -40,3 +40,9 @@ if(TARGET zero AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_test(NAME zero_e2e COMMAND zero_e2e)
     set_tests_properties(zero_e2e PROPERTIES TIMEOUT 180)
 endif()
+
+# screenshots of the real zero for the website (tools/site.py): not a test
+if(TARGET zero AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_executable(zero_shot ${PROJECT_SOURCE_DIR}/tools/zero_shot.cpp)
+    target_link_libraries(zero_shot PRIVATE toe::toe util)
+endif()

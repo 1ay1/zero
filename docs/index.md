@@ -1,0 +1,48 @@
+---
+title: zero
+description: Terminal windows and tabs that survive, with scrollback that stays yours.
+section: Start
+order: 0
+---
+
+# zero
+
+zero gives your terminal tabs, like a browser's, and keeps them running when you close the terminal. Unlike tmux and screen it doesn't repaint your programs into a box: their output goes straight to your terminal, so scrolling, search, selection, links and images stay native. Detach, reboot, crash or lose the network, and `zero` brings you back to the same windows, tabs, folders and output.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/1ay1/zero/main/install.sh | sh
+zero
+```
+
+## Start
+
+- [Install](install.md): one line, updating, building, removing
+- [Quick start](quick-start.md): the first five minutes
+
+## Guide
+
+- [Windows and tabs](windows-and-tabs.md): the bar, the menu, find
+- [Inline and fullscreen](inline-and-fullscreen.md): the two modes
+- [Panes](panes.md): splitting a tab
+- [Scrollback](scrollback.md): native scrolling and zero's view
+- [Mouse](mouse.md): clicks, selection, links
+- [ssh](ssh.md): windows on other machines
+- [What survives what](survives.md): detach, crash, reboot, upgrade
+- [Configuration](configuration.md): settings, the file, themes
+- [Reference](reference.md): every command, key and setting
+
+## Concepts
+
+- [How it works](how-it-works.md): output passes through untouched
+- [Architecture](architecture.md): Elm programs on maya, on jaal
+- [Performance](performance.md): measured against a plain shell, tmux and zellij
+- [The inline mouse](inline-mouse.md): sharing the mouse with your terminal
+- [Comparison](compare.md): zero, tmux, zellij, screen
+
+## Project
+
+- [FAQ](faq.md): troubleshooting
+- [Contributing](contributing.md): build, test, layout
+- [Proposal: passive mouse tracking](proposal-passive-mouse.md): for terminal maintainers
+
+zero is MIT licensed. Source: [github.com/1ay1/zero](https://github.com/1ay1/zero).

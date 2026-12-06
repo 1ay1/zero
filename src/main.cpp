@@ -62,6 +62,7 @@ struct Run {
     int operator()(const cmd::kill_server&) const { return oneshot::kill_server(); }
     int operator()(const cmd::server& s) const { return server::run_server(s.foreground, s.handoff); }
     int operator()(const cmd::restart_server&) const { return oneshot::restart_server(); }
+    int operator()(const cmd::reference&) const { return oneshot::reference(); }
     int operator()(const cmd::version&) const {
         std::printf("zero %s\n", ZERO_VERSION);
         return 0;

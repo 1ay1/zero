@@ -15,6 +15,7 @@ add_library(zero_client STATIC
     src/client/program.cpp
     src/client/client.cpp
     src/client/oneshot.cpp
+    src/client/reference.cpp
 )
 target_link_libraries(zero_client PUBLIC zero_core zero_ui vibe)
 

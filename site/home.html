@@ -1,0 +1,108 @@
+<section class="hero">
+  <pre class="wordmark" aria-label="zero">
+ ▄▄▄▄▄▄ ▄▄▄▄▄▄ ▄▄▄▄▄   ▄▄▄▄
+     █▀ █▄▄▄▄  █▄▄▄█▀ █    █
+   ▄▀   █      █   ▀▄ █    █
+ ▄█▄▄▄▄ █▄▄▄▄▄ █    █  ▀▄▄▀ </pre>
+  <h1>Terminal tabs that survive.<br><span>Scrollback that stays yours.</span></h1>
+  <p class="lede">zero gives your terminal tabs, like a browser's, and keeps them running when you close it.
+    Unlike tmux, it doesn't repaint your programs into a box: their output goes straight to your terminal,
+    so scrolling, search, selection, links and images stay native.</p>
+  <div class="install">
+    <span class="prompt">$</span><code id="install-line">curl -fsSL https://raw.githubusercontent.com/1ay1/zero/main/install.sh | sh</code>
+    <button class="copy" data-copy="#install-line" aria-label="Copy the install line">copy</button>
+  </div>
+  <p class="sub">Linux x86_64 &amp; aarch64, one static binary in <code>~/.local/bin</code>, no root ·
+    macOS <a href="{{base}}docs/install/#macos">from source</a> · the same line updates it, and updating keeps your windows running</p>
+  <div class="cta">
+    <a class="btn primary" href="{{base}}docs/quick-start/">Quick start →</a>
+    <a class="btn" href="https://github.com/1ay1/zero">★ Star on GitHub</a>
+  </div>
+</section>
+
+<section class="shot-hero">
+  {{shot:hero}}
+  <p class="caption">The real zero, rendered by its own terminal emulator: two tabs on the bar, under your shell, in your terminal's own scrollback.</p>
+</section>
+
+<section class="bench">
+  <div class="bench-head">
+    <h2>Fast where it counts</h2>
+    <p><code>cat</code> {{bench:mb}} MB of build-log output into a terminal, and a keystroke's round trip to its echo. Lower is better.
+      Median of runs on {{bench:machine}}, {{bench:date}}. <a href="{{base}}docs/performance/">Method, and how to run it yourself →</a></p>
+  </div>
+  <div class="bench-grid">
+    <div><h3>Throughput · time to print {{bench:mb}} MB</h3>{{bench:cat}}</div>
+    <div><h3>Latency · keystroke to echo, median</h3>{{bench:echo}}</div>
+  </div>
+</section>
+
+<section class="features">
+  <article>
+    <h3>Native scrollback</h3>
+    <p>Inline by default: your programs' output lands in your terminal's own scrollback. Scroll with the wheel, search with your terminal, select text, click links, reflow on resize. Nothing is trapped in a pane buffer.</p>
+    <a href="{{base}}docs/scrollback/">Scrollback →</a>
+  </article>
+  <article>
+    <h3>Survives everything</h3>
+    <p>Close the terminal, detach, lose the network: your tabs keep running. If the server crashes or the machine reboots, every window comes back in its folder, under its output. Upgrading zero keeps your programs running.</p>
+    <a href="{{base}}docs/survives/">What survives what →</a>
+  </article>
+  <article>
+    <h3>Mouse first, keys too</h3>
+    <p>Click a tab, drag it, middle-click to close it, like a browser's. Drag to select and copy, over ssh too. Every action also has a key after <kbd>⌃B</kbd>, and pressing <kbd>⌃B</kbd> alone shows them on the bar.</p>
+    <a href="{{base}}docs/mouse/">The mouse →</a>
+  </article>
+  <article>
+    <h3><code>zero ssh host</code></h3>
+    <p>The same windows on another machine. zero installs itself there over the same connection, reconnects on its own when the network drops, and lists the remote windows next to your local ones.</p>
+    <a href="{{base}}docs/ssh/">Over ssh →</a>
+  </article>
+  <article>
+    <h3>Panes when you need them</h3>
+    <p>Split side by side or top and bottom. A split tab takes the whole window; once it's one pane again it's back inline, and what it printed meanwhile is in your scrollback.</p>
+    <a href="{{base}}docs/panes/">Panes →</a>
+  </article>
+  <article>
+    <h3>No config to write</h3>
+    <p>Every setting is in a menu and applies as you pick it. 616 themes, previewed live. The file is plain and readable, and saving it from your editor applies it to every running zero.</p>
+    <a href="{{base}}docs/configuration/">Configuration →</a>
+  </article>
+</section>
+
+<section class="gallery">
+  <figure>{{shot:switch}}<figcaption>Switching tabs inline: a line in your scrollback says where you went, in your theme</figcaption></figure>
+  <figure>{{shot:menu}}<figcaption><kbd>⌃B</kbd> <kbd>s</kbd> · every window and tab, with a live preview</figcaption></figure>
+  <figure>{{shot:panes}}<figcaption><kbd>⌃B</kbd> <kbd>|</kbd> and <kbd>⌃B</kbd> <kbd>-</kbd> · panes take the window while you need them</figcaption></figure>
+  <figure>{{shot:themes}}<figcaption><kbd>⌃B</kbd> <kbd>o</kbd> · settings, and a theme gallery that recolours zero as you browse</figcaption></figure>
+</section>
+
+<section class="how">
+  <h2>How it does it</h2>
+  <div class="how-grid">
+    <pre class="diagram">
+ your terminal ◀── output, verbatim ──┐
+   (scrollback, search,               │
+    selection, images)          zero client ──── tab bar, menus
+        │ keys                        │          (drawn between the
+        └──────────────▶──────────────┤           program's bytes)
+                                      │ unix socket
+                                 zero server ──── keeps every tab's
+                                      │           screen and history
+                                  your shells</pre>
+    <div>
+      <p>tmux and screen draw your programs into their own screen buffer and repaint it onto your terminal, which is why their scrollback and mouse feel foreign. zero passes your programs' output straight through, and draws its own bar and menus in the gaps.</p>
+      <p>To put the terminal back exactly where a program left it after drawing, zero keeps a mirror of your terminal in a real terminal emulator, <a href="https://github.com/1ay1/toe">toe</a>. The UI is built with <a href="https://github.com/1ay1/maya">maya</a>, on an Elm-style runtime.</p>
+      <a class="btn" href="{{base}}docs/how-it-works/">How it works →</a>
+    </div>
+  </div>
+</section>
+
+<section class="final">
+  <h2>Try it in ten seconds</h2>
+  <div class="install">
+    <span class="prompt">$</span><code id="install-line-2">curl -fsSL https://raw.githubusercontent.com/1ay1/zero/main/install.sh | sh &amp;&amp; zero</code>
+    <button class="copy" data-copy="#install-line-2" aria-label="Copy">copy</button>
+  </div>
+  <p class="sub">MIT licensed · <a href="https://github.com/1ay1/zero">source</a> · <a href="{{base}}docs/">read the manual</a></p>
+</section>

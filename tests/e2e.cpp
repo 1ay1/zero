@@ -2531,6 +2531,22 @@ int main() {
         d.drain(200);
         d.type("echo IN-TWO\r");
         EXPECT(d.until([&] { return d.count_rows("IN-TWO") >= 2; }), "keys didn't follow to the new tab");
+        {  // the line a switch writes into your scrollback: where you went, in zero's colours, the full width
+            d.type(kPrefix);
+            d.type("p");
+            std::string line;
+            EXPECT(d.until([&] {
+                       for (std::int64_t a = d.model_top() + d.rows() - 1; a >= 0; --a)
+                           if (const auto l = d.line(a); l.starts_with("── ⚡ direct › 1 ")) return !(line = l).empty();
+                       return false;
+                   }),
+                   "no divider naming the window and tab 1 after switching back");
+            EXPECT(line.find(':') != std::string::npos && line.find("── ", 20) != std::string::npos, "the divider: '%s'", line.c_str());
+            d.type(kPrefix);
+            d.type("n");
+            EXPECT(d.until([&] { return d.screen_has("IN-TWO"); }), "back to tab 2");
+            d.drain(200);
+        }
         d.type(kPrefix);
         d.type("|");
         EXPECT(d.until([&] { return d.on_alt() && d.bar().find("⊞2") != std::string::npos; }), "no split");

@@ -277,4 +277,46 @@ std::string help(std::string_view prog) {
     return s;
 }
 
+/// The same, as Markdown (for the manual: `zero reference`). Internal
+/// options (their doc starts "(internal)") are left out.
+template <class Command>
+std::string markdown(std::string_view prog) {
+    std::string s;
+    [&]<class... C>(std::type_identity<std::variant<C...>>) {
+        (([&] {
+             std::string head = std::string(prog) + " " + detail::kebab(^^C);
+             template for (constexpr auto m : std::define_static_array(detail::fields(^^C))) {
+                 if constexpr (detail::has_annotation<positional>(m)) {
+                     using T = typename[:std::meta::type_of(m):];
+                     head += detail::is_strvec<T> ? std::string(" [") + detail::kebab(m) + "...]" : std::string(" [") + detail::kebab(m) + "]";
+                 }
+             }
+             s += "### `" + head + "`\n\n" + std::string(detail::doc_of(^^C)) + ".";
+             std::string names;
+             template for (constexpr auto an : std::define_static_array(std::meta::annotations_of_with_type(^^C, ^^alias))) {
+                 names += names.empty() ? " Also: " : ", ";
+                 names += "`" + std::string(std::meta::extract<alias>(an).name) + "`";
+             }
+             s += names + "\n\n";
+             std::string opts;
+             template for (constexpr auto m : std::define_static_array(detail::fields(^^C))) {
+                 const std::string_view d = detail::doc_of(m);
+                 if (d.starts_with("(internal)")) continue;
+                 using T = typename[:std::meta::type_of(m):];
+                 std::string name;
+                 if constexpr (detail::has_annotation<positional>(m)) {
+                     name = "`" + std::string(detail::kebab(m)) + "`";
+                 } else {
+                     name = "`--" + std::string(detail::kebab(m)) + (std::same_as<T, bool> ? "" : " <v>") + "`";
+                     if constexpr (detail::has_annotation<flag>(m)) name = std::string("`-") + detail::annotation<flag>(m).short_name + "`, " + name;
+                 }
+                 opts += "| " + name + " | " + std::string(d) + " |\n";
+             }
+             if (!opts.empty()) s += "| argument | |\n|---|---|\n" + opts + "\n";
+         }()),
+         ...);
+    }(std::type_identity<Command>{});
+    return s;
+}
+
 }  // namespace zero::cli

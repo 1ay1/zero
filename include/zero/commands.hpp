@@ -61,9 +61,11 @@ struct [[= doc("run the server (normally started for you)")]] server {
 
 struct [[= doc("restart the server as this zero (an upgrade): windows and running programs stay")]] restart_server {};
 
+struct [[= doc("print every command, key and setting as Markdown (the manual's reference)")]] reference {};
+
 struct [[= doc("show the version")]] version {};
 struct [[= doc("show this help"), = alias("-h"), = alias("--help")]] help {};
 
-using Command = std::variant<open, new_, list, close, rename, ssh, kill_server, restart_server, server, version, help>;
+using Command = std::variant<open, new_, list, close, rename, ssh, kill_server, restart_server, server, reference, version, help>;
 
 }  // namespace zero::commands

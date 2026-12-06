@@ -1,3 +1,10 @@
+---
+title: The inline mouse
+description: How zero shares the mouse with your terminal when it runs inline.
+section: Concepts
+order: 115
+---
+
 # The inline mouse: making it feel real
 
 > Inline, zero must feel like **no multiplexer is running** — your terminal,

@@ -9,6 +9,7 @@ int rename(const std::string& from, const std::string& to);
 int create_detached(const std::string& name, const std::vector<std::string>& command, const std::string& cwd);
 int kill_server();
 int restart_server();
+int reference();
 }  // namespace zero::oneshot
 
 namespace zero::remote {

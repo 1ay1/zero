@@ -1,3 +1,10 @@
+---
+title: Architecture
+description: How zero is built: Elm-style programs on maya, on jaal.
+section: Concepts
+order: 105
+---
+
 # zero's architecture: Elm, on maya, on jaal
 
 ## The hierarchy
@@ -42,21 +49,16 @@ What remains outside the loop is one-shot CLI work with no interaction
 
 ## Speed
 
-Measured by `tools/bench.py` (64 MB of build-log output through a pty,
-120×40; 300 keystrokes) and `tests/bench_path.cpp` (the hot path alone):
-
-| | `cat` 64 MB | keystroke p50 / p99 |
-|---|---|---|
-| plain terminal | ~390 ms | ~60 / ~230 µs |
-| **zero** | **~600 ms** (4.4× tmux) | **~90 / ~450 µs** |
-| tmux | ~2600 ms | ~60 / ~490 µs |
+Measured numbers against a plain shell, tmux and zellij, the method and how
+to run it yourself: [performance](performance.md). From `tests/bench_path.cpp`
+(the hot path alone):
 
 - One client `update` for a key: **0.1 µs**; for its echo: **0.34 µs**.
 - Server fold (the tab's emulator): ~300 MB/s; the pass filter ~1.9 GB/s;
   the client's mirror ~290 MB/s. Throughput is bounded by keeping a full
   terminal model per tab -- which is what makes reattach, previews, search
   and reboot recovery possible.
-- A keystroke is two extra hops (client → server → pty → server → client):
-  the whole cost over native, under 50 µs at the median.
+- A keystroke to a one-pane tab goes client → pty directly (direct input);
+  its echo pty → server → client.
 - Plain output goes to the terminal byte for byte; synchronized-output
   brackets wrap only frames zero draws into (the bar, the menu).

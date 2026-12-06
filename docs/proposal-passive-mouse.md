@@ -1,3 +1,10 @@
+---
+title: "Proposal: passive mouse tracking"
+description: A proposal to terminal maintainers for passive mouse tracking (DECSET 2029).
+section: Project
+order: 150
+---
+
 # Proposal: passive mouse tracking (DECSET 2029) for primary-screen apps
 
 *For terminal emulator maintainers. From the zero project

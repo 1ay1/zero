@@ -32,6 +32,10 @@ jobs:
           cmake --build --preset release -j"$(nproc)"
       - name: unit tests
         run: ./build/release/tests/zero_tests
+      - name: the manual's reference is the program's
+        run: |
+          ./build/release/zero reference > /tmp/reference.md
+          diff -u docs/reference.md /tmp/reference.md || { echo "docs/reference.md is stale: run 'zero reference > docs/reference.md'"; exit 1; }
       - name: end-to-end (as a user, as zero runs)
         run: |
           useradd -m tester
