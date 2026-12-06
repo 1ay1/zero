@@ -11,7 +11,7 @@ The pages are written in a plain Markdown subset (see docs/contributing.md);
 this file turns that into HTML. Screenshots are zero itself, rendered by
 tools/zero_shot.cpp, kept in site/shots/ so the site builds without zero.
 """
-import argparse, html, json, os, re, shutil, subprocess, sys
+import argparse, gzip, html, json, os, re, shutil, subprocess, sys
 from datetime import date
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
@@ -225,6 +225,18 @@ def shot(name):
     if not os.path.exists(p): return f"<!-- no shot {name} -->"
     return '<figure class="window"><div class="bar"><i></i><i></i><i></i></div>' + open(p, encoding="utf-8").read() + "</figure>"
 
+def cast(base, name, title, caption):
+    """A demo: site/casts/<name>.cast (maya grid frames, by tools/zero_cast), played
+    by assets/player.js; a still of its last frame is the picture until it loads."""
+    if not os.path.exists(os.path.join(SITE, "casts", name + ".cast")): return f"<!-- no cast {name} -->"
+    alt = html.escape(caption, quote=True)
+    gif = f'<img src="{base}demos/{name}.png" alt="{alt}" loading="lazy">' if os.path.exists(os.path.join(SITE, "demos", name + ".png")) else ""
+    return (f'<figure class="cast" data-src="{base}casts/{name}.cast.gz" data-alt="{alt}">'
+            f'<div class="win"><div class="top"><i></i><i></i><i></i><span>zero · {html.escape(title)}</span></div>'
+            f'<div class="screen">{gif}</div>'
+            f'<div class="ctl"><button class="play" aria-label="Play or pause"></button><span class="progress"><b><i></i></b></span></div></div>'
+            f'<figcaption>{html.escape(caption)}</figcaption></figure>')
+
 def layout(base, title, desc, body, current="", canonical=""):
     t = open(os.path.join(SITE, "layout.html"), encoding="utf-8").read()
     return (t.replace("{{base}}", base).replace("{{title}}", html.escape(title)).replace("{{description}}", html.escape(desc))
@@ -288,6 +300,8 @@ def home(base):
     echo = bars([(n, v, "") for n, v in lat], " µs", lambda v: f"{v:.0f}")
     t = open(os.path.join(SITE, "home.html"), encoding="utf-8").read()
     t = re.sub(r"\{\{shot:(\w+)\}\}", lambda m: shot(m.group(1)), t)
+    t = re.sub(r"\{\{cast:(\w+)\|([^|}]*)\|([^}]*)\}\}", lambda m: cast(base, m.group(1), m.group(2), m.group(3)), t)
+    t += f'\n<script src="{base}assets/player.js" defer></script>'
     t = (t.replace("{{bench:cat}}", tput).replace("{{bench:echo}}", echo).replace("{{bench:mb}}", str(b["mb"]))
           .replace("{{bench:machine}}", html.escape(b["machine"])).replace("{{bench:date}}", b["date"]).replace("{{base}}", base))
     return layout(base, "zero — terminal tabs that survive, scrollback that's yours",
@@ -389,6 +403,15 @@ def main():
     shutil.rmtree(a.out, ignore_errors=True)
     os.makedirs(a.out)
     shutil.copytree(os.path.join(SITE, "assets"), os.path.join(a.out, "assets"))
+    # the demos: casts gzipped (the player inflates them; Pages serves them
+    # as they are), and their stills
+    os.makedirs(os.path.join(a.out, "casts"))
+    for f in sorted(os.listdir(os.path.join(SITE, "casts"))) if os.path.isdir(os.path.join(SITE, "casts")) else []:
+        if f.endswith(".cast"):
+            with open(os.path.join(SITE, "casts", f), "rb") as src:
+                open(os.path.join(a.out, "casts", f + ".gz"), "wb").write(gzip.compress(src.read(), 9, mtime=0))
+    if os.path.isdir(os.path.join(SITE, "demos")):
+        shutil.copytree(os.path.join(SITE, "demos"), os.path.join(a.out, "demos"), ignore=shutil.ignore_patterns("*.gif"))
     pages = load_docs()
     slugs = {p["slug"] for p in pages}
     link = make_link(base, slugs)

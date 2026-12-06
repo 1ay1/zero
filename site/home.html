@@ -1,108 +1,72 @@
-<section class="hero">
-  <pre class="wordmark" aria-label="zero">
- ▄▄▄▄▄▄ ▄▄▄▄▄▄ ▄▄▄▄▄   ▄▄▄▄
-     █▀ █▄▄▄▄  █▄▄▄█▀ █    █
-   ▄▀   █      █   ▀▄ █    █
- ▄█▄▄▄▄ █▄▄▄▄▄ █    █  ▀▄▄▀ </pre>
-  <h1>Terminal tabs that survive.<br><span>Scrollback that stays yours.</span></h1>
-  <p class="lede">zero gives your terminal tabs, like a browser's, and keeps them running when you close it.
-    Unlike tmux, it doesn't repaint your programs into a box: their output goes straight to your terminal,
-    so scrolling, search, selection, links and images stay native.</p>
-  <div class="install">
-    <span class="prompt">$</span><code id="install-line">curl -fsSL https://raw.githubusercontent.com/1ay1/zero/main/install.sh | sh</code>
-    <button class="copy" data-copy="#install-line" aria-label="Copy the install line">copy</button>
-  </div>
-  <p class="sub">Linux x86_64 &amp; aarch64, one static binary in <code>~/.local/bin</code>, no root ·
-    macOS <a href="{{base}}docs/install/#macos">from source</a> · the same line updates it, and updating keeps your windows running</p>
-  <div class="cta">
-    <a class="btn primary" href="{{base}}docs/quick-start/">Quick start →</a>
-    <a class="btn" href="https://github.com/1ay1/zero">★ Star on GitHub</a>
-  </div>
+<section class="lead">
+  <svg class="wordmark" viewBox="0 0 184 40" width="184" height="40" role="img" aria-label="zero"><defs><linearGradient id="wm" x1="0" x2="1"><stop offset="0" stop-color="#cba6f7"/><stop offset=".6" stop-color="#f5c2e7"/><stop offset="1" stop-color="#fab387"/></linearGradient></defs><g fill="url(#wm)"><rect x="0" y="0" width="7" height="7"/><rect x="8" y="0" width="7" height="7"/><rect x="16" y="0" width="7" height="7"/><rect x="24" y="0" width="7" height="7"/><rect x="32" y="0" width="7" height="7"/><rect x="24" y="8" width="7" height="7"/><rect x="16" y="16" width="7" height="7"/><rect x="8" y="24" width="7" height="7"/><rect x="0" y="32" width="7" height="7"/><rect x="8" y="32" width="7" height="7"/><rect x="16" y="32" width="7" height="7"/><rect x="24" y="32" width="7" height="7"/><rect x="32" y="32" width="7" height="7"/><rect x="48" y="0" width="7" height="7"/><rect x="56" y="0" width="7" height="7"/><rect x="64" y="0" width="7" height="7"/><rect x="72" y="0" width="7" height="7"/><rect x="80" y="0" width="7" height="7"/><rect x="48" y="8" width="7" height="7"/><rect x="48" y="16" width="7" height="7"/><rect x="56" y="16" width="7" height="7"/><rect x="64" y="16" width="7" height="7"/><rect x="72" y="16" width="7" height="7"/><rect x="48" y="24" width="7" height="7"/><rect x="48" y="32" width="7" height="7"/><rect x="56" y="32" width="7" height="7"/><rect x="64" y="32" width="7" height="7"/><rect x="72" y="32" width="7" height="7"/><rect x="80" y="32" width="7" height="7"/><rect x="96" y="0" width="7" height="7"/><rect x="104" y="0" width="7" height="7"/><rect x="112" y="0" width="7" height="7"/><rect x="120" y="0" width="7" height="7"/><rect x="96" y="8" width="7" height="7"/><rect x="128" y="8" width="7" height="7"/><rect x="96" y="16" width="7" height="7"/><rect x="104" y="16" width="7" height="7"/><rect x="112" y="16" width="7" height="7"/><rect x="120" y="16" width="7" height="7"/><rect x="96" y="24" width="7" height="7"/><rect x="120" y="24" width="7" height="7"/><rect x="96" y="32" width="7" height="7"/><rect x="128" y="32" width="7" height="7"/><rect x="152" y="0" width="7" height="7"/><rect x="160" y="0" width="7" height="7"/><rect x="168" y="0" width="7" height="7"/><rect x="144" y="8" width="7" height="7"/><rect x="176" y="8" width="7" height="7"/><rect x="144" y="16" width="7" height="7"/><rect x="176" y="16" width="7" height="7"/><rect x="144" y="24" width="7" height="7"/><rect x="176" y="24" width="7" height="7"/><rect x="152" y="32" width="7" height="7"/><rect x="160" y="32" width="7" height="7"/><rect x="168" y="32" width="7" height="7"/></g></svg>
+  <h1>Terminal tabs that survive. Scrollback that stays yours.</h1>
+  <p>zero gives your terminal tabs, like a browser's, and keeps them running when you close it.
+    It doesn't repaint your programs into a box the way tmux does: their output goes straight to your terminal,
+    so scrolling, search, selection, links and images stay your terminal's own.</p>
 </section>
 
-<section class="shot-hero">
-  {{shot:hero}}
-  <p class="caption">The real zero, rendered by its own terminal emulator: two tabs on the bar, under your shell, in your terminal's own scrollback.</p>
+{{cast:tabs|tabs|Tabs under your prompt: ⌃B c opens one, ⌃B p and ⌃B n move between them. The bar is the last line; everything above it is your shell, in your terminal's scrollback.}}
+
+<section class="install" id="install">
+  <div class="line"><code id="install-line"><span class="cmd">curl -fsSL https://raw.githubusercontent.com/1ay1/zero/main/install.sh | sh</span></code><button class="copy" data-copy="#install-line" aria-label="Copy the install line">copy</button></div>
+  <p class="note">Linux x86_64 and aarch64: one static binary in <code>~/.local/bin</code>, no root. macOS <a href="{{base}}docs/install/#macos">builds from source</a>.
+    The same line updates it, and updating keeps your windows running.</p>
 </section>
 
-<section class="bench">
-  <div class="bench-head">
-    <h2>Fast where it counts</h2>
-    <p><code>cat</code> {{bench:mb}} MB of build-log output into a terminal, and a keystroke's round trip to its echo. Lower is better.
-      Median of runs on {{bench:machine}}, {{bench:date}}. <a href="{{base}}docs/performance/">Method, and how to run it yourself →</a></p>
-  </div>
-  <div class="bench-grid">
-    <div><h3>Throughput · time to print {{bench:mb}} MB</h3>{{bench:cat}}</div>
-    <div><h3>Latency · keystroke to echo, median</h3>{{bench:echo}}</div>
-  </div>
+<section>
+  <h2>Close the terminal. It keeps running.</h2>
+  <p>Every tab lives in a small server. <kbd>⌃B</kbd> <kbd>d</kbd> (or closing the terminal, or losing ssh) leaves it running;
+    <code>zero</code> brings it back, with everything it printed while you were away.</p>
+  {{cast:survive|survive|A test run keeps going after ⌃B d; zero list shows the window waiting; zero comes back to it, further along.}}
 </section>
 
-<section class="features">
-  <article>
-    <h3>Native scrollback</h3>
-    <p>Inline by default: your programs' output lands in your terminal's own scrollback. Scroll with the wheel, search with your terminal, select text, click links, reflow on resize. Nothing is trapped in a pane buffer.</p>
-    <a href="{{base}}docs/scrollback/">Scrollback →</a>
-  </article>
-  <article>
-    <h3>Survives everything</h3>
-    <p>Close the terminal, detach, lose the network: your tabs keep running. If the server crashes or the machine reboots, every window comes back in its folder, under its output. Upgrading zero keeps your programs running.</p>
-    <a href="{{base}}docs/survives/">What survives what →</a>
-  </article>
-  <article>
-    <h3>Mouse first, keys too</h3>
-    <p>Click a tab, drag it, middle-click to close it, like a browser's. Drag to select and copy, over ssh too. Every action also has a key after <kbd>⌃B</kbd>, and pressing <kbd>⌃B</kbd> alone shows them on the bar.</p>
-    <a href="{{base}}docs/mouse/">The mouse →</a>
-  </article>
-  <article>
-    <h3><code>zero ssh host</code></h3>
-    <p>The same windows on another machine. zero installs itself there over the same connection, reconnects on its own when the network drops, and lists the remote windows next to your local ones.</p>
-    <a href="{{base}}docs/ssh/">Over ssh →</a>
-  </article>
-  <article>
-    <h3>Panes when you need them</h3>
-    <p>Split side by side or top and bottom. A split tab takes the whole window; once it's one pane again it's back inline, and what it printed meanwhile is in your scrollback.</p>
-    <a href="{{base}}docs/panes/">Panes →</a>
-  </article>
-  <article>
-    <h3>No config to write</h3>
-    <p>Every setting is in a menu and applies as you pick it. 616 themes, previewed live. The file is plain and readable, and saving it from your editor applies it to every running zero.</p>
-    <a href="{{base}}docs/configuration/">Configuration →</a>
-  </article>
+<section>
+  <h2>Panes, when you want them</h2>
+  <p><kbd>⌃B</kbd> <kbd>|</kbd> and <kbd>⌃B</kbd> <kbd>-</kbd> split a tab; each pane is its own shell. <kbd>⌃B</kbd> <kbd>z</kbd> zooms one to fill the tab, and again puts it back.</p>
+  {{cast:panes|panes|vim on the left, a build on the right, a shell below; then one pane zoomed and back.}}
 </section>
 
-<section class="gallery">
-  <figure>{{shot:switch}}<figcaption>Switching tabs inline: a line in your scrollback says where you went, in your theme</figcaption></figure>
-  <figure>{{shot:menu}}<figcaption><kbd>⌃B</kbd> <kbd>s</kbd> · every window and tab, with a live preview</figcaption></figure>
-  <figure>{{shot:panes}}<figcaption><kbd>⌃B</kbd> <kbd>|</kbd> and <kbd>⌃B</kbd> <kbd>-</kbd> · panes take the window while you need them</figcaption></figure>
-  <figure>{{shot:themes}}<figcaption><kbd>⌃B</kbd> <kbd>o</kbd> · settings, and a theme gallery that recolours zero as you browse</figcaption></figure>
+<section>
+  <h2>Every window, one key away</h2>
+  <p><kbd>⌃B</kbd> <kbd>s</kbd> lists every window and tab on the machine, each previewed live as you move. <kbd>↵</kbd> goes there.
+    <code>zero ssh host</code> does the same on another machine, and installs itself there if it has to.</p>
+  {{cast:windows|windows|The window list: a server in one window, a log in another, each live in the preview.}}
 </section>
 
-<section class="how">
-  <h2>How it does it</h2>
-  <div class="how-grid">
-    <pre class="diagram">
- your terminal ◀── output, verbatim ──┐
-   (scrollback, search,               │
-    selection, images)          zero client ──── tab bar, menus
-        │ keys                        │          (drawn between the
-        └──────────────▶──────────────┤           program's bytes)
-                                      │ unix socket
-                                 zero server ──── keeps every tab's
-                                      │           screen and history
-                                  your shells</pre>
-    <div>
-      <p>tmux and screen draw your programs into their own screen buffer and repaint it onto your terminal, which is why their scrollback and mouse feel foreign. zero passes your programs' output straight through, and draws its own bar and menus in the gaps.</p>
-      <p>To put the terminal back exactly where a program left it after drawing, zero keeps a mirror of your terminal in a real terminal emulator, <a href="https://github.com/1ay1/toe">toe</a>. The UI is built with <a href="https://github.com/1ay1/maya">maya</a>, on an Elm-style runtime.</p>
-      <a class="btn" href="{{base}}docs/how-it-works/">How it works →</a>
-    </div>
+<section>
+  <h2>616 themes, worn as you browse</h2>
+  <p><kbd>⌃B</kbd> <kbd>o</kbd> is settings. The theme gallery recolours zero as you move through it; type to filter, <kbd>↵</kbd> keeps one.
+    Everything is saved to a plain file, <code>~/.config/zero/zero.vibe</code>.</p>
+  {{cast:themes|themes|Settings, then the gallery: each theme tried on as the selection passes it, then Tokyo Night kept.}}
+</section>
+
+<section id="speed">
+  <h2>Fast</h2>
+  <p><code>cat</code> of {{bench:mb}} MB of build log into a terminal, and a keystroke's echo. Lower is better.
+    {{bench:machine}}, {{bench:date}}. <a href="{{base}}docs/performance/">How it's measured →</a></p>
+  <div class="bench">
+    <div><h3>time to print {{bench:mb}} MB</h3>{{bench:cat}}</div>
+    <div><h3>keystroke to echo</h3>{{bench:echo}}</div>
   </div>
 </section>
 
-<section class="final">
-  <h2>Try it in ten seconds</h2>
-  <div class="install">
-    <span class="prompt">$</span><code id="install-line-2">curl -fsSL https://raw.githubusercontent.com/1ay1/zero/main/install.sh | sh &amp;&amp; zero</code>
-    <button class="copy" data-copy="#install-line-2" aria-label="Copy">copy</button>
-  </div>
-  <p class="sub">MIT licensed · <a href="https://github.com/1ay1/zero">source</a> · <a href="{{base}}docs/">read the manual</a></p>
+<section>
+  <h2>How it's different</h2>
+  <dl class="facts">
+    <dt>scrollback</dt><dd>Your terminal's own. zero writes programs' output straight through, so the wheel, search and selection are native. No copy mode.</dd>
+    <dt>tabs</dt><dd>A browser's: a bar under your prompt, not a box around your programs. <code>zero</code> shows the window you left, or makes one.</dd>
+    <dt>survives</dt><dd>Closing the terminal, a dropped ssh, even upgrading zero: your programs keep running.</dd>
+    <dt>setup</dt><dd>None. Every setting is in a menu and applies at once; the prefix is <kbd>⌃B</kbd> and <kbd>⌃B</kbd> alone shows every key.</dd>
+    <dt>fullscreen</dt><dd>Want tmux's way? Settings → Mode → fullscreen, and leaving gives your terminal back exactly as it was.</dd>
+  </dl>
+  <p><a href="{{base}}docs/compare/">zero, tmux, screen and zellij, side by side →</a></p>
+</section>
+
+<section class="colophon">
+  <h2>About these demos</h2>
+  <p>They aren't videos. Each is the real zero, run in a pseudo-terminal and recorded as
+    <a href="https://github.com/1ay1/maya">maya</a>'s grid protocol: the cell frames maya sends a host that paints cells itself.
+    This page decodes those frames and paints the cells, a few kilobytes per demo, sharp at any zoom.
+    <code>tools/zero_cast</code> records them; the README's GIFs are painted from the same files.</p>
 </section>

@@ -1,0 +1,15 @@
+# Leave, come back: the program never stopped.
+size 100 14
+sh mkdir -p src/zero
+dir src/zero
+wait 500
+run zero
+wait 800
+run for i in $(seq 1 999); do echo "test $i/999 passed"; sleep 0.2; done
+wait 2400
+prefix d
+wait 1200
+run zero list
+wait 2200
+run zero
+wait 3200

@@ -14,15 +14,7 @@
 
 zero gives your terminal tabs, like a browser's, and keeps them running when you close it. Unlike tmux and screen it doesn't repaint your programs into a box of its own: their output goes straight to your terminal, so the wheel, search, selection, links, images and reflow are your terminal's own.
 
-```
-~/src/zero ❯ git status --short
- M src/view.cpp
-?? src/theme.cpp
-~/src/zero ❯ ls
-README.md  docs  src
-~/src/zero ❯
- ⚡ work ▾   1 zero   2 api   ＋                                         ⌃B  menu
-```
+<p align="center"><img src="site/demos/tabs.gif" alt="zero: tabs under your prompt, opened with Ctrl+B c and switched with Ctrl+B p / n" width="820"></p>
 
 That last line is zero. Everything above it is your shell, in your terminal's scrollback.
 
@@ -43,6 +35,19 @@ zero ssh box    # the same, on another machine (zero installs itself there)
 <kbd>⌃B</kbd> alone turns the bar into every key, clickable. <kbd>⌃B</kbd> <kbd>c</kbd> new tab · <kbd>⌃B</kbd> <kbd>s</kbd> every window · <kbd>⌃B</kbd> <kbd>|</kbd> split · <kbd>⌃B</kbd> <kbd>d</kbd> detach · <kbd>⌃B</kbd> <kbd>o</kbd> settings.
 
 ## Why zero
+
+<table>
+<tr>
+<td width="50%"><img src="site/demos/survive.gif" alt="detach with Ctrl+B d; the test run keeps going; zero brings it back"><br><b>It survives.</b> <kbd>⌃B</kbd> <kbd>d</kbd>, close the terminal or lose ssh: the program keeps running, and <code>zero</code> brings it back.</td>
+<td width="50%"><img src="site/demos/panes.gif" alt="a tab split into vim, a build and a shell, then one pane zoomed"><br><b>Panes when you want them.</b> <kbd>⌃B</kbd> <kbd>|</kbd> <kbd>⌃B</kbd> <kbd>-</kbd> split, <kbd>⌃B</kbd> <kbd>z</kbd> zooms.</td>
+</tr>
+<tr>
+<td width="50%"><img src="site/demos/windows.gif" alt="Ctrl+B s: every window and tab, previewed live"><br><b>Every window, one key away.</b> <kbd>⌃B</kbd> <kbd>s</kbd>, previewed live as you move.</td>
+<td width="50%"><img src="site/demos/themes.gif" alt="the theme gallery recolouring zero as the selection moves"><br><b>616 themes</b>, worn as you browse them. <kbd>⌃B</kbd> <kbd>o</kbd>.</td>
+</tr>
+</table>
+
+<sub>These are recordings of the real zero, as <a href="https://github.com/1ay1/maya">maya</a> cell frames painted to GIF (<code>tools/demos.sh</code>); on <a href="https://1ay1.github.io/zero/">the website</a> they play as live cells.</sub>
 
 - **Your scrollback stays yours.** Inline by default: output lands in your terminal's own scrollback. No copy mode, no second scrollbar. Switching tabs writes a line saying where you went, so your history reads like a log.
 - **It survives.** Close the terminal, lose the network: tabs keep running. The server crashes or the machine reboots: every window comes back in its folder, under its output. Upgrade zero: the same shells keep running.

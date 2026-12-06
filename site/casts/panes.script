@@ -1,0 +1,21 @@
+# A tab split into panes, each its own shell; zoom one to fill the tab.
+size 110 24
+sh mkdir -p src/zero/src && cd src/zero && printf '#include "view.hpp"\n\n// The bar: tabs, then the clock.\nvoid View::bar(Canvas& c) {\n    int x = 0;\n    for (const auto& t : tabs_) {\n        x = c.text(x, 0, t.title, t.live ? live : dim);\n        x += 2;\n    }\n    if (clock_) c.text(c.width() - 5, 0, now(), dim);\n}\n' > src/view.cpp
+dir src/zero
+wait 500
+run zero
+wait 800
+run vim -Nu NONE -c 'syntax on' -c 'set number' src/view.cpp
+wait 1400
+prefix |
+wait 700
+run for i in $(seq 1 9); do echo "[$i/9] compiling src/mod$i.cpp"; sleep 0.35; done; echo done
+wait 1000
+prefix -
+wait 700
+run git log --oneline 2>/dev/null || seq 1 5 | sed 's/^/build #/'
+wait 3000
+prefix z
+wait 1600
+prefix z
+wait 1600

@@ -2,3 +2,4 @@
 /.cache/
 compile_commands.json
 _site/
+__pycache__/
