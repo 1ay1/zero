@@ -46,7 +46,8 @@ struct SnapshotOptions {
     /// Paint from the top of the screen over it, in place, and carry on: what
     /// came meanwhile scrolls into the terminal's scrollback, once.
     bool resume = false;
-    /// A line first, dim, between what was there and this tab (a switch).
+    /// A line first, between what was there and this tab (a switch): terminal
+    /// bytes, styled by the caller.
     std::string divider;
     /// Prefix for the window title ("[name] "), empty for none.
     std::string title_prefix;

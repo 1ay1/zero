@@ -79,7 +79,7 @@ std::string render_full(const toe::term::Model& m, const SnapshotOptions& opt) {
         out += "\x1b[H\x1b[2J";
     } else {
         out += "\r\n";  // leave the line the user launched us from intact
-        if (!opt.divider.empty()) out += "\x1b[2m" + opt.divider + "\x1b[0m\x1b[K\r\n";
+        if (!opt.divider.empty()) out += opt.divider + "\x1b[0m\x1b[K\r\n";  // (styled by whoever made it)
     }
 
     if (!s.on_alt_screen()) {

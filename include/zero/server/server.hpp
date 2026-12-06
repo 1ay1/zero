@@ -142,6 +142,7 @@ struct Client {
     std::uint32_t history = 0;
     TabId fresh_tab{};           // a tab started at this terminal's cursor: it already shows it
     bool mode_fullscreen = false;  // its Mode setting; with the tab's shape: proto::shows_fullscreen
+    proto::Look look{};          // its zero theme's colours (0: none told: the terminal's own)
     bool told_split = false;     // the shape this terminal was last told its tab has (Attached / TabShape)
     // Fullscreen for a while (a split, the Mode setting): the tab it left
     // inline, and that tab's pushed_rows then -- what its scrollback has.

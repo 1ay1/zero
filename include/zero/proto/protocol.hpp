@@ -49,6 +49,9 @@ struct Hello {
     std::vector<std::string> command;  // for a created window's first tab; empty = login shell
 };
 struct Input   { std::string bytes; };
+/// This terminal's look, for what the server draws into it (the divider a
+/// tab switch writes into your scrollback): zero's theme, as colours.
+struct Look    { std::uint32_t accent = 0, accent2 = 0, on_accent = 0, rule = 0, dim = 0; };
 /// Direct input. A tab of one pane: may this terminal write its keys straight
 /// to the tab's shell? The server answers DirectInput, carrying the shell's
 /// terminal (SCM_RIGHTS), once every Input this client sent before has reached
@@ -88,7 +91,7 @@ struct Scroll  { std::int32_t offset = 0; std::uint16_t rows = 0; std::string fi
 
 using ClientMsg = std::variant<Hello, Input, Resize, SelectTab, NewTab, NewWindow, Open, Rename, Close, Cycle,
                                Detach, List, Redraw, Shutdown, Watch, MoveTab, SetMode, Scroll, Split, FocusPane,
-                               ClosePane, ZoomPane, PaneMouse, ResizePane, WantDirect, Typed>;
+                               ClosePane, ZoomPane, PaneMouse, ResizePane, WantDirect, Typed, Look>;
 
 // ── server → client ───────────────────────────────────────────────────────
 

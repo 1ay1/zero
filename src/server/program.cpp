@@ -15,6 +15,8 @@
 #include <toe/input/mouse.hpp>  // a click into a pane, as its program asked for it
 #include <toe/term/paint.hpp>
 #include <toe/term/update.hpp>
+#include <toe/term/width.hpp>
+#include <ctime>
 
 #include "zero/server/server.hpp"
 
@@ -473,6 +475,57 @@ void leaving_inline(Client& c, const Tab& t) {
     c.shown[t.id.v] = c.left_inline_pushed;  // (what its scrollback has of the tab, for a later switch back)
 }
 
+/// The line a tab switch writes into an inline terminal, above the tab it
+/// switched to -- it stays in your scrollback, so it says where you were:
+///   ── ⚡ work › 2 build ─ ~/src/zero ──────────────────────── 21:04 ──
+/// in the client's zero theme (Look), or the terminal's own colours.
+std::string divider(const Model& m, const Client& c, const Tab& t) {
+    const auto width = [](std::string_view s) {
+        int w = 0;
+        for (std::size_t i = 0; i < s.size();) {
+            const auto b = static_cast<unsigned char>(s[i]);
+            const std::size_t n = b < 0x80 ? 1 : b >= 0xF0 ? 4 : b >= 0xE0 ? 3 : 2;
+            char32_t cp = n == 1 ? b : static_cast<char32_t>(b & (0x7F >> n));
+            for (std::size_t k = 1; k < n && i + k < s.size(); ++k) cp = (cp << 6) | (static_cast<unsigned char>(s[i + k]) & 0x3F);
+            w += std::max(0, toe::term::codepoint_width(cp));
+            i += n;
+        }
+        return w;
+    };
+    const auto rgb = [](std::uint32_t c, bool bg) {
+        return std::string(bg ? "\x1b[48;2;" : "\x1b[38;2;") + std::to_string(c >> 16) + ";" + std::to_string((c >> 8) & 255) + ";" +
+               std::to_string(c & 255) + "m";
+    };
+    const bool themed = c.look.accent != 0;
+    const std::string rule = themed ? rgb(c.look.rule, false) : "\x1b[2m";
+    const std::string dim = themed ? rgb(c.look.dim, false) : "\x1b[2m";
+    const std::string chip = themed ? "\x1b[1m" + rgb(c.look.accent, true) + rgb(c.look.on_accent, false) : "\x1b[1;7m";
+    // where: the window, the tab's place in it and its name; then its folder
+    std::string name = label_of(t), win, num;
+    if (const auto it = m.windows.find(t.window); it != m.windows.end()) {
+        win = it->second.name;
+        const auto& tabs = it->second.tabs;
+        if (const auto p = std::ranges::find(tabs, t.id); p != tabs.end()) num = std::to_string(p - tabs.begin() + 1) + " ";
+    }
+    const std::string title = " ⚡ " + (win.empty() || win == name ? "" : win + " › ") + num + name + " ";
+    std::string folder = tab_cwd(t);
+    if (const char* home = std::getenv("HOME"); home && *home && folder.starts_with(home)) folder = "~" + folder.substr(std::strlen(home));
+    if (folder == name || folder.empty()) folder.clear();
+    char clock[8] = "";
+    const std::time_t now = std::time(nullptr);
+    std::tm tmv{};
+    if (localtime_r(&now, &tmv)) std::strftime(clock, sizeof clock, "%H:%M", &tmv);
+    const int cols = std::max<int>(c.size.cols, 40) - 1;  // (not the last column: the erase after it would take it)
+    int left = cols - 2 - width(title);               // "──" chip
+    if (!folder.empty() && width(folder) + 4 > left - 12) folder.clear();  // (no room: the folder goes first)
+    const std::string mid = folder.empty() ? "" : " " + folder + " ";
+    left -= width(mid) + 1 + static_cast<int>(std::strlen(clock)) + 4;  // "─" mid ... " 21:04 ──"
+    std::string fill;
+    for (int k = 0; k < std::max(left, 1); ++k) fill += "─";
+    return rule + "──" + "\x1b[0m" + chip + title + "\x1b[0m" + rule + "─" + "\x1b[0m" + dim + mid + "\x1b[0m" + rule + fill + "\x1b[0m" + dim + " " +
+           clock + " \x1b[0m" + rule + "──";
+}
+
 void resync(Model& m, Client& c, Tab& t, bool clear, Fx& fx, bool switched = false) {
     if (is_split(t)) {
         c.filter->reset();
@@ -510,7 +563,7 @@ void resync(Model& m, Client& c, Tab& t, bool clear, Fx& fx, bool switched = fal
             const std::uint64_t since = t.term->screen.pushed_rows() - it->second;
             o.from_abs = std::max<std::int64_t>(0, term::live_top(*t.term) - static_cast<std::int64_t>(std::min<std::uint64_t>(since, 1u << 30)));
         }
-        o.divider = "── " + label_of(t) + " ──";
+        o.divider = divider(m, c, t);
     } else if (clear && c.primary_valid) {
         // inline, the same tab again (a resize, coming back to life): paint it
         // where it is -- streaming it would put a second copy in your scrollback
@@ -911,6 +964,8 @@ struct OnClient {
         make_active(m, c, *t, fx);
         fx.cmds.emplace_back(GiveInput{c.id, t->id, std::move(f)});
     }
+
+    void operator()(const proto::Look& l) { c.look = l; }
 
     void operator()(const proto::Typed&) {
         if (Tab* t = current()) make_active(m, c, *t, fx);
@@ -1330,7 +1385,7 @@ Cmd Server::update(Model& m, FromClient f) {
         !std::holds_alternative<proto::Watch>(f.msg) && !std::holds_alternative<proto::Scroll>(f.msg) &&
         !std::holds_alternative<proto::SetMode>(f.msg) && !std::holds_alternative<proto::PaneMouse>(f.msg) &&
         !std::holds_alternative<proto::ResizePane>(f.msg) && !std::holds_alternative<proto::WantDirect>(f.msg) &&
-        !std::holds_alternative<proto::Typed>(f.msg))
+        !std::holds_alternative<proto::Typed>(f.msg) && !std::holds_alternative<proto::Look>(f.msg))
         m.dirty = m.layout_dirty = true;
     return fx.done();
 }

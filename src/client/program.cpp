@@ -382,6 +382,14 @@ void schedule_menu_tick(const Model& m, Fx& fx) {
     fx.cmds.push_back(Cmd::after("menu-tick", std::chrono::milliseconds(1000 - ms % 1000 + 5), Pulse{0, true}));
 }
 
+/// zero's theme as the server needs it (the tab-switch divider): the theme
+/// being shown at the end of any fade, and the accent setting in it.
+proto::Look look(const Model& m) {
+    const ui::Palette p = ui::palette_of(m.settings.theme());
+    const auto a = ui::accent_in(p, m.settings.value(Opt::accent));
+    return {a.a, a.b, p.crust, p.surface1, p.overlay1};
+}
+
 /// Apply what setting `o` now says: the parts of zero that follow it change now.
 void apply_setting(Model& m, Opt o, Fx& fx) {
     switch (o) {
@@ -400,7 +408,11 @@ void apply_setting(Model& m, Opt o, Fx& fx) {
             break;
         }
         case Opt::clock: schedule_clock(m, fx); break;
-        case Opt::theme: show_theme(m, m.settings.theme(), fx); break;
+        case Opt::theme:
+            show_theme(m, m.settings.theme(), fx);
+            fx.send(look(m));
+            break;
+        case Opt::accent: fx.send(look(m)); break;
         case Opt::mouse:
         case Opt::wheel:
             m.lent = false;
@@ -3414,6 +3426,7 @@ void attach_settle(Model& m, Fx& fx) {
     a.hello.size = m.outer.program_size();
     a.hello.cursor_row = fs ? -1 : m.outer.screen().cursor().row.get();
     fx.send(std::move(a.hello));
+    fx.send(look(m));
     fx.send(proto::List{});
     fx.cmds.push_back(Cmd::cancel("probe-end"));
 }
@@ -3494,6 +3507,7 @@ Cmd Client::update(Model& m, ReplyFlush r) {
 }
 
 Cmd Client::update(Model& m, Stdin s) {
+    sys::lat("c.key");
     m.now_ms = s.now_ms;
     Fx fx;
     if (m.asking.on) {  // attaching: the terminal's answers (and anything typed meanwhile)
@@ -3729,6 +3743,7 @@ void offer_waiting(Model& m, Fx& fx) {
 }
 
 Cmd Client::update(Model& m, FromServer f) {
+    sys::lat("c.msg");
     m.now_ms = f.now_ms;
     Fx fx;
     std::visit(
