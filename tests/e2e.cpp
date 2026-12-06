@@ -1288,6 +1288,28 @@ int main() {
             b.type("\r");
             EXPECT(b.until([&] { return b.screen_has(" themes ") && b.screen_has("type to filter"); }), "↵ on Theme didn't open the gallery");
             if (std::getenv("ZERO_E2E_DEBUG")) b.dump();
+            {  // ↓ one at a time: every press tries the next theme on (the preview says which)
+                const char* names[] = {"0x96f", "12-bit Rainbow", "3024 Day", "3024 Night", "Aardvark Blue", "Aardvark Ink",
+                                       "Abernathy", "Acid Lime", "Adventure", "Adventure Time"};
+                for (const char* want : names) {
+                    b.type("\x1b[B");
+                    const bool ok = b.until([&] {
+                        for (int r = 0; r < b.rows(); ++r)
+                            if (const auto row = b.row(r); row.find(std::string(want) + "  ") != std::string::npos &&
+                                                            (row.find("☾") != std::string::npos || row.find("☀") != std::string::npos) &&
+                                                            b.column_of(r, want) > 40)
+                                return true;
+                        return false;
+                    }, 2000);
+                    EXPECT(ok, "↓ in the gallery: the preview didn't move to %s", want);
+                    if (!ok) {
+                        b.dump();
+                        break;
+                    }
+                }
+                for (int k = 0; k < 10; ++k) b.type("\x1b[A");  // (back to the top for what follows)
+                b.drain(300);
+            }
             b.type("gruvbox dark");
             EXPECT(b.until([&] { return b.screen_has("Gruvbox Dark") && b.screen_has("of "); }), "filtering didn't narrow the gallery");
             // zero already wears it (a preview), before it's kept

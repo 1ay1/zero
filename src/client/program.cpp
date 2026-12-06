@@ -501,6 +501,15 @@ void clamp_selection(Model& m) {
         m.scroll = std::clamp(m.scroll, 0, std::max(0, nf - rows));
         return;
     }
+    if (m.mode == PanelMode::themes) {  // the gallery: its own list (not the windows')
+        const int n = static_cast<int>(m.theme_list.size());
+        const int rows = theme_rows(m);
+        m.selected = std::clamp(m.selected, 0, std::max(0, n - 1));
+        if (m.selected < m.scroll) m.scroll = m.selected;
+        if (m.selected >= m.scroll + rows) m.scroll = m.selected - rows + 1;
+        m.scroll = std::clamp(m.scroll, 0, std::max(0, n - rows));
+        return;
+    }
     const int n = item_count(m);
     m.selected = std::clamp(m.selected, 0, n);  // n = the "new window" row
     const int rows = list_rows(m, item_count(m));
