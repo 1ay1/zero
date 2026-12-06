@@ -2491,7 +2491,7 @@ int main() {
         d.type(big + "\r\x04");
         EXPECT(d.until([&] { return d.screen_has("PASTE-DONE"); }, 6000), "a big paste didn't all arrive");
         {  // a shell that isn't reading: its input fills, the rest goes through the server -- after, never before
-            d.type("stty -icanon -echo; sleep 1; head -c 42000 > ord.txt; stty sane; seq -f %05g 0 6999 | cmp - ord.txt && echo SAME-ORDER\r");
+            d.type("f=$(mktemp); stty -icanon -echo; sleep 1; head -c 42000 > $f; stty sane; seq -f %05g 0 6999 | cmp - $f && echo SAME-ORDER; rm -f $f\r");
             d.drain(150);
             std::string seq;
             for (int i = 0; i < 7000; ++i) {
