@@ -4,6 +4,7 @@
 #include <cstring>
 #include <fcntl.h>
 #include <sys/file.h>
+#include <poll.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
@@ -55,8 +56,18 @@ std::string self_exe() {
     char buf[PATH_MAX];
     const ssize_t n = ::readlink("/proc/self/exe", buf, sizeof buf - 1);
     if (n <= 0) return "zero";
-    return std::string(buf, static_cast<std::size_t>(n));
+    std::string p(buf, static_cast<std::size_t>(n));
+    // replaced since it started (an upgrade): the path is the new binary's
+    if (constexpr std::string_view gone = " (deleted)"; p.ends_with(gone)) p.resize(p.size() - gone.size());
+    return p;
 }
+
+namespace {
+int g_lock_fd = -1;  // the server's lock on its socket (listen_unix)
+}  // namespace
+
+int server_lock_fd() noexcept { return g_lock_fd; }
+void adopt_server_lock(int fd) noexcept { g_lock_fd = fd; }
 
 Result<Fd> listen_unix(const std::string& path) {
     auto addr = make_addr(path);
@@ -74,9 +85,8 @@ Result<Fd> listen_unix(const std::string& path) {
             ::close(lfd);
             return std::unexpected("a server is already starting on " + path);
         }
-        static int held = -1;  // (kept open: the lock lasts as long as this process)
-        if (held >= 0) ::close(held);
-        held = lfd;
+        if (g_lock_fd >= 0) ::close(g_lock_fd);
+        g_lock_fd = lfd;  // (kept open: the lock lasts as long as this process)
     }
     Fd fd{::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0)};
     if (!fd) return std::unexpected(errno_text("socket"));
@@ -106,6 +116,67 @@ Result<Fd> connect_unix(const std::string& path) {
         return std::unexpected(errno_text("connect"));
     bigger_buffers(fd.get());
     return fd;
+}
+
+namespace {
+
+/// Write the greeting on `fd` and read the server's: true when it's this
+/// version's; "" error when it's another version's (it answered, it's zero).
+std::expected<void, std::string> greet(int fd) {
+    const std::string hs = proto::greeting();
+    if (!write_all(fd, hs.data(), hs.size())) return std::unexpected(std::string("server closed the connection"));
+    std::string got;
+    char buf[16];
+    while (got.size() < 16) {
+        pollfd p{fd, POLLIN, 0};
+        if (::poll(&p, 1, 3000) <= 0) return std::unexpected(std::string("server didn't answer"));
+        const ssize_t n = ::read(fd, buf, 16 - got.size());
+        if (n <= 0) return std::unexpected(std::string("server closed the connection"));
+        got.append(buf, static_cast<std::size_t>(n));
+    }
+    if (got.compare(0, 8, std::string(proto::kMagic, 8)) != 0) return std::unexpected(std::string("not a zero server"));
+    if (got != hs) return std::unexpected(std::string{});  // another version
+    return {};
+}
+
+}  // namespace
+
+Result<void> hand_over(const std::string& path) {
+    // Ask (frozen: any version understands), then wait for this version to
+    // answer on the same socket -- the server execs this binary, keeping its
+    // shells; nothing is closed. A server too old to know the request just
+    // drops the connection: no answer in time.
+    {
+        auto fd = connect_unix(path);
+        if (!fd) return std::unexpected(std::string("no server running"));
+        const std::string req = proto::handoff_request(self_exe());
+        if (!write_all(fd->get(), req.data(), req.size())) return std::unexpected(std::string("server closed the connection"));
+    }
+    for (int i = 0; i < 300; ++i) {  // up to ~3 s
+        if (auto fd = connect_unix(path)) {
+            if (auto ok = greet(fd->get())) return {};
+        }
+        sleep_ms(10);
+    }
+    return std::unexpected(std::string("it didn't restart as this zero (a zero from before upgrades kept windows can't)"));
+}
+
+Result<Fd> connect_server() {
+    auto path = socket_path();
+    if (!path) return std::unexpected(path.error());
+    auto fd = connect_or_spawn_server();
+    if (!fd) return fd;
+    auto ok = greet(fd->get());
+    if (ok) return fd;
+    if (!ok.error().empty()) return std::unexpected(ok.error());
+    // another version is running: it hands its windows over to this one
+    if (auto h = hand_over(*path); !h)
+        return std::unexpected("the running server is another version of zero; " + h.error() +
+                               ". `zero kill-server` stops it (its windows close)");
+    auto again = connect_unix(*path);
+    if (!again) return std::unexpected(again.error());
+    if (auto g = greet(again->get()); !g) return std::unexpected(g.error().empty() ? std::string("version mismatch") : g.error());
+    return again;
 }
 
 Result<Fd> connect_or_spawn_server() {

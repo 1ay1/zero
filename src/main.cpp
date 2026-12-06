@@ -60,7 +60,8 @@ struct Run {
     int operator()(const cmd::rename& r) const { return oneshot::rename(r.from, r.to); }
     int operator()(const cmd::ssh& s) const { return remote::ssh(s.host, s.name, s.prefix, !s.no_install); }
     int operator()(const cmd::kill_server&) const { return oneshot::kill_server(); }
-    int operator()(const cmd::server& s) const { return server::run_server(s.foreground); }
+    int operator()(const cmd::server& s) const { return server::run_server(s.foreground, s.handoff); }
+    int operator()(const cmd::restart_server&) const { return oneshot::restart_server(); }
     int operator()(const cmd::version&) const {
         std::printf("zero %s\n", ZERO_VERSION);
         return 0;

@@ -62,6 +62,12 @@ struct SnapshotOptions {
 /// full-screen program.
 [[nodiscard]] std::string render_viewport(const toe::term::Model& m, proto::Size size);
 
+/// Bytes that rebuild the tab in a fresh model of its size: its history and
+/// screen, the alternate screen a full-screen program shows, its modes,
+/// scroll region, cursor, pen and title. What a server handing over to
+/// another zero sends each tab as (zero/server/handoff.hpp).
+[[nodiscard]] std::string rebuild(const toe::term::Model& m);
+
 /// The last `n` non-blank lines of the screen as plain text, for previews.
 [[nodiscard]] std::vector<std::string> plain_tail(const toe::term::Model& m, int n, int max_cols);
 

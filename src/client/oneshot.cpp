@@ -17,12 +17,6 @@ namespace zero::oneshot {
 
 namespace {
 
-std::string handshake_bytes() {
-    std::string h(proto::kMagic, sizeof proto::kMagic);
-    const auto fp = wire::to_le(proto::kFingerprint);
-    h.append(reinterpret_cast<const char*>(&fp), sizeof fp);
-    return h;
-}
 
 std::int64_t now_ms() {
     using namespace std::chrono;
@@ -34,19 +28,10 @@ public:
     static std::expected<Conn, std::string> open(bool spawn) {
         auto path = sys::socket_path();
         if (!path) return std::unexpected(path.error());
-        auto fd = spawn ? sys::connect_or_spawn_server() : sys::connect_unix(*path);
-        if (!fd) return std::unexpected(spawn ? fd.error() : std::string("no server running"));
+        if (!spawn && !sys::connect_unix(*path)) return std::unexpected(std::string("no server running"));
+        auto fd = sys::connect_server();  // (another version hands over to this one first)
+        if (!fd) return std::unexpected(fd.error());
         Conn c{std::move(*fd)};
-        const std::string hs = handshake_bytes();
-        sys::write_all(c.fd_.get(), hs.data(), hs.size());
-        std::string got;
-        while (got.size() < 16) {
-            auto r = c.read_some(2000);
-            if (!r) return std::unexpected(r.error());
-            got += *r;
-        }
-        if (got.substr(0, 16) != hs) return std::unexpected(std::string("the running server is a different zero version"));
-        c.frames_.feed(std::string_view(got).substr(16));
         proto::Hello h;
         h.mode = proto::HelloMode::query;
         h.size = sys::tty_size(1);
@@ -218,6 +203,14 @@ int create_detached(const std::string& name, const std::vector<std::string>& com
     auto s = c->sync(&errors);
     if (!s) return fail(s.error());
     return errors ? 1 : 0;
+}
+
+int restart_server() {
+    auto path = sys::socket_path();
+    if (!path) return fail(path.error());
+    if (auto h = sys::hand_over(*path); !h) return fail(h.error());
+    std::printf("\x1b[32m✓\x1b[0m server restarted as this zero; every window and program kept\n");
+    return 0;
 }
 
 int kill_server() {

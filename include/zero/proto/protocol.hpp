@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <variant>
 #include <vector>
 
@@ -212,5 +213,31 @@ inline constexpr std::uint64_t kFingerprint =
     wire::fingerprint<ClientMsg>() * 31u ^ wire::fingerprint<ServerMsg>();
 
 static_assert(wire::Wire<ClientMsg> && wire::Wire<ServerMsg>);
+
+/// The 16 bytes each side writes first: kMagic, then kFingerprint (LE).
+[[nodiscard]] inline std::string greeting() {
+    std::string h(kMagic, sizeof kMagic);
+    const auto fp = wire::to_le(kFingerprint);
+    h.append(reinterpret_cast<const char*>(&fp), sizeof fp);
+    return h;
+}
+
+// ── hand-off ─────────────────────────────────────────────────────────────────────
+// FROZEN, unlike everything above: a client of ANY version may ask a server
+// of any version to hand its windows over to another zero binary (an
+// upgrade, `zero restart-server`). In place of the greeting it writes
+// kHandoffMagic, the binary's path length (u64 LE), and the path. The server
+// execs that binary with its shells and sockets (zero/server/handoff.hpp)
+// and the connection closes; nothing else is said.
+inline constexpr char kHandoffMagic[8] = {'z', 'e', 'r', 'o', 'h', 'o', 'f', '1'};
+inline constexpr std::size_t kHandoffPathMax = 4096;
+
+[[nodiscard]] inline std::string handoff_request(std::string_view exe) {
+    std::string r(kHandoffMagic, sizeof kHandoffMagic);
+    const auto n = wire::to_le(static_cast<std::uint64_t>(exe.size()));
+    r.append(reinterpret_cast<const char*>(&n), sizeof n);
+    r.append(exe);
+    return r;
+}
 
 }  // namespace zero::proto

@@ -59,8 +59,19 @@ bool set_pty_size(int master, proto::Size size) noexcept;
 /// Room for a burst of output in flight between server and client (1 MiB
 /// each way): fewer wakeups, and a flood never stalls on a full socket.
 void bigger_buffers(int fd) noexcept;
+/// The lock listen_unix() holds on the server's socket (-1: none), and taking
+/// one over across a hand-off (it survives exec when not close-on-exec).
+[[nodiscard]] int server_lock_fd() noexcept;
+void adopt_server_lock(int fd) noexcept;
 /// Connect, starting a server daemon first if none is listening.
 [[nodiscard]] Result<Fd> connect_or_spawn_server();
+/// A connection to the server, greeted: started if none runs; another
+/// version's asked to hand its windows over to this binary first (they and
+/// their programs stay). Ready for frames.
+[[nodiscard]] Result<Fd> connect_server();
+/// Ask the server on `path` to restart as this binary, keeping every window
+/// and program; returns once it answers as this version.
+[[nodiscard]] Result<void> hand_over(const std::string& path);
 
 // ── tty ───────────────────────────────────────────────────────────────────
 

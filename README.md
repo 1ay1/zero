@@ -372,8 +372,17 @@ zero ls                       windows and their tabs
 zero close <name>             close a window and all its tabs
 zero rename <from> <to>       rename a window
 zero ssh [user@]host [name]   remote window, auto-installs zero over the same ssh connection
-zero kill-server
+zero restart-server           restart the server as this zero: windows and running programs stay
+zero kill-server              close every window and stop the server
 ```
+
+**Upgrading keeps your windows.** When a new `zero` meets a server of
+another version, the server hands everything over to the new binary: the
+same process execs it, keeping your shells (they're its children), their
+terminals and the socket, and every attached terminal reconnects. Your
+programs never notice -- a running build, an editor, a ssh session go on.
+The hand-off format is frozen ([`server/handoff.hpp`](include/zero/server/handoff.hpp)),
+so any version can hand over to any later one.
 
 ## Design
 

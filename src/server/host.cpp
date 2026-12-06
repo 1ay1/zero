@@ -13,6 +13,8 @@
 #include <sstream>
 #include <sys/stat.h>
 #include <sys/socket.h>
+#include <fcntl.h>
+#include <sys/mman.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #if __has_include(<execinfo.h>)
@@ -68,18 +70,13 @@ void write_state(const std::string& path, const std::string& bytes) {
     std::rename(tmp.c_str(), path.c_str());  // atomic: never half a file
 }
 
-std::string handshake_bytes() {
-    std::string h(proto::kMagic, sizeof proto::kMagic);
-    const auto fp = wire::to_le(proto::kFingerprint);
-    h.append(reinterpret_cast<const char*>(&fp), sizeof fp);
-    return h;
-}
+std::string handshake_bytes() { return proto::greeting(); }
 
 }  // namespace
 
 class Host {
 public:
-    using event_type = std::variant<Accepted, FromClient, ClientGone, PtyData, PtyClosed, Foreground>;
+    using event_type = std::variant<Accepted, FromClient, ClientGone, PtyData, PtyClosed, Foreground, HandoffAsked>;
     using Cx = maya::host_context<Host>;
 
     explicit Host(Fd listen) : listen_{std::move(listen)} {}
@@ -155,6 +152,49 @@ public:
     }
 
     void handle(Persist p) { write_state(state_path(), p.bytes); }
+
+    /// A shell handed over by the zero before this one (same process,
+    /// exec'd): its terminal is ours to watch now.
+    void handle(Adopt a) {
+        sys::set_cloexec(a.fd);
+        sys::set_nonblocking(a.fd);
+        Pty& p = ptys_[a.id];
+        p.master = Fd{a.fd};
+        p.pid = a.pid;
+        watch_pty(a.id, p);
+    }
+
+    /// Hand everything over to `h.exe`: the process stays (the shells are its
+    /// children), the shells' terminals, the listening socket and its lock
+    /// cross exec; the windows go as a hand-off file in memory. Clients'
+    /// connections close: they reconnect to the zero that comes up.
+    void handle(Handoff h) {
+        for (auto& w : h.state.windows)
+            for (auto& t : w.tabs)
+                if (const auto it = ptys_.find(TabId{t.id}); it != ptys_.end()) t.fd = it->second.master.get();
+        h.state.listen_fd = listen_.get();
+        h.state.lock_fd = sys::server_lock_fd();
+        const std::string bytes = handoff::encode(h.state);
+        const int mem = ::memfd_create("zero-handoff", 0);  // (not close-on-exec: it's for the next one)
+        const bool ok = mem >= 0 && ::write(mem, bytes.data(), bytes.size()) == static_cast<ssize_t>(bytes.size()) && ::lseek(mem, 0, SEEK_SET) == 0;
+        if (!ok) {
+            std::fprintf(stderr, "zero: couldn't hand over: %s\n", std::strerror(errno));
+            if (mem >= 0) ::close(mem);
+            return;
+        }
+        std::vector<int> keep{h.state.listen_fd, h.state.lock_fd};
+        for (const auto& [_, p] : ptys_) keep.push_back(p.master.get());
+        for (const int fd : keep)
+            if (fd >= 0) ::fcntl(fd, F_SETFD, 0);
+        const std::string mem_s = std::to_string(mem);
+        std::fflush(stderr);
+        ::execl(h.exe.c_str(), h.exe.c_str(), "server", "--handoff", mem_s.c_str(), static_cast<char*>(nullptr));
+        // still here: the binary didn't run -- carry on as we were
+        std::fprintf(stderr, "zero: couldn't hand over to %s: %s\n", h.exe.c_str(), std::strerror(errno));
+        for (const int fd : keep)
+            if (fd >= 0) sys::set_cloexec(fd);
+        ::close(mem);
+    }
 
     void handle(Hangup h) {
         auto it = ptys_.find(h.id);
@@ -250,11 +290,24 @@ private:
             }
             std::string_view data{buf, static_cast<std::size_t>(n)};
             if (!c.hs_ok) {
-                const std::size_t want = 16 - c.hs.size();
-                c.hs.append(data.substr(0, want));
-                data.remove_prefix(std::min(want, data.size()));
+                // the greeting, or (frozen, any version) a hand-off request:
+                // the magic, a length, a path
+                c.hs.append(data);
+                data = {};
                 if (c.hs.size() < 16) continue;
-                if (c.hs != handshake_bytes()) { gone(cx, id); return false; }  // other version: refuse
+                if (c.hs.starts_with(std::string_view(proto::kHandoffMagic, 8))) {
+                    std::uint64_t len = 0;
+                    std::memcpy(&len, c.hs.data() + 8, 8);
+                    len = wire::to_le(len);
+                    if (len == 0 || len > proto::kHandoffPathMax) { gone(cx, id); return false; }
+                    if (c.hs.size() < 16 + len) continue;
+                    std::string exe = c.hs.substr(16, len);
+                    gone(cx, id);
+                    cx.emit(HandoffAsked{std::move(exe)});
+                    return false;
+                }
+                if (c.hs.substr(0, 16) != handshake_bytes()) { gone(cx, id); return false; }  // other version: refuse
+                data = std::string_view(c.hs).substr(16);
                 c.hs_ok = true;
             }
             c.frames.feed(data);
@@ -430,7 +483,7 @@ void crashed(int sig) {
 }
 }  // namespace
 
-int run_server(bool foreground) {
+int run_server(bool foreground, int handoff_fd) {
     std::signal(SIGPIPE, SIG_IGN);
     if (!foreground) {
 #ifdef ZERO_HAVE_BACKTRACE
@@ -443,7 +496,24 @@ int run_server(bool foreground) {
         std::fprintf(stderr, "zero: %s\n", path.error().c_str());
         return 1;
     }
-    auto fd = sys::listen_unix(*path);
+    // Handed over (an upgrade): the socket, its lock and the shells come with
+    // the process; the windows, in the hand-off file.
+    std::optional<handoff::State> taken;
+    if (handoff_fd >= 0) {
+        std::string bytes;
+        char b[65536];
+        for (ssize_t n; (n = ::read(handoff_fd, b, sizeof b)) > 0;) bytes.append(b, static_cast<std::size_t>(n));
+        ::close(handoff_fd);
+        taken = handoff::decode(bytes);
+        if (!taken) {
+            std::fprintf(stderr, "zero: the hand-off was unreadable; starting fresh\n");
+        } else {
+            sys::set_cloexec(taken->listen_fd);
+            sys::set_cloexec(taken->lock_fd);
+            sys::adopt_server_lock(taken->lock_fd);
+        }
+    }
+    auto fd = taken ? sys::Result<Fd>{Fd{taken->listen_fd}} : sys::listen_unix(*path);
     if (!fd) {
         std::fprintf(stderr, "zero: %s\n", fd.error().c_str());
         return 1;
@@ -460,13 +530,13 @@ int run_server(bool foreground) {
         ss << f.rdbuf();
         saved = ss.str();
     }
-    auto [model, start] = Server::restore(saved, now_ms());
+    auto [model, start] = taken ? Server::adopt(*taken, now_ms()) : Server::restore(saved, now_ms());
     const auto ended = [](int rc) {
         std::fprintf(stderr, "zero: server %d ended (%d)\n", static_cast<int>(::getpid()), rc);
         return rc;
     };
     if (model.windows.empty()) return ended(maya::run_on<Server>(host, std::move(opt)));
-    std::fprintf(stderr, "zero: brought back %zu window(s)\n", model.windows.size());
+    std::fprintf(stderr, taken ? "zero: took over %zu window(s)\n" : "zero: brought back %zu window(s)\n", model.windows.size());
     maya::durable<Server> d;
     d.resume = std::move(model);
     d.resume_cmd = std::move(start);

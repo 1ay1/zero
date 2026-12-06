@@ -38,12 +38,6 @@ std::int64_t now_ms() {
     return duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
 }
 
-std::string handshake_bytes() {
-    std::string h(proto::kMagic, sizeof proto::kMagic);
-    const auto fp = wire::to_le(proto::kFingerprint);
-    h.append(reinterpret_cast<const char*>(&fp), sizeof fp);
-    return h;
-}
 
 void send_frame(int fd, const proto::ClientMsg& m) {
     std::string f;
@@ -51,21 +45,6 @@ void send_frame(int fd, const proto::ClientMsg& m) {
     sys::write_all(fd, f.data(), f.size());
 }
 
-/// Blocking: read and verify the server's 16-byte greeting.
-std::expected<void, std::string> expect_handshake(int fd) {
-    std::string got;
-    char buf[16];
-    while (got.size() < 16) {
-        const ssize_t n = ::read(fd, buf, 16 - got.size());
-        if (n <= 0) return std::unexpected(std::string("server closed the connection"));
-        got.append(buf, static_cast<std::size_t>(n));
-    }
-    if (got.compare(0, 8, std::string(proto::kMagic, 8)) != 0) return std::unexpected(std::string("not a zero server"));
-    if (got != handshake_bytes())
-        return std::unexpected(std::string("the running server is a different version of zero; "
-                                           "run `zero kill-server` (its windows will close) or finish them first"));
-    return {};
-}
 
 }  // namespace
 
@@ -330,18 +309,10 @@ int attach(const AttachOptions& opt) {
                      inside);
         return 1;
     }
-    auto sock = sys::connect_or_spawn_server();
+    auto sock = sys::connect_server();  // (a server of another version hands over to this one: windows kept)
     if (!sock) {
         std::fprintf(stderr, "zero: %s\n", sock.error().c_str());
         return 1;
-    }
-    {
-        const std::string hs = handshake_bytes();
-        sys::write_all(sock->get(), hs.data(), hs.size());
-        if (auto ok = expect_handshake(sock->get()); !ok) {
-            std::fprintf(stderr, "zero: %s\n", ok.error().c_str());
-            return 1;
-        }
     }
 
     // The terminal is maya's: raw, rescued on a crash, handed back clean.

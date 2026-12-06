@@ -139,6 +139,30 @@ std::string transcript(const toe::term::Model& m, int max_lines) {
     return out;
 }
 
+std::string rebuild(const toe::term::Model& m) {
+    const Screen& s = m.screen;
+    const int rows = s.size().rows;
+    std::string out;
+    if (!s.on_alt_screen()) {
+        // history and screen as lines: they scroll into the new model's
+        // history as they did into this one's
+        toe::term::paint_lines(out, s, 0, s.viewport_to_abs(0) + rows);
+    } else {
+        // a full-screen program: its screen (the main screen it covers, and
+        // that screen's history, stay parked in this model -- not carried)
+        out += "\x1b[?1049h";
+        toe::term::paint_rows(out, s, 0, rows - 1);
+    }
+    const auto st = s.cursor_state();
+    if (st.top != 0 || st.bottom != rows - 1) {
+        out += "\x1b[" + std::to_string(st.top + 1) + ";" + std::to_string(st.bottom + 1) + "r";
+    }
+    toe::term::paint_modes(out, s);
+    toe::term::paint_cursor_state(out, s);
+    if (!m.title.empty()) out += "\x1b]2;" + m.title + "\x1b\\";
+    return out;
+}
+
 std::string render_viewport(const toe::term::Model& m, proto::Size size) {
     std::string out;
     out.reserve(static_cast<std::size_t>(size.cols) * size.rows * 2 + 256);

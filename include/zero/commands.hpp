@@ -56,11 +56,14 @@ struct [[= doc("close every window and stop the server")]] kill_server {};
 
 struct [[= doc("run the server (normally started for you)")]] server {
     [[= doc("stay in the foreground, log to stderr"), = flag('f')]] bool foreground = false;
+    [[= doc("(internal) take over from the server that exec'd this one")]] int handoff = -1;
 };
+
+struct [[= doc("restart the server as this zero (an upgrade): windows and running programs stay")]] restart_server {};
 
 struct [[= doc("show the version")]] version {};
 struct [[= doc("show this help"), = alias("-h"), = alias("--help")]] help {};
 
-using Command = std::variant<open, new_, list, close, rename, ssh, kill_server, server, version, help>;
+using Command = std::variant<open, new_, list, close, rename, ssh, kill_server, restart_server, server, version, help>;
 
 }  // namespace zero::commands

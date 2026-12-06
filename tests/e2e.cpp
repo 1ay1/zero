@@ -2471,6 +2471,51 @@ int main() {
     }
 
     {
+        section("zero restart-server (an upgrade): the server restarts as this zero, and every window keeps its own running shell");
+        Term w({zero_bin(), "open", "live"}, 100, 30);
+        EXPECT(w.wait_text("$"), "no prompt");
+        // things only the same shell still has: a variable, a folder, its pid
+        w.type("KEEP_ME=still-here; mkdir -p kept && cd kept; echo PID-$$\r");
+        EXPECT(w.until([&] { return w.screen_has("PID-") && w.count_rows("PID-") >= 2; }), "no output");
+        const int r0 = w.find_row("PID-") + 1;  // the echo's line, not the command's
+        const std::string pid_line = w.row(r0 < w.rows() && w.row(r0).starts_with("PID-") ? r0 : r0 - 1);
+        // a second tab, split: its panes come along too
+        w.type(kPrefix);
+        w.type("c");
+        EXPECT(w.until([&] { return w.bar().find("2 ") != std::string::npos; }), "no second tab");
+        w.drain(300);
+        w.type(kPrefix);
+        w.type("|");
+        EXPECT(w.until([&] { return w.on_alt() && w.bar().find("⊞2") != std::string::npos; }), "no split");
+        w.drain(300);
+        w.type(kPrefix);
+        w.type("p");
+        EXPECT(w.until([&] { return !w.on_alt() && w.screen_has("PID-"); }), "back on the first tab: inline");
+        w.drain(300);
+
+        std::string out;
+        run_zero({"restart-server"}, &out);
+        EXPECT(out.find("server restarted") != std::string::npos, "restart-server said: %s", out.c_str());
+        // the terminal reattaches by itself, to the same window and tab
+        EXPECT(w.until([&] { return w.bar().find("⚡ live") != std::string::npos && w.screen_has("PID-"); }, 8000),
+               "the window didn't come back: '%s'", w.bar().c_str());
+        w.drain(500);
+        w.type("echo VAR=$KEEP_ME DIR=$(basename $PWD) PID-$$\r");
+        EXPECT(w.until([&] { return w.screen_has("VAR=still-here DIR=kept " + pid_line); }),
+               "not the same shell after the restart (wanted 'VAR=still-here DIR=kept %s')", pid_line.c_str());
+        EXPECT(!w.screen_has("zero restarted"), "it started new shells (the crash path), not kept the running ones");
+        EXPECT(w.bar().find("2 ") != std::string::npos, "the second tab is gone: '%s'", w.bar().c_str());
+        w.type(kPrefix);
+        w.type("n");
+        EXPECT(w.until([&] { return w.on_alt() && w.bar().find("⊞2") != std::string::npos; }), "the split tab didn't keep its panes");
+        if (std::getenv("ZERO_E2E_DEBUG")) w.dump();
+        w.type(kPrefix);
+        w.type("d");
+        EXPECT(w.until([&] { return w.exited(); }), "detach should end it");
+        run_zero({"close", "live"});
+    }
+
+    {
         section("the server dies (kill -9): `zero` brings every window back, output and folder");
         {
             Term w({zero_bin(), "open", "keep"});

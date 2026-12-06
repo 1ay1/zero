@@ -567,7 +567,7 @@ void select_tab(Model& m, Window& w, Tab& t, Fx& fx) {
 }
 
 Tab& create_tab(Model& m, Window& w, proto::Size size, std::string cwd, std::vector<std::string> command,
-                const Client& who, std::int64_t now, Fx& fx, bool listed = true) {
+                const Client& who, std::int64_t now, Fx& fx, bool listed = true, const Server::Adopted* live = nullptr) {
     const TabId id{m.next_tab++};
     if (size.cols < 2 || size.rows < 2) size = {80, 24};
     toe::term::Config cfg;
@@ -597,7 +597,12 @@ Tab& create_tab(Model& m, Window& w, proto::Size size, std::string cwd, std::vec
     // THAT terminal: its TERM, not an emulator's lowest common denominator.
     spec.env.push_back("TERM=" + (who.term.empty() ? std::string("xterm-256color") : who.term));
     if (!who.colorterm.empty()) spec.env.push_back("COLORTERM=" + who.colorterm);
-    fx.cmds.emplace_back(Spawn{id, std::move(spec)});
+    if (live) {  // handed over: its shell is running already, on this terminal
+        t.pid = live->pid;
+        fx.cmds.emplace_back(Adopt{id, live->fd, live->pid});
+    } else {
+        fx.cmds.emplace_back(Spawn{id, std::move(spec)});
+    }
     // a new tab opens right after the one you're on (as browsers do)
     if (listed) {
         auto where_ = std::ranges::find(w.tabs, w.active);
@@ -1476,7 +1481,11 @@ Cmd Server::update(Model& m, Push) {
 constexpr int kSavedLines = 2000;   // per tab
 constexpr std::uint32_t kScreenEvery = 10;  // seconds between screen-only saves
 
-std::string Server::save(const Model& m, std::int64_t now_ms) {
+namespace {
+/// The model as saved state; `order` gets each saved tab's id, in the order
+/// they're saved (window by window), and `full` paints each tab whole
+/// (rebuild: modes, cursor, the alternate screen) instead of as lines.
+proto::Saved saved_state(const Server::Model& m, std::int64_t now_ms, std::vector<TabId>* order = nullptr, bool full = false) {
     proto::Saved st;
     st.saved_ms = now_ms;
     for (const auto& [wid, w] : m.windows) {
@@ -1498,7 +1507,8 @@ std::string Server::save(const Model& m, std::int64_t now_ms) {
                 if (stab.cwd.empty()) stab.cwd = tab_cwd(x);
                 stab.command = x.command;
                 stab.size = x.size;
-                stab.screen = term::transcript(*x.term, kSavedLines);
+                stab.screen = full ? term::rebuild(*x.term) : term::transcript(*x.term, kSavedLines);
+                if (order) order->push_back(x.id);
                 return stab;
             };
             const std::int32_t at = static_cast<std::int32_t>(sw.tabs.size());
@@ -1531,6 +1541,51 @@ std::string Server::save(const Model& m, std::int64_t now_ms) {
         }
         if (!sw.tabs.empty()) st.windows.push_back(std::move(sw));
     }
+    return st;
+}
+}  // namespace
+
+handoff::State Server::handoff(const Model& m) {
+    std::vector<TabId> order;
+    const proto::Saved st = saved_state(m, 0, &order, true);
+    handoff::State h;
+    std::size_t nth = 0;
+    for (const auto& sw : st.windows) {
+        handoff::Window& w = h.windows.emplace_back();
+        w.name = sw.name;
+        w.term = sw.term;
+        w.colorterm = sw.colorterm;
+        w.active = sw.active;
+        for (const auto& stab : sw.tabs) {
+            handoff::Tab& t = w.tabs.emplace_back();
+            t.saved = stab;
+            const TabId id = order[nth++];
+            t.id = id.v;
+            if (const auto it = m.tabs.find(id); it != m.tabs.end()) t.pid = it->second.pid;
+        }
+    }
+    return h;
+}
+
+std::pair<Server::Model, Server::Cmd> Server::adopt(const handoff::State& h, std::int64_t now_ms) {
+    proto::Saved st;
+    std::vector<Adopted> live;
+    for (const auto& w : h.windows) {
+        proto::SavedWindow& sw = st.windows.emplace_back();
+        sw.name = w.name;
+        sw.term = w.term;
+        sw.colorterm = w.colorterm;
+        sw.active = w.active;
+        for (const auto& t : w.tabs) {
+            sw.tabs.push_back(t.saved);
+            live.push_back({t.fd, t.pid});
+        }
+    }
+    return from_saved(st, live, now_ms);
+}
+
+std::string Server::save(const Model& m, std::int64_t now_ms) {
+    const proto::Saved st = saved_state(m, now_ms);
     std::string out(proto::kSavedMagic, sizeof proto::kSavedMagic);
     const auto fp = wire::to_le(proto::kSavedFingerprint);
     out.append(reinterpret_cast<const char*>(&fp), sizeof fp);
@@ -1548,9 +1603,13 @@ std::pair<Server::Model, Server::Cmd> Server::restore(std::string_view bytes, st
     fr.feed(bytes.substr(16));
     auto got = fr.next();
     if (!got || !*got) return {std::move(m), Cmd::none()};
-    const proto::Saved& st = **got;
+    return from_saved(**got, {}, now_ms);
+}
 
+std::pair<Server::Model, Server::Cmd> Server::from_saved(const proto::Saved& st, const std::vector<Adopted>& adopted, std::int64_t now_ms) {
+    Model m;
     Fx fx;
+    std::size_t nth = 0;  // which saved tab, counting across windows (adopted[nth])
     for (const auto& sw : st.windows) {
         if (sw.tabs.empty()) continue;
         Window& w = create_window(m, sw.name, sw.tabs.front().cwd, now_ms);
@@ -1563,13 +1622,15 @@ std::pair<Server::Model, Server::Cmd> Server::restore(std::string_view bytes, st
         for (std::size_t k = 0; k < sw.tabs.size(); ++k) {
             const auto& stab = sw.tabs[k];
             const bool pane = stab.pane_of >= 0 && stab.pane_of < static_cast<std::int32_t>(made.size());
-            Tab& t = create_tab(m, w, stab.size, stab.cwd, stab.command, who, now_ms, fx, !pane);
+            const Adopted* live = nth < adopted.size() && adopted[nth].fd >= 0 ? &adopted[nth] : nullptr;
+            ++nth;
+            Tab& t = create_tab(m, w, stab.size, stab.cwd, stab.command, who, now_ms, fx, !pane, live);
             t.name = stab.name;
             if (pane) t.split_of = made[static_cast<std::size_t>(stab.pane_of)];
-            // its old output, then a quiet line saying what happened; the
-            // new shell's prompt comes up under it
             (void)toe::term::feed_output(*t.term, stab.screen);
-            (void)toe::term::feed_output(*t.term, "\x1b[2m── zero restarted · a new shell, same folder ──\x1b[0m\r\n");
+            // a new shell: its old output, then a quiet line saying what
+            // happened, its prompt under it. Handed over: the same shell, as it was.
+            if (!live) (void)toe::term::feed_output(*t.term, "\x1b[2m── zero restarted · a new shell, same folder ──\x1b[0m\r\n");
             made.push_back(t.id);
             if (!pane) {
                 if (k <= sw.active) active_at = static_cast<std::uint32_t>(order.size());
@@ -1643,6 +1704,11 @@ std::pair<Server::Model, Server::Cmd> Server::restore(std::string_view bytes, st
     m.dirty = false;
     m.layout_dirty = false;
     return {std::move(m), fx.done()};
+}
+
+Cmd Server::update(Model& m, HandoffAsked h) {
+    std::fprintf(stderr, "zero: handing %zu window(s) over to %s\n", m.windows.size(), h.exe.c_str());
+    return Handoff{std::move(h.exe), handoff(m)};
 }
 
 Cmd Server::update(Model& m, SaveTick) {

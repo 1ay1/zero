@@ -8,6 +8,8 @@ add_executable(zero_tests
     ui_test.cpp
     config_test.cpp
     theme_test.cpp
+    handoff_test.cpp
+    ${PROJECT_SOURCE_DIR}/src/server/handoff.cpp
     ${PROJECT_SOURCE_DIR}/src/client/keys.cpp
     ${PROJECT_SOURCE_DIR}/src/client/outer.cpp
     ${PROJECT_SOURCE_DIR}/src/client/settings.cpp

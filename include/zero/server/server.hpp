@@ -25,6 +25,7 @@
 
 #include "zero/core/id.hpp"
 #include "zero/proto/protocol.hpp"
+#include "zero/server/handoff.hpp"
 #include "zero/sys/sys.hpp"
 #include "zero/term/snapshot.hpp"
 
@@ -38,6 +39,7 @@ namespace zero::server {
 struct Accepted   { ClientId id; std::int64_t now_ms = 0; };
 struct FromClient { ClientId id; proto::ClientMsg msg; std::int64_t now_ms = 0; };
 struct ClientGone { ClientId id; };
+struct HandoffAsked { std::string exe; };  // a client asks: hand everything over to that zero binary
 struct PtyData    { TabId id; std::string bytes; std::int64_t now_ms = 0; };
 struct PtyClosed  { TabId id; };
 struct Spawned    { TabId id; pid_t pid = -1; };
@@ -56,8 +58,12 @@ struct ToPty      { TabId id; std::string bytes; };
 struct SizePty    { TabId id; proto::Size size; };
 struct Spawn      { TabId id; sys::SpawnSpec spec; };
 struct Hangup     { TabId id; };
+struct Adopt      { TabId id; int fd = -1; pid_t pid = -1; };
+struct Handoff    { std::string exe; handoff::State state; };  // exec `exe` with these windows (the host adds each tab's terminal)  // a shell handed over (zero/server/handoff.hpp): watch its terminal
 struct Persist    { std::string bytes; };  // write the saved state (atomically)
 
+using adopt_pty   = maya::pure_fx<Adopt, "adopt_pty">;
+using hand_off    = maya::pure_fx<Handoff, "hand_off">;
 using to_client   = maya::pure_fx<ToClient, "to_client">;
 using drop_client = maya::pure_fx<DropClient, "drop_client">;
 using to_pty      = maya::pure_fx<ToPty, "to_pty">;
@@ -156,9 +162,9 @@ struct Server {
     };
 
     using Msg = std::variant<Accepted, FromClient, ClientGone, PtyData, PtyClosed, Spawned, SpawnFailed,
-                             Foreground, Tick, Push, SaveTick>;
+                             Foreground, Tick, Push, SaveTick, HandoffAsked>;
     // jaal wants the effect row sorted by name (one canonical type per set).
-    using Cmd = maya::Cmd<Msg, drop_client, hangup, persist, size_pty, spawn, to_client, to_pty>;
+    using Cmd = maya::Cmd<Msg, adopt_pty, drop_client, hand_off, hangup, persist, size_pty, spawn, to_client, to_pty>;
     using Sub = maya::Sub<Msg>;
 
     static Cmd update(Model&, Accepted);
@@ -172,11 +178,23 @@ struct Server {
     static Cmd update(Model&, Tick);
     static Cmd update(Model&, Push);
     static Cmd update(Model&, SaveTick);
+    static Cmd update(Model&, HandoffAsked);
 
     /// The saved state of `m` (its windows, tabs, folders and recent output).
     [[nodiscard]] static std::string save(const Model& m, std::int64_t now_ms);
     /// A model rebuilt from saved state, and the shells to start for it.
     [[nodiscard]] static std::pair<Model, Cmd> restore(std::string_view saved, std::int64_t now_ms);
+
+    /// A shell handed over: its terminal's master side, its pid.
+    struct Adopted { int fd = -1; pid_t pid = -1; };
+    /// The model as a hand-off, each tab painted whole (its terminal's fd is
+    /// the host's to fill in: handoff::Tab::id says which tab).
+    [[nodiscard]] static handoff::State handoff(const Model& m);
+    /// A model taken over from a hand-off: the same shells (Adopt, not Spawn).
+    [[nodiscard]] static std::pair<Model, Cmd> adopt(const handoff::State& h, std::int64_t now_ms);
+    /// Saved state into a model; tab k (counting across windows) adopts
+    /// `adopted[k]` when it holds a terminal, else starts a new shell.
+    [[nodiscard]] static std::pair<Model, Cmd> from_saved(const proto::Saved& st, const std::vector<Adopted>& adopted, std::int64_t now_ms);
 
     static Sub subscribe(const Model&);
     static auto subs_key(const Model& m) {
@@ -194,6 +212,8 @@ struct Server {
 };
 
 /// Run the server on the default socket until the last tab closes.
-int run_server(bool foreground);
+/// Run the server. `handoff_fd` >= 0: take over from the zero that exec'd
+/// this one (its windows, shells and socket; zero/server/handoff.hpp).
+int run_server(bool foreground, int handoff_fd = -1);
 
 }  // namespace zero::server
