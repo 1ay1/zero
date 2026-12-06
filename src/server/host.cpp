@@ -462,23 +462,36 @@ private:
         sys::lat("s.pty");
         // Drain up to 1 MiB per wake: one big fold beats many small ones, and
         // the cap keeps a firehose from starving keystrokes.
-        // Read straight into what's handed on (no copy through a scratch
-        // buffer: at a flood that copy was every byte, once more).
+        // A wake starts in buf_ (allocated once): an echo is a byte or a few,
+        // and a fresh 64 KiB string per wake cost ~6 us of a keystroke's
+        // echo (measured). Past buf_, a flood reads straight into what's
+        // handed on (no copy of every byte).
+        // (no stopping at a short read: a pty hands over a few KB per read,
+        // and draining it all here is what batches a flood into one fold)
         std::string data;
         bool closed = false;
-        constexpr std::size_t kCap = 1u << 20, kChunk = 64u << 10;
-        while (data.size() < kCap) {
+        const int fd = it->second.master.get();
+        const auto done = [&](ssize_t n) {  // after a read that returned n: stop?
+            if (n > 0) return false;
+            if (n < 0 && errno == EINTR) return false;
+            if (!(n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))) closed = true;  // EIO: the tab is over
+            return true;
+        };
+        constexpr std::size_t kCap = 1u << 20, kChunk = 64u << 10, kSmall = 16u << 10;
+        std::size_t small = 0;  // bytes in buf_
+        bool more = true;
+        while (more && small < kSmall) {
+            const ssize_t n = ::read(fd, buf_.get() + small, kSmall - small);
+            if (n > 0) small += static_cast<std::size_t>(n);
+            more = !done(n);
+        }
+        data.assign(buf_.get(), small);
+        while (more && data.size() < kCap) {
             const std::size_t at = data.size();
             data.resize_and_overwrite(at + kChunk, [](char*, std::size_t n) { return n; });
-            const ssize_t n = ::read(it->second.master.get(), data.data() + at, kChunk);
+            const ssize_t n = ::read(fd, data.data() + at, kChunk);
             data.resize(at + static_cast<std::size_t>(std::max<ssize_t>(n, 0)));
-            // (no stopping at a short read: a pty hands over a few KB per read,
-            // and draining it all here is what batches a flood into one fold)
-            if (n > 0) continue;
-            if (n < 0 && errno == EINTR) continue;
-            if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) break;
-            closed = true;  // EIO: every slave fd is closed, the tab is over
-            break;
+            more = !done(n);
         }
         // The foreground job (and where it is) changes when a command starts
         // or ends: cheap to sample per read burst, no shell integration needed.
