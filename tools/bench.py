@@ -103,7 +103,8 @@ def main():
             "PS1": "$ ", "ENV": "", "LANG": "C.UTF-8"}
     tools = {
         "plain": (["/bin/sh"], base),
-        "zero": ([ZERO, "open", "bench"], dict(base, ZERO_SOCKET=os.path.join(tmp, "zsock"), ZERO_STATE="")),
+        "zero": ([ZERO, "open", "bench"], dict(base, **{k: v for k, v in os.environ.items() if k.startswith("ZERO_") and k != "ZERO_BIN"},
+                                               ZERO_SOCKET=os.path.join(tmp, "zsock"), ZERO_STATE="")),
         "tmux": (["tmux", "-L", "zero-bench-" + str(os.getpid()), "-f", "/dev/null", "new-session", "/bin/sh"], base),
     }
     print(f"{size / 2**20:.0f} MB of build-log output, {COLS}x{ROWS}, {keys} keystrokes\n")

@@ -145,6 +145,48 @@ public:
         if (it->second.pending() == 0) conns_.erase(it);
     }
 
+    /// The tab's shell's terminal to a client, with the frame that says so
+    /// (SCM_RIGHTS rides with its first byte). Only when nothing is queued
+    /// for that shell (the client's earlier keys must reach it first) nor for
+    /// that client (the frame must go out in order); else the frame goes alone
+    /// -- refused, and the client keeps sending its keys through us.
+    void handle(GiveInput g) {
+        const auto ct = conns_.find(g.client);
+        if (ct == conns_.end()) return;
+        Conn& c = ct->second;
+        const auto pt = ptys_.find(g.tab);
+        if (pt == ptys_.end() || c.pending() > 0 || !pt->second.out.empty() || pt->second.paused) {
+            c.out.append(g.frame);  // the answer, without the terminal: refused
+            flush(c);
+            return;
+        }
+        int fd = pt->second.master.get();
+        iovec iov{g.frame.data(), g.frame.size()};
+        alignas(cmsghdr) char ctl[CMSG_SPACE(sizeof(int))]{};
+        msghdr mh{};
+        mh.msg_iov = &iov;
+        mh.msg_iovlen = 1;
+        mh.msg_control = ctl;
+        mh.msg_controllen = sizeof ctl;
+        cmsghdr* cm = CMSG_FIRSTHDR(&mh);
+        cm->cmsg_level = SOL_SOCKET;
+        cm->cmsg_type = SCM_RIGHTS;
+        cm->cmsg_len = CMSG_LEN(sizeof(int));
+        std::memcpy(CMSG_DATA(cm), &fd, sizeof fd);
+        ssize_t n;
+        do n = ::sendmsg(c.fd.get(), &mh, sys::kSendFlags);
+        while (n < 0 && errno == EINTR);
+        if (n <= 0) {  // nothing went: answer without the terminal
+            c.out.append(g.frame);
+            flush(c);
+            return;
+        }
+        if (static_cast<std::size_t>(n) < g.frame.size()) {  // the rest of the frame, as any bytes
+            c.out.append(g.frame, static_cast<std::size_t>(n));
+            flush(c);
+        }
+    }
+
     void handle(ToPty t) {
         auto it = ptys_.find(t.id);
         if (it == ptys_.end()) return;

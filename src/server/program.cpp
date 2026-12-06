@@ -897,6 +897,25 @@ struct OnClient {
         open_window(*w);
     }
 
+    void operator()(const proto::WantDirect& w) {
+        // Always answered (the client holds its keys until it is): with the
+        // shell's terminal when granted, without it when not. One pane only --
+        // a split tab's keys go to the focused pane, which is the server's call.
+        std::string f;
+        wire::append_frame(f, proto::ServerMsg{proto::DirectInput{w.tab}});
+        Tab* t = current();
+        if (!t || t->id.v != w.tab || is_split(*t)) {
+            fx.cmds.emplace_back(ToClient{c.id, c.tab, std::move(f), {}});  // refused
+            return;
+        }
+        make_active(m, c, *t, fx);
+        fx.cmds.emplace_back(GiveInput{c.id, t->id, std::move(f)});
+    }
+
+    void operator()(const proto::Typed&) {
+        if (Tab* t = current()) make_active(m, c, *t, fx);
+    }
+
     void operator()(const proto::Input& in) {
         Tab* t = current();
         if (!t || in.bytes.empty()) return;
@@ -1310,7 +1329,8 @@ Cmd Server::update(Model& m, FromClient f) {
         !std::holds_alternative<proto::List>(f.msg) && !std::holds_alternative<proto::Redraw>(f.msg) &&
         !std::holds_alternative<proto::Watch>(f.msg) && !std::holds_alternative<proto::Scroll>(f.msg) &&
         !std::holds_alternative<proto::SetMode>(f.msg) && !std::holds_alternative<proto::PaneMouse>(f.msg) &&
-        !std::holds_alternative<proto::ResizePane>(f.msg))
+        !std::holds_alternative<proto::ResizePane>(f.msg) && !std::holds_alternative<proto::WantDirect>(f.msg) &&
+        !std::holds_alternative<proto::Typed>(f.msg))
         m.dirty = m.layout_dirty = true;
     return fx.done();
 }

@@ -2471,6 +2471,71 @@ int main() {
     }
 
     {
+        // Direct input: a tab of one pane gets its keys straight from the
+        // client (the server hands its shell's terminal over). Order is the
+        // whole point: nothing may be reordered, whatever happens around it.
+        section("direct input: keys go straight to a one-pane tab's shell, in order, across switches, splits and a full input");
+        Term d({zero_bin(), "open", "direct"}, 100, 30);
+        EXPECT(d.wait_text("$"), "no prompt");
+        d.drain(300);
+        // typed fast, as one stream: arrives whole and in order
+        std::string burst;
+        for (int i = 0; i < 40; ++i) burst += static_cast<char>('a' + i % 26);
+        d.type("echo ORDER-" + burst + "\r");
+        EXPECT(d.until([&] { return d.count_rows("ORDER-" + burst) >= 2; }), "a fast burst of keys didn't arrive in order");
+        // a big paste: more than a terminal's input holds at once -- the rest goes through the server, after
+        std::string big = "echo ";
+        for (int i = 0; i < 400; ++i) big += "x" + std::to_string(i % 10);
+        d.type("cat > /dev/null; echo PASTE-DONE\r");
+        d.drain(200);
+        d.type(big + "\r\x04");
+        EXPECT(d.until([&] { return d.screen_has("PASTE-DONE"); }, 6000), "a big paste didn't all arrive");
+        {  // a shell that isn't reading: its input fills, the rest goes through the server -- after, never before
+            d.type("stty -icanon -echo; sleep 1; head -c 42000 > ord.txt; stty sane; seq -f %05g 0 6999 | cmp - ord.txt && echo SAME-ORDER\r");
+            d.drain(150);
+            std::string seq;
+            for (int i = 0; i < 7000; ++i) {
+                char b[8];
+                std::snprintf(b, sizeof b, "%05d\n", i);
+                seq += b;
+            }
+            d.type(seq);
+            EXPECT(d.until([&] { return d.screen_has("SAME-ORDER"); }, 15000), "42 KB typed at a shell not reading came out of order, or short");
+        }
+        // switch away and back, split and join: keys follow the tab shown, every time
+        d.type(kPrefix);
+        d.type("c");
+        EXPECT(d.until([&] { return d.bar().find("2 ") != std::string::npos; }), "no second tab");
+        d.drain(200);
+        d.type("echo IN-TWO\r");
+        EXPECT(d.until([&] { return d.count_rows("IN-TWO") >= 2; }), "keys didn't follow to the new tab");
+        d.type(kPrefix);
+        d.type("|");
+        EXPECT(d.until([&] { return d.on_alt() && d.bar().find("⊞2") != std::string::npos; }), "no split");
+        d.drain(300);
+        d.type("echo IN-PANE\r");
+        EXPECT(d.until([&] { const int r = d.find_row("IN-PANE"); return r >= 0 && d.column_of(r, "IN-PANE") > 40; }),
+               "split, keys didn't go to the new (focused) pane");
+        d.type(kPrefix);
+        d.type("x");
+        EXPECT(d.until([&] { return !d.on_alt(); }), "didn't join");
+        d.drain(300);
+        d.type("echo AFTER-JOIN\r");
+        EXPECT(d.until([&] { return d.count_rows("AFTER-JOIN") >= 2; }), "joined again, keys didn't reach the shell");
+        d.type(kPrefix);
+        d.type("p");
+        EXPECT(d.until([&] { return d.screen_has("ORDER-") || d.screen_has("PASTE-DONE"); }), "back on the first tab");
+        d.drain(200);
+        d.type("echo BACK-IN-ONE\r");
+        EXPECT(d.until([&] { return d.count_rows("BACK-IN-ONE") >= 2; }), "back on the first tab, keys didn't reach its shell");
+        if (std::getenv("ZERO_E2E_DEBUG")) d.dump();
+        d.type(kPrefix);
+        d.type("d");
+        EXPECT(d.until([&] { return d.exited(); }), "detach should end it");
+        run_zero({"close", "direct"});
+    }
+
+    {
         section("zero restart-server (an upgrade): the server restarts as this zero, and every window keeps its own running shell");
         Term w({zero_bin(), "open", "live"}, 100, 30);
         EXPECT(w.wait_text("$"), "no prompt");

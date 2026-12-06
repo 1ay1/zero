@@ -59,10 +59,15 @@ struct SizePty    { TabId id; proto::Size size; };
 struct Spawn      { TabId id; sys::SpawnSpec spec; };
 struct Hangup     { TabId id; };
 struct Adopt      { TabId id; int fd = -1; pid_t pid = -1; };
+/// Hand client `client` tab `tab`'s terminal with `frame` (DirectInput) -- if
+/// nothing is still queued for that shell or that client (or it'd reorder):
+/// otherwise nothing, and it goes on through the server.
+struct GiveInput  { ClientId client; TabId tab; std::string frame; };
 struct Handoff    { std::string exe; handoff::State state; };  // exec `exe` with these windows (the host adds each tab's terminal)  // a shell handed over (zero/server/handoff.hpp): watch its terminal
 struct Persist    { std::string bytes; };  // write the saved state (atomically)
 
 using adopt_pty   = maya::pure_fx<Adopt, "adopt_pty">;
+using give_input  = maya::pure_fx<GiveInput, "give_input">;
 using hand_off    = maya::pure_fx<Handoff, "hand_off">;
 using to_client   = maya::pure_fx<ToClient, "to_client">;
 using drop_client = maya::pure_fx<DropClient, "drop_client">;
@@ -164,7 +169,7 @@ struct Server {
     using Msg = std::variant<Accepted, FromClient, ClientGone, PtyData, PtyClosed, Spawned, SpawnFailed,
                              Foreground, Tick, Push, SaveTick, HandoffAsked>;
     // jaal wants the effect row sorted by name (one canonical type per set).
-    using Cmd = maya::Cmd<Msg, adopt_pty, drop_client, hand_off, hangup, persist, size_pty, spawn, to_client, to_pty>;
+    using Cmd = maya::Cmd<Msg, adopt_pty, drop_client, give_input, hand_off, hangup, persist, size_pty, spawn, to_client, to_pty>;
     using Sub = maya::Sub<Msg>;
 
     static Cmd update(Model&, Accepted);

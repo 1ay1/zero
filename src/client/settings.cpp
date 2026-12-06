@@ -203,7 +203,12 @@ std::uint64_t config_stamp() {
     const std::string text = read_file(Settings::path(), ok);
     std::uint64_t h = 1469598103934665603ull;
     for (const unsigned char ch : text) h = (h ^ ch) * 1099511628211ull;
-    return h ^ (static_cast<std::uint64_t>(st.st_mtim.tv_sec) * 1'000'000'000ull + static_cast<std::uint64_t>(st.st_mtim.tv_nsec));
+#if defined(__APPLE__)
+    const timespec mt = st.st_mtimespec;
+#else
+    const timespec mt = st.st_mtim;
+#endif
+    return h ^ (static_cast<std::uint64_t>(mt.tv_sec) * 1'000'000'000ull + static_cast<std::uint64_t>(mt.tv_nsec));
 }
 
 Settings Settings::parse(std::string_view text, const Settings& base, Report* report) {

@@ -49,6 +49,14 @@ struct Hello {
     std::vector<std::string> command;  // for a created window's first tab; empty = login shell
 };
 struct Input   { std::string bytes; };
+/// Direct input. A tab of one pane: may this terminal write its keys straight
+/// to the tab's shell? The server answers DirectInput, carrying the shell's
+/// terminal (SCM_RIGHTS), once every Input this client sent before has reached
+/// the shell -- so nothing is ever reordered. One less hop per keystroke.
+struct WantDirect { std::uint32_t tab = 0; };
+/// Keys went straight to the shell: this terminal is the one in charge of the
+/// tab's size (what an Input says too). At most a couple a second.
+struct Typed   {};
 struct Resize  { Size size{}; };
 struct SelectTab { std::uint32_t tab = 0; };            // a tab of my window
 struct NewTab    { std::string cwd; std::vector<std::string> command; };  // in my window; empty cwd: the current tab's
@@ -80,7 +88,7 @@ struct Scroll  { std::int32_t offset = 0; std::uint16_t rows = 0; std::string fi
 
 using ClientMsg = std::variant<Hello, Input, Resize, SelectTab, NewTab, NewWindow, Open, Rename, Close, Cycle,
                                Detach, List, Redraw, Shutdown, Watch, MoveTab, SetMode, Scroll, Split, FocusPane,
-                               ClosePane, ZoomPane, PaneMouse, ResizePane>;
+                               ClosePane, ZoomPane, PaneMouse, ResizePane, WantDirect, Typed>;
 
 // ── server → client ───────────────────────────────────────────────────────
 
@@ -148,6 +156,9 @@ struct Attached {
 /// The tab this terminal shows was split into panes, or joined back into one:
 /// panes take the whole window (fullscreen), one pane is inline again.
 struct TabShape { std::uint32_t tab = 0; bool split = false; };
+/// Granted (see WantDirect): the tab's shell's terminal rides with this frame
+/// as a file descriptor. Stop using it the moment the tab shown changes or splits.
+struct DirectInput { std::uint32_t tab = 0; };
 struct Output   { std::string bytes; };  // write these to the terminal, verbatim
 struct Windows  { std::vector<WindowInfo> list; };
 enum class Level : std::uint8_t { info, success, warning, error };
@@ -174,7 +185,7 @@ struct Wheel { std::int32_t delta = 0; };
 /// shift): select there, within the pane's rectangle (0-based, in the tab's area).
 struct PaneSelect { std::int32_t x = 0, y = 0, w = 0, h = 0; std::uint32_t seq = 0; };
 
-using ServerMsg = std::variant<Attached, Output, Windows, Notice, Bye, HistoryView, Wheel, PaneSelect, TabShape>;
+using ServerMsg = std::variant<Attached, Output, Windows, Notice, Bye, HistoryView, Wheel, PaneSelect, TabShape, DirectInput>;
 
 // ── saved state ───────────────────────────────────────────────────────────
 // What survives the server: written as it changes, read when it starts, so

@@ -11,6 +11,8 @@
 #include <cstring>
 #include <poll.h>
 #include <map>
+#include <sys/uio.h>
+#include <deque>
 #include <memory>
 #include <sys/wait.h>
 #include <fcntl.h>
@@ -77,6 +79,10 @@ public:
 
     explicit Zero(Fd sock) : sock_{std::move(sock)} {}
     Zero(Zero&&) = default;
+    Zero& operator=(Zero&&) = delete;
+    ~Zero() {
+        for (const int fd : fds_) ::close(fd);  // (received, never claimed)
+    }
 
     template <class Cx>
     void attach(Cx& cx) {
@@ -99,7 +105,7 @@ public:
         if (r.token >= kProbeBase) return probe_ready(r.token);
         if (r.token != kSock) return;
         for (;;) {
-            const ssize_t n = ::read(sock_.get(), buf, kReadBuf);
+            const ssize_t n = recv_with_fds(buf, kReadBuf);  // (a granted terminal rides along: DirectInput)
             if (n == 0) { cx.emit(ServerLost{"connection closed"}); return; }
             if (n < 0) {
                 if (errno == EINTR) continue;
@@ -112,6 +118,11 @@ public:
                 auto msg = frames_.next();
                 if (!msg) { cx.emit(ServerLost{"corrupt data from server"}); return; }
                 if (!*msg) break;
+                if (const auto* d = std::get_if<proto::DirectInput>(&**msg)) {
+                    took_direct(*d);  // the host's own business: the program never sees it
+                    continue;
+                }
+                shown(**msg);  // (before the program hears it: keys after a switch never reach the old tab)
                 cx.emit(FromServer{std::move(**msg), now_ms()});
                 if (done_) return;
             }
@@ -204,7 +215,117 @@ public:
             it = next;
         }
     }
-    void handle(Send s) { send_frame(sock_.get(), s.msg); }
+    // ── direct input ───────────────────────────────────────────────────────
+    // A tab of one pane: keys go straight to its shell's terminal, which the
+    // server hands over (proto::WantDirect / DirectInput) -- one hop instead
+    // of two per keystroke. The server grants it only once every key this
+    // client sent through it has reached the shell, and until the answer
+    // comes, keys wait here: so nothing is ever reordered. Splitting or
+    // switching tabs ends it before the program hears of the change; a
+    // shell not reading (its input full) sends the rest through the server.
+    void handle(Send s) {
+        if (auto* in = std::get_if<proto::Input>(&s.msg)) {
+            if (asking_) {  // (waiting for the answer: keys keep their order)
+                held_ += in->bytes;
+                return;
+            }
+            if (direct_.get() >= 0) return direct(std::move(in->bytes));
+            // refused, or fell back after a full input: a moment later, ask again
+            // (this key waits for the answer -- one round trip, once)
+            if (std::chrono::steady_clock::now() - lost_at_ > std::chrono::seconds(1) && ask_direct()) {
+                held_ += in->bytes;
+                return;
+            }
+        }
+        send_frame(sock_.get(), s.msg);
+    }
+
+    void direct(std::string bytes) {
+        std::size_t off = 0;
+        while (off < bytes.size()) {
+            const ssize_t n = ::write(direct_.get(), bytes.data() + off, bytes.size() - off);
+            if (n > 0) { off += static_cast<std::size_t>(n); continue; }
+            if (n < 0 && errno == EINTR) continue;
+            break;  // full (or gone): the server takes the rest, and what follows
+        }
+        if (off < bytes.size()) {
+            direct_.reset();
+            lost_at_ = std::chrono::steady_clock::now();
+            send_frame(sock_.get(), proto::Input{bytes.substr(off)});
+            return;
+        }
+        // this terminal is the one typing: it's in charge of the tab's size
+        const auto now = std::chrono::steady_clock::now();
+        if (now - typed_at_ > std::chrono::milliseconds(500)) {
+            typed_at_ = now;
+            send_frame(sock_.get(), proto::Typed{});
+        }
+    }
+
+    /// What the server said about the tab shown, as it passes to the program.
+    void shown(const proto::ServerMsg& msg) {
+        if (const auto* a = std::get_if<proto::Attached>(&msg)) {
+            direct_.reset();  // another tab, or the same one again: ask anew
+            tab_ = a->tab;
+            split_ = a->split;
+            ask_direct();
+        } else if (const auto* t = std::get_if<proto::TabShape>(&msg); t && t->tab == tab_) {
+            split_ = t->split;
+            direct_.reset();
+            ask_direct();
+        }
+    }
+
+    bool ask_direct() {
+        if (split_ || asking_ || !tab_ || std::getenv("ZERO_NO_DIRECT")) return false;
+        asking_ = true;
+        send_frame(sock_.get(), proto::WantDirect{tab_});
+        return true;
+    }
+
+    void took_direct(const proto::DirectInput& d) {
+        Fd fd;
+        if (!fds_.empty()) {
+            fd = Fd{fds_.front()};
+            fds_.pop_front();
+        }
+        asking_ = false;
+        if (fd && d.tab == tab_ && !split_) direct_ = std::move(fd);
+        else lost_at_ = std::chrono::steady_clock::now();  // refused: not again right away
+        // the keys that waited for the answer, in order: straight, or through the server
+        std::string held = std::exchange(held_, {});
+        if (!held.empty()) {
+            if (direct_.get() >= 0) direct(std::move(held));
+            else send_frame(sock_.get(), proto::Input{std::move(held)});
+        }
+        if (direct_.get() < 0 && d.tab != tab_) ask_direct();  // (the answer was for a tab left since)
+    }
+
+    /// read(2), but keeping a file descriptor that rides along (SCM_RIGHTS).
+    ssize_t recv_with_fds(char* buf, std::size_t cap) {
+        iovec iov{buf, cap};
+        alignas(cmsghdr) char ctl[CMSG_SPACE(sizeof(int) * 4)];
+        msghdr mh{};
+        mh.msg_iov = &iov;
+        mh.msg_iovlen = 1;
+        mh.msg_control = ctl;
+        mh.msg_controllen = sizeof ctl;
+#if defined(MSG_CMSG_CLOEXEC)
+        const ssize_t n = ::recvmsg(sock_.get(), &mh, MSG_CMSG_CLOEXEC);
+#else
+        const ssize_t n = ::recvmsg(sock_.get(), &mh, 0);
+#endif
+        if (n > 0)
+            for (cmsghdr* c = CMSG_FIRSTHDR(&mh); c; c = CMSG_NXTHDR(&mh, c))
+                if (c->cmsg_level == SOL_SOCKET && c->cmsg_type == SCM_RIGHTS)
+                    for (std::size_t k = 0; k < (c->cmsg_len - CMSG_LEN(0)) / sizeof(int); ++k) {
+                        int fd;
+                        std::memcpy(&fd, CMSG_DATA(c) + k * sizeof(int), sizeof fd);
+                        sys::set_cloexec(fd);  // (never a shell's: never past exec)
+                        fds_.push_back(fd);
+                    }
+        return n;
+    }
     /// A link clicked in a tab: the desktop opens it (xdg-open / open), in a
     /// grandchild with its own session and no tty -- it can't touch this
     /// terminal or outlive anything zero waits for. ZERO_OPENER overrides.
@@ -279,6 +400,14 @@ private:
     static constexpr std::size_t kReadBuf = 64 * 1024;
     std::unique_ptr<char[]> buf_ = std::make_unique_for_overwrite<char[]>(kReadBuf);
     std::optional<Registration> sock_reg_;
+    Fd direct_;                    // the shown tab's shell's terminal (direct input), or none
+    std::deque<int> fds_;          // descriptors received, for the DirectInput frames they came with
+    std::uint32_t tab_ = 0;        // the tab shown, as the server last said
+    bool split_ = false;
+    bool asking_ = false;          // WantDirect sent, no answer yet: keys wait in held_
+    std::string held_;
+    std::chrono::steady_clock::time_point typed_at_{};
+    std::chrono::steady_clock::time_point lost_at_{};  // direct input refused or given up: when
     wire::FrameReader<proto::ServerMsg> frames_;
     std::string farewell_;
     std::string restore_;  // the program's own goodbye bytes, if it sent any
