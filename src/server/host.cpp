@@ -323,6 +323,9 @@ private:
                 cx.emit(FromClient{id, std::move(**msg), now_ms()});
                 if (!conns_.contains(id)) return false;  // the program dropped it
             }
+            // drained (a short read): the loop is level-triggered and wakes again
+            // if more comes -- no read just to hear EAGAIN
+            if (static_cast<std::size_t>(n) < kClientRead) return true;
         }
     }
 
@@ -404,6 +407,8 @@ private:
         char* const buf = buf_.get();
         while (data.size() < (1u << 20)) {
             const ssize_t n = ::read(it->second.master.get(), buf, kPtyRead);
+            // (no stopping at a short read: a pty hands over a few KB per read,
+            // and draining it all here is what batches a flood into one fold)
             if (n > 0) { data.append(buf, static_cast<std::size_t>(n)); continue; }
             if (n < 0 && errno == EINTR) continue;
             if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) break;

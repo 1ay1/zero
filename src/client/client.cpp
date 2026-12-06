@@ -115,6 +115,9 @@ public:
                 cx.emit(FromServer{std::move(**msg), now_ms()});
                 if (done_) return;
             }
+            // drained: the loop is level-triggered, so if more comes it wakes
+            // again -- no read just to hear EAGAIN (one syscall per keystroke)
+            if (static_cast<std::size_t>(n) < kReadBuf) return;
         }
     }
 
