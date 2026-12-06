@@ -15,6 +15,10 @@
 #include <sys/socket.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#if __has_include(<execinfo.h>)
+#include <execinfo.h>
+#define ZERO_HAVE_BACKTRACE 1
+#endif
 
 #include "zero/server/server.hpp"
 
@@ -403,8 +407,37 @@ private:
     std::uint32_t next_client_ = 1;
 };
 
+namespace {
+// The server is a daemon: its stderr is the log, and nobody watches it die.
+// A fatal signal leaves a line and a backtrace there (async-signal-safe:
+// write(2), backtrace_symbols_fd), then takes the process as it would have.
+constexpr int kFatal[] = {SIGSEGV, SIGBUS, SIGFPE, SIGILL, SIGABRT};
+
+void crashed(int sig) {
+    char msg[64] = "zero: server crashed (signal ";
+    std::size_t n = std::strlen(msg);
+    if (sig >= 10) msg[n++] = static_cast<char>('0' + sig / 10);
+    msg[n++] = static_cast<char>('0' + sig % 10);
+    msg[n++] = ')';
+    msg[n++] = '\n';
+    (void)!::write(2, msg, n);
+#ifdef ZERO_HAVE_BACKTRACE
+    void* frames[48];
+    ::backtrace_symbols_fd(frames, ::backtrace(frames, 48), 2);
+#endif
+    std::signal(sig, SIG_DFL);
+    ::raise(sig);
+}
+}  // namespace
+
 int run_server(bool foreground) {
     std::signal(SIGPIPE, SIG_IGN);
+    if (!foreground) {
+#ifdef ZERO_HAVE_BACKTRACE
+        { void* warm[1]; (void)::backtrace(warm, 1); }  // (loads libgcc now: not in the handler)
+#endif
+        for (const int s : kFatal) std::signal(s, crashed);
+    }
     auto path = sys::socket_path();
     if (!path) {
         std::fprintf(stderr, "zero: %s\n", path.error().c_str());
@@ -428,12 +461,16 @@ int run_server(bool foreground) {
         saved = ss.str();
     }
     auto [model, start] = Server::restore(saved, now_ms());
-    if (model.windows.empty()) return maya::run_on<Server>(host, std::move(opt));
+    const auto ended = [](int rc) {
+        std::fprintf(stderr, "zero: server %d ended (%d)\n", static_cast<int>(::getpid()), rc);
+        return rc;
+    };
+    if (model.windows.empty()) return ended(maya::run_on<Server>(host, std::move(opt)));
     std::fprintf(stderr, "zero: brought back %zu window(s)\n", model.windows.size());
     maya::durable<Server> d;
     d.resume = std::move(model);
     d.resume_cmd = std::move(start);
-    return maya::run_on<Server>(host, std::move(opt), std::move(d));
+    return ended(maya::run_on<Server>(host, std::move(opt), std::move(d)));
 }
 
 }  // namespace zero::server

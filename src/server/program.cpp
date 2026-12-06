@@ -796,6 +796,7 @@ void end_tab(Model& m, TabId tid, std::string_view why, Fx& fx) {
         }
     }
     if (m.tabs.empty() && !m.shutting_down) {
+        std::fprintf(stderr, "zero: no tabs left; the server exits\n");
         fx.cmds.emplace_back(Persist{Server::save(m, 0)});  // nothing left: nothing to bring back
         fx.cmds.push_back(Cmd::quit(0));                      // and nothing to keep alive
     } else if (!m.shutting_down) {
@@ -1403,6 +1404,7 @@ Cmd Server::update(Model& m, PtyData d) {
 Cmd Server::update(Model& m, PtyClosed p) {
     Fx fx;
     m.dirty = m.layout_dirty = true;
+    if (m.tabs.size() == 1 && find_tab(m, p.id)) std::fprintf(stderr, "zero: the last tab's shell exited\n");
     end_tab(m, p.id, "exited", fx);
     return fx.done();
 }
@@ -1414,6 +1416,7 @@ Cmd Server::update(Model& m, Spawned s) {
 
 Cmd Server::update(Model& m, SpawnFailed f) {
     Fx fx;
+    std::fprintf(stderr, "zero: couldn't start a shell: %s\n", f.why.c_str());  // (at a restart nobody's attached to be told)
     each_viewer(m, f.id, [&](Client& c) { fx.notice(c, proto::Level::error, "", "couldn't start shell: " + f.why); });
     end_tab(m, f.id, "failed to start", fx);
     return fx.done();
