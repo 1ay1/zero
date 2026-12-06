@@ -259,11 +259,18 @@ def version():
 
 VERSION = version()
 
+def asset_hash(name):
+    """A page names its CSS and JS by content: Pages caches each file for 10
+    minutes on its own, and an old page with a new stylesheet renders broken."""
+    import hashlib
+    return hashlib.sha256(open(os.path.join(SITE, "assets", name), "rb").read()).hexdigest()[:10]
+
 def layout(base, title, desc, body, current="", canonical=""):
     t = open(os.path.join(SITE, "layout.html"), encoding="utf-8").read()
     return (t.replace("{{base}}", base).replace("{{title}}", html.escape(title)).replace("{{description}}", html.escape(desc))
              .replace("{{body}}", body).replace("{{canonical}}", canonical).replace("{{year}}", str(date.today().year))
              .replace("{{version}}", html.escape(VERSION))
+             .replace("{{v:style.css}}", asset_hash("style.css")).replace("{{v:site.js}}", asset_hash("site.js"))
              .replace(f'data-nav="{current}"', f'data-nav="{current}" aria-current="page"'))
 
 def doc_page(base, page, pages, link):
@@ -326,7 +333,7 @@ def home(base):
     echo = bars(lat, lambda v: f"{v:.0f} µs")
     t = open(os.path.join(SITE, "home.html"), encoding="utf-8").read()
     t = t.replace("{{demos}}", demos(base)).replace("{{logo}}", LOGO)
-    t += f'\n<script src="{base}assets/player.js" defer></script>'
+    t += f'\n<script src="{base}assets/player.js?v={asset_hash("player.js")}" defer></script>'
     t = (t.replace("{{bench:cat}}", tput).replace("{{bench:echo}}", echo).replace("{{bench:mb}}", str(b["mb"]))
           .replace("{{bench:machine}}", html.escape(b["machine"])).replace("{{bench:date}}", b["date"]).replace("{{base}}", base))
     return layout(base, "zero — terminal tabs that survive, scrollback that's yours",
