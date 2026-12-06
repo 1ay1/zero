@@ -132,6 +132,10 @@ struct Client {
     TabId fresh_tab{};           // a tab started at this terminal's cursor: it already shows it
     bool mode_fullscreen = false;  // its Mode setting; with the tab's shape: proto::shows_fullscreen
     bool told_split = false;     // the shape this terminal was last told its tab has (Attached / TabShape)
+    // Fullscreen for a while (a split, the Mode setting): the tab it left
+    // inline, and that tab's pushed_rows then -- what its scrollback has.
+    TabId left_inline{};
+    std::uint64_t left_inline_pushed = 0;
     std::map<std::uint32_t, std::uint64_t> shown;  // tab -> its pushed_rows when this terminal left it
     std::string term, colorterm;
     std::shared_ptr<term::PassFilter> filter = std::make_shared<term::PassFilter>();

@@ -158,6 +158,7 @@ public:
         return false;
     }
     int history_rows() const { return model_.screen.history_rows(); }
+    std::int64_t model_top() const { return model_.screen.viewport_to_abs(0); }  // (line(a) for a < this is history)
     std::vector<toe::term::Cell> cells(int r) const {
         const auto row = model_.screen.row(toe::Row{r});
         return {row.begin(), row.end()};
@@ -1928,6 +1929,23 @@ int main() {
             EXPECT(p.screen_has(text) || p.history_has(text), "%s: the tab's text (%s) didn't come back", how, text);
             if (std::getenv("ZERO_E2E_DEBUG")) p.dump();
         };
+        // lines <prefix>1..60, each exactly once in the terminal (screen + its scrollback)
+        const auto each_line_once = [&](const char* prefix, const char* how) {
+            int missing = 0, doubled = 0;
+            for (int i = 1; i <= 60; ++i) {
+                const std::string want = prefix + std::to_string(i);
+                int n = 0;
+                for (std::int64_t a = 0; a < p.model_top() + p.rows(); ++a) {
+                    std::string l = p.line(a);
+                    while (!l.empty() && l.back() == ' ') l.pop_back();
+                    n += l == want;
+                }
+                missing += n == 0;
+                doubled += n > 1;
+            }
+            EXPECT(missing == 0 && doubled == 0, "%s: of 60 lines printed meanwhile, %d missing from your scrollback, %d twice", how, missing,
+                   doubled);
+        };
         const auto split = [&](const char* key) {
             p.type(kPrefix);
             p.type(key);
@@ -1960,10 +1978,19 @@ int main() {
         EXPECT(p.until([&] { return p.on_alt() && p.bar().find("⊞2") != std::string::npos; }), "back on the split tab: not fullscreen");
         p.drain(300);
 
-        // 4. ⌃B x closes a pane: one left, inline
+        // 4. ⌃B x closes the focused pane: the other one is left, inline -- and
+        //    what it printed while split is in your scrollback, each line once
+        p.click(5, 10);  // the left pane (the tab's): it prints, then the right one goes
+        p.drain(200);
+        p.type("for i in $(seq 1 60); do echo WHILE-SPLIT-$i; done\r");
+        EXPECT(p.until([&] { return p.screen_has("WHILE-SPLIT-60"); }), "no output in the pane");
+        p.drain(300);
+        p.click(70, 10);  // the right pane: ⌃B x closes it
+        p.drain(200);
         p.type(kPrefix);
         p.type("x");
-        one_pane_inline("⌃B x left one pane", "IN-THE-HEIR");
+        one_pane_inline("⌃B x left one pane", "WHILE-SPLIT-60");
+        each_line_once("WHILE-SPLIT-", "joined back inline");
         p.type("echo STILL-TYPING\r");
         EXPECT(p.until([&] { return p.count_rows("STILL-TYPING") >= 2; }), "inline again, the tab doesn't type");
 
@@ -1976,8 +2003,13 @@ int main() {
         EXPECT(p.until([&] { return p.bar().find("⊞") == std::string::npos; }), "⌃B x didn't join");
         p.drain(400);
         EXPECT(p.on_alt(), "Mode fullscreen: one pane again should stay fullscreen");
+        p.type("for i in $(seq 1 60); do echo IN-FULLSCREEN-$i; done\r");
+        EXPECT(p.until([&] { return p.screen_has("IN-FULLSCREEN-60"); }), "no output in fullscreen");
+        p.drain(300);
         set_config("");
         EXPECT(p.until([&] { return !p.on_alt(); }, 4000), "Mode back to inline didn't give the window back");
+        p.drain(400);
+        each_line_once("IN-FULLSCREEN-", "Mode back to inline");
 
         p.type(kPrefix);
         p.type("d");

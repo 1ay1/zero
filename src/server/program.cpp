@@ -459,6 +459,20 @@ void resize_tab(Model& m, Tab& t, proto::Size size, Fx& fx) {
 /// Bring a client's terminal in line with a tab: history into native
 /// scrollback, then the screen, the modes and the cursor. `switched`: the
 /// terminal was showing another tab (or nothing) until now.
+/// How terminal `c` shows tab `t` (the one rule: proto::shows_fullscreen).
+bool fullscreen_now(const Client& c, const Tab& t) { return proto::shows_fullscreen(c.mode_fullscreen, is_split(t)); }
+
+/// Terminal `c` is about to stop showing tab `t` inline (it goes fullscreen
+/// -- the tab splits, the Mode setting -- or shows another tab): its inline
+/// screen keeps showing `t` as it is now until something else is painted
+/// there. Noted, so coming back inline sends only the rest (resync).
+void leaving_inline(Client& c, const Tab& t) {
+    if (fullscreen_now(c, t)) return;  // (it isn't inline now)
+    c.left_inline = t.id;
+    c.left_inline_pushed = t.term->screen.pushed_rows();
+    c.shown[t.id.v] = c.left_inline_pushed;  // (what its scrollback has of the tab, for a later switch back)
+}
+
 void resync(Model& m, Client& c, Tab& t, bool clear, Fx& fx, bool switched = false) {
     if (is_split(t)) {
         c.filter->reset();
@@ -480,7 +494,15 @@ void resync(Model& m, Client& c, Tab& t, bool clear, Fx& fx, bool switched = fal
     } else if (c.fresh_tab == t.id) {
         // inline, a tab started at this terminal's cursor: it shows it already
         o.in_place = true;
-    } else if (switched) {
+    } else if (c.left_inline == t.id && !t.term->screen.on_alt_screen()) {
+        // inline again after fullscreen (a split joined, the Mode setting): the
+        // screen still shows the tab as it was then -- carry on from there, and
+        // what came meanwhile goes into your scrollback, after what it has
+        const std::uint64_t since = t.term->screen.pushed_rows() - c.left_inline_pushed;
+        o.from_abs = std::max<std::int64_t>(0, term::live_top(*t.term) - static_cast<std::int64_t>(std::min<std::uint64_t>(since, 1u << 30)));
+        if (c.history) o.from_abs = std::max<std::int64_t>(o.from_abs, term::live_top(*t.term) - c.history);
+        o.resume = true;
+    } else if (switched || c.left_inline) {
         // inline, another tab: the terminal's scrollback is yours -- nothing is
         // wiped. Under a divider comes what this terminal hasn't seen of the
         // tab: from where it left it (and all that came since), or all of it.
@@ -495,6 +517,7 @@ void resync(Model& m, Client& c, Tab& t, bool clear, Fx& fx, bool switched = fal
         o.repaint = true;
     }
     c.fresh_tab = {};
+    if (!c.mode_fullscreen) c.left_inline = {};  // the inline screen shows this tab, as it is now
     fx.output(c, term::render_full(*t.term, o));
     c.synced = true;
     c.dirty = false;
@@ -502,8 +525,6 @@ void resync(Model& m, Client& c, Tab& t, bool clear, Fx& fx, bool switched = fal
 }
 
 /// Show `t` in terminal `c`.
-/// How terminal `c` shows tab `t` (the one rule: proto::shows_fullscreen).
-bool fullscreen_now(const Client& c, const Tab& t) { return proto::shows_fullscreen(c.mode_fullscreen, is_split(t)); }
 
 /// Tell terminal `c` which tab it shows now, and its shape.
 void attached(Client& c, const Tab& t, std::string window_name, Fx& fx) {
@@ -518,6 +539,7 @@ void show(Model& m, Client& c, Tab& t, bool clear, Fx& fx) {
             old->left_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                                std::chrono::system_clock::now().time_since_epoch()).count();
             c.shown[old->id.v] = old->term->screen.pushed_rows();  // what this terminal has of it, in its scrollback
+            leaving_inline(c, *old);  // (an inline tab: the screen shows it until another tab is painted inline)
         }
     c.window = t.window;
     c.tab = t.id;
@@ -1001,6 +1023,7 @@ struct OnClient {
     void operator()(const proto::SetMode& sm) {
         Tab* t = current();
         const bool was = t && fullscreen_now(c, *t);
+        if (t && sm.fullscreen) leaving_inline(c, *t);
         c.mode_fullscreen = sm.fullscreen;
         if (t && fullscreen_now(c, *t) != was) resync(m, c, *t, true, fx);  // the terminal switched: the tab, in its new mode
     }
@@ -1046,6 +1069,7 @@ struct OnClient {
         if (!root || !w) return;
         Tab* f = focused(m, *root);
         if (!is_split(*root)) {
+            each_viewer(m, root->id, [&](Client& o) { leaving_inline(o, *root); });  // (before it reflows into a pane)
             root->layout = {PaneNode{root->id}};
             root->focus = root->id;
             root->area = c.size;

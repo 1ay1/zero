@@ -41,6 +41,11 @@ struct SnapshotOptions {
     /// Repaint the screen where it is (no lines streamed, scrollback untouched):
     /// the terminal shows this tab already, its rows need painting again.
     bool repaint = false;
+    /// Back inline after fullscreen (a split joined, the Mode setting): the
+    /// terminal's screen still shows the tab as it was, from row `from_abs`.
+    /// Paint from the top of the screen over it, in place, and carry on: what
+    /// came meanwhile scrolls into the terminal's scrollback, once.
+    bool resume = false;
     /// A line first, dim, between what was there and this tab (a switch).
     std::string divider;
     /// Prefix for the window title ("[name] "), empty for none.

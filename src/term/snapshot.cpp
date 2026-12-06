@@ -59,6 +59,19 @@ std::string render_full(const toe::term::Model& m, const SnapshotOptions& opt) {
         return out;
     }
 
+    if (opt.resume && !s.on_alt_screen()) {
+        // The terminal's screen holds the tab from row from_abs (left there
+        // when it went fullscreen). Write from its top row over that, in
+        // place: lines past the bottom scroll the region, into the
+        // terminal's own scrollback -- each line of the tab there once.
+        const std::int64_t live_top = s.viewport_to_abs(0);
+        out += "\x1b[?2026h\x1b[0m\x1b[?7h\x1b[H";
+        toe::term::paint_lines(out, s, std::clamp<std::int64_t>(opt.from_abs, 0, live_top), live_top + rows);
+        settle(out, m, opt.title_prefix);
+        out += "\x1b[?2026l";
+        return out;
+    }
+
     out += "\x1b[?2026h\x1b[?1049l\x1b[r\x1b[0m\x1b[?7h";
     if (opt.clear_scrollback) {
         // (only on zero's own alternate screen: it has no scrollback, so the
