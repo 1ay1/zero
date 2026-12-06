@@ -1,13 +1,14 @@
 /* zero's site, built like agentty.org's: one monospace face at 13px, a near-
    black page, everything hanging off one left edge at 80 columns, a replay of
-   the real program as the picture. Catppuccin Mocha, zero's mauve. */
+   the real program as the picture. Gruvbox dark, one orange. */
 @font-face { font-family: "JetBrains Mono"; font-weight: 400; font-display: swap; src: url(fonts/JetBrainsMono-Regular.woff2) format("woff2"); }
 @font-face { font-family: "JetBrains Mono"; font-weight: 700; font-display: swap; src: url(fonts/JetBrainsMono-Bold.woff2) format("woff2"); }
 :root {
-  --crust: #11111b; --mantle: #181825; --base: #1e1e2e; --s0: #313244; --s1: #45475a; --s2: #585b70;
-  --o0: #6c7086; --o1: #7f849c; --sub0: #a6adc8; --sub1: #bac2de; --text: #cdd6f4;
-  --mauve: #cba6f7; --lav: #b4befe; --blue: #89b4fa; --sky: #89dceb; --teal: #94e2d5; --green: #a6e3a1;
-  --yellow: #f9e2af; --peach: #fab387; --red: #f38ba8; --pink: #f5c2e7;
+  /* Gruvbox dark: warm grey-brown, cream text, one orange */
+  --crust: #1d2021; --mantle: #282828; --base: #282828; --s0: #3c3836; --s1: #504945; --s2: #665c54;
+  --o0: #7c6f64; --o1: #928374; --sub0: #bdae93; --sub1: #d5c4a1; --text: #ebdbb2;
+  --mauve: #fe8019; --lav: #83a598; --blue: #83a598; --sky: #83a598; --teal: #8ec07c; --green: #b8bb26;
+  --yellow: #fabd2f; --peach: #fe8019; --red: #fb4934; --pink: #d3869b;
   --bg: var(--crust); --bg-soft: var(--mantle); --border: var(--s0); --dim: var(--sub0); --faint: var(--o1); --accent: var(--mauve);
   --link-line: color-mix(in srgb, var(--mauve) 60%, transparent);
   --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace;
@@ -82,7 +83,7 @@ kbd { font: inherit; font-size: .95em; color: var(--text); background: var(--s0)
 .dg u { width: calc(var(--n) * var(--cw)); text-align: center; text-decoration: none; overflow: visible; }
 .dg i { width: var(--cw); }
 .dg i::before, .dg i::after { position: absolute; background: currentColor; border-color: currentColor; }
-.dg s { width: max(2px, calc(var(--cw) * .16)); background: #f5e0dc; top: calc(var(--rh) * .12); height: calc(var(--rh) * .76); text-decoration: none; }
+.dg s { width: max(2px, calc(var(--cw) * .16)); background: var(--text); top: calc(var(--rh) * .12); height: calc(var(--rh) * .76); text-decoration: none; }
 
 /* install + facts: a label column and the text */
 .home-info { margin-top: 28px; }

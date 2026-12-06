@@ -25,8 +25,8 @@ FACES = {  # (regular, bold, italic, bold italic) -- the first that exists
     "fallback": ["DejaVuSansMono.ttf", "NotoSansSymbols2-Regular.ttf", "NotoSansSymbols-Regular.ttf",
                  "NotoSansCJK-Regular.ttc", "NotoSansMono-Regular.ttf"],
 }
-CHROME = {"frame": "#11111b", "bar": "#181825", "edge": "#313244", "title": "#7f849c",
-          "dots": ("#f38ba8", "#f9e2af", "#a6e3a1"), "key_bg": "#cba6f7", "key_fg": "#11111b"}
+CHROME = {"frame": "#1d2021", "bar": "#1d2021", "edge": "#3c3836", "title": "#928374",
+          "dots": ("#fb4934", "#fabd2f", "#b8bb26"), "key_bg": "#fe8019", "key_fg": "#1d2021"}
 
 
 def find(name):
@@ -123,7 +123,7 @@ class Painter:
         cr, cc, vis = cursor
         if vis and 0 <= cr < rows and 0 <= cc < cols:  # a beam, as a modern terminal draws it
             x, y = cc * self.cw, cr * self.ch
-            d.rectangle((x, y + 2, x + max(2, self.cw // 5) - 1, y + self.ch - 3), fill="#f5e0dc")
+            d.rectangle((x, y + 2, x + max(2, self.cw // 5) - 1, y + self.ch - 3), fill="#ebdbb2")
         return img
 
 

@@ -325,7 +325,11 @@ std::string borders(const Tab& root, const Laid& l) {
             }
             const bool lit = f && x >= f->x - 1 && x <= f->x + f->w && y >= f->y - 1 && y <= f->y + f->h;
             if (pen != lit) {
-                out += lit ? "\x1b[0;38;2;203;166;247m" : "\x1b[0;38;2;69;71;90m";
+                // the terminal's own colours, never RGB: the server doesn't know
+                // the client's theme, and Catppuccin mauve clashed with every
+                // other one -- the focused pane's edge in the foreground, the
+                // rest in bright black (a theme's "dim")
+                out += lit ? "\x1b[0;39m" : "\x1b[0;90m";
                 pen = lit;
             }
             at(out, y, x);

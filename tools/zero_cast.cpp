@@ -86,12 +86,13 @@ std::string key_bytes(std::string_view k) {
     return std::string(k);
 }
 
-// Catppuccin Mocha for the 16 colours and the defaults: what the site wears.
-constexpr toe::Rgb kAnsi[16] = {{0x45, 0x47, 0x5a}, {0xf3, 0x8b, 0xa8}, {0xa6, 0xe3, 0xa1}, {0xf9, 0xe2, 0xaf},
-                                {0x89, 0xb4, 0xfa}, {0xf5, 0xc2, 0xe7}, {0x94, 0xe2, 0xd5}, {0xba, 0xc2, 0xde},
-                                {0x58, 0x5b, 0x70}, {0xf3, 0x8b, 0xa8}, {0xa6, 0xe3, 0xa1}, {0xf9, 0xe2, 0xaf},
-                                {0x89, 0xb4, 0xfa}, {0xf5, 0xc2, 0xe7}, {0x94, 0xe2, 0xd5}, {0xa6, 0xad, 0xc8}};
-constexpr toe::Rgb kFg{0xcd, 0xd6, 0xf4}, kBg{0x1e, 0x1e, 0x2e};
+// Gruvbox dark for the 16 colours and the defaults: the terminal the demos
+// play in (zero itself wears gruvbox-dark too: see zero.vibe below).
+constexpr toe::Rgb kAnsi[16] = {{0x28, 0x28, 0x28}, {0xcc, 0x24, 0x1d}, {0x98, 0x97, 0x1a}, {0xd7, 0x99, 0x21},
+                                {0x45, 0x85, 0x88}, {0xb1, 0x62, 0x86}, {0x68, 0x9d, 0x6a}, {0xa8, 0x99, 0x84},
+                                {0x92, 0x83, 0x74}, {0xfb, 0x49, 0x34}, {0xb8, 0xbb, 0x26}, {0xfa, 0xbd, 0x2f},
+                                {0x83, 0xa5, 0x98}, {0xd3, 0x86, 0x9b}, {0x8e, 0xc0, 0x7c}, {0xeb, 0xdb, 0xb2}};
+constexpr toe::Rgb kFg{0xeb, 0xdb, 0xb2}, kBg{0x28, 0x28, 0x28};
 
 // The toe screen, as maya cells: colours resolved through the screen's LIVE
 // palette (zero's themes rewrite it) to RGB -- the host has no palette to ask
@@ -216,10 +217,10 @@ int main(int argc, char** argv) {
     ::setenv("LANG", "C.UTF-8", 1);
     ::setenv("USER", "you", 1);
     {  // the shells read these: a plain prompt, no user@host
-        const std::string ps1 = "PS1='\\[\\e[38;2;137;180;250m\\]\\w\\[\\e[0m\\] \\[\\e[38;2;203;166;247m\\]❯\\[\\e[0m\\] '\n";
+        const std::string ps1 = "PS1='\\[\\e[38;2;131;165;152m\\]\\w\\[\\e[0m\\] \\[\\e[38;2;254;128;25m\\]❯\\[\\e[0m\\] '\n";
         std::ofstream(home + "/.bashrc") << ps1 << "PROMPT_COMMAND=\nalias ls='ls --color=auto'\nexport HISTFILE=/dev/null\n";
         std::ofstream(home + "/.bash_profile") << ". ~/.bashrc\n";
-        std::ofstream(home + "/.config/zero/zero.vibe") << "tabs {\n  shell bash\n}\n";
+        std::ofstream(home + "/.config/zero/zero.vibe") << "look {\n  theme gruvbox-dark\n  accent peach\n}\ntabs {\n  shell bash\n}\n";
     }
     for (const auto& l : script)  // setup first, in the cast's HOME (quiet: stdout is the cast)
         if (l.starts_with("sh ")) std::system(("cd \"$HOME\" && { " + l.substr(3) + "; } >/dev/null 2>&1 </dev/null").c_str());

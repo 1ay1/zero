@@ -7,8 +7,8 @@
 [Website](https://1ay1.github.io/zero/) · [Docs](https://1ay1.github.io/zero/docs/) · [Install](#install) · [Benchmarks](https://1ay1.github.io/zero/docs/performance/)
 
 [![ci](https://github.com/1ay1/zero/actions/workflows/ci.yml/badge.svg)](https://github.com/1ay1/zero/actions/workflows/ci.yml)
-[![release](https://img.shields.io/github/v/release/1ay1/zero?color=cba6f7)](https://github.com/1ay1/zero/releases)
-[![license: MIT](https://img.shields.io/badge/license-MIT-a6e3a1)](LICENSE)
+[![release](https://img.shields.io/github/v/release/1ay1/zero?color=fe8019)](https://github.com/1ay1/zero/releases)
+[![license: MIT](https://img.shields.io/badge/license-MIT-b8bb26)](LICENSE)
 
 </div>
 

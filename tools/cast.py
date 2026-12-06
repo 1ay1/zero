@@ -11,8 +11,8 @@ prints the screen at that time, as text.
 import json, struct, sys
 
 ATTR_BOLD, ATTR_DIM, ATTR_ITALIC, ATTR_UNDER, ATTR_STRIKE, ATTR_INVERSE = 1, 2, 4, 8, 16, 32
-XTERM16 = ["#45475a", "#f38ba8", "#a6e3a1", "#f9e2af", "#89b4fa", "#f5c2e7", "#94e2d5", "#bac2de",
-           "#585b70", "#f38ba8", "#a6e3a1", "#f9e2af", "#89b4fa", "#f5c2e7", "#94e2d5", "#a6adc8"]
+XTERM16 = ["#282828", "#cc241d", "#98971a", "#d79921", "#458588", "#b16286", "#689d6a", "#a89984",
+           "#928374", "#fb4934", "#b8bb26", "#fabd2f", "#83a598", "#d3869b", "#8ec07c", "#ebdbb2"]
 
 
 def idx256(i):

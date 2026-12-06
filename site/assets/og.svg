@@ -1,10 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
-  <defs><linearGradient id="g" x1="0" x2="1"><stop offset="0" stop-color="#cba6f7"/><stop offset=".6" stop-color="#f5c2e7"/><stop offset="1" stop-color="#fab387"/></linearGradient></defs>
-  <rect width="1200" height="630" fill="#1e1e2e"/>
-  <rect x="80" y="80" width="96" height="96" rx="22" fill="#cba6f7"/>
-  <path d="M136 92 102 138h23l-6 34 38-49h-24z" fill="#1e1e2e"/>
+  <defs><linearGradient id="g" x1="0" x2="1"><stop offset="0" stop-color="#fe8019"/><stop offset=".6" stop-color="#fabd2f"/><stop offset="1" stop-color="#fe8019"/></linearGradient></defs>
+  <rect width="1200" height="630" fill="#1d2021"/>
+  <rect x="80" y="80" width="96" height="96" rx="22" fill="#fe8019"/>
+  <path d="M136 92 102 138h23l-6 34 38-49h-24z" fill="#1d2021"/>
   <text x="80" y="300" font-family="ui-monospace, Menlo, monospace" font-size="110" font-weight="700" fill="url(#g)">zero</text>
-  <text x="80" y="390" font-family="system-ui, sans-serif" font-size="48" font-weight="700" fill="#cdd6f4">Terminal tabs that survive.</text>
-  <text x="80" y="452" font-family="system-ui, sans-serif" font-size="48" font-weight="700" fill="#a6adc8">Scrollback that stays yours.</text>
+  <text x="80" y="390" font-family="system-ui, sans-serif" font-size="48" font-weight="700" fill="#ebdbb2">Terminal tabs that survive.</text>
+  <text x="80" y="452" font-family="system-ui, sans-serif" font-size="48" font-weight="700" fill="#bdae93">Scrollback that stays yours.</text>
   <text x="80" y="550" font-family="ui-monospace, Menlo, monospace" font-size="30" fill="#7f849c">github.com/1ay1/zero</text>
 </svg>
