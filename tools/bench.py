@@ -8,10 +8,13 @@ each tool -- a plain shell, zero, tmux -- and measures:
               terminal (what you wait for), and bytes the terminal got
   latency     a keystroke to its echo arriving back, p50 / p99
 
-Every tool runs isolated (its own socket in a temp dir): never the user's
-own zero server or tmux. Usage: tools/bench.py [MB] [--only zero,tmux,plain]
+Every tool runs isolated (its own socket and config in a temp dir): never
+the user's own zero, tmux or zellij. Usage:
+    tools/bench.py [MB] [--only=zero,tmux,zellij,plain] [--runs=N]
+zellij: $ZELLIJ or `zellij` on PATH (skipped when there's none).
+With --runs, every tool runs N times, interleaved, and the median is shown.
 """
-import os, pty, select, signal, statistics, subprocess, sys, tempfile, time
+import os, pty, select, shutil, signal, statistics, subprocess, sys, tempfile, time
 
 COLS, ROWS = 120, 40
 ZERO = os.environ.get("ZERO_BIN", os.path.join(os.path.dirname(__file__), "..", "build", "release", "zero"))
@@ -87,7 +90,10 @@ def run(name, argv, env, path, mb, keys):
 
 def main():
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
-    only = next((a.split("=", 1)[1] for a in sys.argv[1:] if a.startswith("--only=")), "plain,zero,tmux").split(",")
+    zellij = os.environ.get("ZELLIJ_BIN") or shutil.which("zellij")
+    only = next((a.split("=", 1)[1] for a in sys.argv[1:] if a.startswith("--only=")),
+                "plain,zero,tmux" + (",zellij" if zellij else "")).split(",")
+    runs = int(next((a.split("=", 1)[1] for a in sys.argv[1:] if a.startswith("--runs=")), "1"))
     mb = int(args[0]) if args else 64
     keys = 300
     tmp = tempfile.mkdtemp(prefix="zero-bench-")
@@ -107,24 +113,49 @@ def main():
                                                ZERO_SOCKET=os.path.join(tmp, "zsock"), ZERO_STATE="")),
         "tmux": (["tmux", "-L", "zero-bench-" + str(os.getpid()), "-f", "/dev/null", "new-session", "/bin/sh"], base),
     }
+    if zellij:  # its own config: no tips, no release notes, the default layout
+        zdir = os.path.join(tmp, "zellij")
+        os.makedirs(zdir, exist_ok=True)
+        open(os.path.join(zdir, "config.kdl"), "w").write("show_startup_tips false\nshow_release_notes false\n")
+        # (a first run asks about setting up a desktop: answered, as "never")
+        os.makedirs(os.path.join(tmp, "data", "zellij"), exist_ok=True)
+        open(os.path.join(tmp, "data", "zellij", "desktop_integration.json"), "w").write(
+            '{"launcher":null,"icons":[],"binary_copy":null,"windows":{"start_menu":null,"explorer_item":false,"jump_list":false,'
+            '"added_to_path":null},"repair":{"declined":[],"never":true},"flags":["WizardDismissed","SetupNeverShow"],"missing_services":[]}')
+        tools["zellij"] = ([zellij, "--config-dir", zdir, "--session", "zero-bench-" + str(os.getpid())],
+                           dict(base, ZELLIJ_SOCKET_DIR=os.path.join(tmp, "zsock-dir"), XDG_CACHE_HOME=os.path.join(tmp, "cache"),
+                                XDG_DATA_HOME=os.path.join(tmp, "data")))
     print(f"{size / 2**20:.0f} MB of build-log output, {COLS}x{ROWS}, {keys} keystrokes\n")
     print(f"{'':6} {'cat':>9} {'MB/s':>8} {'bytes to terminal':>18} {'key p50':>9} {'key p99':>9}")
+    res = {n: [] for n in only}
+    for _ in range(runs):  # interleaved: a busy moment hits every tool, not one
+        for name in only:
+            argv, env = tools[name]
+            _, took, nbytes, lat = run(name, argv, env, path, mb, keys)
+            if took is not None:
+                lat.sort()
+                res[name].append((took, nbytes, statistics.median(lat), lat[int(len(lat) * 0.99) - 1]))
+            cleanup(tmp)
     for name in only:
-        argv, env = tools[name]
-        _, took, nbytes, lat = run(name, argv, env, path, mb, keys)
-        if took is None:
+        if not res[name]:
             print(f"{name:6} (failed)")
             continue
-        lat.sort()
-        p50 = statistics.median(lat)
-        p99 = lat[int(len(lat) * 0.99) - 1]
+        took = statistics.median(r[0] for r in res[name])
+        nbytes = statistics.median(r[1] for r in res[name])
+        p50 = statistics.median(r[2] for r in res[name])
+        p99 = statistics.median(r[3] for r in res[name])
         print(f"{name:6} {took * 1000:8.0f}ms {size / took / 2**20:8.0f} {nbytes / 2**20:16.1f}MB {p50:8.0f}us {p99:8.0f}us")
+    cleanup(tmp)
+
+
+def cleanup(tmp):
     subprocess.run(["tmux", "-L", "zero-bench-" + str(os.getpid()), "kill-server"], capture_output=True)
-    # zero's bench server: by the pid its socket names, never by name
+    # zero's and zellij's bench servers: by what their environment names, never by name
     for p in os.listdir("/proc"):
-        if p.isdigit():
+        if p.isdigit() and int(p) != os.getpid():
             try:
-                if (os.path.join(tmp, "zsock")).encode() in open(f"/proc/{p}/environ", "rb").read():
+                env = open(f"/proc/{p}/environ", "rb").read()
+                if os.path.join(tmp, "zsock").encode() in env:
                     os.kill(int(p), signal.SIGKILL)
             except OSError:
                 pass

@@ -88,6 +88,11 @@ void adopt_server_lock(int fd) noexcept;
 
 [[nodiscard]] proto::Size tty_size(int fd) noexcept;
 
+/// Latency probe: with ZERO_LAT_LOG=<dir> set, records `tag` and the
+/// monotonic time in ns to <dir>/<pid>.lat (buffered; written at exit). Off:
+/// one branch. For tools/latency.py: where a keystroke's time goes.
+void lat(const char* tag) noexcept;
+
 // (Raw mode, swallowing in-flight reports and the crash rescue are maya's:
 // maya::SharedTty, <maya/runtime.hpp>.)
 

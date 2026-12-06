@@ -188,6 +188,7 @@ public:
     }
 
     void handle(ToPty t) {
+        sys::lat("s.topty");
         auto it = ptys_.find(t.id);
         if (it == ptys_.end()) return;
         it->second.out.append(t.bytes);
@@ -396,6 +397,7 @@ private:
     }
 
     void flush(Conn& c) {
+        sys::lat("s.flush");
         while (c.pending() > 0) {
             const ssize_t n = ::send(c.fd.get(), c.out.data() + c.out_off, c.pending(), sys::kSendFlags);
             if (n > 0) { c.out_off += static_cast<std::size_t>(n); continue; }
@@ -457,16 +459,22 @@ private:
         if (r.writable) flush_pty(id, it->second);
         if (!r.readable && !r.hangup && !r.error) return;
 
+        sys::lat("s.pty");
         // Drain up to 1 MiB per wake: one big fold beats many small ones, and
         // the cap keeps a firehose from starving keystrokes.
+        // Read straight into what's handed on (no copy through a scratch
+        // buffer: at a flood that copy was every byte, once more).
         std::string data;
         bool closed = false;
-        char* const buf = buf_.get();
-        while (data.size() < (1u << 20)) {
-            const ssize_t n = ::read(it->second.master.get(), buf, kPtyRead);
+        constexpr std::size_t kCap = 1u << 20, kChunk = 64u << 10;
+        while (data.size() < kCap) {
+            const std::size_t at = data.size();
+            data.resize_and_overwrite(at + kChunk, [](char*, std::size_t n) { return n; });
+            const ssize_t n = ::read(it->second.master.get(), data.data() + at, kChunk);
+            data.resize(at + static_cast<std::size_t>(std::max<ssize_t>(n, 0)));
             // (no stopping at a short read: a pty hands over a few KB per read,
             // and draining it all here is what batches a flood into one fold)
-            if (n > 0) { data.append(buf, static_cast<std::size_t>(n)); continue; }
+            if (n > 0) continue;
             if (n < 0 && errno == EINTR) continue;
             if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) break;
             closed = true;  // EIO: every slave fd is closed, the tab is over

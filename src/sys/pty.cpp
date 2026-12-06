@@ -1,4 +1,5 @@
 #include <cerrno>
+#include <ctime>
 #include <csignal>
 #include <cstdlib>
 #include <cstring>
@@ -141,6 +142,45 @@ std::string cwd_of(pid_t pid) {
 std::string foreground_name(int master) { return name_of(::tcgetpgrp(master)); }
 std::string process_cwd(pid_t pid) { return cwd_of(pid); }
 std::string foreground_cwd(int master) { return cwd_of(::tcgetpgrp(master)); }
+
+namespace {
+struct LatLog {
+    bool on = false;
+    std::string path, buf;
+    LatLog() {
+        if (const char* d = std::getenv("ZERO_LAT_LOG"); d && *d) {
+            on = true;
+            path = std::string(d) + "/" + std::to_string(::getpid()) + ".lat";
+            buf.reserve(1 << 20);
+        }
+    }
+    ~LatLog() { flush(); }
+    void flush() {
+        if (!on || buf.empty()) return;
+        if (FILE* f = std::fopen(path.c_str(), "a")) {
+            std::fwrite(buf.data(), 1, buf.size(), f);
+            std::fclose(f);
+        }
+        buf.clear();
+    }
+};
+LatLog& lat_log() {
+    static LatLog l;
+    return l;
+}
+}  // namespace
+
+void lat(const char* tag) noexcept {
+    auto& l = lat_log();
+    if (!l.on) return;
+    timespec ts{};
+    ::clock_gettime(CLOCK_MONOTONIC, &ts);
+    l.buf += tag;
+    l.buf += ' ';
+    l.buf += std::to_string(static_cast<long long>(ts.tv_sec) * 1'000'000'000LL + ts.tv_nsec);
+    l.buf += '\n';
+    if (l.buf.size() > (1u << 20) - 256) l.flush();
+}
 
 proto::Size tty_size(int fd) noexcept {
     winsize ws{};

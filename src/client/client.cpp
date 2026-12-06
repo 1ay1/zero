@@ -224,6 +224,7 @@ public:
     // switching tabs ends it before the program hears of the change; a
     // shell not reading (its input full) sends the rest through the server.
     void handle(Send s) {
+        sys::lat("c.send");
         if (auto* in = std::get_if<proto::Input>(&s.msg)) {
             if (asking_) {  // (waiting for the answer: keys keep their order)
                 held_ += in->bytes;
@@ -241,6 +242,7 @@ public:
     }
 
     void direct(std::string bytes) {
+        sys::lat("c.direct");
         std::size_t off = 0;
         while (off < bytes.size()) {
             const ssize_t n = ::write(direct_.get(), bytes.data() + off, bytes.size() - off);
