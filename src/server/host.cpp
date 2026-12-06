@@ -5,6 +5,7 @@
 #include <chrono>
 #include <csignal>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <map>
@@ -27,6 +28,20 @@
 namespace zero::server {
 
 namespace {
+
+/// An anonymous file the hand-off is written to and the next zero reads:
+/// memfd on Linux; elsewhere a temp file, unlinked at once.
+int handoff_file() {
+#if defined(__linux__)
+    return ::memfd_create("zero-handoff", 0);
+#else
+    std::string t = (std::getenv("TMPDIR") && *std::getenv("TMPDIR") ? std::string(std::getenv("TMPDIR")) : std::string("/tmp")) + "/zero-handoff-XXXXXX";
+    const int fd = ::mkstemp(t.data());
+    if (fd >= 0) ::unlink(t.c_str());
+    return fd;
+#endif
+}
+
 
 using maya::readiness;
 using Registration = maya::platform::native_reactor::registration;
@@ -175,7 +190,7 @@ public:
         h.state.listen_fd = listen_.get();
         h.state.lock_fd = sys::server_lock_fd();
         const std::string bytes = handoff::encode(h.state);
-        const int mem = ::memfd_create("zero-handoff", 0);  // (not close-on-exec: it's for the next one)
+        const int mem = handoff_file();  // (not close-on-exec: it's for the next one)
         const bool ok = mem >= 0 && ::write(mem, bytes.data(), bytes.size()) == static_cast<ssize_t>(bytes.size()) && ::lseek(mem, 0, SEEK_SET) == 0;
         if (!ok) {
             std::fprintf(stderr, "zero: couldn't hand over: %s\n", std::strerror(errno));
@@ -244,7 +259,7 @@ private:
 
     void accept_all(Cx& cx) {
         for (;;) {
-            const int fd = ::accept4(listen_.get(), nullptr, nullptr, SOCK_NONBLOCK | SOCK_CLOEXEC);
+            const int fd = sys::accept_unix(listen_.get());
             if (fd >= 0) sys::bigger_buffers(fd);
             if (fd < 0) {
                 if (errno == EINTR) continue;
@@ -340,7 +355,7 @@ private:
 
     void flush(Conn& c) {
         while (c.pending() > 0) {
-            const ssize_t n = ::send(c.fd.get(), c.out.data() + c.out_off, c.pending(), MSG_NOSIGNAL);
+            const ssize_t n = ::send(c.fd.get(), c.out.data() + c.out_off, c.pending(), sys::kSendFlags);
             if (n > 0) { c.out_off += static_cast<std::size_t>(n); continue; }
             if (n < 0 && errno == EINTR) continue;
             break;  // EAGAIN, or a dead peer (its read side reports the hangup)

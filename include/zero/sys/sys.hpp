@@ -4,6 +4,7 @@
 
 #include <expected>
 #include <string>
+#include <sys/socket.h>
 #include <sys/types.h>
 #include <vector>
 
@@ -59,6 +60,16 @@ bool set_pty_size(int master, proto::Size size) noexcept;
 /// Room for a burst of output in flight between server and client (1 MiB
 /// each way): fewer wakeups, and a flood never stalls on a full socket.
 void bigger_buffers(int fd) noexcept;
+/// A close-on-exec unix stream socket (non-blocking if asked), on every OS.
+[[nodiscard]] Fd unix_socket(bool nonblocking) noexcept;
+/// accept(2) a connection: close-on-exec, non-blocking. -1 on error (errno).
+[[nodiscard]] int accept_unix(int listen_fd) noexcept;
+/// send(2) flags that never raise SIGPIPE (Linux; macOS sockets get SO_NOSIGPIPE).
+#if defined(MSG_NOSIGNAL)
+inline constexpr int kSendFlags = MSG_NOSIGNAL;
+#else
+inline constexpr int kSendFlags = 0;
+#endif
 /// The lock listen_unix() holds on the server's socket (-1: none), and taking
 /// one over across a hand-off (it survives exec when not close-on-exec).
 [[nodiscard]] int server_lock_fd() noexcept;

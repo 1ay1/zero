@@ -15,7 +15,7 @@ if(ZERO_CCACHE)
     set(CMAKE_CXX_COMPILER_LAUNCHER ${ZERO_CCACHE})
 endif()
 find_program(ZERO_MOLD mold)
-if(ZERO_MOLD)
+if(ZERO_MOLD AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_link_options(-fuse-ld=mold)
 endif()
 

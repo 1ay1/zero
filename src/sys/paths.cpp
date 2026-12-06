@@ -12,6 +12,10 @@
 #include <time.h>
 #include <unistd.h>
 
+#if defined(__APPLE__)
+#include <mach-o/dyld.h>  // _NSGetExecutablePath
+#endif
+
 #include "zero/sys/sys.hpp"
 
 namespace zero::sys {
@@ -54,12 +58,49 @@ std::string log_path() {
 
 std::string self_exe() {
     char buf[PATH_MAX];
+#if defined(__APPLE__)
+    std::uint32_t size = sizeof buf;
+    char real[PATH_MAX];
+    if (::_NSGetExecutablePath(buf, &size) != 0 || !::realpath(buf, real)) return "zero";
+    std::string p(real);
+#else
     const ssize_t n = ::readlink("/proc/self/exe", buf, sizeof buf - 1);
     if (n <= 0) return "zero";
     std::string p(buf, static_cast<std::size_t>(n));
+#endif
     // replaced since it started (an upgrade): the path is the new binary's
     if (constexpr std::string_view gone = " (deleted)"; p.ends_with(gone)) p.resize(p.size() - gone.size());
     return p;
+}
+
+Fd unix_socket(bool nonblocking) noexcept {
+#if defined(SOCK_CLOEXEC) && defined(SOCK_NONBLOCK)
+    return Fd{::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | (nonblocking ? SOCK_NONBLOCK : 0), 0)};
+#else  // (macOS: no flags on socket(2))
+    Fd fd{::socket(AF_UNIX, SOCK_STREAM, 0)};
+    if (fd) {
+        set_cloexec(fd.get());
+        if (nonblocking) set_nonblocking(fd.get());
+        const int one = 1;
+        ::setsockopt(fd.get(), SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one);
+    }
+    return fd;
+#endif
+}
+
+int accept_unix(int listen_fd) noexcept {
+#if defined(__linux__)
+    return ::accept4(listen_fd, nullptr, nullptr, SOCK_NONBLOCK | SOCK_CLOEXEC);
+#else
+    const int fd = ::accept(listen_fd, nullptr, nullptr);
+    if (fd >= 0) {
+        set_cloexec(fd);
+        set_nonblocking(fd);
+        const int one = 1;
+        ::setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one);
+    }
+    return fd;
+#endif
 }
 
 namespace {
@@ -88,7 +129,7 @@ Result<Fd> listen_unix(const std::string& path) {
         if (g_lock_fd >= 0) ::close(g_lock_fd);
         g_lock_fd = lfd;  // (kept open: the lock lasts as long as this process)
     }
-    Fd fd{::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0)};
+    Fd fd = unix_socket(true);
     if (!fd) return std::unexpected(errno_text("socket"));
     // A stale socket from a crashed server: only unlink it if nobody answers.
     if (auto probe = connect_unix(path); probe) return std::unexpected("a server is already listening on " + path);
@@ -110,7 +151,7 @@ void bigger_buffers(int fd) noexcept {
 Result<Fd> connect_unix(const std::string& path) {
     auto addr = make_addr(path);
     if (!addr) return std::unexpected(addr.error());
-    Fd fd{::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0)};
+    Fd fd = unix_socket(false);
     if (!fd) return std::unexpected(errno_text("socket"));
     if (::connect(fd.get(), reinterpret_cast<const sockaddr*>(&*addr), sizeof *addr) != 0)
         return std::unexpected(errno_text("connect"));

@@ -11,7 +11,12 @@
 
 #include <fstream>
 #include <iterator>
+#if defined(__APPLE__)
+#include <libproc.h>  // proc_name, proc_pidinfo: what /proc says on Linux
+#include <util.h>     // forkpty
+#else
 #include <pty.h>
+#endif
 
 #include "zero/sys/sys.hpp"
 
@@ -103,31 +108,39 @@ pid_t foreground_pgrp(int master) noexcept {
     return ::tcgetpgrp(master);
 }
 
-std::string foreground_name(int master) {
-    const pid_t pg = ::tcgetpgrp(master);
-    if (pg <= 0) return {};
-    std::ifstream f("/proc/" + std::to_string(pg) + "/comm");
+// What a process is called and where it is: /proc on Linux, libproc on macOS.
+namespace {
+std::string name_of(pid_t pid) {
+    if (pid <= 0) return {};
+#if defined(__APPLE__)
+    char buf[256];
+    const int n = ::proc_name(pid, buf, sizeof buf);
+    return n > 0 ? std::string(buf, static_cast<std::size_t>(n)) : std::string{};
+#else
+    std::ifstream f("/proc/" + std::to_string(pid) + "/comm");
     std::string name;
     std::getline(f, name);
     return name;
+#endif
 }
-
-std::string process_cwd(pid_t pid) {
+std::string cwd_of(pid_t pid) {
     if (pid <= 0) return {};
+#if defined(__APPLE__)
+    proc_vnodepathinfo vpi{};
+    if (::proc_pidinfo(pid, PROC_PIDVNODEPATHINFO, 0, &vpi, sizeof vpi) != static_cast<int>(sizeof vpi)) return {};
+    return vpi.pvi_cdir.vip_path;
+#else
     char buf[4096];
     const std::string link = "/proc/" + std::to_string(pid) + "/cwd";
     const ssize_t n = ::readlink(link.c_str(), buf, sizeof buf - 1);
     return n > 0 ? std::string(buf, static_cast<std::size_t>(n)) : std::string{};
+#endif
 }
+}  // namespace
 
-std::string foreground_cwd(int master) {
-    const pid_t pg = ::tcgetpgrp(master);
-    if (pg <= 0) return {};
-    char buf[4096];
-    const std::string link = "/proc/" + std::to_string(pg) + "/cwd";
-    const ssize_t n = ::readlink(link.c_str(), buf, sizeof buf - 1);
-    return n > 0 ? std::string(buf, static_cast<std::size_t>(n)) : std::string{};
-}
+std::string foreground_name(int master) { return name_of(::tcgetpgrp(master)); }
+std::string process_cwd(pid_t pid) { return cwd_of(pid); }
+std::string foreground_cwd(int master) { return cwd_of(::tcgetpgrp(master)); }
 
 proto::Size tty_size(int fd) noexcept {
     winsize ws{};
