@@ -265,11 +265,16 @@ int main(int argc, char** argv) {
         std::fwrite(f.data(), 1, f.size(), stdout);
     };
     constexpr auto kFrame = milliseconds(33);
+    auto sync_since = steady_clock::now();
     const auto pump = [&](int ms) {
         const auto end = steady_clock::now() + milliseconds(ms);
         for (;;) {
             const auto now = steady_clock::now();
-            if (dirty && now - last >= kFrame) emit();
+            // a program mid synchronized update (DEC 2026) isn't shown, as a
+            // terminal wouldn't show it -- up to 150 ms, as terminals cap it
+            const bool held = m.screen.sync_active() && now - sync_since < milliseconds(150);
+            if (!m.screen.sync_active()) sync_since = now;
+            if (dirty && !held && now - last >= kFrame) emit();
             if (now >= end) break;
             auto wake = end;
             if (dirty) wake = std::min(wake, last + kFrame);
