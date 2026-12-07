@@ -3,7 +3,7 @@
 	url = https://github.com/1ay1/toe
 [submodule "external/maya"]
 	path = external/maya
-	url = https://github.com/1ay1/maya
+	url = https://github.com/agentty-org/maya
 [submodule "external/vibe"]
 	path = external/vibe
 	url = https://github.com/1ay1/vibe

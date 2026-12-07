@@ -48,11 +48,15 @@ if(TARGET zero)
     add_executable(zero_smoke ${PROJECT_SOURCE_DIR}/tools/win_smoke.cpp)
     target_link_libraries(zero_smoke PRIVATE zero_core)
     add_dependencies(zero_smoke zero)
-    add_test(NAME zero_smoke COMMAND zero_smoke $<TARGET_FILE:zero>)
+    add_test(NAME zero_smoke COMMAND zero_smoke $<TARGET_FILE:zero> $<TARGET_FILE:zero_fake_ssh>
+             WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
     set_tests_properties(zero_smoke PROPERTIES TIMEOUT 60
         ENVIRONMENT "ZERO_SOCKET=${CMAKE_CURRENT_BINARY_DIR}/smoke/s.sock;ZERO_STATE=")
     add_executable(zero_handoff_probe ${PROJECT_SOURCE_DIR}/tools/handoff_probe.cpp)
     target_link_libraries(zero_handoff_probe PRIVATE zero_core)
+    add_executable(zero_fake_ssh ${PROJECT_SOURCE_DIR}/tools/fake_ssh.cpp)
+    target_link_libraries(zero_fake_ssh PRIVATE zero_core)
+    add_dependencies(zero_smoke zero_fake_ssh)
 endif()
 
 # a still of the real zero, scrollback included, as HTML (tools/zero_shot.cpp): not a test

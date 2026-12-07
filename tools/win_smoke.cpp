@@ -81,13 +81,24 @@ std::string printable(const std::string& s) {
 }  // namespace
 
 int main(int argc, char** argv) {
-    if (argc < 2) return std::fprintf(stderr, "usage: win_smoke <zero.exe>\n"), 2;
+    if (argc < 2) return std::fprintf(stderr, "usage: win_smoke <zero.exe> [fake_ssh.exe]\n"), 2;
     const std::string zero = argv[1];
+    // The tab's shell: a POSIX sh (this test types $((...))): $ZERO_SMOKE_SHELL,
+    // else $SHELL when it's a file here (MSYS2 sets it), else Git's bash.
+    std::string sh;
+    for (const char* k : {"ZERO_SMOKE_SHELL", "SHELL"})
+        if (const char* s = std::getenv(k); s && *s && mp::path_exists(s)) { sh = s; break; }
+    if (sh.empty())
+        for (const char* root : {"ProgramFiles", "LOCALAPPDATA"})
+            if (const char* r = std::getenv(root); r && *r)
+                for (const char* sub : {"Git\\bin\\bash.exe", "Programs\\Git\\bin\\bash.exe"})
+                    if (const auto p = mp::join_path(r, sub); sh.empty() && mp::path_exists(p)) sh = p;
+    if (sh.empty()) return std::fprintf(stderr, "skip: no POSIX shell here (set ZERO_SMOKE_SHELL)\n"), 0;
     mp::pty_spec spec;
     spec.argv = {zero, "open", "smoke"};
     spec.cols = 100;
     spec.rows = 30;
-    spec.env = {{"ZERO_NO_TOUR", "1"}};
+    spec.env = {{"ZERO_NO_TOUR", "1"}, {"SHELL", sh}};
     auto p = mp::native_pty::spawn(spec);
     if (!p) return std::fprintf(stderr, "spawn failed\n"), 1;
     Term t{std::move(*p)};
@@ -134,6 +145,50 @@ int main(int argc, char** argv) {
     }
     if (fails) {
         std::fprintf(stderr, "---- the outer terminal saw (%zu bytes) ----\n%s\n", t.seen.size(), printable(t.seen.substr(t.seen.size() > 6000 ? t.seen.size() - 6000 : 0)).c_str());
+    }
+    // zero ssh: another machine's zero, through ssh, in this terminal. The
+    // stand-in ssh runs the remote command in this machine's POSIX shell, on
+    // a socket of the remote's own -- the whole client side of `zero ssh` on
+    // Windows: the probe, the session (ssh owning the console), detaching
+    // back to here, and the window still running over there.
+    if (!fails && argc > 2) {
+        const std::string dir = mp::join_path(mp::current_dir(), "smoke-remote");
+        (void)mp::ensure_private_dir(dir);
+        const std::string zdir = zero.substr(0, zero.find_last_of("\\/"));
+        mp::pty_spec rs = spec;
+        rs.argv = {zero, "ssh", "box", "far"};
+        rs.env.emplace_back("ZERO_SSH", argv[2]);
+        rs.env.emplace_back("ZERO_FAKE_SSH_SHELL", sh);
+        // the remote: its own server (ZERO_SOCKET), zero on its PATH
+        rs.env.emplace_back("ZERO_SOCKET", mp::join_path(dir, "s.sock"));
+        if (const char* path = std::getenv("PATH")) rs.env.emplace_back("PATH", zdir + ";" + path);
+        auto pr = mp::native_pty::spawn(rs);
+        if (!pr) return std::fprintf(stderr, "spawn failed\n"), 1;
+        Term r{std::move(*pr)};
+        r.pump(2000ms);
+        r.type("echo far-$((5*5))\r");
+        check(r.wait_for("far-25", 10s), "zero ssh: the remote window's shell answers");
+        r.type("\x02");
+        r.pump(300ms);
+        r.type("d");
+        bool ended = false;
+        const auto end = std::chrono::steady_clock::now() + 6s;
+        char buf[65536];
+        while (!ended && std::chrono::steady_clock::now() < end) {
+            auto n = r.pty.read_some(buf, sizeof buf);
+            if (n && *n > 0) { r.seen.append(buf, *n); r.answer(); continue; }
+            if ((n && *n == 0) || (!n && n.error().code != std::errc::operation_would_block)) ended = true;
+            else std::this_thread::sleep_for(10ms);
+        }
+        check(ended, "zero ssh: ^B d detached from the remote and gave this terminal back");
+        if (fails) std::fprintf(stderr, "---- zero ssh saw ----\n%s\n", printable(r.seen.substr(r.seen.size() > 4000 ? r.seen.size() - 4000 : 0)).c_str());
+        // the remote's window is still there; end its server
+        mp::process_spec ks;
+        ks.argv = {zero, "kill-server"};
+        ks.env = {{"ZERO_SOCKET", mp::join_path(dir, "s.sock")}};
+        ks.stdout_to = ks.stderr_to = mp::stream_to::null;
+        if (auto k = mp::native_process::spawn(ks))
+            for (int i = 0; i < 300 && !k->reap(); ++i) std::this_thread::sleep_for(10ms);
     }
     return fails ? 1 : 0;
 }

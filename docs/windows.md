@@ -10,7 +10,7 @@ order: 12
 zero runs natively on Windows 10 (1809) and later: one `zero.exe`, no WSL, no Cygwin, no MSYS2 runtime. It is the same zero as on Linux and macOS -- tabs that keep running when you close the terminal, windows that come back after a crash or a reboot, and your terminal's own scrollback, selection and search -- built on Windows' own pieces:
 
 - **Each tab is a ConPTY**, the pseudo-console Windows Terminal and VS Code use. PowerShell, cmd, Git Bash, WSL, Nushell, vim, htop-likes: anything that runs in a console runs in a tab.
-- **The server is a background process** of its own, with no console window. Close Windows Terminal and your tabs keep running; `zero` in a new one brings them back.
+- **The server is a background process** of its own, with no console window. Close Windows Terminal (or VS Code, whose terminals end everything started in them) and your tabs keep running; `zero` in a new one brings them back.
 - **Client and server talk over an AF_UNIX socket** in your profile, which Windows has had since 1803.
 - **The terminal you run zero in** is used as it is: Windows Terminal, the classic console, WezTerm, Alacritty, mintty. Keys arrive as the terminal sends them, including Windows Terminal's full keyboard encoding (`Ctrl+B` is a key, not an escape sequence).
 
