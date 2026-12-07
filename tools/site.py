@@ -4,12 +4,11 @@ HTML in one folder. No dependencies but Python 3.
 
     python3 tools/site.py                    # -> _site/
     python3 tools/site.py --out DIR --base /zero/
-    python3 tools/site.py --shots build/release/tests/zero_shot build/release/zero
-                                             # retake site/shots/*.html from the real zero first
 
 The pages are written in a plain Markdown subset (see docs/contributing.md);
-this file turns that into HTML. Screenshots are zero itself, rendered by
-tools/zero_shot.cpp, kept in site/shots/ so the site builds without zero.
+this file turns that into HTML. The home page's demos are zero itself:
+site/casts/*.cast, recorded by tools/demos.sh and committed, so the site
+builds without zero.
 """
 import argparse, gzip, html, json, os, re, shutil, subprocess, sys
 from datetime import date
@@ -220,11 +219,6 @@ def make_link(base, slugs):
         return href
     return link
 
-def shot(name):
-    p = os.path.join(SITE, "shots", name + ".html")
-    if not os.path.exists(p): return f"<!-- no shot {name} -->"
-    return '<figure class="window"><div class="bar"><i></i><i></i><i></i></div>' + open(p, encoding="utf-8").read() + "</figure>"
-
 DEMOS = [  # (name, caption): the home page's one demo box, in this order
     ("help", "^B ?: every key, under the logo, with light passing over it"),
     ("tabs", "tabs under your prompt: ^B c opens one, ^B p / ^B n move between them; above the bar is your own scrollback"),
@@ -342,96 +336,11 @@ def home(base):
 
 # ── build ────────────────────────────────────────────────────────────────────
 
-SHOTS = {  # name -> (cols, rows, script)
-    "hero": (92, 13, """sh mkdir -p src/zero/src src/zero/docs api && cd src/zero && git init -q -b main && printf 'x\\n' > src/view.cpp && printf 'x\\n' > README.md && git add -A && git -c user.email=a@b -c user.name=a commit -qm init && printf 'y\\n' >> src/view.cpp && printf 'z\\n' > src/theme.cpp
-type cd ~/src/zero && clear\\r
-wait 300
-prefix c
-wait 400
-type cd ~/api && clear && echo listening on :8080\\r
-wait 300
-prefix p
-wait 500
-type git status --short\\r
-wait 300
-type ls\\r
-wait 900"""),
-    "switch": (96, 9, """sh mkdir -p src/zero api
-history 40
-type cd ~/src/zero && clear && echo building zero...\\r
-wait 300
-prefix c
-wait 400
-type cd ~/api && echo serving api on :8080\\r
-wait 300
-prefix ,
-wait 200
-type api\\r
-wait 300
-prefix p
-wait 600
-type echo back in zero\\r
-wait 300
-prefix n
-wait 600"""),
-    "menu": (100, 24, """sh mkdir -p src/zero api notes
-type cd ~/src/zero && clear && echo ready\\r
-wait 300
-prefix c
-wait 300
-type cd ~/api && clear\\r
-wait 300
-prefix c
-wait 300
-type cd ~/notes && clear\\r
-wait 300
-prefix s
-wait 1200"""),
-    "panes": (100, 20, """type clear && seq 1 5\\r
-wait 300
-prefix |
-wait 700
-type clear && echo right pane\\r
-wait 300
-prefix -
-wait 700
-type clear && echo below\\r
-wait 900"""),
-    "themes": (100, 26, """type clear\\r
-wait 300
-prefix o
-wait 500
-type \\e[B
-wait 150
-type \\e[B
-wait 150
-type \\r
-wait 600
-type \\e[B
-wait 150
-type \\e[B
-wait 150
-type \\e[B
-wait 1200"""),
-}
-
-def take_shots(shot_bin, zero_bin):
-    os.makedirs(os.path.join(SITE, "shots"), exist_ok=True)
-    for name, (c, r, script) in SHOTS.items():
-        sp = os.path.join(SITE, "shots", name + ".txt")
-        open(sp, "w").write(script.replace("\\\\", "\\") + "\n")
-        out = subprocess.run([shot_bin, zero_bin, str(c), str(r), sp], capture_output=True, text=True, timeout=60).stdout
-        open(os.path.join(SITE, "shots", name + ".html"), "w", encoding="utf-8").write(out)
-        os.remove(sp)
-        print("shot", name, len(out), "bytes")
-
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default=os.path.join(ROOT, "_site"))
     ap.add_argument("--base", default="/zero/")
-    ap.add_argument("--shots", nargs=2, metavar=("ZERO_SHOT", "ZERO"))
     a = ap.parse_args()
-    if a.shots: take_shots(*a.shots)
     base = a.base if a.base.endswith("/") else a.base + "/"
     shutil.rmtree(a.out, ignore_errors=True)
     os.makedirs(a.out)

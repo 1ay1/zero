@@ -1,8 +1,8 @@
 name: site
 
 # The website: docs/*.md and site/ -> GitHub Pages, on every push to main
-# that touches them. tools/site.py needs nothing but Python; the screenshots
-# in site/shots/ are committed (`tools/site.py --shots ...` retakes them).
+# that touches them. tools/site.py needs nothing but Python; the demos in
+# site/casts/ are committed (tools/demos.sh records them again).
 
 on:
   push:
