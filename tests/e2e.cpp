@@ -1418,6 +1418,26 @@ int main() {
         b.type("\x1b");
         EXPECT(b.until([&] { return !b.screen_has("keys & mouse"); }), "keys didn't close");
         b.drain();
+
+        section("changing a setting keeps it selected (Mode reopens the panel)");
+        b.type(kPrefix);
+        b.type("o");
+        EXPECT(b.until([&] { return b.screen_has("Prefix key"); }), "settings didn't open");
+        const auto selected_is = [&](std::string_view label) {  // the selected setting: its title row starts with ▌
+            for (int r = 0; r < b.rows(); ++r)
+                if (const auto row = b.row(r); row.find("▌ " + std::string(label)) != std::string::npos) return true;
+            return false;
+        };
+        EXPECT(b.until([&] { return selected_is("Mode"); }), "Mode should start selected");
+        b.type("\x1b[C");  // →: fullscreen
+        EXPECT(b.until([&] { return b.on_alt(); }, 4000), "Mode didn't switch to fullscreen");
+        EXPECT(b.until([&] { return b.screen_has("Prefix key") && selected_is("Mode"); }), "the selection left Mode");
+        b.type("\x1b[D");  // ←: inline again
+        EXPECT(b.until([&] { return !b.on_alt() && b.screen_has("Prefix key") && selected_is("Mode"); }, 4000),
+               "back to inline, the selection left Mode");
+        b.type("\x1b");
+        EXPECT(b.until([&] { return !b.screen_has("Prefix key"); }), "settings didn't close");
+        b.drain();
         b.type(kPrefix);
         b.type("d");
         b.until([&] { return b.exited(); });

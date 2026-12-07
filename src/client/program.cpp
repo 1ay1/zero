@@ -401,10 +401,17 @@ void apply_setting(Model& m, Opt o, Fx& fx) {
             // switch now: the panel off, the terminal over, the bar redrawn
             const bool was_open = m.open;
             const auto mode = m.mode;
+            const int selected = m.selected, scroll = m.scroll;  // (reopening picks the window's row: keep the setting's)
             close_panel(m, fx);
             ensure_mode(m, fx);
             fx.send(proto::SetMode{m.settings.fullscreen()});  // (the server repaints the tab for it)
-            if (was_open) open_panel(m, fx, mode == PanelMode::settings ? PanelMode::settings : PanelMode::list);
+            if (was_open) {
+                open_panel(m, fx, mode == PanelMode::settings ? PanelMode::settings : PanelMode::list);
+                if (mode == PanelMode::settings) {
+                    m.selected = selected, m.scroll = scroll;
+                    draw(m, fx);
+                }
+            }
             break;
         }
         case Opt::clock: schedule_clock(m, fx); break;

@@ -22,6 +22,7 @@
 //   say <text>             type it like a person, a key at a time
 //   run <text>             say it, then Enter
 //   key <name>             enter tab esc up down left right bs space, ^x
+//   click <col> <row>      a mouse click there (1-based)
 //   prefix <key>           the prefix (Ctrl+B), then <key>
 //   # comment
 
@@ -328,6 +329,13 @@ int main(int argc, char** argv) {
         else if (l.starts_with("type ")) send(unescape(l.substr(5))), pump(40);
         else if (l.starts_with("say ")) say(unescape(l.substr(4)));
         else if (l.starts_with("run ")) say(unescape(l.substr(4))), pump(180), send("\r"), pump(60);
+        else if (l.starts_with("click ")) {  // click <col> <row>, 1-based: a press and a release (SGR)
+            int cx = 1, cy = 1;
+            std::sscanf(l.c_str() + 6, "%d %d", &cx, &cy);
+            caption("click");
+            send("\x1b[<0;" + std::to_string(cx) + ";" + std::to_string(cy) + "M"), pump(60);
+            send("\x1b[<0;" + std::to_string(cx) + ";" + std::to_string(cy) + "m"), pump(40);
+        }
         else if (l.starts_with("key ")) caption(key_name(l.substr(4))), send(key_bytes(l.substr(4))), pump(40);
         else if (l.starts_with("prefix "))
             caption("⌃B " + key_name(l.substr(7))), send("\x02"), pump(380), send(key_bytes(l.substr(7))), pump(40);
