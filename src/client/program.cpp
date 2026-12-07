@@ -436,6 +436,25 @@ void change_setting(Model& m, Opt o, int i, Fx& fx) {
     draw(m, fx);
 }
 
+/// The bar's window chip: a light crosses it when a window opens -- you
+/// attach, or switch to another -- so you see where you landed.
+constexpr std::int64_t kChipShineMs = 650;
+constexpr auto kChipFrame = std::chrono::milliseconds(33);
+std::int64_t steady_ms();
+
+float chip_shine(Model& m, Fx& fx) {
+    if (!m.settings.motion() || m.window == 0) return -1.f;
+    const std::int64_t now = steady_ms();
+    if (m.window != m.chip_win) {
+        m.chip_win = m.window;
+        m.chip_at = now;
+        fx.cmds.push_back(Cmd::after("chip-shine", kChipFrame, BarShine{}));
+    }
+    if (m.chip_at == 0 || now - m.chip_at >= kChipShineMs) return -1.f;
+    const float f = static_cast<float>(now - m.chip_at) / static_cast<float>(kChipShineMs);
+    return f * f * (3.f - 2.f * f);
+}
+
 void draw_bar(Model& m, Fx& fx) {
     repin(m);  // wherever it belongs now (history shown, menu staged, ...)
     sync_mouse(m, fx);
@@ -467,6 +486,7 @@ void draw_bar(Model& m, Fx& fx) {
     v.split_only_hidden = !m.split;
     v.drag_from = m.tab_drag;
     v.drag_to = m.tab_drop;
+    v.shine = chip_shine(m, fx);
     m.bar_cv = ui::bar(v, m.outer.full().cols);
     fx.out += m.outer.ui_begin();
     if (!m.open) fx.out += m.outer.place_bar();  // (the panel hangs off it: it stays put while open)
@@ -3725,6 +3745,17 @@ Cmd Client::update(Model& m, Shine) {
     draw_panel(m, scratch);
     fx.out += scratch.out;
     fx.out += m.outer.ui_end() + "\x1b[?25l";
+    return fx.done(m);
+}
+
+/// The chip's light, a frame on; one last frame without it, then stop.
+Cmd Client::update(Model& m, BarShine) {
+    Fx fx;
+    if (m.chip_at == 0) return fx.done(m);
+    if (steady_ms() - m.chip_at < kChipShineMs) fx.cmds.push_back(Cmd::after("chip-shine", kChipFrame, BarShine{}));
+    else m.chip_at = 0;
+    draw_bar(m, fx);
+    if (m.open) fx.out += "\x1b[?25l";
     return fx.done(m);
 }
 

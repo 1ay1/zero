@@ -385,6 +385,19 @@ Canvas bar(const BarView& v, int width) {
     // the logo pill: a mauve → pink sheen (brighter under the pointer)
     if (hov(logo) || v.active) cv.tint_bg(0, 0, logo_w, acc2, c::peach);
     else cv.tint_bg(0, 0, logo_w, acc, acc2);
+    if (v.shine >= 0.f && logo_w > 1) {
+        // a light crossing the chip (a window opened): a soft band, slanted
+        // by nothing but its falloff, from left to right
+        const float band = -4.f + v.shine * (static_cast<float>(logo_w) + 8.f);
+        for (int x = 0; x < logo_w; ++x) {
+            const float d = std::abs(static_cast<float>(x) - band);
+            if (d >= 4.f) continue;
+            const float k = 1.f - d / 4.f;
+            const std::uint32_t base_bg = mix(hov(logo) || v.active ? acc2 : acc, hov(logo) || v.active ? c::peach : acc2,
+                                              static_cast<float>(x) / static_cast<float>(logo_w - 1));
+            cv.recolor(x, 0, c::crust, mix(base_bg, 0xffffff, 0.7f * k * k));
+        }
+    }
     return cv;
 }
 
