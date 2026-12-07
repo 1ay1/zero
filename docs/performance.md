@@ -39,7 +39,7 @@ On keystrokes tmux is ahead by about 25 µs at the median, well under anything y
 
 zero's own work is a few microseconds per step. The rest is processes waking up.
 
-Throughput is bound by the server, which keeps every tab's screen and history in a real terminal emulator ([toe](https://github.com/1ay1/toe)): about 8 ns a byte for this log, most of it in writing cells and scrolling. The client's mirror of your terminal runs alongside, on another core.
+Throughput used to be bound by the server, which keeps every tab's screen and history in a real terminal emulator ([toe](https://github.com/1ay1/toe)): about 4 ns a byte for this log, most of it in writing cells and scrolling. Now, for a tab of one pane whose terminals are all caught up, the server passes the bytes on first and a second thread folds them into the tab's screen meanwhile, so your terminal doesn't wait on the server's copy: a 64 MB `cat` is 5–12% faster, for about 40% more server CPU while it lasts. Anything that reads a screen (a resize, a preview, a pane, a terminal catching up) waits for that thread first. `ZERO_SYNC_PARSE=1` turns it off. The client's mirror of your terminal runs alongside, on another core.
 
 ## Why it's fast
 

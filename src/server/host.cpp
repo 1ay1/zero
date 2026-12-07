@@ -23,6 +23,7 @@
 #define ZERO_HAVE_BACKTRACE 1
 #endif
 
+#include "zero/server/parse.hpp"
 #include "zero/server/server.hpp"
 
 namespace zero::server {
@@ -47,6 +48,7 @@ using maya::readiness;
 using Registration = maya::platform::native_reactor::registration;
 
 constexpr std::uint64_t kListen = 1;
+constexpr std::uint64_t kParse = 2;  // the parser's thread: news
 constexpr std::uint64_t kClientBit = 1ull << 32;
 constexpr std::uint64_t kPtyBit = 2ull << 32;
 constexpr std::size_t kPauseAt = 1u << 20;    // pause a pty when a client lags by 1 MiB
@@ -91,7 +93,7 @@ std::string handshake_bytes() { return proto::greeting(); }
 
 class Host {
 public:
-    using event_type = std::variant<Accepted, FromClient, ClientGone, PtyData, PtyClosed, Foreground, HandoffAsked>;
+    using event_type = std::variant<Accepted, FromClient, ClientGone, PtyData, PtyClosed, Foreground, ParseDone, HandoffAsked>;
     using Cx = maya::host_context<Host>;
 
     explicit Host(Fd listen) : listen_{std::move(listen)} {}
@@ -101,6 +103,8 @@ public:
         auto reg = cx.watch(listen_.get(), maya::platform::interest::read, kListen);
         if (!reg) { cx.stop(70); return; }
         listen_reg_.emplace(std::move(*reg));
+        if (Parser::get().threaded())
+            if (auto p = cx.watch(Parser::get().fd(), maya::platform::interest::read, kParse)) parse_reg_.emplace(std::move(*p));
         // shells started before the loop ran (windows brought back at start)
         for (auto& [id, p] : ptys_)
             if (!p.reg) watch_pty(id, p);
@@ -108,6 +112,7 @@ public:
 
     void on_ready(Cx& cx, const readiness& r) {
         if (r.token == kListen) return accept_all(cx);
+        if (r.token == kParse) { cx.emit(ParseDone{}); return; }
         const std::uint32_t id = static_cast<std::uint32_t>(r.token);
         if (r.token & kPtyBit) return pty_ready(cx, TabId{id}, r);
         if (r.token & kClientBit) return client_ready(cx, ClientId{id}, r);
@@ -538,6 +543,7 @@ private:
     static constexpr std::size_t kClientRead = 64 * 1024, kPtyRead = 128 * 1024, kPtyBatch = 16 * 1024;
     std::unique_ptr<char[]> buf_ = std::make_unique_for_overwrite<char[]>(kPtyRead);
     Cx* cx_ = nullptr;
+    std::optional<Registration> parse_reg_;
     std::map<ClientId, Conn> conns_;
     std::map<TabId, Pty> ptys_;
     std::uint32_t next_client_ = 1;

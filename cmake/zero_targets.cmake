@@ -4,7 +4,7 @@
 add_library(zero_ui STATIC src/ui/overlay.cpp src/ui/inline.cpp src/ui/view.cpp src/ui/theme.cpp)
 target_link_libraries(zero_ui PUBLIC zero_core maya::maya)
 
-add_library(zero_server STATIC src/server/program.cpp src/server/host.cpp src/server/handoff.cpp)
+add_library(zero_server STATIC src/server/program.cpp src/server/host.cpp src/server/handoff.cpp src/server/parse.cpp)
 target_link_libraries(zero_server PUBLIC zero_core)
 
 add_library(zero_client STATIC
