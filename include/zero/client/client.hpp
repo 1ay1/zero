@@ -191,6 +191,8 @@ struct Client {
         std::int64_t lend_back_ms = 0;   // when the timer last took the mouse back (steady clock), 0 = not by the timer
         int anim = 0;                    // the menu's fade: steps still to go, 0 = done
         std::int64_t shine_at = 0;       // help screen: when its logo's light began (steady ms), 0 = not showing
+        std::uint32_t word_win = 0;      // the window the bar last said "menu" for
+        std::int64_t word_until = 0;     // steady ms: until then, the bar says "⌃B menu"
         std::uint32_t chip_win = 0;      // the window the bar's chip last shone for (a new one: it shines again)
         std::int64_t chip_at = 0;        // when that light began (steady ms), 0 = none crossing
         int classic_down = -1;           // the classic mouse encoding: the button a release is of

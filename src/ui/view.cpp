@@ -256,8 +256,8 @@ Canvas bar(const BarView& v, int width) {
         right.push_back(span(std::move(s), st, t));
     };
     if (!v.toast.empty()) {
-        add_right(" " + fit(v.toast, std::max(8, width / 2)) + " ", ink(c::crust, c::yellow, true));
-        add_right(" ", ink(c::text, c::mantle));
+        add_right("● ", ink(acc, c::mantle, true));
+        add_right(fit(v.toast, std::max(8, width / 2)) + "  ", ink(c::subtext1, c::mantle));
     }
     if (v.lent && !v.active) {
         add_right(" ⇅ scrollback ", ink(c::blue, c::mantle, true));
@@ -274,7 +274,10 @@ Canvas bar(const BarView& v, int width) {
             add_right(" inner · twice: this menu ", ink(h ? c::text : c::overlay1, h ? c::surface0 : c::mantle, h), menu);
         } else {
             add_right(" " + prefix_label(v.prefix) + " ", ink(h ? c::crust : c::text, h ? acc : c::surface1, true), menu);
-            add_right(" menu ", ink(h ? c::text : c::overlay1, h ? c::surface0 : c::mantle, h), menu);
+            // the word for newcomers: on arrival and under the pointer; else
+            // the chip alone, and the bar stays quiet
+            if (v.menu_word || h) add_right(" menu ", ink(h ? c::text : c::overlay1, h ? c::surface0 : c::mantle, h), menu);
+            else add_right(" ", ink(c::text, c::mantle), menu);
         }
     }
     if (!v.clock.empty()) add_right("  " + std::string(v.clock) + " ", ink(c::overlay0, c::mantle));

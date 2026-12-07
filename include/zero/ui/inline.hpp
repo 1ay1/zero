@@ -147,6 +147,7 @@ struct Machine {
 inline constexpr std::int64_t kLiveMs = 1500;
 
 struct BarView {
+    bool menu_word = true;         // say "menu" after the prefix chip (just attached, or under the pointer)
     const proto::WindowInfo* window = nullptr;  // this terminal's window
     std::uint32_t current_tab = 0;
     bool active = false;           // the panel is open: interactive styling

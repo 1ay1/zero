@@ -1738,7 +1738,7 @@ int main() {
         w.click(2, hr + 1);
         EXPECT(w.until([&] { return w.raw().find("\x1b]52;c;") != std::string::npos; }), "a double click in the history didn't copy");
         // a click on the bar works straight away: back to live, and the click is the bar's
-        const int cm = w.column_of(w.bar_row(), "menu");
+        const int cm = w.column_of(w.bar_row(), "⌃B");
         w.click(cm + 1, w.bar_row() + 1);
         EXPECT(w.until([&] { return w.screen_has("Detach") && !w.screen_has("lines up"); }), "clicking the bar from the history didn't open the menu");
         w.type("\x1b");
@@ -2104,7 +2104,7 @@ int main() {
             EXPECT(!r.mouse_on() && !r.on_alt(), "the dead session's modes were left on the terminal");
             if (std::getenv("ZERO_E2E_DEBUG")) r.dump();
             EXPECT(r.until([&] { return r.screen_has("still unreachable"); }, 6000), "it should keep trying while the network is down");
-            EXPECT(r.find_row("⌃B  menu") < 0, "the dead window's bar is still on screen (it looks live, and isn't)");
+            EXPECT(([&] { for (int k = 0; k < r.rows(); ++k) if (r.row(k).find("⚡ ") != std::string::npos && r.row(k).find("⌃B") != std::string::npos) return false; return true; })(), "the dead window's bar is still on screen (it looks live, and isn't)");
 
             network_up();
             r.type("\r");  // ↵: try now

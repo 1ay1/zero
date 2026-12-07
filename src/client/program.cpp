@@ -439,6 +439,7 @@ void change_setting(Model& m, Opt o, int i, Fx& fx) {
 /// The bar's window chip: a light crosses it when a window opens -- you
 /// attach, or switch to another -- so you see where you landed.
 constexpr std::int64_t kChipShineMs = 650;
+constexpr std::int64_t kMenuWordMs = 8000;  // how long the bar says "⌃B menu" after a window opens
 constexpr auto kChipFrame = std::chrono::milliseconds(33);
 std::int64_t steady_ms();
 
@@ -487,6 +488,12 @@ void draw_bar(Model& m, Fx& fx) {
     v.drag_from = m.tab_drag;
     v.drag_to = m.tab_drop;
     v.shine = chip_shine(m, fx);
+    if (m.window != 0 && m.window != m.word_win) {  // arrived: spell it out for a few seconds
+        m.word_win = m.window;
+        m.word_until = steady_ms() + kMenuWordMs;
+        fx.cmds.push_back(Cmd::after("menu-word", std::chrono::milliseconds(kMenuWordMs + 20), Pulse{0, false, true}));
+    }
+    v.menu_word = steady_ms() < m.word_until;
     m.bar_cv = ui::bar(v, m.outer.full().cols);
     fx.out += m.outer.ui_begin();
     if (!m.open) fx.out += m.outer.place_bar();  // (the panel hangs off it: it stays put while open)
