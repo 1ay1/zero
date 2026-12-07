@@ -206,6 +206,7 @@ int main(int argc, char** argv) {
     ::setenv("PATH", (home + "/.local/bin:/usr/local/bin:/usr/bin:/bin").c_str(), 1);
     ::setenv("HOME", home.c_str(), 1);
     ::setenv("ZERO_SOCKET", sock.c_str(), 1);
+    ::setenv("ZERO_NO_TOUR", "1", 1);  // (no first-run help screen over the recording)
     ::setenv("ZERO_STATE", "", 1);
     ::setenv("XDG_CONFIG_HOME", (home + "/.config").c_str(), 1);
     ::setenv("XDG_STATE_HOME", (home + "/.state").c_str(), 1);

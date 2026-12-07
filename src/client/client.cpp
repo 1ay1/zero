@@ -474,6 +474,17 @@ int attach(const AttachOptions& opt) {
             if (n > 0) window.assign(buf, n);
         }
     model.welcome = window.empty() && opt.command.empty();
+    // The very first zero: show every key once, so ⌃B ? needn't be known.
+    // A file next to zero's state remembers it was shown. ZERO_NO_TOUR=1
+    // skips it (tests, demos and benchmarks drive zero with keys).
+    if (const char* no = std::getenv("ZERO_NO_TOUR"); !(no && *no == '1')) {
+        std::string dir;
+        if (const char* s = std::getenv("ZERO_SOCKET"); s && *s) model.tour_path = std::string(s) + ".toured";
+        else if (const char* x = std::getenv("XDG_STATE_HOME"); x && *x) dir = x;
+        else if (const char* h = std::getenv("HOME"); h && *h) dir = std::string(h) + "/.local/state";
+        if (model.tour_path.empty() && !dir.empty()) model.tour_path = dir + "/zero/toured";
+        if (!model.tour_path.empty() && ::access(model.tour_path.c_str(), F_OK) == 0) model.tour_path.clear();
+    }
     const auto tsz = tty.size();
     proto::Size full{static_cast<std::uint16_t>(tsz.cols), static_cast<std::uint16_t>(tsz.rows)};
     if (full.rows < 4) full.rows = 24;

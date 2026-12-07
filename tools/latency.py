@@ -11,7 +11,7 @@ zero = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else "build/release/zero
 N = int(sys.argv[2]) if len(sys.argv) > 2 else 400
 tmp = tempfile.mkdtemp(prefix="zero-lat-")
 env = {"PATH": os.environ["PATH"], "TERM": "xterm-256color", "HOME": tmp, "SHELL": "/bin/sh", "PS1": "$ ", "ENV": "",
-       "LANG": "C.UTF-8", "ZERO_SOCKET": f"{tmp}/sock", "ZERO_STATE": "", "ZERO_LAT_LOG": tmp,
+       "LANG": "C.UTF-8", "ZERO_SOCKET": f"{tmp}/sock", "ZERO_STATE": "", "ZERO_NO_TOUR": "1", "ZERO_LAT_LOG": tmp,
        **{k: v for k, v in os.environ.items() if k.startswith("ZERO_NO")}}
 pid, fd = pty.fork()
 if pid == 0:

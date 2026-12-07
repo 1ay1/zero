@@ -200,3 +200,4 @@ hearing from tabs you're not looking at.
 | `ZERO_SSH` | the ssh `zero ssh` runs (default `ssh`) |
 | `ZERO_WINDOW` | set inside zero's tabs: the window's name |
 | `ZERO_NESTED` | set it to run zero inside zero on the same machine on purpose |
+| `ZERO_NO_TOUR` | `1`: don't open the help screen the first time zero runs |

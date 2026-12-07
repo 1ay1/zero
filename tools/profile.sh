@@ -15,7 +15,7 @@ with open(f"{d}/big.txt", "w") as f:
         i += 1
         f.write(f"\x1b[32m[{i:6}]\x1b[0m compiling src/module_{i%97}.cpp -> obj/{i}.o \x1b[2m({i%900} ms)\x1b[0m {'x'*(i%60)}\n")
 env = {"PATH": os.environ["PATH"], "TERM": "xterm-256color", "HOME": d, "SHELL": "/bin/sh", "PS1": "$ ", "ENV": "",
-       "ZERO_SOCKET": f"{d}/sock", "ZERO_STATE": ""}
+       "ZERO_SOCKET": f"{d}/sock", "ZERO_STATE": "", "ZERO_NO_TOUR": "1"}
 pid, fd = pty.fork()
 if pid == 0:
     os.execvpe(zero, [zero, "open", "prof"], env)

@@ -110,7 +110,7 @@ def main():
     tools = {
         "plain": (["/bin/sh"], base),
         "zero": ([ZERO, "open", "bench"], dict(base, **{k: v for k, v in os.environ.items() if k.startswith("ZERO_") and k != "ZERO_BIN"},
-                                               ZERO_SOCKET=os.path.join(tmp, "zsock"), ZERO_STATE="")),
+                                               ZERO_SOCKET=os.path.join(tmp, "zsock"), ZERO_STATE="", ZERO_NO_TOUR="1")),
         "tmux": (["tmux", "-L", "zero-bench-" + str(os.getpid()), "-f", "/dev/null", "new-session", "/bin/sh"], base),
     }
     if zellij:  # its own config: no tips, no release notes, the default layout

@@ -15,6 +15,8 @@ zero
 
 A tab bar appears right under your prompt. Everything above it is still there, and your terminal's scrollback still works. You're in a shell, inside a zero **window**, in its first **tab**.
 
+The very first time, zero also opens its help screen: every key, and what the mouse does. Press <kbd>esc</kbd> to close it. It won't open by itself again; <kbd>⌃B</kbd> <kbd>?</kbd> brings it back whenever you want.
+
 ## The prefix key
 
 Press <kbd>⌃B</kbd> on its own. The bar turns into the keys you can press next, as chips you can click. Press a key or click a chip. Press <kbd>⌃B</kbd> twice to send it to the program.

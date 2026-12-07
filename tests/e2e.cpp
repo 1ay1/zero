@@ -57,7 +57,7 @@ std::string read_config();
 std::vector<std::string> base_env() {
     std::vector<std::string> extra = setenv_for_terms;
     std::vector<std::string> env = {"ZERO_SOCKET=" + sock_dir + "/sock", "SHELL=/bin/sh", "TERM=xterm-256color", "PS1=$ ",
-            "ENV=", "HOME=" + sock_dir, "ZERO_WINDOW=", "ZERO_PREFIX=", "ZERO_OPENER=" + sock_dir + "/opener"};
+            "ENV=", "HOME=" + sock_dir, "ZERO_WINDOW=", "ZERO_PREFIX=", "ZERO_OPENER=" + sock_dir + "/opener", "ZERO_NO_TOUR=1"};
     env.insert(env.end(), extra.begin(), extra.end());
     return env;
 }
@@ -1647,6 +1647,29 @@ int main() {
         n.type("d");
         EXPECT(n.until([&] { return n.exited(); }), "detach should end it");
         run_zero({"close", "kit"});
+    }
+
+    {
+        section("the first zero ever shows every key, once");
+        setenv_for_terms = {"ZERO_NO_TOUR=0"};  // (later in the list: wins over the base env's 1)
+        Term f({zero_bin(), "open", "tour"});
+        EXPECT(f.until([&] { return f.screen_has("keys & mouse") && f.screen_has("every window"); }, 6000),
+               "the first zero didn't open the help screen");
+        f.type("\x1b");
+        EXPECT(f.until([&] { return !f.screen_has("keys & mouse"); }), "esc didn't close it");
+        EXPECT(f.wait_text("$"), "no prompt after the tour");
+        f.type(kPrefix);
+        f.type("d");
+        EXPECT(f.until([&] { return f.exited(); }), "detach should end it");
+        Term g({zero_bin(), "open", "tour"});
+        setenv_for_terms.clear();
+        EXPECT(g.wait_text("$"), "no prompt");
+        g.drain(800);
+        EXPECT(!g.screen_has("keys & mouse"), "the help screen came back a second time");
+        g.type(kPrefix);
+        g.type("d");
+        EXPECT(g.until([&] { return g.exited(); }), "detach should end it");
+        run_zero({"close", "tour"});
     }
 
     {

@@ -732,6 +732,7 @@ std::string osc52(std::string_view text) {
 }
 
 void open_panel(Model& m, Fx& fx, PanelMode mode) {
+    m.keys_direct = !m.open && mode == PanelMode::keys;
     if (!m.open) {
         m.open = true;
         m.selected = current_item(m);
@@ -1166,6 +1167,7 @@ void activate(Model& m, ui::Target t, Fx& fx) {
             fx.send(proto::Detach{});
             break;
         case Hit::btn_keys:
+            m.keys_direct = false;  // (reached from the list: esc goes back to it)
             m.mode = m.mode == PanelMode::keys ? PanelMode::list : PanelMode::keys;
             draw(m, fx);
             break;
@@ -1530,7 +1532,7 @@ void panel_key(Model& m, const Key& k, Fx& fx) {
     if (m.zoom && m.mode == PanelMode::list && zoom_key(m, k, esc, fx)) return;
     if (k.cp == U' ' && m.mode == PanelMode::list && !k.ctrl && !k.alt) return set_zoom(m, true, fx);
     if (esc) {
-        if (m.mode == PanelMode::keys) return activate(m, {Hit::btn_keys, -1}, fx);
+        if (m.mode == PanelMode::keys && !m.keys_direct) return activate(m, {Hit::btn_keys, -1}, fx);
         if (m.mode == PanelMode::settings) return activate(m, {Hit::btn_settings, -1}, fx);
         return close_panel(m, fx);
     }
@@ -3820,6 +3822,11 @@ Cmd Client::update(Model& m, Pulse p) {
 /// window's first repaint is on screen (else the repaint would cover it).
 void offer_waiting(Model& m, Fx& fx) {
     m.welcome = false;
+    if (!m.tour_path.empty() && !m.open) {  // the first zero ever: every key, once
+        fx.cmds.emplace_back(Remember{std::exchange(m.tour_path, {}), "the help screen was shown\n"});
+        open_panel(m, fx, PanelMode::keys);
+        return;
+    }
     int waiting = 0;
     for (const auto& w : m.windows.list) waiting += w.id != m.window && w.clients == 0;
     if (waiting > 0 && !m.open) {
@@ -3838,7 +3845,7 @@ Cmd Client::update(Model& m, FromServer f) {
                 program_output(m, msg.bytes, fx);
                 if (!m.painted && m.window && !m.outer.screen().sync_active()) {
                     m.painted = true;  // the window is on screen: now it can be offered over
-                    if (m.welcome && !m.windows.list.empty()) offer_waiting(m, fx);
+                    if ((m.welcome && !m.windows.list.empty()) || !m.tour_path.empty()) offer_waiting(m, fx);
                 }
             } else if constexpr (std::is_same_v<T, proto::TabShape>) {
                 // the tab shown was split, or joined back into one pane: panes

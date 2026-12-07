@@ -9,7 +9,7 @@ import os, pty, re, select, shutil, signal, subprocess, sys, tempfile, time
 zero = os.path.abspath(sys.argv[1])
 home = tempfile.mkdtemp(prefix="zero-smoke-")
 env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "TERM": "xterm-256color", "HOME": home, "SHELL": "/bin/sh",
-       "PS1": "$ ", "ENV": "", "ZERO_SOCKET": f"{home}/sock", "ZERO_STATE": "", "LANG": "en_US.UTF-8"}
+       "PS1": "$ ", "ENV": "", "ZERO_SOCKET": f"{home}/sock", "ZERO_STATE": "", "ZERO_NO_TOUR": "1", "LANG": "en_US.UTF-8"}
 fails = []
 
 

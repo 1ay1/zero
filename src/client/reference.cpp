@@ -104,7 +104,8 @@ int reference() {
          "| `ZERO_OPENER` | what opens a clicked link (default `xdg-open`, `open` on macOS) |\n"
          "| `ZERO_SSH` | the ssh `zero ssh` runs (default `ssh`) |\n"
          "| `ZERO_WINDOW` | set inside zero's tabs: the window's name |\n"
-         "| `ZERO_NESTED` | set it to run zero inside zero on the same machine on purpose |\n";
+         "| `ZERO_NESTED` | set it to run zero inside zero on the same machine on purpose |\n"
+         "| `ZERO_NO_TOUR` | `1`: don't open the help screen the first time zero runs |\n";
     std::fputs(s.c_str(), stdout);
     return 0;
 }
