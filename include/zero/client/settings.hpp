@@ -1,5 +1,5 @@
 #pragma once
-// zero's settings: everything you can change from the ✦ Settings page.
+// zero's settings: everything you can change from the ◆ Settings page.
 //
 // One table (options()) drives the page, the file, find, and the code that
 // reads a setting, so a new option is one row here plus whatever uses it.

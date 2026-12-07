@@ -21,7 +21,7 @@ Mouse reporting is all or nothing: a program that takes clicks takes the wheel t
 
 Both can be told, in band (so over ssh too), to scroll their own view. zero keeps the mouse and turns each wheel tick into that. A click, or any key, brings you back to the bottom.
 
-Each needs a few lines in its config. **✦ Settings › Set up native scrolling** (or <kbd>s</kbd> on that page) writes them for you and keeps a `.zero-backup` of the file. Over ssh, it gives you the lines to paste on your own machine.
+Each needs a few lines in its config. **◆ Settings › Set up native scrolling** (or <kbd>s</kbd> on that page) writes them for you and keeps a `.zero-backup` of the file. Over ssh, it gives you the lines to paste on your own machine.
 
 For kitty it's one line in `kitty.conf`:
 

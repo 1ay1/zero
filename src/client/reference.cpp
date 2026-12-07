@@ -93,7 +93,7 @@ int reference() {
          "these keys as clickable chips; pressing it twice sends it to the program.\n\n";
     s += keys_md();
     s += "\n## Settings\n\nIn `~/.config/zero/zero.vibe` (or `$XDG_CONFIG_HOME/zero/zero.vibe`), applied by every running "
-         "zero the moment the file is saved. Every one is also in ✦ Settings (<kbd>⌃B</kbd> <kbd>o</kbd>).\n\n";
+         "zero the moment the file is saved. Every one is also in ◆ Settings (<kbd>⌃B</kbd> <kbd>o</kbd>).\n\n";
     s += settings_md();
     s += "## Themes\n\n" + themes_md();
     s += "\n## Environment\n\n"

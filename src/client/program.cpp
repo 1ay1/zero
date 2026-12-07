@@ -2951,7 +2951,7 @@ void live_mouse(Model& m, const Mouse& ev, std::string& out, Fx& fx) {
             if (m.native != Model::Native::none && m.kitty != Model::KittyRc::ok && !m.kitty_hint && m.native_asked_ms &&
                 m.settings.mouse()) {
                 m.kitty_hint = true;
-                toast(m, "✦ Settings › Set up native scrolling: clicks keep working while scrolled", fx);
+                toast(m, "◆ Settings › Set up native scrolling: clicks keep working while scrolled", fx);
             }
             // Down, with the terminal's view at the bottom already: there's
             // nothing to scroll -- handing the mouse over would only cost the

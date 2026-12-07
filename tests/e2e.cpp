@@ -618,8 +618,8 @@ int main() {
         o.type(kPrefix);
         o.type("s");
         EXPECT(o.until([&] { return o.screen_has("Detach") && o.mouse_on(); }), "the menu should hold the mouse");
-        const int r = o.find_row("✦ Settings");
-        if (r >= 0) o.click(o.column_of(r, "✦ Settings") + 1, r + 1);
+        const int r = o.find_row("◆ Settings");
+        if (r >= 0) o.click(o.column_of(r, "◆ Settings") + 1, r + 1);
         EXPECT(o.until([&] { return o.screen_has("Prefix key"); }), "a click in the menu didn't work");
         o.type("\x1b");
         o.type("\x1b");
@@ -1105,7 +1105,7 @@ int main() {
         if (std::getenv("ZERO_E2E_DEBUG")) b.dump();
         EXPECT(!b.on_alt(), "the panel must be inline, not on the alternate screen");
         EXPECT(b.mouse_on(), "the panel should take the mouse while open");
-        EXPECT(b.screen_has("New window") && b.screen_has("＋ Tab") && b.screen_has("Detach"), "panel missing its actions");
+        EXPECT(b.screen_has("New window") && b.screen_has("+ Tab") && b.screen_has("Detach"), "panel missing its actions");
         b.type("\x1b");
         EXPECT(b.until([&] { return !b.screen_has("Detach"); }), "panel didn't close");
         b.drain();
@@ -1160,9 +1160,9 @@ int main() {
         b.drain();
         b.type(kPrefix);
         b.type("s");
-        EXPECT(b.until([&] { return b.screen_has("↩ Detach"); }), "panel not shown");
-        if (const int r = b.find_row("✎ Rename"); r >= 0) {
-            b.click(b.column_of(r, "✎ Rename") + 1, r + 1);
+        EXPECT(b.until([&] { return b.screen_has("← Detach"); }), "panel not shown");
+        if (const int r = b.find_row("› Rename"); r >= 0) {
+            b.click(b.column_of(r, "› Rename") + 1, r + 1);
             b.drain(200);
             b.type("\x15renamed\r");
             EXPECT(b.until([&] { return b.bar().find("renamed") != std::string::npos; }), "rename didn't show on the bar: '%s'",
@@ -1190,10 +1190,10 @@ int main() {
         {
             b.type(kPrefix);
             b.type("s");
-            EXPECT(b.until([&] { return b.screen_has("✦ Settings") && b.screen_has("New window"); }), "no Settings button");
+            EXPECT(b.until([&] { return b.screen_has("◆ Settings") && b.screen_has("New window"); }), "no Settings button");
             b.drain(150);
-            const int r = b.find_row("✦ Settings");
-            const int sc = b.column_of(r, "✦ Settings");
+            const int r = b.find_row("◆ Settings");
+            const int sc = b.column_of(r, "◆ Settings");
             EXPECT(sc > 0, "Settings button not found on row %d: '%s'", r, b.row(r).c_str());
             b.click(sc + 1, r + 1);
             b.drain(300);

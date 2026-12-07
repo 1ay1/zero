@@ -4,7 +4,7 @@
 // result is rasterized into a ui::Canvas -- cells plus a hit map -- which
 // zero places at whatever terminal row the bar currently sits on.
 //
-// In the theme you pick (✦ Settings → Theme); Catppuccin Mocha by default.
+// In the theme you pick (◆ Settings → Theme); Catppuccin Mocha by default.
 
 #include <algorithm>
 #include <cstdlib>
@@ -396,7 +396,7 @@ Canvas bar(const BarView& v, int width) {
 //  │    ╰ 2 api         shell    ~/src/api           3m     │              │
 //  │  ▢ logs · 1 tab                                        │              │
 //  │  ＋ New window                                        │              │
-//  │ ＋ Tab   ＋ Window   ✎ Rename   ↩ Detach   ? Keys      ↑↓ ↵ esc │
+//  │ + Tab   + Window   › Rename   ← Detach   ? Keys      ↑↓ ↵ esc │
 //  ╰──────────────────────────────────────────────────────────────────╯
 
 // Width bands. Wide: list | preview, the preview gets every column the list
@@ -452,6 +452,21 @@ int panel_list_rows(int height, int width, int items) {
 }
 
 namespace {
+
+/// The menu's own buttons, one look for all: the symbol in the accent, the
+/// words quiet, the accent filling it under the pointer. (Colour is kept
+/// for meaning -- red for a destructive confirm -- not to tell buttons apart.)
+Element foot_button(const std::string& label, Target t, bool hovered) {
+    const std::uint32_t bg = hovered ? acc : c::surface0;
+    std::size_t sp = label.find(' ');
+    if (sp == std::string::npos) sp = label.size();
+    std::vector<Element> kids;
+    kids.push_back(span(" " + label.substr(0, sp), ink(hovered ? c::crust : acc, bg, true)));
+    if (sp < label.size()) kids.push_back(span(label.substr(sp), ink(hovered ? c::crust : c::subtext1, bg, hovered)));
+    kids.push_back(span(" ", ink(c::text, bg)));
+    Element e = hstack().bg(col(bg))(std::move(kids));
+    return (std::move(e) | m::dsl::hit(hid(t))).build();
+}
 
 Element button(std::string label, std::uint32_t accent, Target t, bool hovered) {
     return span(" " + std::move(label) + " ", ink(hovered ? c::crust : accent, hovered ? accent : c::surface0, true), t);
@@ -1505,17 +1520,18 @@ Canvas panel(const PanelView& v, int width, int height) {
     std::vector<Element> foot;
     {
         struct B {
-            std::string label, mid, icon;  // as wide as it fits: "✦ Settings", "✦ Set", "✦"
+            std::string label, mid, icon;  // as wide as it fits: "◆ Settings", "✦ Set", "✦"
             Hit h;
             std::uint32_t accent;
         };
         const bool keys_open = v.mode == PanelMode::keys, set_open = v.mode == PanelMode::settings || v.mode == PanelMode::themes;
-        const B buttons[] = {{"＋ Tab", "＋ Tab", "＋", Hit::btn_new, c::green},
-                             {"＋ Window", "＋ Win", "▢", Hit::btn_window, c::teal},
-                             {"✎ Rename", "✎ Name", "✎", Hit::btn_rename, c::blue},
-                             {"↩ Detach", "↩ Detach", "↩", Hit::btn_detach, c::peach},
-                             {keys_open ? "☰ Windows" : "? Keys", keys_open ? "☰ List" : "? Keys", keys_open ? "☰" : "?", Hit::btn_keys, c::lavender},
-                             {set_open ? "☰ Windows" : "✦ Settings", set_open ? "☰ List" : "✦ Set", set_open ? "☰" : "✦", Hit::btn_settings, c::yellow}};
+        // (symbols every coding font has, one cell each: no fallback font, no gaps)
+        const B buttons[] = {{"+ Tab", "+ Tab", "+", Hit::btn_new, c::green},
+                             {"+ Window", "+ Win", "+", Hit::btn_window, c::teal},
+                             {"› Rename", "› Name", "›", Hit::btn_rename, c::blue},
+                             {"← Detach", "← Detach", "←", Hit::btn_detach, c::peach},
+                             {keys_open ? "≡ Windows" : "? Keys", keys_open ? "≡ List" : "? Keys", keys_open ? "≡" : "?", Hit::btn_keys, c::lavender},
+                             {set_open ? "≡ Windows" : "◆ Settings", set_open ? "≡ List" : "◆ Set", set_open ? "≡" : "◆", Hit::btn_settings, c::yellow}};
         const auto width_of = [&](auto pick) {
             int w = 0;
             for (const auto& b : buttons) w += text_width(pick(b)) + 3;
@@ -1528,7 +1544,7 @@ Canvas panel(const PanelView& v, int width, int height) {
         for (const auto& b : buttons) {
             const Target t{b.h, -1};
             const std::string& label = tier == 0 ? b.label : tier == 1 ? b.mid : b.icon;
-            foot.push_back(button(label, b.accent, t, hov(t)));
+            foot.push_back(foot_button(label, t, hov(t)));
             foot.push_back(span(" ", ink(c::text, c::base)));
             used += text_width(label) + 3;
         }
@@ -1569,7 +1585,7 @@ Canvas panel(const PanelView& v, int width, int height) {
     }
 
     // ── title and the close button, set into the top border
-    int tx = cv.text(2, 0, " ⚡ zero ", Style{c::crust, acc, true});
+    int tx = cv.text(2, 0, " zero ", Style{c::crust, acc, true});
     cv.tint_bg(2, 0, tx - 2, acc, acc2);
     tx = cv.text(tx, 0,
                  v.mode == PanelMode::keys       ? " keys & mouse "

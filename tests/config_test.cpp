@@ -56,7 +56,7 @@ TEST("config: a default isn't pinned -- written commented out, it follows zero's
 
 TEST("config: a file from before defaults were marked keeps its choices, not its pinned mouse") {
     Settings::Report r;
-    const Settings s = Settings::parse("# zero -- settings. Every change in ✦ Settings is written here, and\n"
+    const Settings s = Settings::parse("# zero -- settings. Every change in ◆ Settings is written here, and\n"
                                        "look { accent teal }\nmouse { owner zero wheel zero }\n", Settings{}, &r);
     CHECK(s.value(Opt::accent) == "teal");
     CHECK(s.mouse() && !s.wheel_zero());

@@ -136,7 +136,7 @@ zero never lets go of clicks. A click while scrolled back first returns the
 view to live (as a keypress would) and is spent on that. zero counts how far
 the view is scrolled (`native_up`) so it knows when you're back.
 
-Its cost: one line of terminal config. zero offers to write it (✦ Settings →
+Its cost: one line of terminal config. zero offers to write it (◆ Settings →
 Mouse & scrolling → Set up), once, with a backup.
 
 ### 3b. Every other terminal: the hand-off ("lending")

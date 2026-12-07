@@ -7,7 +7,7 @@ order: 40
 
 # Inline and fullscreen
 
-zero has two modes. Pick one in ✦ Settings (<kbd>⌃B</kbd> <kbd>o</kbd>) under Mode, or in the config file. It switches live.
+zero has two modes. Pick one in ◆ Settings (<kbd>⌃B</kbd> <kbd>o</kbd>) under Mode, or in the config file. It switches live.
 
 ```vibe
 general {

@@ -126,7 +126,7 @@ Press the prefix (<kbd>⌃B</kbd> unless you changed it), then the key. The pref
 
 ## Settings
 
-In `~/.config/zero/zero.vibe` (or `$XDG_CONFIG_HOME/zero/zero.vibe`), applied by every running zero the moment the file is saved. Every one is also in ✦ Settings (<kbd>⌃B</kbd> <kbd>o</kbd>).
+In `~/.config/zero/zero.vibe` (or `$XDG_CONFIG_HOME/zero/zero.vibe`), applied by every running zero the moment the file is saved. Every one is also in ◆ Settings (<kbd>⌃B</kbd> <kbd>o</kbd>).
 
 ### General <small>`general { … }`</small>
 

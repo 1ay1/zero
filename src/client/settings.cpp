@@ -120,7 +120,7 @@ std::string choices_text(const Option& o) {
     static constexpr std::string_view known[] = {"zero", "catppuccin-latte", "dracula", "gruvbox-dark", "nord", "tokyonight", "rose-pine"};
     for (const auto k : known)
         if (std::ranges::any_of(o.choices, [&](const Choice& c) { return k == c.value; })) can += (can.empty() ? "" : " | ") + std::string(k);
-    return can + " | ... (" + std::to_string(n) + " in all: ✦ Settings shows them)";
+    return can + " | ... (" + std::to_string(n) + " in all: ◆ Settings shows them)";
 }
 
 std::string config_dir() {
@@ -284,7 +284,7 @@ Settings Settings::load(Report* report) {
 
 std::string Settings::render() const {
     std::ostringstream out;
-    out << "# zero's settings. Every change in ✦ Settings is written here, and\n"
+    out << "# zero's settings. Every change in ◆ Settings is written here, and\n"
            "# what you write here is applied as soon as you save (no restart).\n"
            "# A commented-out value is the default. The format is VIBE: https://github.com/1ay1/vibe\n";
     const auto& opts = options();

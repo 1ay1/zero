@@ -7,11 +7,11 @@ order: 88
 
 # Configuration
 
-You don't need a config file. Every setting is in ✦ Settings, and applies at once.
+You don't need a config file. Every setting is in ◆ Settings, and applies at once.
 
 ## Settings
 
-<kbd>⌃B</kbd> <kbd>o</kbd>, or ✦ Settings in the menu.
+<kbd>⌃B</kbd> <kbd>o</kbd>, or ◆ Settings in the menu.
 
 - A page per section: General, Look, Tab bar, Mouse & scrolling, Tabs, Notifications. <kbd>⇥</kbd> or a click moves between them.
 - Click a choice, or <kbd>←</kbd> <kbd>→</kbd> / <kbd>1</kbd>–<kbd>9</kbd>. It applies and is saved.

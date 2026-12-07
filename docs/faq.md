@@ -9,7 +9,7 @@ order: 130
 
 ## The wheel doesn't scroll back
 
-Check, in ✦ Settings (<kbd>⌃B</kbd> <kbd>o</kbd>):
+Check, in ◆ Settings (<kbd>⌃B</kbd> <kbd>o</kbd>):
 
 - **Mode.** In fullscreen, and in a split tab, the terminal has no scrollback of its own. zero draws history instead.
 - **Mouse & scrolling.** The page says how the wheel works in this terminal. With `wheel` set to `zero`, zero draws history over the screen instead of using the terminal's.
