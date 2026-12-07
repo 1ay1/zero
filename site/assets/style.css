@@ -25,6 +25,9 @@ a { color: var(--accent); text-decoration: none; }
 a:hover { text-decoration: underline; text-underline-offset: 3px; }
 code, kbd, pre { font-family: var(--mono); }
 code { font-size: .95em; color: var(--sub1); }
+/* in the manual everything is monospace: inline code gets a chip to stand out */
+.prose :not(pre) > code { background: var(--s0); color: var(--text); padding: .08em .38em; border-radius: 3px; white-space: nowrap; }
+.prose td :not(pre) > code { white-space: normal; }
 kbd { font: inherit; font-size: .95em; color: var(--text); background: var(--s0); border-radius: 3px; padding: 0 .35em; white-space: nowrap; }
 ::selection { background: color-mix(in srgb, var(--mauve) 35%, transparent); }
 .nobr { white-space: nowrap; }

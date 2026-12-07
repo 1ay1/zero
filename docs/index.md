@@ -36,13 +36,18 @@ zero
 - [How it works](how-it-works.md): output passes through untouched
 - [Architecture](architecture.md): Elm programs on maya, on jaal
 - [Performance](performance.md): measured against a plain shell, tmux and zellij
-- [The inline mouse](inline-mouse.md): sharing the mouse with your terminal
 - [Comparison](compare.md): zero, tmux, zellij, screen
 
 ## Project
 
 - [FAQ](faq.md): troubleshooting
 - [Contributing](contributing.md): build, test, layout
-- [Proposal: passive mouse tracking](proposal-passive-mouse.md): for terminal maintainers
+
+## Design notes
+
+How zero works around terminals' limits, for the curious and for terminal developers:
+
+- [The inline mouse](inline-mouse.md): sharing the mouse with your terminal
+- [Proposal: passive mouse tracking](proposal-passive-mouse.md): what terminals could add to make it simpler
 
 zero is MIT licensed. Source: [github.com/1ay1/zero](https://github.com/1ay1/zero).

@@ -1,7 +1,7 @@
 ---
 title: The inline mouse
 description: How zero shares the mouse with your terminal when it runs inline.
-section: Concepts
+section: Design notes
 order: 115
 ---
 

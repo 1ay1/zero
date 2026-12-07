@@ -1,7 +1,7 @@
 ---
 title: "Proposal: passive mouse tracking"
 description: A proposal to terminal maintainers for passive mouse tracking (DECSET 2029).
-section: Project
+section: Design notes
 order: 150
 ---
 

@@ -17,7 +17,7 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 DOCS = os.path.join(ROOT, "docs")
 SITE = os.path.join(ROOT, "site")
 REPO = "https://github.com/1ay1/zero"
-SECTIONS = ["Start", "Guide", "Concepts", "Project"]
+SECTIONS = ["Start", "Guide", "Concepts", "Project", "Design notes"]
 
 # ── markdown ─────────────────────────────────────────────────────────────────
 
