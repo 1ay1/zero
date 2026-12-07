@@ -718,8 +718,60 @@ Window& create_window(Model& m, std::string name, std::string_view cwd, std::int
     return m.windows.emplace(id, std::move(w)).first->second;
 }
 
+/// Tabs named after their folder can collide (two shells in .../a/zero and
+/// .../b/zero both say "zero"): give each such clash the parent folders it
+/// needs to tell them apart, "a/zero" and "b/zero". Tabs in the very same
+/// folder stay alike (their numbers tell them apart); named tabs and tabs
+/// running a program are left as they are.
+void disambiguate(std::vector<proto::TabInfo>& tabs, const std::vector<bool>& from_folder) {
+    const auto parts = [](const std::string& cwd) {
+        std::vector<std::string> out;  // innermost first
+        std::string_view s = cwd;
+        while (!s.empty() && s.back() == '/') s.remove_suffix(1);
+        while (!s.empty()) {
+            const auto cut = s.rfind('/');
+            out.emplace_back(cut == s.npos ? s : s.substr(cut + 1));
+            if (cut == s.npos) break;
+            s = s.substr(0, cut);
+            while (!s.empty() && s.back() == '/') s.remove_suffix(1);
+        }
+        return out;
+    };
+    const std::size_t n = std::min(tabs.size(), from_folder.size());
+    for (std::size_t i = 0; i < n; ++i) {
+        if (!from_folder[i]) continue;
+        std::vector<std::size_t> group;
+        for (std::size_t j = 0; j < n; ++j)
+            if (from_folder[j] && tabs[j].label == tabs[i].label) group.push_back(j);
+        if (group.size() < 2 || group[0] != i) continue;  // (each clash once, from its first member)
+        std::vector<std::vector<std::string>> p;
+        for (const auto j : group) p.push_back(parts(tabs[j].cwd));
+        // the fewest folders that make every distinct cwd's label distinct
+        for (std::size_t depth = 2; depth <= 4; ++depth) {
+            std::vector<std::string> cand;
+            for (const auto& pp : p) {
+                std::string l;
+                for (std::size_t k = std::min(depth, pp.size()); k-- > 0;) l += (l.empty() ? "" : "/") + pp[k];
+                cand.push_back(l);
+            }
+            bool clash = false;
+            for (std::size_t a = 0; a < group.size() && !clash; ++a)
+                for (std::size_t b = a + 1; b < group.size(); ++b)
+                    if (cand[a] == cand[b] && tabs[group[a]].cwd != tabs[group[b]].cwd) { clash = true; break; }
+            if (!clash || depth == 4) {
+                bool distinct_cwds = false;
+                for (const auto j : group) distinct_cwds = distinct_cwds || tabs[j].cwd != tabs[group[0]].cwd;
+                if (distinct_cwds)
+                    for (std::size_t a = 0; a < group.size(); ++a) tabs[group[a]].label = cand[a];
+                break;
+            }
+        }
+    }
+}
+
 proto::Windows listing(const Model& m, bool previews) {
     proto::Windows out;
+    std::vector<bool> from_folder;  // per tab of the window being listed: named after its folder
     for (const auto& [wid, w] : m.windows) {
         proto::WindowInfo wi;
         wi.id = wid.v;
@@ -774,8 +826,11 @@ proto::Windows listing(const Model& m, bool previews) {
             i.program = lead->program;
             if (previews) i.screen = is_split(t) ? split_shot(m, t) : term::screen_shot(*lead->term, 200, 400);
             wi.active_ms = std::max(wi.active_ms, t.active_ms);
+            from_folder.push_back(t.name.empty() && is_shell(lead->program));
             wi.tabs.push_back(std::move(i));
         }
+        disambiguate(wi.tabs, from_folder);
+        from_folder.clear();
         out.list.push_back(std::move(wi));
     }
     return out;
