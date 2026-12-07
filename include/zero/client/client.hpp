@@ -41,6 +41,7 @@ struct Frame      {};  // the next step of the menu's fade
 struct ClickEnd   { std::uint64_t gen = 0; };  // a lone click on the history, not the start of a double one: back to live
 struct ConfigCheck {};  // look at the config file: saved since?
 struct ThemeStep {};    // the next frame of a theme's cross-fade
+struct Shine {};        // the next frame of the light across the help screen's logo
 struct ProbeEnd {};     // the terminal didn't answer every attach question in time: go with what it said
 struct ReplyFlush { std::uint64_t gen = 0; };  // what looked like the start of a terminal reply never finished: it was typing
 
@@ -188,6 +189,7 @@ struct Client {
         int lend_ms = 0;                 // how long the current lend lasts (grows while you keep scrolling)
         std::int64_t lend_back_ms = 0;   // when the timer last took the mouse back (steady clock), 0 = not by the timer
         int anim = 0;                    // the menu's fade: steps still to go, 0 = done
+        std::int64_t shine_at = 0;       // help screen: when its logo's light began (steady ms), 0 = not showing
         int classic_down = -1;           // the classic mouse encoding: the button a release is of
         bool orphan_release = false;     // the mouse just came back: a lone release is a click cut in two
         std::int64_t orphan_until_ms = 0;  // ...until then (steady clock)
@@ -213,7 +215,7 @@ struct Client {
         bool painted = false;            // the window's first repaint has arrived            // bare `zero`: offer the other windows on the first listing
     };
 
-    using Msg = std::variant<Stdin, FromServer, Winch, ServerLost, EscTimeout, Tick, Recapture, Pulse, RemoteList, Frame, ClickEnd, ConfigCheck, ThemeStep, ProbeEnd, ReplyFlush>;
+    using Msg = std::variant<Stdin, FromServer, Winch, ServerLost, EscTimeout, Tick, Recapture, Pulse, RemoteList, Frame, ClickEnd, ConfigCheck, ThemeStep, ProbeEnd, ReplyFlush, Shine>;
     // jaal wants the effect row sorted by name.
     using Cmd = maya::Cmd<Msg, farewell, open_url, probe, write_tty /* maya::relay */, remember, to_server>;
 
@@ -232,6 +234,7 @@ struct Client {
     static Cmd update(Model&, ThemeStep);
     static Cmd update(Model&, ProbeEnd);
     static Cmd update(Model&, ReplyFlush);
+    static Cmd update(Model&, Shine);
 
     template <class E>
         requires std::constructible_from<Msg, E>

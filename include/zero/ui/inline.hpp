@@ -210,6 +210,7 @@ struct PanelView {
     std::string_view input;        // the text field
     char prefix = 'b';
     std::int64_t now_ms = 0;
+    float shine = -1.f;            // keys screen: where the light is on the logo, 0..1 (< 0: none)
     std::uint32_t accent = 0xcba6f7, accent2 = 0xf5c2e7;
     const std::vector<SettingRow>* settings = nullptr;
     const std::vector<SettingSection>* sections = nullptr;

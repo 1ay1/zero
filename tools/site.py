@@ -226,6 +226,7 @@ def shot(name):
     return '<figure class="window"><div class="bar"><i></i><i></i><i></i></div>' + open(p, encoding="utf-8").read() + "</figure>"
 
 DEMOS = [  # (name, caption): the home page's one demo box, in this order
+    ("help", "^B ?: every key, under the logo, with light passing over it"),
     ("tabs", "tabs under your prompt: ^B c opens one, ^B p / ^B n move between them; above the bar is your own scrollback"),
     ("survive", "^B d leaves the test run going; zero list shows it waiting; zero comes back to it, further along"),
     ("panes", "^B | and ^B - split a tab into vim, a build and a shell; ^B z zooms one and back"),

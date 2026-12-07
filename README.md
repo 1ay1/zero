@@ -14,6 +14,8 @@
 
 zero gives your terminal tabs, like a browser's, and keeps them running when you close it. Unlike tmux and screen it doesn't repaint your programs into a box of its own: their output goes straight to your terminal, so the wheel, search, selection, links, images and reflow are your terminal's own.
 
+<p align="center"><img src="site/demos/help.gif" alt="zero's help screen: the ZERO logo with light passing over it, then every key" width="820"></p>
+
 <p align="center"><img src="site/demos/tabs.gif" alt="zero: tabs under your prompt, opened with Ctrl+B c and switched with Ctrl+B p / n" width="820"></p>
 
 That last line is zero. Everything above it is your shell, in your terminal's scrollback.

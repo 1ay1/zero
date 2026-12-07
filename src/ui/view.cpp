@@ -128,6 +128,12 @@ std::string fit(std::string_view s, int w) {
     return out + "…";
 }
 
+std::string rule(int w) {
+    std::string r;
+    for (int i = 0; i < w; ++i) r += "─";
+    return r;
+}
+
 std::string pad(std::string s, int w) {
     const int tw = text_width(s);
     if (tw < w) s.append(static_cast<std::size_t>(w - tw), ' ');
@@ -451,50 +457,180 @@ Element button(std::string label, std::uint32_t accent, Target t, bool hovered) 
     return span(" " + std::move(label) + " ", ink(hovered ? c::crust : accent, hovered ? accent : c::surface0, true), t);
 }
 
-Element keys_view(const PanelView& v, int inner_w, int rows) {
-    std::vector<Element> lines;
-    const std::string pk = prefix_label(v.prefix);
-    const auto chip = [](std::string s, std::uint32_t fg, std::uint32_t bg) { return span(" " + s + " ", ink(fg, bg, true)); };
-    const auto line = [&](std::vector<Element> keys_els, std::string_view what) {
-        if (static_cast<int>(lines.size()) >= rows) return;
-        std::vector<Element> kids;
-        kids.push_back(span("  ", ink(c::text, c::base)));
-        kids.push_back(cell_box(16, c::base, std::move(keys_els)));
-        kids.push_back(span(fit(what, inner_w - 20), ink(c::text, c::base)));
-        kids.push_back(spacer(c::base));
-        lines.push_back(hstack().bg(col(c::base))(std::move(kids)));
+// ── keys & mouse: zero's splash ───────────────────────────────────────────────────
+//
+//          ████████████    ████████████    ██████████      ████████
+//          ...  the website's pixel ZERO, in the accent's sheen, light passing over it
+//             terminal tabs that survive · scrollback that stays yours
+//
+//   tabs ──────────────   panes ─────────────   windows ───────────
+//    c  new tab         |  split right      s  every window
+//    n  next            -  split below      /  find anything
+//
+//   mouse ────────────────────────────────────────────────────────
+//    click  a tab to switch · + for a new tab · the window chip for every window
+//
+// The logo is painted onto the canvas afterwards (paint_logo): the element
+// only keeps its rows free.
+
+// The website's pixel face: 6 x 7 a letter, 2 apart.
+constexpr std::string_view kLogoFace[4][7] = {
+    {"######", "     #", "    # ", "   #  ", "  #   ", " #    ", "######"},
+    {"######", "#     ", "#     ", "##### ", "#     ", "#     ", "######"},
+    {"##### ", "#    #", "#    #", "##### ", "#  #  ", "#   # ", "#    #"},
+    {" #### ", "#    #", "#    #", "#    #", "#    #", "#    #", " #### "},
+};
+constexpr int kLogoPx = 30;  // pixel columns: 4 letters of 6, 3 gaps of 2
+bool logo_px(int px, int py) {
+    if (px < 0 || py < 0 || py >= 7 || px >= kLogoPx) return false;
+    const int letter = px / 8, x = px % 8;
+    return x < 6 && kLogoFace[letter][py][static_cast<std::size_t>(x)] == '#';
+}
+
+/// How the keys screen lays out at this size: the logo big (a pixel a block,
+/// 7 rows), small (half blocks, 4 rows) or not at all, and the key columns.
+struct KeysPlan {
+    int logo = 0;   // 2 big, 1 small, 0 none
+    int top = 0;    // rows above the keys: the logo, the tagline, air
+    int ncols = 1;
+};
+KeysPlan keys_plan(int inner_w, int rows) {
+    KeysPlan p;
+    p.ncols = inner_w >= 76 ? 3 : inner_w >= 50 ? 2 : 1;
+    const int keys_rows = p.ncols == 3 ? 8 : p.ncols == 2 ? 13 : 22;  // the tallest column
+    if (inner_w >= 2 * kLogoPx + 8 && rows - keys_rows >= 11) p.logo = 2, p.top = 11;
+    else if (inner_w >= kLogoPx + 4 && rows - keys_rows >= 8) p.logo = 1, p.top = 8;
+    return p;
+}
+
+/// The logo, centred in [x0, x0 + w), its top at y0. Each pixel column
+/// takes the accent's sheen by where it is; `shine` (0..1, < 0 none) is a
+/// band of light passing over it, left to right.
+void paint_logo(Canvas& cv, int x0, int w, int y0, int size, float shine, std::uint32_t a1, std::uint32_t a2) {
+    const int scale = size == 2 ? 2 : 1, lw = kLogoPx * scale;
+    const int lx = x0 + std::max(0, (w - lw) / 2);
+    const float band = shine < 0 ? -1e9f : -10.f + shine * (kLogoPx + 20.f);
+    const auto face = [&](int px, int py) {
+        const float t = static_cast<float>(px) / static_cast<float>(kLogoPx - 1);
+        std::uint32_t col_ = mix(a1, a2, t);
+        col_ = mix(col_, c::text, 0.18f * (1.f - static_cast<float>(py) / 6.f));  // lit from above
+        const float d = std::abs(static_cast<float>(px) + static_cast<float>(py) * 0.6f - band);
+        if (d < 4.f) col_ = mix(col_, 0xffffff, 0.75f * (1.f - d / 4.f));
+        return col_;
     };
-    const auto key_line = [&](std::string k, std::string_view what) {
-        std::vector<Element> ks;
-        ks.push_back(chip(pk, c::crust, acc));
-        ks.push_back(span(" ", ink(c::text, c::base)));
-        ks.push_back(chip(std::move(k), c::text, c::surface1));
-        line(std::move(ks), what);
-    };
-    const auto mouse_line = [&](std::string what_mouse, std::string_view what) {
-        std::vector<Element> ks;
-        ks.push_back(span(std::move(what_mouse), ink(c::teal, c::base, true)));
-        line(std::move(ks), what);
-    };
-    mouse_line("click", "a tab to switch · ＋ for a new tab · ⚡ for windows");
-    mouse_line("a tab", "drag: reorder · middle-click / hover ✕: close · double-click: rename");
-    mouse_line("wheel", "your terminal's own scrollback · over the tabs: switch");
-    mouse_line("␣ in the menu", "zoom: a tab real size (←→ flips) · a window: all its tabs as cards (arrows walk)");
-    mouse_line("drag · 2× · 3×", "select text, a word, a line: copied · shift+drag: your terminal's");
-    mouse_line("panes", "click: type in it · 2×: zoom · drag a border to resize, 2× on it: even");
-    mouse_line("✦ Settings", "616 themes, inline or fullscreen, accent, prefix, clock, mouse …");
-    for (const auto& b : keys::bindings()) {
-        if (b.name == "redraw") continue;  // rarely needed; it's in find
-        std::string ks;
-        for (char k : b.keys) {
-            if (k == ' ') continue;
-            if (!ks.empty()) ks += "/";
-            ks += k;
-        }
-        key_line(ks, b.help);
+    if (size == 2) {
+        for (int py = 0; py < 7; ++py)
+            for (int px = 0; px < kLogoPx; ++px)
+                if (logo_px(px, py))
+                    for (int k = 0; k < 2; ++k) cv.put(lx + 2 * px + k, y0 + py, U'█', 1, Style{face(px, py), c::base});
+        return;
     }
-    key_line("1-9", "go to that tab");
-    key_line(pk, "send " + pk + " to the program");
+    // small: two pixel rows a cell, in half blocks
+    for (int r = 0; r < 4; ++r)
+        for (int px = 0; px < kLogoPx; ++px) {
+            const bool top = logo_px(px, 2 * r), bot = logo_px(px, 2 * r + 1);
+            if (!top && !bot) continue;
+            const std::uint32_t f = face(px, 2 * r);
+            if (top && bot) cv.put(lx + px, y0 + r, U'█', 1, Style{f, c::base});
+            else cv.put(lx + px, y0 + r, top ? U'▀' : U'▄', 1, Style{f, c::base});
+        }
+}
+
+Element keys_view(const PanelView& v, int inner_w, int rows) {
+    const auto blank = [](int w, std::uint32_t bg) { return cell_box(w, bg, {span(" ", ink(bg, bg))}); };
+    const KeysPlan plan = keys_plan(inner_w, rows);
+    const std::string pk = prefix_label(v.prefix);
+    const auto hov = [&](Target t) { return v.hover == t; };
+    std::vector<Element> lines;
+    for (int i = 0; i < plan.top; ++i) lines.push_back(spacer(c::base));  // the logo's rows (painted later)
+
+    // the actions, by their names in keys.hpp, in three groups
+    struct K { std::string key; std::string label; Target t; };
+    std::vector<K> all;
+    {
+        int idx = 0;
+        for (const auto& b : keys::bindings()) {
+            const int action = idx++;
+            all.push_back({std::string(1, b.keys[0]), std::string(b.name), Target{Hit::action, action}});
+        }
+    }
+    const auto pick = [&](std::string_view name, std::string label) {
+        for (const auto& k : all)
+            if (k.label == name) return K{k.key, std::move(label), k.t};
+        return K{"?", std::move(label), {}};
+    };
+    struct Group { std::string title; std::vector<K> keys; };
+    const std::vector<Group> groups = {
+        {"tabs", {pick("create", "new tab"), pick("next", "next"), pick("previous", "previous"), pick("last", "the last one"),
+                  pick("rename", "rename"), pick("kill", "close"), K{"1-9", "go to tab n", {}}}},
+        {"panes", {pick("split_right", "split right"), pick("split_down", "split below"), pick("zoom_pane", "zoom one"),
+                   pick("history", "search history")}},
+        {"windows", {pick("switcher", "every window"), pick("find", "find anything"), pick("detach", "detach"),
+                     pick("settings", "settings"), pick("help", "this screen"), K{pk, "send " + pk + " on", {}}}},
+    };
+    const int gap = 3, col_w = (inner_w - 3 - gap * (plan.ncols - 1)) / plan.ncols;
+    const auto heading = [&](std::string_view t, int w) {
+        return hstack().bg(col(c::base))(span(std::string(t) + " ", ink(acc, c::base, true)),
+                                         span(rule(std::max(0, w - text_width(t) - 1)), ink(c::surface1, c::base)));
+    };
+    const auto key_row = [&](const K& k, int w) {
+        const bool h = k.t.hit != Hit::none && hov(k.t);
+        const int kw = 5;  // one width: the labels line up
+        std::vector<Element> kids;
+        const int lpad = (kw - text_width(k.key)) / 2;
+        kids.push_back(cell_box(kw, h ? acc : c::surface0, {span(pad(std::string(static_cast<std::size_t>(lpad), ' ') + k.key, kw), ink(h ? c::crust : acc, h ? acc : c::surface0, true))}));
+        kids.push_back(span("  " + fit(k.label, std::max(0, w - kw - 2)), ink(h ? c::text : c::subtext1, c::base)));
+        kids.push_back(spacer(c::base));
+        Element e = hstack().width(m::Dimension::fixed(w)).bg(col(c::base))(std::move(kids));
+        if (k.t.hit == Hit::none) return e;
+        return (std::move(e) | m::dsl::hit(hid(k.t))).build();
+    };
+    // groups into columns: one each, or the last two sharing one
+    std::vector<std::vector<int>> cols_of = plan.ncols == 3 ? std::vector<std::vector<int>>{{0}, {1}, {2}}
+                                         : plan.ncols == 2 ? std::vector<std::vector<int>>{{0}, {1, 2}}
+                                                           : std::vector<std::vector<int>>{{0, 1, 2}};
+    std::vector<Element> cols_;
+    int tallest = 0;
+    for (const auto& gs : cols_of) {
+        std::vector<Element> col_rows;
+        for (const int g : gs) {
+            if (!col_rows.empty()) col_rows.push_back(blank(col_w, c::base));
+            col_rows.push_back(heading(groups[static_cast<std::size_t>(g)].title, col_w));
+            for (const auto& k : groups[static_cast<std::size_t>(g)].keys) col_rows.push_back(key_row(k, col_w));
+        }
+        tallest = std::max(tallest, static_cast<int>(col_rows.size()));
+        cols_.push_back(vstack().width(m::Dimension::fixed(col_w)).bg(col(c::base))(std::move(col_rows)));
+    }
+    {
+        std::vector<Element> row;
+        row.push_back(span("   ", ink(c::text, c::base)));
+        for (std::size_t i = 0; i < cols_.size(); ++i) {
+            if (i) row.push_back(span(std::string(static_cast<std::size_t>(gap), ' '), ink(c::text, c::base)));
+            row.push_back(std::move(cols_[i]));
+        }
+        row.push_back(spacer(c::base));
+        lines.push_back(hstack().height(m::Dimension::fixed(tallest)).bg(col(c::base))(std::move(row)));
+    }
+
+    // the mouse, as much of it as fits
+    const int used = plan.top + tallest;
+    struct Ml { const char* what; std::string text; };
+    const std::vector<Ml> mouse = {
+        {"click", "a tab to switch · + for a new tab · the window chip for every window"},
+        {"a tab", "drag to reorder · middle-click to close · double-click to rename"},
+        {"wheel", "your terminal's own scrollback · over the bar: switch tabs"},
+        {"select", "drag, 2× a word, 3× a line: copied · shift+drag: your terminal's"},
+        {"panes", "click to type in one · 2× to zoom · drag a border to resize"},
+        {"space", "in this menu: a tab at its real size, or a window's tabs as cards"},
+    };
+    if (const int room = rows - used - 2; room >= 1) {
+        lines.push_back(blank(inner_w, c::base));
+        lines.push_back(hstack().bg(col(c::base))(span("   ", ink(c::text, c::base)), heading("mouse", inner_w - 6), spacer(c::base)));
+        for (int i = 0; i < std::min(room, static_cast<int>(mouse.size())); ++i)
+            lines.push_back(hstack().bg(col(c::base))(span("   " + pad(mouse[static_cast<std::size_t>(i)].what, 8), ink(acc, c::base, true)),
+                                                      span(fit(mouse[static_cast<std::size_t>(i)].text, std::max(0, inner_w - 13)), ink(c::subtext0, c::base)),
+                                                      spacer(c::base)));
+    }
     while (static_cast<int>(lines.size()) < rows) lines.push_back(spacer(c::base));
     return vstack().grow(1).bg(col(c::base))(std::move(lines));
 }
@@ -1413,6 +1549,24 @@ Canvas panel(const PanelView& v, int width, int height) {
                              .border(m::BorderStyle::Round, col(c::surface2))(
                                  std::move(body), hstack().bg(col(c::base))(std::move(foot)));
     Canvas cv = raster(root, W, H, c::text, c::base);
+
+    // ── the keys screen's splash: the website's logo, its tagline
+    if (v.mode == PanelMode::keys) {
+        const KeysPlan plan = keys_plan(inner_w, rows);
+        if (plan.logo > 0) {
+            const int ly = 1 + 1;  // under the border, a row of air
+            paint_logo(cv, 1, inner_w, ly, plan.logo, v.shine, acc, acc2);
+            const std::string tag = "terminal tabs that survive · scrollback that stays yours";
+            const int ty = ly + (plan.logo == 2 ? 8 : 5);
+            const int tw = text_width(tag);
+            if (tw <= inner_w - 2) {
+                const int tx0 = 1 + (inner_w - tw) / 2;
+                cv.text(tx0, ty, tag, Style{c::subtext0, c::base});
+                const int dot = tx0 + text_width("terminal tabs that survive ");
+                cv.text(dot, ty, "·", Style{acc, c::base, true});
+            }
+        }
+    }
 
     // ── title and the close button, set into the top border
     int tx = cv.text(2, 0, " ⚡ zero ", Style{c::crust, acc, true});

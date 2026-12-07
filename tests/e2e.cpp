@@ -1262,7 +1262,7 @@ int main() {
             b.type("keys");
             EXPECT(b.until([&] { return b.screen_has("Keys & mouse"); }), "no action result");
             b.type("\r");
-            EXPECT(b.until([&] { return b.screen_has("keys & mouse") && b.screen_has("detach: the window"); }), "↵ didn't run the action");
+            EXPECT(b.until([&] { return b.screen_has("keys & mouse") && b.screen_has("every window"); }), "↵ didn't run the action");
             b.type("\x1b");
             b.type("\x1b");
             b.drain();
@@ -1412,7 +1412,7 @@ int main() {
         section("keys panel");
         b.type(kPrefix);
         b.type("?");
-        EXPECT(b.until([&] { return b.screen_has("detach: the window") && b.screen_has("Windows"); }), "keys not shown");
+        EXPECT(b.until([&] { return b.screen_has("every window") && b.screen_has("Windows"); }), "keys not shown");
         if (std::getenv("ZERO_E2E_DEBUG")) b.dump();
         b.type("\x1b");
         b.type("\x1b");

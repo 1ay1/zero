@@ -541,6 +541,28 @@ void start_fade(Model& m, Fx& fx) {
     fx.cmds.push_back(Cmd::after("fade", kFadeFrame, Frame{}));  // (keyed: a new fade replaces one under way)
 }
 
+/// The help screen's logo: a band of light crosses it as it opens, then
+/// again every few seconds while it's up (the Motion setting allowing).
+std::int64_t steady_ms();
+constexpr std::int64_t kShineMs = 1100, kShineEvery = 5200;
+constexpr auto kShineFrame = std::chrono::milliseconds(33);
+
+float shine_now(Model& m, Fx& fx) {
+    if (m.mode != PanelMode::keys || !m.settings.motion()) {
+        m.shine_at = 0;
+        return -1.f;
+    }
+    const std::int64_t now = steady_ms();
+    if (m.shine_at == 0) {
+        m.shine_at = now;
+        fx.cmds.push_back(Cmd::after("shine", kShineFrame, Shine{}));
+    }
+    const std::int64_t t = (now - m.shine_at) % kShineEvery;
+    if (t >= kShineMs) return -1.f;
+    const float f = static_cast<float>(t) / static_cast<float>(kShineMs);
+    return f * f * (3.f - 2.f * f);  // smoothstep: eases in and out
+}
+
 void draw_panel(Model& m, Fx& fx) {
     // Like a menu off the bar: drop down below it while the bar floats
     // under short content, open above it once the bar is pinned at the bottom.
@@ -548,7 +570,7 @@ void draw_panel(Model& m, Fx& fx) {
     const int bar = m.outer.bar_row();
     const int below = m.outer.full().rows - 1 - bar, above = bar;
     int want = ui::panel_height(item_count(m), pr, m.outer.full().cols);
-    if (m.mode == PanelMode::keys) want = std::min(std::max(want, 29), std::max(8, pr - 1));  // 6 mouse + 17 key lines + chrome
+    if (m.mode == PanelMode::keys) want = std::min(std::max(want, 30), std::max(8, pr - 1));  // logo 11 + keys 8 + mouse 8 + chrome 3
     if (m.mode == PanelMode::settings) want = std::min(std::max(want, 22), std::max(8, pr - 1));  // the biggest section's cards, and the file
     if (m.mode == PanelMode::themes) want = std::min(std::max(want, 24), std::max(8, pr - 1));
     if (m.zoom && m.mode == PanelMode::list) want = std::max(8, pr - 1);  // zoomed: as big as the screen allows
@@ -604,6 +626,7 @@ void draw_panel(Model& m, Fx& fx) {
     proto::ScreenShot here;  // what this terminal shows (the mirror), for the stage until previews come
     if (m.staged) here = term::screen_shot(*m.outer.model(), m.outer.program_size().rows, m.outer.full().cols);
     v.here = &here;
+    v.shine = shine_now(m, fx);
     ui::Canvas cv = ui::panel(v, m.outer.full().cols, m.panel_h);
     if (m.anim > 0) {  // fading in: from the dark, quickly at first, settling (ease-out)
         const float f = static_cast<float>(m.anim) / static_cast<float>(kFadeSteps);
@@ -3683,6 +3706,24 @@ Cmd Client::update(Model& m, Frame) {
     if (m.anim > 0) fx.cmds.push_back(Cmd::after("fade", kFadeFrame, Frame{}));
     fx.out += m.outer.ui_begin();
     draw_panel(m, fx);  // (only the cells that changed colour go out)
+    fx.out += m.outer.ui_end() + "\x1b[?25l";
+    return fx.done(m);
+}
+
+/// The help screen's light, a frame on: redraw the panel (only the logo's
+/// cells change), and come back fast while it's crossing, else for the next.
+Cmd Client::update(Model& m, Shine) {
+    Fx fx;
+    if (!m.open || m.mode != PanelMode::keys || m.shine_at == 0) {
+        m.shine_at = 0;
+        return fx.done(m);
+    }
+    const std::int64_t t = (steady_ms() - m.shine_at) % kShineEvery;
+    fx.cmds.push_back(Cmd::after("shine", t < kShineMs ? kShineFrame : std::chrono::milliseconds(kShineEvery - t), Shine{}));
+    fx.out += m.outer.ui_begin();
+    Fx scratch;  // (draw_panel's own timer request: already scheduled above)
+    draw_panel(m, scratch);
+    fx.out += scratch.out;
     fx.out += m.outer.ui_end() + "\x1b[?25l";
     return fx.done(m);
 }
