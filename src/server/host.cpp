@@ -211,6 +211,30 @@ public:
 
     void handle(Persist p) { write_state(state_path(), p.bytes); }
 
+    // Every so often, every terminal: a command that prints nothing is
+    // still what the tab runs. The job is an ioctl; its folder is read only
+    // when the job changed (or now and then, a cd).
+    void handle(SampleFg) {
+        if (!cx_) return;
+        for (auto& [id, p] : ptys_) sample(*cx_, id, p, true);
+    }
+
+    template <class C, class P>  // (P: Pty, declared below)
+    void sample(C& cx, TabId id, P& p, bool slow) {
+        const pid_t fg = sys::foreground_pgrp(p.master.get());
+        if (fg != p.fg || p.cwd_age++ > (slow ? 4 : 32)) {
+            p.fg = fg;
+            p.cwd_age = 0;
+            std::string cwd = sys::foreground_cwd(p.master.get());
+            std::string name = sys::foreground_name(p.master.get());
+            if (name != p.fg_name || cwd != p.fg_cwd) {
+                p.fg_name = name;
+                p.fg_cwd = cwd;
+                cx.emit(Foreground{id, std::move(name), std::move(cwd)});
+            }
+        }
+    }
+
     /// A shell handed over by the zero before this one (same process,
     /// exec'd): its terminal is ours to watch now.
     void handle(Adopt a) {
@@ -482,18 +506,7 @@ private:
         std::string data(buf_.get(), got);
         // The foreground job (and where it is) changes when a command starts
         // or ends: cheap to sample per read burst, no shell integration needed.
-        const pid_t fg = sys::foreground_pgrp(it->second.master.get());
-        if (fg != it->second.fg || it->second.cwd_age++ > 32) {
-            it->second.fg = fg;
-            it->second.cwd_age = 0;
-            std::string cwd = sys::foreground_cwd(it->second.master.get());
-            std::string name = sys::foreground_name(it->second.master.get());
-            if (name != it->second.fg_name || cwd != it->second.fg_cwd) {
-                it->second.fg_name = name;
-                it->second.fg_cwd = cwd;
-                cx.emit(Foreground{id, std::move(name), std::move(cwd)});
-            }
-        }
+        sample(cx, id, it->second, false);
         if (!data.empty()) {
             cx.emit(PtyData{id, std::move(data), now_ms()});
         }

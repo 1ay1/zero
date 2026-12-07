@@ -48,6 +48,7 @@ struct Foreground { TabId id; std::string program; std::string cwd; };  // the p
 struct Tick       {};  // throttled repaint of mirror clients
 struct Push       {};  // throttled window/tab list update to attached clients
 struct SaveTick   {};  // a second went by: save the state if it changed
+struct FgTick     {};  // look at what each tab runs (a quiet command prints nothing to notice it by)
 
 // ── program → host ────────────────────────────────────────────────────────
 // already framed; `from`: the pty whose output this is (a pane of the tab),
@@ -65,6 +66,7 @@ struct Adopt      { TabId id; int fd = -1; pid_t pid = -1; };
 struct GiveInput  { ClientId client; TabId tab; std::string frame; };
 struct Handoff    { std::string exe; handoff::State state; };  // exec `exe` with these windows (the host adds each tab's terminal)  // a shell handed over (zero/server/handoff.hpp): watch its terminal
 struct Persist    { std::string bytes; };  // write the saved state (atomically)
+struct SampleFg   {};  // the host: each terminal's foreground job, emitting Foreground where it changed
 
 using adopt_pty   = maya::pure_fx<Adopt, "adopt_pty">;
 using give_input  = maya::pure_fx<GiveInput, "give_input">;
@@ -76,6 +78,7 @@ using size_pty    = maya::pure_fx<SizePty, "size_pty">;
 using spawn       = maya::pure_fx<Spawn, "spawn">;
 using hangup      = maya::pure_fx<Hangup, "hangup">;
 using persist     = maya::pure_fx<Persist, "persist">;
+using sample_fg   = maya::pure_fx<SampleFg, "sample_fg">;
 
 /// A split tab's layout: a tree of splits (stored flat, root at 0) whose
 /// leaves are panes -- each pane a Tab of its own (a shell), not listed in
@@ -168,9 +171,9 @@ struct Server {
     };
 
     using Msg = std::variant<Accepted, FromClient, ClientGone, PtyData, PtyClosed, Spawned, SpawnFailed,
-                             Foreground, Tick, Push, SaveTick, HandoffAsked>;
+                             Foreground, Tick, Push, SaveTick, FgTick, HandoffAsked>;
     // jaal wants the effect row sorted by name (one canonical type per set).
-    using Cmd = maya::Cmd<Msg, adopt_pty, drop_client, give_input, hand_off, hangup, persist, size_pty, spawn, to_client, to_pty>;
+    using Cmd = maya::Cmd<Msg, adopt_pty, drop_client, give_input, hand_off, hangup, persist, sample_fg, size_pty, spawn, to_client, to_pty>;
     using Sub = maya::Sub<Msg>;
 
     static Cmd update(Model&, Accepted);
@@ -184,6 +187,7 @@ struct Server {
     static Cmd update(Model&, Tick);
     static Cmd update(Model&, Push);
     static Cmd update(Model&, SaveTick);
+    static Cmd update(Model&, FgTick);
     static Cmd update(Model&, HandoffAsked);
 
     /// The saved state of `m` (its windows, tabs, folders and recent output).
@@ -206,7 +210,7 @@ struct Server {
     static auto subs_key(const Model& m) {
         bool any = false;
         for (const auto& [_, c] : m.clients) any = any || c.dirty;
-        return std::tuple{any, m.dirty, m.layout_dirty || m.screen_dirty};
+        return std::tuple{any, m.dirty, m.layout_dirty || m.screen_dirty, !m.tabs.empty()};
     }
 
     // Host events become messages one-to-one; signals are left to jaal's

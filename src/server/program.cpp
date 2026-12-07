@@ -1891,13 +1891,19 @@ Cmd Server::update(Model& m, SaveTick) {
     return Persist{save(m, now)};
 }
 
+/// What a tab runs is noticed when it prints; a quiet command (sleep, cat,
+/// a REPL waiting, a build that hasn't said anything yet) would keep the
+/// folder's name. So the host looks again every 600 ms: an ioctl a tab.
+Cmd Server::update(Model&, FgTick) { return SampleFg{}; }
+
 Server::Sub Server::subscribe(const Model& m) {
     using namespace std::chrono_literals;
-    const auto [repaint, push, unsaved] = subs_key(m);
+    const auto [repaint, push, unsaved, tabs] = subs_key(m);
     std::vector<Sub> subs;
     if (unsaved) subs.push_back(Sub::every(1000ms, SaveTick{}));
     if (repaint) subs.push_back(Sub::every(33ms, Tick{}));
     if (push) subs.push_back(Sub::every(200ms, Push{}));
+    if (tabs) subs.push_back(Sub::every(600ms, FgTick{}));
     if (subs.empty()) return Sub::none();
     if (subs.size() == 1) return std::move(subs.front());
     return Sub::batch(std::move(subs));
