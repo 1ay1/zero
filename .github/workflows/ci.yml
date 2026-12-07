@@ -130,7 +130,7 @@ jobs:
 
   # macOS binaries: Homebrew GCC on each arch's own runner (cross-building
   # with GCC isn't a thing on macOS). libstdc++/libgcc are linked in, so the
-  # binary needs only libSystem; it runs on macOS 14 and later.
+  # binary needs only libSystem; it runs on macOS 15 and later.
   # GCC's linker step leaves it unsigned once stripped, and arm64 macOS won't
   # run unsigned code, so it's ad-hoc signed last.
   release-macos:
@@ -140,7 +140,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { arch: aarch64, runner: macos-14 }   # oldest: its libstdc++.a is the floor
+          - { arch: aarch64, runner: macos-15 }   # oldest: its libstdc++.a is the floor
           - { arch: x86_64,  runner: macos-15-intel }
     runs-on: ${{ matrix.runner }}
     steps:
@@ -177,11 +177,11 @@ jobs:
   # The release on a clean Mac (no Homebrew GCC: removed before the test),
   # the way a user gets it: install.sh, then Homebrew from this repo's tap.
   macos-install:
-    needs: release-macos
+    needs: [release, release-macos]  # (the formula has every binary's checksum)
     strategy:
       fail-fast: false
       matrix:
-        runner: [macos-14, macos-latest, macos-15-intel]
+        runner: [macos-15, macos-latest, macos-15-intel]
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4

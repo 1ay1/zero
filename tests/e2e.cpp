@@ -1079,7 +1079,17 @@ int main() {
 
         section("inline, the menu drops down from the bar and leaves the screen where it is; closes cleanly");
         {
-            const std::string before = a.screen_text();
+            // (the link's "opening ..." toast is timed: let it go first, or it
+            // leaves the bar while the menu is open and the screens differ)
+            EXPECT(a.until([&] { return !a.screen_has("opening https://"); }, 6000), "the toast never went");
+            a.drain();
+            // a screen that has stopped changing (a slow runner may still be drawing `clear`)
+            std::string before = a.screen_text();
+            for (int k = 0; k < 20; ++k) {
+                a.drain(150);
+                if (a.screen_text() == before) break;
+                before = a.screen_text();
+            }
             const int bar0 = a.bar_row(), hist0 = a.history_rows();
             a.type(kPrefix);
             a.type("s");
@@ -1093,7 +1103,10 @@ int main() {
             EXPECT(a.until([&] { return !a.screen_has("Detach"); }), "panel didn't close");
             a.drain();
             EXPECT(a.screen_text() == before, "screen not restored after the drop-down");
-            if (a.screen_text() != before) a.dump();
+            if (a.screen_text() != before) {
+                std::fprintf(stderr, "    before:\n%s\n    after:\n", before.c_str());
+                a.dump();
+            }
         }
 
         section("output streams into the OUTER terminal's native scrollback, the bar follows it down and pins");
@@ -1580,6 +1593,15 @@ int main() {
             f.clear_raw();
             for (int k = 0; k < 3; ++k) f.click(3, wr + 1);
             EXPECT(f.until([&] { return f.raw().find("\x1b]52;c;") != std::string::npos; }), "triple click didn't copy");
+            // the second click copies the word, the third the line: wait for the
+            // line's copy (the last), not whichever comes first
+            const auto last_b64 = [&] {
+                const auto at = f.raw().rfind("\x1b]52;c;");
+                if (at == std::string::npos) return std::size_t{0};
+                const auto end = f.raw().find_first_of("\x1b\a", at + 7);
+                return end == std::string::npos ? std::size_t{0} : end - at - 7;
+            };
+            f.until([&] { return last_b64() == 176; }, 3000);
             {
                 const auto at = f.raw().rfind("\x1b]52;c;") + 7;
                 const auto end = f.raw().find_first_of("\x1b\a", at);

@@ -2,9 +2,9 @@ cmake_minimum_required(VERSION 3.28)
 # The oldest macOS a build runs on (must precede project()). Homebrew GCC
 # otherwise stamps the build machine's own version in, and a binary from a
 # macOS 15 runner refuses to start on 14. 14: the release links Homebrew's
-# libstdc++.a, built for the runner's macOS, and CI's oldest runner is 14.
+# libstdc++.a, built for the runner's macOS, and CI's oldest runner is 15.
 if(NOT DEFINED CMAKE_OSX_DEPLOYMENT_TARGET AND NOT DEFINED ENV{MACOSX_DEPLOYMENT_TARGET})
-    set(CMAKE_OSX_DEPLOYMENT_TARGET 14.0 CACHE STRING "Oldest macOS to run on")
+    set(CMAKE_OSX_DEPLOYMENT_TARGET 15.0 CACHE STRING "Oldest macOS to run on")
 endif()
 project(zero VERSION 0.4.4 LANGUAGES C CXX)
 

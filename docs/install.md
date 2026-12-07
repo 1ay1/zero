@@ -11,7 +11,7 @@ order: 10
 curl -fsSL https://raw.githubusercontent.com/1ay1/zero/main/install.sh | sh
 ```
 
-That puts one binary in `~/.local/bin/zero`. No root, nothing else to install. Prebuilt binaries exist for Linux (x86_64, aarch64) and macOS 14 or later (Apple Silicon, Intel).
+That puts one binary in `~/.local/bin/zero`. No root, nothing else to install. Prebuilt binaries exist for Linux (x86_64, aarch64) and macOS 15 or later (Apple Silicon, Intel).
 
 Two environment variables change what the script does:
 
