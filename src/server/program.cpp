@@ -524,9 +524,46 @@ std::string divider(const Model& m, const Client& c, const Tab& t) {
     if (!folder.empty() && width(folder) + 4 > left - 12) folder.clear();  // (no room: the folder goes first)
     const std::string mid = folder.empty() ? "" : " " + folder + " ";
     left -= width(mid) + 1 + static_cast<int>(std::strlen(clock)) + 4;  // "─" mid ... " 21:04 ──"
+    // With a theme: the chip in the accent's sheen (accent -> accent2, a cell
+    // at a time) and the rule after it glowing out of it, fading into the
+    // rule colour -- so a switch reads as a mark in your scrollback, not a line.
+    const auto lerp = [](std::uint32_t a, std::uint32_t b, float t) {
+        const auto ch = [&](int sh) {
+            const float x = static_cast<float>((a >> sh) & 255) * (1.f - t) + static_cast<float>((b >> sh) & 255) * t;
+            return static_cast<std::uint32_t>(x + 0.5f) << sh;
+        };
+        return ch(16) | ch(8) | ch(0);
+    };
+    std::string chip_s = chip + title;
+    if (themed && c.look.accent2 != 0) {
+        chip_s = "\x1b[1m" + rgb(c.look.on_accent, false);
+        const int n = width(title);
+        int i = 0;
+        for (std::size_t k = 0; k < title.size();) {
+            const auto u = static_cast<unsigned char>(title[k]);
+            const std::size_t len = u < 0x80 ? 1 : u < 0xe0 ? 2 : u < 0xf0 ? 3 : 4;
+            chip_s += rgb(lerp(c.look.accent, c.look.accent2, n > 1 ? static_cast<float>(i) / static_cast<float>(n - 1) : 0.f), true);
+            chip_s += title.substr(k, len);
+            k += len;
+            ++i;
+        }
+    }
+    std::string glow = rule + "─";  // between the chip and the folder
     std::string fill;
-    for (int k = 0; k < std::max(left, 1); ++k) fill += "─";
-    return rule + "──" + "\x1b[0m" + chip + title + "\x1b[0m" + rule + "─" + "\x1b[0m" + dim + mid + "\x1b[0m" + rule + fill + "\x1b[0m" + dim + " " +
+    const int nfill = std::max(left, 1);
+    if (themed) {
+        const std::uint32_t from = c.look.accent2 ? c.look.accent2 : c.look.accent;
+        glow = rgb(lerp(from, c.look.rule, 0.f), false) + "─";
+        const int fade = std::min(nfill, 24);  // the glow dies out over this many cells
+        for (int k = 0; k < nfill; ++k) {
+            const float start = mid.empty() ? 0.f : 0.35f;  // (past the folder: already dimmer)
+            if (k <= fade) fill += rgb(lerp(from, c.look.rule, start + (1.f - start) * static_cast<float>(k + 1) / static_cast<float>(fade + 1)), false);
+            fill += "─";
+        }
+    } else {
+        for (int k = 0; k < nfill; ++k) fill += "─";
+    }
+    return rule + "──" + "\x1b[0m" + chip_s + "\x1b[0m" + glow + "\x1b[0m" + dim + mid + "\x1b[0m" + rule + fill + "\x1b[0m" + dim + " " +
            clock + " \x1b[0m" + rule + "──";
 }
 

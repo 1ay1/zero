@@ -46,12 +46,12 @@ std::vector<Choice> theme_choices() {
 
 const std::vector<Section>& sections() {
     static const std::vector<Section> s = {
-        {"general", "General", "General", "⚙", "how zero runs, and the key that starts everything"},
-        {"look", "Look", "Look", "◐", "colours and motion"},
-        {"bar", "Tab bar", "Bar", "▭", "where the tab bar sits and what it shows"},
-        {"mouse", "Mouse & scrolling", "Mouse", "◎", "who holds the mouse, and what the wheel scrolls"},
-        {"tabs", "Tabs", "Tabs", "⊞", "what a new tab is, and closing one"},
-        {"notify", "Notifications", "Notify", "◔", "hearing from tabs you're not looking at"},
+        {"general", "General", "General", "◆", "how zero runs, and the key that starts everything"},
+        {"look", "Look", "Look", "◉", "colours and motion"},
+        {"bar", "Tab bar", "Bar", "─", "where the tab bar sits and what it shows"},
+        {"mouse", "Mouse & scrolling", "Mouse", "↕", "who holds the mouse, and what the wheel scrolls"},
+        {"tabs", "Tabs", "Tabs", "◫", "what a new tab is, and closing one"},
+        {"notify", "Notifications", "Notify", "!", "hearing from tabs you're not looking at"},
     };
     return s;
 }

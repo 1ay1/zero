@@ -1296,7 +1296,7 @@ int main() {
                     const bool ok = b.until([&] {
                         for (int r = 0; r < b.rows(); ++r)
                             if (const auto row = b.row(r); row.find(std::string(want) + "  ") != std::string::npos &&
-                                                            (row.find("☾") != std::string::npos || row.find("☀") != std::string::npos) &&
+                                                            (row.find("● dark") != std::string::npos || row.find("○ light") != std::string::npos) &&
                                                             b.column_of(r, want) > 40)
                                 return true;
                         return false;

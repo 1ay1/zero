@@ -665,14 +665,34 @@ Element keys_view(const PanelView& v, int inner_w, int rows) {
 
 // ── the theme gallery ──────────────────────────────────────────────────────
 //
-//  ⌕ gruv▏                                  3 of 616 · ☾ 2  ☀ 1
-//  ▌ Gruvbox Dark          ☾  Aa ●●●●●●  ✓  │  Gruvbox Dark
-//    Gruvbox Light         ☀  Aa ●●●●●●     │  ~/src/zero  main ❯ git status
+//  ⌕ gruv▏                         3 of 616 · ● 2 dark  ○ 1 light
+//  ▌ Gruvbox Dark          ●  Aa ●●●●●●  ✓  │  Gruvbox Dark
+//    Gruvbox Light         ○  Aa ●●●●●●     │  ~/src/zero  main ❯ git status
 //                                              │  ...a shell session in its colours
 //
 // The whole of zero is already wearing the theme under the cursor (the
 // client previews it live); the specimen shows what programs will look like
 // in it -- the scheme's own terminal colours.
+
+/// The logo as rows of half-block cells (4 rows, 30 columns) for a layout
+/// that wants Elements, not a canvas: `color(t)` gives the colour at t, 0..1
+/// across it.
+template <class F>
+std::vector<Element> logo_rows(F color, std::uint32_t bg, int indent) {
+    std::vector<Element> out;
+    for (int r = 0; r < 4; ++r) {
+        std::vector<Element> k;
+        k.push_back(span(std::string(static_cast<std::size_t>(std::max(0, indent)), ' '), ink(bg, bg)));
+        for (int px = 0; px < kLogoPx; ++px) {
+            const bool top = logo_px(px, 2 * r), bot = logo_px(px, 2 * r + 1);
+            const std::uint32_t f = color(static_cast<float>(px) / static_cast<float>(kLogoPx - 1));
+            k.push_back(span(top && bot ? "█" : top ? "▀" : bot ? "▄" : " ", ink(f, bg)));
+        }
+        k.push_back(spacer(bg));
+        out.push_back(hstack().bg(col(bg))(std::move(k)));
+    }
+    return out;
+}
 
 /// A short shell session in a scheme's own colours (`sw`: swatch_of).
 std::vector<Element> specimen(const std::vector<std::uint32_t>& sw, const ThemeInfo& t, int w, int h) {
@@ -689,7 +709,15 @@ std::vector<Element> specimen(const std::vector<std::uint32_t>& sw, const ThemeI
         line({span("~/src/zero", ink(cyan, bg, true)), span("  main", ink(mag, bg)), span(" ❯ ", ink(green, bg, true)),
               span(std::move(cmd), ink(fg, bg))});
     };
-    line({span(fit(t.name, w - 12), ink(fg, bg, true)), span(t.dark ? "  ☾ dark" : "  ☀ light", ink(dim, bg))});
+    line({span(fit(t.name, w - 12), ink(fg, bg, true)), span(t.dark ? "  ● dark" : "  ○ light", ink(dim, bg))});
+    if (h >= 20 && w >= kLogoPx + 4) {
+        // zero's logo in this scheme: its blue, magenta and red, flowing --
+        // what the theme does to colour, at a glance
+        out.push_back(cell_box(w, bg, {}));
+        const auto flow = [&](float t) { return t < 0.5f ? mix(blue, mag, t * 2.f) : mix(mag, red, (t - 0.5f) * 2.f); };
+        for (auto& e : logo_rows(flow, bg, (w - kLogoPx) / 2)) out.push_back(cell_box(w, bg, {std::move(e)}));
+        out.push_back(cell_box(w, bg, {}));
+    }
     line({span(std::string(static_cast<std::size_t>(std::max(0, w - 3)), ' '), ink(fg, faint))});
     prompt("git status");
     line({span("On branch ", ink(fg, bg)), span("main", ink(green, bg, true))});
@@ -730,8 +758,8 @@ Element themes_view(const PanelView& v, int inner_w, int rows) {
         else k.push_back(span(fit(v.input, list_w - 8), ink(c::text, c::surface0, true)));
         k.push_back(span("▏", ink(acc, c::surface0)));
         k.push_back(spacer(c::surface0));
-        const std::string count = std::to_string(n) + (v.input.empty() ? " themes" : " of " + std::to_string(all.size())) + " · ☾ " +
-                                  std::to_string(dark) + "  ☀ " + std::to_string(n - dark) + " ";
+        const std::string count = std::to_string(n) + (v.input.empty() ? " themes" : " of " + std::to_string(all.size())) + " · ● " +
+                                  std::to_string(dark) + " dark  ○ " + std::to_string(n - dark) + " light ";
         k.push_back(span(count, ink(c::overlay1, c::surface0)));
         lines.push_back(cell_box(inner_w, c::surface0, std::move(k)));
     }
@@ -756,7 +784,7 @@ Element themes_view(const PanelView& v, int inner_w, int rows) {
         k.push_back(span(fit(t.name, list_w - 22), ink(sel ? c::text : c::subtext1, rb, sel)));
         k.push_back(spacer(rb));
         k.push_back(span(ti == v.theme_saved ? "✓ " : "  ", ink(c::green, rb, true)));
-        k.push_back(span(t.dark ? "☾ " : "☀ ", ink(t.dark ? c::lavender : c::yellow, rb)));
+        k.push_back(span(t.dark ? "● " : "○ ", ink(t.dark ? c::overlay1 : c::yellow, rb)));
         k.push_back(span(" Aa ", ink(sw[1], sw[0], true)));
         for (std::size_t s = 2; s < 8; ++s) k.push_back(span("●", ink(sw[s], sw[0])));
         k.push_back(span(" ", ink(sw[1], sw[0])));
@@ -784,12 +812,12 @@ Element themes_view(const PanelView& v, int inner_w, int rows) {
 
 // ── settings ────────────────────────────────────────────────────────────────────
 //
-//   ⚙ General        │ ◐ Look · colours and motion
-//  ▌◐ Look        ●1  │
-//   ▭ Bar            │ ▌ Theme                         ●  ↺ zero
-//   ◎ Mouse         !  │     ‹ Gruvbox Dark ›  Aa ●●●●●●  12/616   ↵ gallery
-//   ⊞ Tabs           │     zero's colours: its own, or any of the 615 ...
-//   ◔ Notify         │
+//   ◆ General        │ ◉ Look · colours and motion
+//  ▌◉ Look        ●1  │
+//   ─ Bar            │ ▌ Theme                         ●  ↺ zero
+//   ↕ Mouse         !  │     ‹ Gruvbox Dark ›  Aa ●●●●●●  12/616   ↵ gallery
+//   ◫ Tabs           │     zero's colours: its own, or any of the 615 ...
+//   ! Notify         │
 //                     │   Accent
 //                     │     [●] ●  ●  ●  ●  ●  ●  ●   mauve
 //  ✓ ~/.config/zero/zero.vibe · read the moment you save it      ✎ Edit  e
