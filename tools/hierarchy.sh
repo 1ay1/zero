@@ -33,5 +33,18 @@ if [ -n "$conc" ]; then
     echo "$conc"
     status=1
 fi
+# ...and the event loops never wait by hand: the client's and the server's
+# hosts and programs start processes through maya (platform::native_process,
+# whose exit the loop watches), time things with Cmd::after / Sub::every,
+# and wait for nothing -- no fork/waitpid(..., 0)/sleep/poll of their own.
+# (One-shot commands before any loop -- src/sys, oneshot, remote -- may.)
+loops='src/client/client.cpp src/client/program.cpp src/client/outer.cpp src/server/program.cpp'
+waits=$(grep -nE '::(fork|vfork|poll|select|sleep|usleep|nanosleep)\(|::waitpid\([^;]*, *0\)|sleep_ms\(|this_thread' $loops \
+    | awk -F: '{ code=$0; sub(/^[^:]+:[0-9]+:/, "", code); sub(/\/\/.*$/, "", code); if (code ~ /fork|poll|select|sleep|waitpid|this_thread/) print $0 }' || true)
+if [ -n "$waits" ]; then
+    echo "zero's event loop starts or waits on something by hand (use maya: native_process, Cmd::after, cx.watch):"
+    echo "$waits"
+    status=1
+fi
 [ $status -eq 0 ] && echo "ok  zero -> maya -> jaal"
 exit $status

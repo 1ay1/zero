@@ -785,6 +785,9 @@ void open_panel(Model& m, Fx& fx, PanelMode mode) {
             st.asked_ms = m.now_ms ? m.now_ms : 1;
             if (st.status != RemoteState::Status::ok) st.status = RemoteState::Status::asking;
             fx.cmds.emplace_back(Probe{k.host});
+            // ssh gives up by itself (ConnectTimeout, ServerAlive); this is
+            // the backstop, a timer of the loop's
+            fx.cmds.push_back(Cmd::after("probe:" + k.host, std::chrono::seconds(10), ProbeLate{k.host}));
         }
         fx.send(proto::Watch{true});  // live screen previews while the panel is open
         fx.send(proto::List{});
@@ -3853,6 +3856,13 @@ Cmd Client::update(Model& m, BarShine) {
     else m.chip_at = 0;
     draw_bar(m, fx);
     if (m.open) fx.out += "\x1b[?25l";
+    return fx.done(m);
+}
+
+/// A machine that hasn't answered in 10 s: stop asking; it counts as unreachable.
+Cmd Client::update(Model& m, ProbeLate l) {
+    Fx fx;
+    fx.cmds.emplace_back(Probe{l.host, true});  // (still asking: stop; it answers RemoteList, not ok)
     return fx.done(m);
 }
 

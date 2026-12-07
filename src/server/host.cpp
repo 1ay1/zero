@@ -602,6 +602,17 @@ int run_server(bool foreground, int handoff_fd) {
         return 1;
     }
     if (!foreground) std::fprintf(stderr, "zero: server %d listening on %s\n", ::getpid(), path->c_str());
+    // The client that started us waits on this: listening is ready (a
+    // connection now is queued and taken as soon as the loop runs).
+    if (const char* r = std::getenv("ZERO_READY_FD"); r && *r) {
+        const int rfd = std::atoi(r);
+        ::unsetenv("ZERO_READY_FD");  // (never a shell's)
+        if (rfd > 2) {
+            const char one = 1;
+            (void)!::write(rfd, &one, 1);
+            ::close(rfd);
+        }
+    }
     Host host{std::move(*fd)};
     maya::run_options opt;
     opt.kernel.fold_budget_time = std::chrono::milliseconds(100);

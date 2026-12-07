@@ -226,11 +226,21 @@ Result<Fd> connect_or_spawn_server() {
     if (auto fd = connect_unix(*path)) return fd;
 
     // No server: start one as a proper daemon (own session, no tty, stdio to
-    // the log), then wait for its socket with a bounded poll.
+    // the log). It says when it listens: one byte down a pipe it inherits
+    // (ZERO_READY_FD), closed by its exit if it never does -- so this waits
+    // exactly as long as it takes, not a polling step more. (Before any
+    // loop runs: the client has nothing else to do yet.)
     const std::string exe = self_exe();
     const std::string log = log_path();
+    int ready[2];
+    if (::pipe(ready) != 0) return std::unexpected(errno_text("pipe"));
+    set_cloexec(ready[0]);
     const pid_t pid = ::fork();
-    if (pid < 0) return std::unexpected(errno_text("fork"));
+    if (pid < 0) {
+        ::close(ready[0]);
+        ::close(ready[1]);
+        return std::unexpected(errno_text("fork"));
+    }
     if (pid == 0) {
         ::setsid();
         if (::fork() != 0) ::_exit(0);  // double fork: never a zombie of the client
@@ -238,16 +248,27 @@ Result<Fd> connect_or_spawn_server() {
         const int out = ::open(log.c_str(), O_WRONLY | O_CREAT | O_APPEND, 0600);
         if (in >= 0) ::dup2(in, 0);
         if (out >= 0) { ::dup2(out, 1); ::dup2(out, 2); }
-        for (int fd = 3; fd < 256; ++fd) ::close(fd);
+        if (ready[1] != 3) {
+            ::dup2(ready[1], 3);
+            ::close(ready[1]);
+        }
+        for (int fd = 4; fd < 256; ++fd) ::close(fd);
+        ::setenv("ZERO_READY_FD", "3", 1);
         ::execl(exe.c_str(), exe.c_str(), "server", static_cast<char*>(nullptr));
         ::_exit(127);
     }
+    ::close(ready[1]);
     int st = 0;
-    (void)::waitpid(pid, &st, 0);
-    for (int i = 0; i < 200; ++i) {  // up to ~2s
+    while (::waitpid(pid, &st, 0) < 0 && errno == EINTR) {}  // (the middle child: gone at once)
+    pollfd p{ready[0], POLLIN, 0};
+    while (::poll(&p, 1, 5000) < 0 && errno == EINTR) {}
+    char b = 0;
+    const bool said = ::read(ready[0], &b, 1) == 1;
+    ::close(ready[0]);
+    if (said)
         if (auto fd = connect_unix(*path)) return fd;
-        sleep_ms(10);
-    }
+    // (it exited first: another server won the race to start, or it failed)
+    if (auto fd = connect_unix(*path)) return fd;
     return std::unexpected("server did not start; see " + log);
 }
 

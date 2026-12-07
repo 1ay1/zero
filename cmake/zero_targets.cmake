@@ -25,4 +25,12 @@ target_link_libraries(zero PRIVATE zero_server zero_client maya::app)
 if(ZERO_STATIC)
     target_link_options(zero PRIVATE ${ZERO_STATIC_LINK})
 endif()
+# An executable exports nothing anyone needs (dyld finds main through
+# LC_MAIN). Left to itself, a static libstdc++ exports its ~5,700 weak
+# definitions, and dyld checks each against the system's shared cache on
+# every start: 17 ms for `zero version` instead of 4, for the client, the
+# server and every one-shot command alike.
+if(APPLE)
+    target_link_options(zero PRIVATE -Wl,-exported_symbols_list,/dev/null)
+endif()
 install(TARGETS zero RUNTIME DESTINATION bin)

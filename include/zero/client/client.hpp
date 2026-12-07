@@ -37,6 +37,7 @@ struct Tick       { std::int64_t now_ms = 0; };
 struct Recapture  { std::uint64_t gen = 0; };  // lend-the-mouse timer ran out
 struct Pulse      { std::int64_t now_ms = 0; bool menu = false; bool bar = false; bool probe = false; }; // the clock's minute; menu: the menu's second; bar: a spinner to stop; probe: the terminal didn't answer
 struct RemoteList { std::string host; std::string tsv; bool ok = false; };  // a machine answered (or didn't)
+struct ProbeLate  { std::string host; };  // a machine took too long to answer: it counts as unreachable
 struct Frame      {};  // the next step of the menu's fade
 struct ClickEnd   { std::uint64_t gen = 0; };  // a lone click on the history, not the start of a double one: back to live
 struct ConfigCheck {};  // look at the config file: saved since?
@@ -54,7 +55,7 @@ struct Send     { proto::ClientMsg msg; };
 // restore: bytes that give the tty back; exec: what to run in this terminal next (zero ssh host)
 struct Farewell { std::string text; std::string restore = {}; std::vector<std::string> exec = {}; };
 struct Remember { std::string path; std::string text; };          // write a small file (the resume token's window)
-struct Probe    { std::string host; };                            // ask a machine for its windows, in the background
+struct Probe    { std::string host; bool stop = false; };         // ask a machine for its windows, in the background (stop: give up)
 struct OpenUrl  { std::string url; };                             // open a link with the desktop's handler, detached
 struct Clipboard { std::string text; };                           // put text on this machine's clipboard (pbcopy), detached
 
@@ -225,7 +226,7 @@ struct Client {
         bool painted = false;            // the window's first repaint has arrived            // bare `zero`: offer the other windows on the first listing
     };
 
-    using Msg = std::variant<Stdin, FromServer, Winch, ServerLost, EscTimeout, Tick, Recapture, Pulse, RemoteList, Frame, ClickEnd, ConfigCheck, ThemeStep, ProbeEnd, ReplyFlush, Shine, BarShine>;
+    using Msg = std::variant<Stdin, FromServer, Winch, ServerLost, EscTimeout, Tick, Recapture, Pulse, RemoteList, Frame, ClickEnd, ConfigCheck, ThemeStep, ProbeEnd, ReplyFlush, Shine, BarShine, ProbeLate>;
     // jaal wants the effect row sorted by name.
     using Cmd = maya::Cmd<Msg, clipboard, farewell, open_url, probe, write_tty /* maya::relay */, remember, to_server>;
 
@@ -238,6 +239,7 @@ struct Client {
     static Cmd update(Model&, Recapture);
     static Cmd update(Model&, Pulse);
     static Cmd update(Model&, RemoteList);
+    static Cmd update(Model&, ProbeLate);
     static Cmd update(Model&, Frame);
     static Cmd update(Model&, ClickEnd);
     static Cmd update(Model&, ConfigCheck);

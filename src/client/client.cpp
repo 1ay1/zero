@@ -34,18 +34,13 @@ namespace {
 using Registration = maya::platform::native_reactor::registration;
 constexpr std::uint64_t kSock = maya::shared_host<>::kFirstExtToken;
 constexpr std::uint64_t kProbeBase = kSock + 16;  // and up: machines being asked for their windows
+constexpr std::uint64_t kHelperBase = std::uint64_t{1} << 40;  // and up: an opener, a copier
 
 std::int64_t now_ms() {
     using namespace std::chrono;
     return duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
 }
 
-
-void send_frame(int fd, const proto::ClientMsg& m) {
-    std::string f;
-    wire::append_frame(f, m);
-    sys::write_all(fd, f.data(), f.size());
-}
 
 
 }  // namespace
@@ -68,11 +63,10 @@ class Zero {
 public:
     struct ProbeJob {
         std::string host;
-        pid_t pid;
-        Fd fd;
-        Registration reg;
+        maya::platform::native_process proc;  // maya's (jaal's): its exit is a handle the loop watches
+        std::optional<Registration> out_reg;   // (dropped at its EOF: a closed pipe stays readable)
+        Registration exit_reg;
         std::string out;
-        std::chrono::steady_clock::time_point started;
     };
 
     using events = std::variant<FromServer, ServerLost, RemoteList>;
@@ -86,11 +80,12 @@ public:
 
     template <class Cx>
     void attach(Cx& cx) {
-        watch_ = [&cx](int fd, std::uint64_t token) -> std::optional<Registration> {
-            auto r = cx.watch(fd, maya::platform::interest::read, token);
+        watch_any_ = [&cx](int fd, maya::platform::interest what, std::uint64_t token) -> std::optional<Registration> {
+            auto r = cx.watch(fd, what, token);
             if (!r) return std::nullopt;
             return std::optional<Registration>(std::move(*r));
         };
+        watch_ = [this](int fd, std::uint64_t token) { return watch_any_(fd, maya::platform::interest::read, token); };
         emit_ = [&cx](RemoteList r) { cx.emit(std::move(r)); };
         sys::set_nonblocking(sock_.get());
         auto s = cx.watch(sock_.get(), maya::platform::interest::read, kSock);
@@ -100,10 +95,12 @@ public:
 
     template <class Cx>
     void on_ready(Cx& cx, const maya::readiness& r) {
-        if (!probes_.empty()) reap_late_probes();
         char* const buf = buf_.get();
+        if (r.token >= kHelperBase) return helper_ready(r.token);
         if (r.token >= kProbeBase) return probe_ready(r.token);
         if (r.token != kSock) return;
+        if (r.writable && !out_.empty()) flush_out();
+        if (!r.readable && !r.hangup && !r.error) return;
         for (;;) {
             const ssize_t n = recv_with_fds(buf, kReadBuf);  // (a granted terminal rides along: DirectInput)
             if (n == 0) { cx.emit(ServerLost{"connection closed"}); return; }
@@ -133,87 +130,71 @@ public:
     }
 
     // ── asking other machines for their windows (zero ls --tsv over ssh) ──
-    // In the background: a child with its own session (it can't touch this
-    // terminal), stdin from /dev/null, batch mode (it can't prompt); its
-    // output is read as it comes and reported when it ends.
+    // In the background: maya's process (jaal: fork/exec, its own session,
+    // stdin from /dev/null, its output a non-blocking pipe), batch mode (it
+    // can't prompt). Its output and its exit are both watched on the loop;
+    // the program's timer (ProbeLate) stops one that takes too long. Nothing
+    // here ever waits.
     void handle(Probe p) {
         if (!watch_) return;
-        for (const auto& [_, q] : probes_)
-            if (q.host == p.host) return;  // already asking
-        int fds[2];
-        if (::pipe(fds) != 0) return;
-        const auto argv_s = probe_argv(p.host);
-        const pid_t pid = ::fork();
-        if (pid < 0) {
-            ::close(fds[0]);
-            ::close(fds[1]);
-            return;
-        }
-        if (pid == 0) {
-            ::setsid();
-            const int nul = ::open("/dev/null", O_RDWR);
-            ::dup2(nul, 0);
-            ::dup2(fds[1], 1);
-            ::dup2(nul, 2);
-            ::close(fds[0]);
-            std::vector<char*> argv;
-            for (const auto& a : argv_s) argv.push_back(const_cast<char*>(a.c_str()));
-            argv.push_back(nullptr);
-            ::execvp(argv[0], argv.data());
-            ::_exit(127);
-        }
-        ::close(fds[1]);
-        sys::set_nonblocking(fds[0]);
-        const std::uint64_t token = kProbeBase + next_probe_++;
-        auto reg = watch_(fds[0], token);
-        if (!reg) {
-            ::close(fds[0]);
-            ::kill(pid, SIGKILL);
-            ::waitpid(pid, nullptr, 0);
-            return;
-        }
-        probes_.emplace(token, ProbeJob{p.host, pid, Fd{fds[0]}, std::move(*reg), {}, std::chrono::steady_clock::now()});
+        for (auto it = probes_.begin(); it != probes_.end(); ++it)
+            if (it->second.host == p.host) {
+                if (p.stop) finish_probe(it, true);
+                return;  // (else: already asking)
+            }
+        if (p.stop) return;
+        maya::platform::process_spec spec;
+        spec.argv = probe_argv(p.host);
+        spec.stdin_from = maya::platform::stream_to::null;
+        spec.stdout_to = maya::platform::stream_to::pipe;
+        spec.stderr_to = maya::platform::stream_to::null;
+        spec.new_session = true;
+        auto proc = maya::platform::native_process::spawn(spec);
+        if (!proc) return emit_(RemoteList{p.host, {}, false});
+        const auto out = proc->stdout_handle();
+        const std::uint64_t token = kProbeBase + 2 * next_probe_++;
+        auto out_reg = out ? watch_(out->get(), token) : std::nullopt;
+        auto exit_reg = watch_(proc->exit_handle().get(), token + 1);
+        if (!out_reg || !exit_reg) return emit_(RemoteList{p.host, {}, false});  // (~process stops it)
+        probes_.emplace(token, ProbeJob{p.host, std::move(*proc), std::move(out_reg), std::move(*exit_reg), {}});
     }
 
     void probe_ready(std::uint64_t token) {
-        auto it = probes_.find(token);
+        const bool exited = (token - kProbeBase) % 2 == 1;
+        auto it = probes_.find(exited ? token - 1 : token);
         if (it == probes_.end()) return;
+        drain_probe(it->second);
+        if (exited) {
+            drain_probe(it->second);  // (what it wrote just before it went)
+            finish_probe(it);
+        }
+    }
+
+    void drain_probe(ProbeJob& q) {
+        const auto out = q.proc.stdout_handle();
+        if (!out || !q.out_reg) return;
         char* const buf = buf_.get();
         for (;;) {
-            const ssize_t n = ::read(it->second.fd.get(), buf, kReadBuf);
+            const ssize_t n = ::read(out->get(), buf, kReadBuf);  // (non-blocking: jaal's pipe)
             if (n > 0) {
-                if (it->second.out.size() < (1u << 20)) it->second.out.append(buf, static_cast<std::size_t>(n));
+                if (q.out.size() < (1u << 20)) q.out.append(buf, static_cast<std::size_t>(n));
                 continue;
             }
-            if (n < 0 && (errno == EINTR)) continue;
-            if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return;
-            break;  // EOF: it's done
+            if (n < 0 && errno == EINTR) continue;
+            if (n == 0) q.out_reg.reset();  // its end: the exit says the rest
+            return;
         }
-        finish_probe(it);
     }
 
-    /// The asking is over (its output ended, or it took too long): reap it
-    /// -- never blocking: a straggler is killed first -- and say what came.
+    /// The asking is over (it exited, or took too long: stopped, and its
+    /// process object reaps it without waiting): say what came.
     void finish_probe(std::map<std::uint64_t, ProbeJob>::iterator it, bool late = false) {
-        int st = 0;
-        if (late || ::waitpid(it->second.pid, &st, WNOHANG) == 0) {
-            ::kill(-it->second.pid, SIGKILL);
-            ::kill(it->second.pid, SIGKILL);
-            ::waitpid(it->second.pid, &st, 0);
-        }
-        const bool ok = !late && WIFEXITED(st) && WEXITSTATUS(st) == 0;
+        bool ok = false;
+        if (!late)
+            if (auto st = it->second.proc.reap()) ok = st->ok();
+        if (late) (void)it->second.proc.stop(maya::platform::stop_mode::forceful, maya::platform::stop_scope::tree);
         emit_(RemoteList{it->second.host, std::move(it->second.out), ok});
         probes_.erase(it);
-    }
-
-    /// Probes that outstayed 10 s: the machine counts as unreachable.
-    void reap_late_probes() {
-        const auto now = std::chrono::steady_clock::now();
-        for (auto it = probes_.begin(); it != probes_.end();) {
-            auto next = std::next(it);
-            if (now - it->second.started > std::chrono::seconds(10)) finish_probe(it, true);
-            it = next;
-        }
     }
     // ── direct input ───────────────────────────────────────────────────────
     // A tab of one pane: keys go straight to its shell's terminal, which the
@@ -238,7 +219,35 @@ public:
                 return;
             }
         }
-        send_frame(sock_.get(), s.msg);
+        send(s.msg);
+    }
+
+    /// One frame to the server, on the loop: straight into the socket when
+    /// it has room (always, but for a server that stopped reading), else
+    /// queued behind what's waiting and sent as the socket drains -- the
+    /// loop says when (interest::write). Never a wait, never out of order.
+    void send(const proto::ClientMsg& m) {
+        wire::append_frame(out_, m);
+        flush_out();
+    }
+    void flush_out() {
+        while (out_off_ < out_.size()) {
+            const ssize_t n = ::send(sock_.get(), out_.data() + out_off_, out_.size() - out_off_, sys::kSendFlags);
+            if (n > 0) { out_off_ += static_cast<std::size_t>(n); continue; }
+            if (n < 0 && errno == EINTR) continue;
+            if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) break;
+            out_.clear();  // gone: the read side says so (ServerLost)
+            out_off_ = 0;
+            break;
+        }
+        if (out_off_ == out_.size()) {
+            out_.clear();
+            out_off_ = 0;
+        }
+        const bool want = !out_.empty();
+        if (want != watching_write_ && sock_reg_ &&
+            sock_reg_->modify(want ? maya::platform::interest::read_write : maya::platform::interest::read))
+            watching_write_ = want;
     }
 
     void direct(std::string bytes) {
@@ -253,14 +262,14 @@ public:
         if (off < bytes.size()) {
             direct_.reset();
             lost_at_ = std::chrono::steady_clock::now();
-            send_frame(sock_.get(), proto::Input{bytes.substr(off)});
+            send(proto::Input{bytes.substr(off)});
             return;
         }
         // this terminal is the one typing: it's in charge of the tab's size
         const auto now = std::chrono::steady_clock::now();
         if (now - typed_at_ > std::chrono::milliseconds(500)) {
             typed_at_ = now;
-            send_frame(sock_.get(), proto::Typed{});
+            send(proto::Typed{});
         }
     }
 
@@ -281,7 +290,7 @@ public:
     bool ask_direct() {
         if (split_ || asking_ || !tab_ || std::getenv("ZERO_NO_DIRECT")) return false;
         asking_ = true;
-        send_frame(sock_.get(), proto::WantDirect{tab_});
+        send(proto::WantDirect{tab_});
         return true;
     }
 
@@ -298,7 +307,7 @@ public:
         std::string held = std::exchange(held_, {});
         if (!held.empty()) {
             if (direct_.get() >= 0) direct(std::move(held));
-            else send_frame(sock_.get(), proto::Input{std::move(held)});
+            else send(proto::Input{std::move(held)});
         }
         if (direct_.get() < 0 && d.tab != tab_) ask_direct();  // (the answer was for a tab left since)
     }
@@ -328,9 +337,9 @@ public:
                     }
         return n;
     }
-    /// A link clicked in a tab: the desktop opens it (xdg-open / open), in a
-    /// grandchild with its own session and no tty -- it can't touch this
-    /// terminal or outlive anything zero waits for. ZERO_OPENER overrides.
+    /// A link clicked in a tab: the desktop opens it (xdg-open / open),
+    /// with its own session and no tty -- it can't touch this terminal.
+    /// ZERO_OPENER overrides.
     void handle(OpenUrl o) {
         if (o.url.empty() || o.url.size() > 4096 || o.url.find_first_of(std::string_view("\0\n\r", 3)) != std::string::npos) return;
         const char* env = std::getenv("ZERO_OPENER");
@@ -339,27 +348,14 @@ public:
 #else
         const std::string opener = env && *env ? env : "xdg-open";
 #endif
-        const pid_t pid = ::fork();
-        if (pid < 0) return;
-        if (pid == 0) {
-            ::setsid();
-            if (::fork() != 0) ::_exit(0);  // the grandchild runs it; init reaps it
-            const int nul = ::open("/dev/null", O_RDWR);
-            ::dup2(nul, 0);
-            ::dup2(nul, 1);
-            ::dup2(nul, 2);
-            const char* argv[] = {opener.c_str(), o.url.c_str(), nullptr};
-            ::execvp(argv[0], const_cast<char* const*>(argv));
-            ::_exit(127);
-        }
-        ::waitpid(pid, nullptr, 0);  // (the child exits at once)
+        helper({opener, o.url}, {});
     }
     /// Copied text, onto this machine's own clipboard too (OSC 52 already
     /// went to the terminal): macOS's Terminal ignores OSC 52 and iTerm2
     /// does unless you allow it, so on a Mac pbcopy is what makes a copy a
     /// copy. Not over ssh (that's the remote machine's clipboard). The text
-    /// rides in an unlinked temp file as pbcopy's stdin, so nothing here
-    /// waits for it. ZERO_COPIER names another command (tests: a stand-in).
+    /// goes down its stdin as it reads. ZERO_COPIER names another command
+    /// (tests: a stand-in).
     void handle(Clipboard c) {
         const char* env = std::getenv("ZERO_COPIER");
         std::string copier = env ? env : "";
@@ -367,35 +363,62 @@ public:
         if (!env && !std::getenv("SSH_CONNECTION")) copier = "/usr/bin/pbcopy";
 #endif
         if (copier.empty() || c.text.empty() || c.text.size() > (64u << 20)) return;
-        const char* tmpdir = std::getenv("TMPDIR");
-        std::string path = std::string(tmpdir && *tmpdir ? tmpdir : "/tmp") + "/zero-clip-XXXXXX";
-        const int fd = ::mkstemp(path.data());
-        if (fd < 0) return;
-        ::unlink(path.c_str());
-        bool ok = true;
-        for (std::size_t off = 0; ok && off < c.text.size();) {
-            const ssize_t n = ::write(fd, c.text.data() + off, c.text.size() - off);
-            ok = n > 0;
-            off += ok ? static_cast<std::size_t>(n) : 0;
+        helper({copier}, std::move(c.text));
+    }
+
+    // ── helpers: a program run for zero (an opener, a copier) ─────────────────
+    // maya's process (jaal): its own session, nothing of this terminal. Its
+    // stdin (when it takes text) is written as it drains and its exit is
+    // reaped when the loop sees it: the loop never waits on one.
+    struct Helper {
+        maya::platform::native_process proc;
+        std::optional<Registration> in_reg;
+        Registration exit_reg;
+        std::string in;
+        std::size_t in_off = 0;
+    };
+    void helper(std::vector<std::string> argv, std::string input) {
+        if (!watch_any_) return;
+        maya::platform::process_spec spec;
+        spec.argv = std::move(argv);
+        spec.stdin_from = input.empty() ? maya::platform::stream_to::null : maya::platform::stream_to::pipe;
+        spec.stdout_to = spec.stderr_to = maya::platform::stream_to::null;
+        spec.new_session = true;
+        auto proc = maya::platform::native_process::spawn(spec);
+        if (!proc) return;
+        const std::uint64_t token = kHelperBase + 2 * next_helper_++;
+        auto exit_reg = watch_any_(proc->exit_handle().get(), maya::platform::interest::read, token + 1);
+        if (!exit_reg) return;  // (~process stops it)
+        Helper h{std::move(*proc), std::nullopt, std::move(*exit_reg), std::move(input), 0};
+        if (!h.in.empty()) {
+            const auto in = h.proc.stdin_handle();
+            if (!in) return;
+            sys::set_nonblocking(in->get());
+            h.in_reg = watch_any_(in->get(), maya::platform::interest::write, token);
+            if (!h.in_reg) return;
         }
-        if (!ok || ::lseek(fd, 0, SEEK_SET) != 0) {
-            ::close(fd);
+        helpers_.emplace(token, std::move(h));
+    }
+    void helper_ready(std::uint64_t token) {
+        const bool exited = (token - kHelperBase) % 2 == 1;
+        auto it = helpers_.find(exited ? token - 1 : token);
+        if (it == helpers_.end()) return;
+        Helper& h = it->second;
+        if (exited) {
+            (void)h.proc.reap();
+            helpers_.erase(it);
             return;
         }
-        const pid_t pid = ::fork();
-        if (pid == 0) {
-            ::setsid();
-            if (::fork() != 0) ::_exit(0);  // the grandchild runs it; init reaps it
-            const int nul = ::open("/dev/null", O_RDWR);
-            ::dup2(fd, 0);
-            ::dup2(nul, 1);
-            ::dup2(nul, 2);
-            const char* argv[] = {copier.c_str(), nullptr};
-            ::execvp(argv[0], const_cast<char* const*>(argv));
-            ::_exit(127);
+        const auto in = h.proc.stdin_handle();
+        while (in && h.in_off < h.in.size()) {
+            const ssize_t n = ::write(in->get(), h.in.data() + h.in_off, h.in.size() - h.in_off);
+            if (n > 0) { h.in_off += static_cast<std::size_t>(n); continue; }
+            if (n < 0 && errno == EINTR) continue;
+            if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return;  // more when it drains
+            break;  // it stopped reading: give up on the rest
         }
-        ::close(fd);
-        if (pid > 0) ::waitpid(pid, nullptr, 0);  // (the child exits at once)
+        h.in_reg.reset();
+        h.proc.close_stdin();  // all of it: EOF, and it copies
     }
     void handle(Remember r) {
         for (std::size_t i = 1; i < r.path.size(); ++i)
@@ -420,11 +443,8 @@ public:
     /// (right under the content when the program said where that is; else
     /// the last row). Every way out comes here: detach, server gone, a signal.
     std::string goodbye() {
-        for (auto& [_, q] : probes_) {  // still asking somewhere: stop
-            ::kill(-q.pid, SIGKILL);
-            ::kill(q.pid, SIGKILL);
-            ::waitpid(q.pid, nullptr, 0);
-        }
+        for (auto& [_, q] : probes_)  // still asking somewhere: stop (each reaped by its process, never waited for)
+            (void)q.proc.stop(maya::platform::stop_mode::forceful, maya::platform::stop_scope::tree);
         probes_.clear();
         const proto::Size sz = sys::tty_size(1);
         std::string out = !restore_.empty() ? restore_
@@ -445,6 +465,9 @@ private:
     static constexpr std::size_t kReadBuf = 64 * 1024;
     std::unique_ptr<char[]> buf_ = std::make_unique_for_overwrite<char[]>(kReadBuf);
     std::optional<Registration> sock_reg_;
+    std::string out_;              // frames for the server the socket had no room for yet
+    std::size_t out_off_ = 0;
+    bool watching_write_ = false;
     Fd direct_;                    // the shown tab's shell's terminal (direct input), or none
     std::deque<int> fds_;          // descriptors received, for the DirectInput frames they came with
     std::uint32_t tab_ = 0;        // the tab shown, as the server last said
@@ -458,6 +481,9 @@ private:
     std::string restore_;  // the program's own goodbye bytes, if it sent any
     std::map<std::uint64_t, ProbeJob> probes_;
     std::uint64_t next_probe_ = 0;
+    std::map<std::uint64_t, Helper> helpers_;  // openers and copiers, until the loop sees them exit
+    std::uint64_t next_helper_ = 0;
+    std::function<std::optional<Registration>(int, maya::platform::interest, std::uint64_t)> watch_any_;  // the loop's, once attached
     std::function<std::optional<Registration>(int, std::uint64_t)> watch_;  // the loop's, once attached
     std::function<void(RemoteList)> emit_;
     std::vector<std::string> exec_;  // run this in the terminal next (going to another machine)
@@ -493,6 +519,9 @@ int attach(const AttachOptions& opt) {
     }
 
     // The terminal is maya's: raw, rescued on a crash, handed back clean.
+    // A helper that stops reading its stdin (a copier) is EPIPE, not death.
+    // (Children start with every signal at its default: jaal's spawn.)
+    std::signal(SIGPIPE, SIG_IGN);
     maya::SharedTty tty;
     if (!tty.open()) {
         std::fprintf(stderr, "zero: couldn't put the terminal in raw mode\n");
