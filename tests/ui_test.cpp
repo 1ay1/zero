@@ -12,6 +12,23 @@ TEST("stage_card: compact leaves the cards room, never collapses") {
     CHECK(c.h >= 7);
 }
 
+TEST("colour depth: macOS Terminal gets palette colours, every 24-bit terminal its RGB") {
+    using zero::ui::wants_256;
+    CHECK(wants_256("Apple_Terminal", ""));             // Terminal before macOS 26: 256 colours
+    CHECK(!wants_256("Apple_Terminal", "truecolor"));   // macOS 26's says it does 24-bit
+    CHECK(!wants_256("iTerm.app", ""));
+    CHECK(!wants_256("ghostty", "truecolor"));
+    CHECK(!wants_256("", ""));
+    zero::ui::Canvas cv(2, 1, {0xcba6f7, 0x1e1e2e});
+    const std::string rgb = cv.render(0);
+    CHECK(rgb.find("38;2;203;166;247") != std::string::npos && rgb.find("38;5;") == std::string::npos);
+    zero::ui::set_colors_256(true);
+    const std::string pal = cv.render(0);
+    zero::ui::set_colors_256(false);
+    CHECK(pal.find("38;2;") == std::string::npos && pal.find("48;2;") == std::string::npos);
+    CHECK(pal.find(";38;5;") != std::string::npos && pal.find(";48;5;") != std::string::npos);
+}
+
 TEST("fit_path: the last folder survives, whatever the width") {
     CHECK(fit_path("~/Projects/zero", 40) == "~/Projects/zero");
     CHECK(fit_path("~/Projects/zero", 15) == "~/Projects/zero");

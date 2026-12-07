@@ -36,7 +36,7 @@ When zero holds the mouse:
 - alt+drag selects a block
 - shift+click extends a selection; shift+arrows move its ends, <kbd>↵</kbd> copies
 
-It copies through your terminal (the OSC 52 escape code), so the text reaches your clipboard even over ssh. A plain click is a click, never a one-character copy. A selection stays on its text as output scrolls it up, and ends when that text changes.
+It copies through your terminal (the OSC 52 escape code), so the text reaches your clipboard even over ssh. On a Mac it also goes straight onto the clipboard with `pbcopy`, because Terminal ignores OSC 52 and iTerm2 does unless you allow it (`ZERO_COPIER` names another command). A plain click is a click, never a one-character copy. A selection stays on its text as output scrolls it up, and ends when that text changes.
 
 Middle-click pastes what zero copied, bracketed when the program wants it.
 

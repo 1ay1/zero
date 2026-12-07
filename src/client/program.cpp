@@ -395,6 +395,7 @@ void schedule_menu_tick(const Model& m, Fx& fx) {
 /// zero's theme as the server needs it (the tab-switch divider): the theme
 /// being shown at the end of any fade, and the accent setting in it.
 proto::Look look(const Model& m) {
+    if (ui::colors_256()) return {};  // (24-bit only: the divider takes the terminal's own colours)
     const ui::Palette p = ui::palette_of(m.settings.theme());
     const auto a = ui::accent_in(p, m.settings.value(Opt::accent));
     return {a.a, a.b, p.crust, p.surface1, p.overlay1};
@@ -742,6 +743,15 @@ std::string osc52(std::string_view text) {
     }
     out += "\x1b\\";
     return out;
+}
+
+/// Copy: to the terminal's clipboard (OSC 52, which reaches your own
+/// machine even over ssh), and to this machine's (pbcopy on a Mac: Terminal
+/// ignores OSC 52, iTerm2 too unless allowed). A middle click pastes it.
+void copy(Model& m, std::string text, Fx& fx) {
+    fx.out += osc52(text);
+    m.clip = text;
+    fx.cmds.emplace_back(Clipboard{std::move(text)});
 }
 
 void open_panel(Model& m, Fx& fx, PanelMode mode) {
@@ -2134,8 +2144,7 @@ void setup_native(Model& m, Fx& fx) {
             return;
         }
     }
-    fx.out += osc52(lines);
-    m.clip = lines;
+    copy(m, lines, fx);
     toast(m, "copied: paste it into " + (wez ? std::string("wezterm.lua") : std::string("kitty.conf")) + " on your own machine", fx);
 }
 
@@ -2291,8 +2300,7 @@ void finish_selection(Model& m, Fx& fx) {
         fx.out += clear_selection(m);
         return;
     }
-    fx.out += osc52(text);
-    m.clip = text;  // a middle click pastes it
+    copy(m, text, fx);  // (a middle click pastes it)
     const auto n = text.size();
     toast(m, "copied " + std::to_string(n) + (n == 1 ? " char" : " chars") + (m.sel.block ? " · block" : ""), fx);
 }
@@ -2302,12 +2310,11 @@ void finish_selection(Model& m, Fx& fx) {
 void open_link(Model& m, const std::string& url, Fx& fx) {
     static constexpr std::string_view safe[] = {"http://", "https://", "file://", "mailto:", "ftp://"};
     if (std::ranges::none_of(safe, [&](std::string_view s) { return url.starts_with(s); })) {
-        fx.out += osc52(url);
+        copy(m, url, fx);
         return toast(m, "copied the link (not opening " + url.substr(0, url.find(':')) + ": links)", fx);
     }
     if (std::getenv("SSH_CONNECTION") && !std::getenv("ZERO_OPENER")) {
-        fx.out += osc52(url);
-        m.clip = url;
+        copy(m, url, fx);
         return toast(m, "copied the link (this machine has no browser here)", fx);
     }
     fx.cmds.emplace_back(OpenUrl{url});
@@ -2545,8 +2552,7 @@ void hist_mouse(Model& m, const Mouse& ev, Fx& fx) {
             m.hselected = false;
             return draw_history(m, fx, false);
         }
-        fx.out += osc52(text);
-        m.clip = text;
+        copy(m, text, fx);
         toast(m, "copied " + std::to_string(text.size()) + (text.size() == 1 ? " char" : " chars") + (m.hsel.block ? " · block" : ""), fx);
     };
 
@@ -2670,8 +2676,7 @@ bool keyboard_select(Model& m, std::string_view r, std::size_t& i, Fx& fx) {
             if (r != "\x1b") {
                 const std::string text = hv_text(m, m.hsel);
                 if (!text.empty()) {
-                    fx.out += osc52(text);
-                    m.clip = text;
+                    copy(m, text, fx);
                     toast(m, "copied " + std::to_string(text.size()) + (text.size() == 1 ? " char" : " chars"), fx);
                 }
             }

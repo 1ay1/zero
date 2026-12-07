@@ -36,5 +36,5 @@ The tmux, zellij and screen columns are from their default behaviour as widely d
 ## What zero doesn't do
 
 - Running programs don't survive a reboot or a server crash. You get a new shell in the same folder.
-- Prebuilt binaries are Linux only. macOS builds from source. See [install](install.md).
+- Prebuilt binaries: Linux (x86_64, aarch64) and macOS (Apple Silicon, Intel). Other systems build from source. See [install](install.md).
 - Split panes need the whole window, so a split tab goes fullscreen. See [inline and fullscreen](inline-and-fullscreen.md).

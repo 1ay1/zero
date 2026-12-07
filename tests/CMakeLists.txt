@@ -31,8 +31,9 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_link_options(zero_bench_path PRIVATE -fuse-ld=bfd)
 endif()
 
-# the end-to-end suite reads /proc to find (and kill) its test servers: Linux
-if(TARGET zero AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+# the end-to-end suite: the real zero in ptys (it finds its test servers in
+# /proc on Linux, through libproc on macOS)
+if(TARGET zero AND CMAKE_SYSTEM_NAME MATCHES "Linux|Darwin")
     add_executable(zero_e2e e2e.cpp)
     target_link_libraries(zero_e2e PRIVATE zero_core)
     target_compile_definitions(zero_e2e PRIVATE ZERO_BIN="$<TARGET_FILE:zero>")

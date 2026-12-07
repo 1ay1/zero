@@ -8,6 +8,7 @@
 #include <span>
 
 #include <maya/render/placed.hpp>  // the bytes: maya draws zero's cells
+#include <maya/style/quantize.hpp>  // 24-bit to the 256-colour palette, perceptually
 #include <toe/term/width.hpp>
 
 namespace zero::ui {
@@ -265,15 +266,33 @@ Target Canvas::hit(int x, int y) const {
 
 // The bytes are maya's (maya::placed): zero's cells, read where they lie.
 namespace {
+bool g_colors_256 = false;  // the terminal shows 256 colours, not 24-bit
 struct View {
     static maya::placed::Pen pen(const Canvas::Cell& c) {
-        const auto col = [](std::uint32_t v) { return v == proto::kDefaultColor ? maya::placed::kDefault : v; };
+        const auto col = [](std::uint32_t v) {
+            if (v == proto::kDefaultColor) return maya::placed::kDefault;
+            if (!g_colors_256) return v;
+            return maya::placed::kIndexed |
+                   maya::color::nearest_256(static_cast<int>(v >> 16), static_cast<int>((v >> 8) & 255), static_cast<int>(v & 255));
+        };
         return {col(c.st.fg), col(c.st.bg), c.st.bold, c.st.dim, c.st.italic, c.st.underline};
     }
     static char32_t glyph(const Canvas::Cell& c) { return c.cp; }
     static int width(const Canvas::Cell& c) { return c.width; }
 };
 }  // namespace
+
+void set_colors_256(bool on) noexcept { g_colors_256 = on; }
+bool colors_256() noexcept { return g_colors_256; }
+
+bool wants_256(std::string_view term_program, std::string_view colorterm) noexcept {
+    // A terminal that says it does 24-bit colour does (macOS 26's Terminal
+    // sets COLORTERM=truecolor). Apple's Terminal before that doesn't: it
+    // shows 38;2 as the wrong hues. Every other terminal zero meets on a
+    // Mac or Linux does 24-bit, claim or not.
+    if (colorterm == "truecolor" || colorterm == "24bit") return false;
+    return term_program == "Apple_Terminal";
+}
 
 std::string Canvas::render(int row0) const {
     std::string out;

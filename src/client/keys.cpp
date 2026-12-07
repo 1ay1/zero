@@ -49,6 +49,30 @@ std::vector<int> params(std::string_view p) {
     return out;
 }
 
+/// kitty CSI u, "code:shifted:base ; mods:event ; text": the shifted key
+/// (0: not sent).
+char32_t shifted_of(std::string_view body) {
+    const auto f0 = body.substr(0, body.find(';'));
+    const auto c1 = f0.find(':');
+    if (c1 == f0.npos) return 0;
+    const auto s = f0.substr(c1 + 1, f0.find(':', c1 + 1) - c1 - 1);
+    unsigned v = 0;
+    if (s.empty() || std::from_chars(s.data(), s.data() + s.size(), v).ec != std::errc{}) return 0;
+    return static_cast<char32_t>(v);
+}
+
+/// ...and the text the key typed, its first codepoint (0: not sent).
+char32_t text_of(std::string_view body) {
+    const auto a = body.find(';');
+    if (a == body.npos) return 0;
+    const auto b = body.find(';', a + 1);
+    if (b == body.npos) return 0;
+    const auto s = body.substr(b + 1, body.find(':', b + 1) - b - 1);
+    unsigned v = 0;
+    if (s.empty() || std::from_chars(s.data(), s.data() + s.size(), v).ec != std::errc{}) return 0;
+    return v >= 0x20 ? static_cast<char32_t>(v) : 0;
+}
+
 /// CSI sequence → key. `body` is between ESC [ and the final byte.
 std::optional<Key> csi_key(std::string_view body, char final) {
     Key k;
@@ -89,8 +113,19 @@ std::optional<Key> csi_key(std::string_view body, char final) {
                 case 9: k.special = Special::tab; return k;
                 case 27: k.special = Special::escape; return k;
                 case 127: k.special = Special::backspace; return k;
-                default: k.cp = static_cast<char32_t>(code); return k;
+                default: k.cp = static_cast<char32_t>(code); break;
             }
+            // The code is the key's own, unshifted ("/" for ?, "\" for |):
+            // what it typed is the text it carries (flag 16: a third field),
+            // else its shifted key (flag 4: "47:63"). ⌃B ? is help, not find.
+            if (const auto t = text_of(body); t > 0) {
+                k.cp = t;
+                k.shift = false;  // (it's in the character now)
+            } else if (const auto s = shifted_of(body); s > 0 && k.shift) {
+                k.cp = s;
+                k.shift = false;
+            }
+            return k;
         }
         default: return std::nullopt;
     }

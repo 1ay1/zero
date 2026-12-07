@@ -56,7 +56,9 @@ struct Farewell { std::string text; std::string restore = {}; std::vector<std::s
 struct Remember { std::string path; std::string text; };          // write a small file (the resume token's window)
 struct Probe    { std::string host; };                            // ask a machine for its windows, in the background
 struct OpenUrl  { std::string url; };                             // open a link with the desktop's handler, detached
+struct Clipboard { std::string text; };                           // put text on this machine's clipboard (pbcopy), detached
 
+using clipboard = maya::pure_fx<Clipboard, "clipboard">;
 using write_tty = maya::relay;
 using to_server = maya::pure_fx<Send, "to_server">;
 using farewell  = maya::pure_fx<Farewell, "farewell">;
@@ -225,7 +227,7 @@ struct Client {
 
     using Msg = std::variant<Stdin, FromServer, Winch, ServerLost, EscTimeout, Tick, Recapture, Pulse, RemoteList, Frame, ClickEnd, ConfigCheck, ThemeStep, ProbeEnd, ReplyFlush, Shine, BarShine>;
     // jaal wants the effect row sorted by name.
-    using Cmd = maya::Cmd<Msg, farewell, open_url, probe, write_tty /* maya::relay */, remember, to_server>;
+    using Cmd = maya::Cmd<Msg, clipboard, farewell, open_url, probe, write_tty /* maya::relay */, remember, to_server>;
 
     static Cmd update(Model&, Stdin);
     static Cmd update(Model&, FromServer);

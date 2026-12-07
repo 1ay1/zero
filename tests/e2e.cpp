@@ -23,6 +23,10 @@
 #include <fcntl.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#if defined(__APPLE__)
+#include <libproc.h>     // proc_listallpids
+#include <sys/sysctl.h>  // KERN_PROCARGS2: a process's argv and environment
+#endif
 
 #include <toe/term/paint.hpp>
 #include <toe/term/update.hpp>
@@ -57,7 +61,8 @@ std::string read_config();
 std::vector<std::string> base_env() {
     std::vector<std::string> extra = setenv_for_terms;
     std::vector<std::string> env = {"ZERO_SOCKET=" + sock_dir + "/sock", "SHELL=/bin/sh", "TERM=xterm-256color", "PS1=$ ",
-            "ENV=", "HOME=" + sock_dir, "ZERO_WINDOW=", "ZERO_PREFIX=", "ZERO_OPENER=" + sock_dir + "/opener", "ZERO_NO_TOUR=1"};
+            "ENV=", "HOME=" + sock_dir, "ZERO_WINDOW=", "ZERO_PREFIX=", "ZERO_OPENER=" + sock_dir + "/opener", "ZERO_NO_TOUR=1",
+            "ZERO_COPIER=" + sock_dir + "/copier"};
     env.insert(env.end(), extra.begin(), extra.end());
     return env;
 }
@@ -86,6 +91,10 @@ public:
     ~Term() {
         if (pid_ > 0) {
             ::kill(pid_, SIGKILL);
+            // the pty first: on macOS a process can't finish exiting while its
+            // terminal holds output nobody reads (a flood), so waiting with
+            // the master open would wait forever
+            fd_.reset();
             ::waitpid(pid_, nullptr, 0);
         }
     }
@@ -394,27 +403,73 @@ void network_up() { std::filesystem::remove(sock_dir + "/net-down"); }
 
 /// SIGKILL the test's zero server (found by its ZERO_SOCKET), as a crash or
 /// a power cut would: no goodbye, no last save.
-bool kill_server_hard(bool everything = false) {
-    const std::string want = "ZERO_SOCKET=" + sock_dir + "/sock";
-    bool killed = false;
+/// Every process's pid, its command line and its environment (each
+/// NUL-separated): /proc on Linux, the kernel's process arguments on macOS.
+struct Proc {
+    int pid;
+    std::string cmd, env;
+};
+std::vector<Proc> processes() {
+    std::vector<Proc> out;
+#if defined(__APPLE__)
+    std::vector<pid_t> pids(static_cast<std::size_t>(::proc_listallpids(nullptr, 0)) + 64);
+    const int n = ::proc_listallpids(pids.data(), static_cast<int>(pids.size() * sizeof(pid_t)));
+    for (int i = 0; i < n; ++i) {
+        // KERN_PROCARGS2: argc, the exec path, padding, argv, then the environment
+        int mib[3] = {CTL_KERN, KERN_PROCARGS2, pids[static_cast<std::size_t>(i)]};
+        std::size_t size = 0;
+        if (::sysctl(mib, 3, nullptr, &size, nullptr, 0) != 0 || size < sizeof(int)) continue;
+        std::string buf(size, '\0');
+        if (::sysctl(mib, 3, buf.data(), &size, nullptr, 0) != 0) continue;
+        buf.resize(size);
+        int argc = 0;
+        std::memcpy(&argc, buf.data(), sizeof argc);
+        std::size_t p = buf.find('\0', sizeof argc);  // past the exec path
+        if (p == std::string::npos) continue;
+        while (p < buf.size() && buf[p] == '\0') ++p;
+        Proc pr{pids[static_cast<std::size_t>(i)], {}, {}};
+        for (int a = 0; a < argc && p < buf.size(); ++a) {
+            const std::size_t e = std::min(buf.find('\0', p), buf.size());
+            pr.cmd.append(buf, p, e - p).push_back('\0');
+            p = e + 1;
+        }
+        while (p < buf.size()) {
+            const std::size_t e = std::min(buf.find('\0', p), buf.size());
+            if (e == p) break;
+            pr.env.append(buf, p, e - p).push_back('\0');
+            p = e + 1;
+        }
+        out.push_back(std::move(pr));
+    }
+#else
     for (const auto& e : std::filesystem::directory_iterator("/proc")) {
         const std::string pid = e.path().filename();
         if (pid.empty() || pid.find_first_not_of("0123456789") != std::string::npos) continue;
-        if (std::stoi(pid) == ::getpid()) continue;
-        std::string cmd, env;
+        Proc pr{std::stoi(pid), {}, {}};
         if (FILE* f = std::fopen(("/proc/" + pid + "/cmdline").c_str(), "r")) {
             char buf[512];
-            cmd.assign(buf, std::fread(buf, 1, sizeof buf, f));
+            pr.cmd.assign(buf, std::fread(buf, 1, sizeof buf, f));
             std::fclose(f);
         }
-        if (!everything && (cmd.find("server") == std::string::npos || cmd.find("zero") == std::string::npos)) continue;
         if (FILE* f = std::fopen(("/proc/" + pid + "/environ").c_str(), "r")) {
-            char buf[65536];
-            env.assign(buf, std::fread(buf, 1, sizeof buf, f));
+            std::string buf(65536, '\0');
+            pr.env.assign(buf.data(), std::fread(buf.data(), 1, buf.size(), f));
             std::fclose(f);
         }
-        if (env.find(want + '\0') == std::string::npos) continue;
-        ::kill(std::stoi(pid), SIGKILL);
+        out.push_back(std::move(pr));
+    }
+#endif
+    return out;
+}
+
+bool kill_server_hard(bool everything = false) {
+    const std::string want = "ZERO_SOCKET=" + sock_dir + "/sock";
+    bool killed = false;
+    for (const auto& p : processes()) {
+        if (p.pid == ::getpid()) continue;
+        if (!everything && (p.cmd.find("server") == std::string::npos || p.cmd.find("zero") == std::string::npos)) continue;
+        if (p.env.find(want + '\0') == std::string::npos) continue;
+        ::kill(p.pid, SIGKILL);
         killed = true;
     }
     return killed;
@@ -502,6 +557,17 @@ int main() {
         ::unsetenv(v);
     char tmpl[] = "/tmp/zero-e2e-XXXXXX";
     sock_dir = ::mkdtemp(tmpl);
+    // tabs run login shells, and macOS's /etc/profile sets its own PS1
+    // ("host:dir user$ "): ~/.profile, read after it, puts "$ " back
+    if (FILE* f = std::fopen((sock_dir + "/.profile").c_str(), "w")) {
+        std::fputs("PS1='$ '\n", f);
+        std::fclose(f);
+    }
+    if (FILE* f = std::fopen((sock_dir + "/copier").c_str(), "w")) {  // "copies": keeps it (never the real clipboard)
+        std::fprintf(f, "#!/bin/sh\ncat > '%s/copied'\n", sock_dir.c_str());
+        std::fclose(f);
+        ::chmod((sock_dir + "/copier").c_str(), 0755);
+    }
     if (FILE* f = std::fopen((sock_dir + "/opener").c_str(), "w")) {  // "opens" a link: notes it (never a real browser)
         std::fprintf(f, "#!/bin/sh\nprintf '%%s' \"$1\" > '%s/opened'\n", sock_dir.c_str());
         std::fclose(f);
@@ -845,6 +911,17 @@ int main() {
             EXPECT(a.until([&] { return a.raw().find("\x1b]52;c;") != std::string::npos; }), "no OSC 52 copy after a drag");
             EXPECT(a.raw().find("\x1b]52;c;JCA=") != std::string::npos || a.raw().find("\x1b]52;c;JA==") != std::string::npos,
                    "copied the wrong text");
+            // ...and onto this machine's clipboard too (pbcopy on a Mac: Terminal ignores OSC 52)
+            const auto copied = [] {
+                std::string s;
+                if (FILE* f = std::fopen((sock_dir + "/copied").c_str(), "r")) {
+                    char b[256];
+                    s.assign(b, std::fread(b, 1, sizeof b, f));
+                    std::fclose(f);
+                }
+                return s;
+            };
+            EXPECT(a.until([&] { return copied() == "$ " || copied() == "$"; }, 2000), "the clipboard didn't get it: '%s'", copied().c_str());
             a.drain();
         }
 
@@ -1507,7 +1584,8 @@ int main() {
                 const auto at = f.raw().rfind("\x1b]52;c;") + 7;
                 const auto end = f.raw().find_first_of("\x1b\a", at);
                 const std::size_t b64 = end - at;  // 130 W's: 176 base64 chars (no newline in it)
-                EXPECT(b64 == 176, "the wrapped line wasn't copied whole, as one line (%zu base64 chars)", b64);
+                EXPECT(b64 == 176, "the wrapped line wasn't copied whole, as one line (%zu base64 chars: %s)", b64,
+                       f.raw().substr(at, std::min<std::size_t>(b64, 200)).c_str());
             }
             f.clear_raw();
             f.type("\x1b[1;2D");  // shift+left: a keyboard selection starts at the last text

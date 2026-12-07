@@ -17,6 +17,22 @@ TEST("prefix: every encoding a terminal (or the program's mode) can produce") {
     CHECK(keys::match_prefix("\x1b[98;5", 'b') == 0);                     // incomplete: not yet
 }
 
+TEST("decode: kitty report-all keys give what was typed, shifted") {
+    std::string rest;
+    // "?" is shift+/: code 47, then its shifted key (flag 4), or its text (flag 16)
+    auto ks = keys::decode("\x1b[47:63;2u", rest, true);
+    CHECK(ks.size() == 1 && ks[0].cp == U'?' && !ks[0].shift);
+    ks = keys::decode("\x1b[47;2;63u", rest, true);
+    CHECK(ks.size() == 1 && ks[0].cp == U'?');
+    ks = keys::decode("\x1b[92:124;2;124u", rest, true);  // |
+    CHECK(ks.size() == 1 && ks[0].cp == U'|');
+    ks = keys::decode("\x1b[120u", rest, true);  // a plain x
+    CHECK(ks.size() == 1 && ks[0].cp == U'x' && !ks[0].shift);
+    ks = keys::decode("\x1b[120;5u", rest, true);  // ctrl+x stays ctrl+x
+    CHECK(ks.size() == 1 && ks[0].cp == U'x' && ks[0].ctrl);
+    CHECK(keys::lookup(U'?') == keys::Action::help);
+}
+
 TEST("decode: modifier-only kitty events are not keys") {
     std::string rest;
     CHECK(keys::decode("\x1b[57442;5u", rest, true).empty());  // left ctrl, alone

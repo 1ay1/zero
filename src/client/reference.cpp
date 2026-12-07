@@ -102,6 +102,7 @@ int reference() {
          "| `ZERO_SOCKET` | the server's socket (default `$XDG_RUNTIME_DIR/zero/default.sock`): another path is another, separate zero |\n"
          "| `ZERO_STATE` | where windows are saved (default `~/.local/state/zero/state`; empty: not saved) |\n"
          "| `ZERO_OPENER` | what opens a clicked link (default `xdg-open`, `open` on macOS) |\n"
+         "| `ZERO_COPIER` | a command that gets each copy on its stdin, besides OSC 52 (default on macOS: `pbcopy`, not over ssh) |\n"
          "| `ZERO_SSH` | the ssh `zero ssh` runs (default `ssh`) |\n"
          "| `ZERO_WINDOW` | set inside zero's tabs: the window's name |\n"
          "| `ZERO_NESTED` | set it to run zero inside zero on the same machine on purpose |\n"

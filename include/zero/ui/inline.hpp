@@ -64,6 +64,13 @@ struct Style {
     constexpr bool operator==(const Style&) const = default;
 };
 
+/// The terminal shows 256 colours, not 24-bit (macOS Terminal before
+/// macOS 26): every Canvas draws in the nearest palette colours instead.
+void set_colors_256(bool on) noexcept;
+[[nodiscard]] bool colors_256() noexcept;
+/// Does the terminal (its TERM_PROGRAM and COLORTERM) need it?
+[[nodiscard]] bool wants_256(std::string_view term_program, std::string_view colorterm) noexcept;
+
 class Canvas {
 public:
     Canvas() = default;

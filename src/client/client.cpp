@@ -354,6 +354,49 @@ public:
         }
         ::waitpid(pid, nullptr, 0);  // (the child exits at once)
     }
+    /// Copied text, onto this machine's own clipboard too (OSC 52 already
+    /// went to the terminal): macOS's Terminal ignores OSC 52 and iTerm2
+    /// does unless you allow it, so on a Mac pbcopy is what makes a copy a
+    /// copy. Not over ssh (that's the remote machine's clipboard). The text
+    /// rides in an unlinked temp file as pbcopy's stdin, so nothing here
+    /// waits for it. ZERO_COPIER names another command (tests: a stand-in).
+    void handle(Clipboard c) {
+        const char* env = std::getenv("ZERO_COPIER");
+        std::string copier = env ? env : "";
+#ifdef __APPLE__
+        if (!env && !std::getenv("SSH_CONNECTION")) copier = "/usr/bin/pbcopy";
+#endif
+        if (copier.empty() || c.text.empty() || c.text.size() > (64u << 20)) return;
+        const char* tmpdir = std::getenv("TMPDIR");
+        std::string path = std::string(tmpdir && *tmpdir ? tmpdir : "/tmp") + "/zero-clip-XXXXXX";
+        const int fd = ::mkstemp(path.data());
+        if (fd < 0) return;
+        ::unlink(path.c_str());
+        bool ok = true;
+        for (std::size_t off = 0; ok && off < c.text.size();) {
+            const ssize_t n = ::write(fd, c.text.data() + off, c.text.size() - off);
+            ok = n > 0;
+            off += ok ? static_cast<std::size_t>(n) : 0;
+        }
+        if (!ok || ::lseek(fd, 0, SEEK_SET) != 0) {
+            ::close(fd);
+            return;
+        }
+        const pid_t pid = ::fork();
+        if (pid == 0) {
+            ::setsid();
+            if (::fork() != 0) ::_exit(0);  // the grandchild runs it; init reaps it
+            const int nul = ::open("/dev/null", O_RDWR);
+            ::dup2(fd, 0);
+            ::dup2(nul, 1);
+            ::dup2(nul, 2);
+            const char* argv[] = {copier.c_str(), nullptr};
+            ::execvp(argv[0], const_cast<char* const*>(argv));
+            ::_exit(127);
+        }
+        ::close(fd);
+        if (pid > 0) ::waitpid(pid, nullptr, 0);  // (the child exits at once)
+    }
     void handle(Remember r) {
         for (std::size_t i = 1; i < r.path.size(); ++i)
             if (r.path[i] == '/') ::mkdir(r.path.substr(0, i).c_str(), 0700);
@@ -510,6 +553,10 @@ int attach(const AttachOptions& opt) {
     if (char cwd[PATH_MAX]; ::getcwd(cwd, sizeof cwd)) hello.cwd = cwd;
     if (const char* t = std::getenv("TERM")) hello.term = t;
     if (const char* t = std::getenv("COLORTERM")) hello.colorterm = t;
+    {
+        const char* tp = std::getenv("TERM_PROGRAM");
+        ui::set_colors_256(ui::wants_256(tp ? tp : "", hello.colorterm));
+    }
 
     const std::string term = hello.term;
     model.notify_style = term == "xterm-kitty" ? "99" : term.starts_with("foot") ? "777" : "9";

@@ -51,8 +51,8 @@ jobs:
 
   macos:
     # zero on macOS: Homebrew's GCC (C++26 reflection needs >= 16), jaal's
-    # kqueue backend, libproc in place of /proc. The full end-to-end suite
-    # is Linux-only (it reads /proc); tools/smoke.py drives the real binary.
+    # kqueue backend, libproc in place of /proc. The whole end-to-end suite
+    # runs here as on Linux (every key, the mouse, panes, ssh, crashes).
     runs-on: macos-latest
     steps:
       - name: toolchain
@@ -67,9 +67,15 @@ jobs:
       - name: build
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER="$CXX" -DCMAKE_C_COMPILER="$CC"
-          cmake --build build -j"$(sysctl -n hw.ncpu)" --target zero zero_tests
+          cmake --build build -j"$(sysctl -n hw.ncpu)" --target zero zero_tests zero_e2e
       - name: unit tests
         run: ./build/tests/zero_tests
+      - name: the manual's reference is the program's
+        run: |
+          ./build/zero reference > /tmp/reference.md
+          diff -u docs/reference.md /tmp/reference.md
+      - name: end-to-end
+        run: cd "$RUNNER_TEMP" && "$GITHUB_WORKSPACE"/build/tests/zero_e2e
       - name: smoke (the real binary in a pty)
         run: python3 tools/smoke.py build/zero
 
