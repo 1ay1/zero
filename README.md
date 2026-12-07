@@ -34,7 +34,7 @@ One binary for Linux (x86_64, aarch64) and macOS (Apple Silicon, Intel) in `~/.l
 irm https://raw.githubusercontent.com/1ay1/zero/main/install.ps1 | iex
 ```
 
-Each tab is a ConPTY running PowerShell, cmd, Git Bash, WSL or anything else, and it keeps running when you close Windows Terminal: a multiplexer for Windows' own shells. See [zero on Windows](https://1ay1.github.io/zero/docs/windows/).
+Each tab is a ConPTY running PowerShell, cmd, Git Bash, WSL or anything else, and it keeps running when you close Windows Terminal: a multiplexer for Windows' own shells. No admin needed: there's also a per-user `setup.exe` on every [release](https://github.com/1ay1/zero/releases/latest) and a Scoop bucket (`scoop bucket add zero https://github.com/1ay1/zero; scoop install zero/zero`). See [zero on Windows](https://1ay1.github.io/zero/docs/windows/).
 
 ```sh
 zero            # a window here: the one you left, or a new one

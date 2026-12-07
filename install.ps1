@@ -40,6 +40,14 @@ try {
     Move-Item -Force "$tmp\zero.exe" $dest
     Write-Host "zero: installed $(& $dest version) -> $dest"
 
+    # Windows Terminal: a "zero" profile (a fragment: no settings.json edit).
+    # The same profile the setup.exe writes, so the two never make two.
+    $frag = Join-Path $env:LOCALAPPDATA "Microsoft\Windows Terminal\Fragments\zero"
+    New-Item -ItemType Directory -Force -Path $frag | Out-Null
+    $json = @{ profiles = @(@{ guid = "{4c0f7a2e-9d31-4b8e-a6f2-0e5d1c7b3a90}"; name = "zero"; commandline = "`"$dest`"";
+                               icon = [string][char]0x26A1; startingDirectory = "%USERPROFILE%" }) } | ConvertTo-Json -Depth 4
+    [IO.File]::WriteAllText((Join-Path $frag "zero.json"), $json, (New-Object Text.UTF8Encoding $false))
+
     $path = [Environment]::GetEnvironmentVariable("Path", "User")
     if (-not (($path -split ';') -contains $bin)) {
         [Environment]::SetEnvironmentVariable("Path", ($path.TrimEnd(';') + ";" + $bin).TrimStart(';'), "User")

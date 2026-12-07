@@ -35,3 +35,12 @@ sed -i -e "s/^      version = \".*\";/      version = \"$ver\";/" \
 echo "aur-bump: flake.nix is zero $ver"
 # Homebrew: macOS and Linux binaries
 sh tools/brew-bump.sh "$tag"
+# Scoop (Windows, per user): the zip and its hash
+win=$(curl -fsSL "https://github.com/1ay1/zero/releases/download/$tag/zero-windows-x86_64.zip.sha256") \
+    || { echo "aur-bump: no Windows zip for $tag yet" >&2; exit 1; }
+win=${win%% *}
+[ ${#win} -eq 64 ] || { echo "aur-bump: bad Windows checksum for $tag" >&2; exit 1; }
+sed -i -e "s/^    \"version\": \".*\",/    \"version\": \"$ver\",/" \
+       -e "s|releases/download/v[0-9][^/]*/zero-windows-x86_64.zip\"|releases/download/$tag/zero-windows-x86_64.zip\"|" \
+       -e "s/^            \"hash\": \"[0-9a-f]*\"/            \"hash\": \"$win\"/" bucket/zero.json
+echo "aur-bump: bucket/zero.json is zero $ver"

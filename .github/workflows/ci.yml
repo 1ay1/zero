@@ -141,12 +141,28 @@ jobs:
           cp out/zero.exe zero.exe
           zip -9 zero-windows-x86_64.zip zero.exe
           sha256sum zero-windows-x86_64.zip > zero-windows-x86_64.zip.sha256
+      - name: installer (per user, no admin)
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          choco install innosetup --no-progress -y | Out-Null
+          $ver = "${{ github.ref_name }}".TrimStart('v')
+          $iscc = Get-ChildItem "${env:ProgramFiles(x86)}\Inno Setup*\ISCC.exe", "$env:ProgramFiles\Inno Setup*\ISCC.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+          & $iscc.FullName /Q "/DVersion=$ver" "/DBinDir=$PWD\out" "/O$PWD" packaging\windows\zero.iss
+          if ($LASTEXITCODE) { exit 1 }
+          # install, upgrade over a running server, uninstall: as a user
+          ./packaging/windows/test-installer.ps1 -Setup zero-windows-x86_64-setup.exe -Version $ver
+          if ($LASTEXITCODE) { exit 1 }
+          (Get-FileHash -Algorithm SHA256 zero-windows-x86_64-setup.exe).Hash.ToLower() + ' *zero-windows-x86_64-setup.exe' |
+              Out-File -Encoding ascii -NoNewline zero-windows-x86_64-setup.exe.sha256
       - uses: softprops/action-gh-release@v2
         if: startsWith(github.ref, 'refs/tags/v')
         with:
           files: |
             zero-windows-x86_64.zip
             zero-windows-x86_64.zip.sha256
+            zero-windows-x86_64-setup.exe
+            zero-windows-x86_64-setup.exe.sha256
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')

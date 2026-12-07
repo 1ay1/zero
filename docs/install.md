@@ -19,7 +19,7 @@ That puts one binary in `~/.local/bin/zero`. No root, nothing else to install. P
 irm https://raw.githubusercontent.com/1ay1/zero/main/install.ps1 | iex
 ```
 
-That puts `zero.exe` in `%LOCALAPPDATA%\Programs\zero` and adds it to your `PATH`; `$env:ZERO_VERSION` and `$env:ZERO_BIN` work as below. See [zero on Windows](windows.md).
+That puts `zero.exe` in `%LOCALAPPDATA%\Programs\zero` and adds it to your `PATH`; `$env:ZERO_VERSION` and `$env:ZERO_BIN` work as below. Or run `zero-windows-x86_64-setup.exe` from the [latest release](https://github.com/1ay1/zero/releases/latest) (per user, no UAC prompt; uninstalls from Apps & features), or `scoop bucket add zero https://github.com/1ay1/zero; scoop install zero/zero`. See [zero on Windows](windows.md).
 
 Two environment variables change what the script does:
 
@@ -125,7 +125,7 @@ rm -r ~/.config/zero ~/.local/state/zero
 
 `~/.config/zero` holds your settings; `~/.local/state/zero` holds saved windows.
 
-On Windows:
+On Windows: *Apps & features* → zero → Uninstall (if you used the installer; it stops the server and takes zero off your `PATH`), or:
 
 ```powershell
 zero kill-server

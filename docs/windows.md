@@ -18,19 +18,30 @@ There aren't many terminal multiplexers that run on Windows itself. tmux and scr
 
 ## Install
 
-In PowerShell:
+None of these needs admin: zero installs for you alone, in your profile.
+
+**The installer.** Download `zero-windows-x86_64-setup.exe` from the [latest release](https://github.com/1ay1/zero/releases/latest) and run it -- no UAC prompt. It puts `zero.exe` in `%LOCALAPPDATA%\Programs\zero`, on your `PATH`, in the Start menu and as a **zero** profile in Windows Terminal, and lists it in *Apps & features*, where it uninstalls cleanly. Running it again upgrades, even while zero runs: your windows keep going and move to the new version the next time you run `zero`. `/VERYSILENT` installs without a window.
+
+**Scoop**, if you use it:
+
+```powershell
+scoop bucket add zero https://github.com/1ay1/zero
+scoop install zero/zero
+```
+
+**One line in PowerShell:**
 
 ```powershell
 irm https://raw.githubusercontent.com/1ay1/zero/main/install.ps1 | iex
 ```
 
-That puts `zero.exe` in `%LOCALAPPDATA%\Programs\zero` and adds it to your user `PATH`. Open a new terminal and run `zero`. To pick a release or a folder:
+That puts `zero.exe` in the same folder as the installer does (so either upgrades the other), adds it to your user `PATH` and the Windows Terminal profile. Open a new terminal and run `zero`. To pick a release or a folder:
 
 ```powershell
 $env:ZERO_VERSION = "v0.5.0"; $env:ZERO_BIN = "C:\tools"; irm https://raw.githubusercontent.com/1ay1/zero/main/install.ps1 | iex
 ```
 
-Or download `zero-windows-x86_64.zip` from the [releases](https://github.com/1ay1/zero/releases) and put `zero.exe` anywhere on your `PATH`. On ARM64 Windows the x86_64 build runs under emulation.
+Or download `zero-windows-x86_64.zip` and put `zero.exe` anywhere on your `PATH`. On ARM64 Windows the x86_64 build runs under emulation.
 
 ## Which shell a tab runs
 

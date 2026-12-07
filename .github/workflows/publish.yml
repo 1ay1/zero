@@ -53,9 +53,9 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add HomebrewFormula flake.nix packaging/aur
+          git add HomebrewFormula flake.nix packaging/aur bucket
           if git diff --cached --quiet; then echo "already at $TAG"; exit 0; fi
-          git commit -m "Packages: ${TAG#v} (Homebrew, Nix, AUR)"
+          git commit -m "Packages: ${TAG#v} (Homebrew, Nix, AUR, Scoop)"
           for i in 1 2 3 4 5; do
             git push origin HEAD:main && exit 0
             git pull --rebase origin main
