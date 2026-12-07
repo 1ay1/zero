@@ -6,33 +6,70 @@
 #include <fstream>
 #include <set>
 #include <sstream>
-#include <sys/stat.h>
-#include <unistd.h>
 
 #include <vibe.h>
 
+#include "zero/core/paths.hpp"
+#include "zero/sys/sys.hpp"
 #include "zero/ui/theme.hpp"
 
 namespace zero::client {
 
 namespace {
-/// The shells installed here (from /etc/shells), as choices.
-std::vector<Choice> shell_choices() {
-    static std::vector<std::string> keep;  // owns the strings the choices point at
-    std::vector<Choice> out{{"your login shell", "login"}};
-    std::ifstream f("/etc/shells");
+namespace mp = maya::platform;
+
+/// The shells installed here, by name and the command that starts one.
+struct Shell { std::string name; std::vector<std::string> argv; };
+
+std::vector<Shell> installed_shells() {
+    std::vector<Shell> out;
     std::set<std::string> seen;
+#if MAYA_OS_WINDOWS
+    // What a Windows terminal offers: PowerShell (7, then the one Windows
+    // ships), Command Prompt, the shells that come with Git and MSYS2,
+    // Nushell, and WSL's default distribution.
+    const auto add = [&](std::string name, std::vector<std::string> argv) {
+        if (argv.empty() || argv[0].empty() || !seen.insert(name).second) return;
+        out.push_back({std::move(name), std::move(argv)});
+    };
+    add("pwsh", {mp::find_program("pwsh.exe"), "-NoLogo"});
+    add("powershell", {mp::find_program("powershell.exe"), "-NoLogo"});
+    add("cmd", {mp::find_program("cmd.exe")});
+    for (const char* root : {"ProgramFiles", "ProgramW6432", "LOCALAPPDATA"}) {
+        const char* r = std::getenv(root);
+        if (!r || !*r) continue;
+        for (const char* sub : {"Git\\bin\\bash.exe", "Programs\\Git\\bin\\bash.exe"})
+            if (const std::string p = sys::join(r, sub); mp::path_exists(p)) add("bash", {p, "--login", "-i"});
+    }
+    if (const std::string b = mp::find_program("bash.exe"); !b.empty() && b.find("System32") == std::string::npos)
+        add("bash", {b, "--login", "-i"});
+    add("nu", {mp::find_program("nu.exe")});
+    add("wsl", {mp::find_program("wsl.exe")});
+#else
+    std::ifstream f("/etc/shells");
     std::string line;
     while (std::getline(f, line)) {
-        if (line.empty() || line[0] != '/' || ::access(line.c_str(), X_OK) != 0) continue;
+        if (line.empty() || line[0] != '/' || mp::find_program(line).empty()) continue;
         const std::string name = line.substr(line.rfind('/') + 1);
         // real interactive shells only: not sh/rbash, not helpers like
         // git-shell, nologin or systemd-home-fallback-shell
         if (name == "sh" || name == "rbash" || name.find('-') != name.npos || name == "nologin" || !seen.insert(name).second)
             continue;
-        keep.push_back(name);
+        out.push_back({name, {line, "-l"}});
     }
-    for (const auto& n : keep) out.push_back({n.c_str(), n.c_str()});
+#endif
+    return out;
+}
+
+const std::vector<Shell>& shells() {
+    static const std::vector<Shell> s = installed_shells();
+    return s;
+}
+
+/// The shells installed here, as choices.
+std::vector<Choice> shell_choices() {
+    std::vector<Choice> out{{"your login shell", "login"}};
+    for (const auto& s : shells()) out.push_back({s.name.c_str(), s.name.c_str()});  // (shells() lives for the program)
     return out;
 }
 
@@ -123,11 +160,7 @@ std::string choices_text(const Option& o) {
     return can + " | ... (" + std::to_string(n) + " in all: ◆ Settings shows them)";
 }
 
-std::string config_dir() {
-    if (const char* x = std::getenv("XDG_CONFIG_HOME"); x && *x) return std::string(x) + "/zero";
-    if (const char* h = std::getenv("HOME"); h && *h) return std::string(h) + "/.config/zero";
-    return {};
-}
+std::string config_dir() { return sys::config_dir(); }
 
 std::string read_file(const std::string& p, bool& ok) {
     std::ifstream in(p, std::ios::binary);
@@ -183,32 +216,25 @@ std::uint32_t Settings::accent2() const { return ui::accent_in(ui::pal(), value(
 
 std::vector<std::string> Settings::shell_command() const {
     if (value(Opt::shell) == "login") return {};
-    std::ifstream f("/etc/shells");
-    std::string line;
-    while (std::getline(f, line))  // the full path of the chosen shell
-        if (line.ends_with("/" + std::string(value(Opt::shell))) && ::access(line.c_str(), X_OK) == 0) return {line, "-l"};
+    for (const auto& s : shells())
+        if (s.name == value(Opt::shell)) return s.argv;
     return {};
 }
 
 std::string Settings::path() {
     const std::string d = config_dir();
-    return d.empty() ? std::string{} : d + "/zero.vibe";
+    return d.empty() ? std::string{} : sys::join(d, "zero.vibe");
 }
 
 std::uint64_t config_stamp() {
-    struct stat st{};
-    if (::stat(Settings::path().c_str(), &st) != 0) return 0;
-    // (mtime can stand still within a tick, and a rewrite can keep the size: the bytes say)
+    // (mtime can stand still within a tick, and a rewrite can keep the size:
+    // the bytes say -- all of them, so the hash alone is the stamp)
     bool ok = false;
     const std::string text = read_file(Settings::path(), ok);
+    if (!ok) return 0;
     std::uint64_t h = 1469598103934665603ull;
     for (const unsigned char ch : text) h = (h ^ ch) * 1099511628211ull;
-#if defined(__APPLE__)
-    const timespec mt = st.st_mtimespec;
-#else
-    const timespec mt = st.st_mtim;
-#endif
-    return h ^ (static_cast<std::uint64_t>(mt.tv_sec) * 1'000'000'000ull + static_cast<std::uint64_t>(mt.tv_nsec));
+    return h ^ (text.size() << 1) ^ 1;  // (never 0: 0 is "no file")
 }
 
 Settings Settings::parse(std::string_view text, const Settings& base, Report* report) {
@@ -274,7 +300,7 @@ Settings Settings::load(Report* report) {
     const std::string text = read_file(p, ok);
     if (ok) return parse(text, Settings{}, &r);
     // the first time: the old file, carried over (and kept, renamed)
-    const std::string old = config_dir() + "/settings";
+    const std::string old = sys::join(config_dir(), "settings");
     const std::string legacy = read_file(old, ok);
     if (!ok) return {};
     Settings s = parse_legacy(legacy);
@@ -309,16 +335,7 @@ std::string Settings::render() const {
 bool Settings::save() const {
     const std::string p = path();
     if (p.empty()) return false;
-    for (std::size_t i = 1; i < p.size(); ++i)  // mkdir -p
-        if (p[i] == '/') ::mkdir(p.substr(0, i).c_str(), 0700);
-    const std::string tmp = p + ".tmp";
-    {
-        std::ofstream f(tmp, std::ios::trunc);
-        if (!f) return false;
-        f << render();
-        if (!f) return false;
-    }
-    return std::rename(tmp.c_str(), p.c_str()) == 0;  // atomic: never a half-written file
+    return sys::write_private(p, render());  // atomic: never a half-written file
 }
 
 }  // namespace zero::client

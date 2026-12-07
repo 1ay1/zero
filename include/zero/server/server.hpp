@@ -42,7 +42,7 @@ struct ClientGone { ClientId id; };
 struct HandoffAsked { std::string exe; };  // a client asks: hand everything over to that zero binary
 struct PtyData    { TabId id; std::string bytes; std::int64_t now_ms = 0; };
 struct PtyClosed  { TabId id; };
-struct Spawned    { TabId id; pid_t pid = -1; };
+struct Spawned    { TabId id; sys::Pid pid = -1; };
 struct SpawnFailed{ TabId id; std::string why; };
 struct Foreground { TabId id; std::string program; std::string cwd; };  // the pty's foreground job changed
 struct Tick       {};  // throttled repaint of mirror clients
@@ -59,7 +59,7 @@ struct ToPty      { TabId id; std::string bytes; };
 struct SizePty    { TabId id; proto::Size size; };
 struct Spawn      { TabId id; sys::SpawnSpec spec; };
 struct Hangup     { TabId id; };
-struct Adopt      { TabId id; int fd = -1; pid_t pid = -1; };
+struct Adopt      { TabId id; int fd = -1; sys::Pid pid = -1; };
 /// Hand client `client` tab `tab`'s terminal with `frame` (DirectInput) -- if
 /// nothing is still queued for that shell or that client (or it'd reorder):
 /// otherwise nothing, and it goes on through the server.
@@ -100,7 +100,7 @@ struct Tab {
     WindowId window;
     std::string name;                // set by the user; empty: automatic label
     std::shared_ptr<toe::term::Model> term;  // shared_ptr: Model copies stay cheap
-    pid_t pid = -1;
+    sys::Pid pid = -1;
     proto::Size size{};
     std::int64_t created_ms = 0;
     std::int64_t active_ms = 0;
@@ -196,7 +196,7 @@ struct Server {
     [[nodiscard]] static std::pair<Model, Cmd> restore(std::string_view saved, std::int64_t now_ms);
 
     /// A shell handed over: its terminal's master side, its pid.
-    struct Adopted { int fd = -1; pid_t pid = -1; };
+    struct Adopted { int fd = -1; sys::Pid pid = -1; };
     /// The model as a hand-off, each tab painted whole (its terminal's fd is
     /// the host's to fill in: handoff::Tab::id says which tab).
     [[nodiscard]] static handoff::State handoff(const Model& m);
@@ -221,7 +221,6 @@ struct Server {
     static std::optional<Msg> on(const Model&, maya::sig) { return std::nullopt; }
 };
 
-/// Run the server on the default socket until the last tab closes.
 /// Run the server. `handoff_fd` >= 0: take over from the zero that exec'd
 /// this one (its windows, shells and socket; zero/server/handoff.hpp).
 int run_server(bool foreground, int handoff_fd = -1);

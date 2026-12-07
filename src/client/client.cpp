@@ -1,28 +1,20 @@
 // The client's host: the terminal (raw stdin, stdout) and the server socket.
 
 #include <algorithm>
-#include <cerrno>
 #include <charconv>
 #include <chrono>
-#include <climits>
-#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <poll.h>
 #include <map>
-#include <sys/uio.h>
 #include <deque>
+#include <functional>
 #include <memory>
-#include <sys/wait.h>
-#include <fcntl.h>
-#include <sys/stat.h>
-#include <sys/socket.h>
-#include <unistd.h>
 
 #include <maya/terminal/replies.hpp>
 
 #include "zero/client/client.hpp"
+#include "zero/core/paths.hpp"
 #include <toe/term/update.hpp>
 #include "zero/sys/sys.hpp"
 #include "zero/term/snapshot.hpp"
@@ -31,6 +23,7 @@ namespace zero::client {
 
 namespace {
 
+namespace mp = maya::platform;
 using Registration = maya::platform::native_reactor::registration;
 constexpr std::uint64_t kSock = maya::shared_host<>::kFirstExtToken;
 constexpr std::uint64_t kProbeBase = kSock + 16;  // and up: machines being asked for their windows
@@ -46,13 +39,11 @@ std::int64_t now_ms() {
 }  // namespace
 
 std::string handle_path(const std::string& handle) {
-    if (handle.empty() || handle.find('/') != handle.npos || handle.starts_with(".")) return {};
+    if (handle.empty() || paths::next_sep(handle) != handle.npos || handle.find('/') != handle.npos || handle.starts_with(".")) return {};
     std::string dir;
     if (const char* s = std::getenv("ZERO_SOCKET"); s && *s) dir = std::string(s) + ".handles";
-    else if (const char* x = std::getenv("XDG_STATE_HOME"); x && *x) dir = std::string(x) + "/zero/handles";
-    else if (const char* h = std::getenv("HOME"); h && *h) dir = std::string(h) + "/.local/state/zero/handles";
-    else return {};
-    return dir + "/" + handle;
+    else dir = sys::join(sys::state_dir(), "handles");
+    return sys::join(dir, handle);
 }
 
 /// zero's part of the client's host: its server connection, the machines it
@@ -71,24 +62,21 @@ public:
 
     using events = std::variant<FromServer, ServerLost, RemoteList>;
 
-    explicit Zero(Fd sock) : sock_{std::move(sock)} {}
+    explicit Zero(sys::Stream sock) : sock_{std::move(sock)} {}
     Zero(Zero&&) = default;
     Zero& operator=(Zero&&) = delete;
-    ~Zero() {
-        for (const int fd : fds_) ::close(fd);  // (received, never claimed)
-    }
+    ~Zero() = default;  // (descriptors received and never claimed close with fds_)
 
     template <class Cx>
     void attach(Cx& cx) {
-        watch_any_ = [&cx](int fd, maya::platform::interest what, std::uint64_t token) -> std::optional<Registration> {
-            auto r = cx.watch(fd, what, token);
+        watch_any_ = [&cx](mp::native_handle h, maya::platform::interest what, std::uint64_t token) -> std::optional<Registration> {
+            auto r = cx.watch(h, what, token);
             if (!r) return std::nullopt;
             return std::optional<Registration>(std::move(*r));
         };
-        watch_ = [this](int fd, std::uint64_t token) { return watch_any_(fd, maya::platform::interest::read, token); };
+        watch_ = [this](mp::native_handle h, std::uint64_t token) { return watch_any_(h, maya::platform::interest::read, token); };
         emit_ = [&cx](RemoteList r) { cx.emit(std::move(r)); };
-        sys::set_nonblocking(sock_.get());
-        auto s = cx.watch(sock_.get(), maya::platform::interest::read, kSock);
+        auto s = cx.watch(sock_.handle().get(), maya::platform::interest::read, kSock);
         if (!s) { cx.stop(70); return; }
         sock_reg_.emplace(std::move(*s));
     }
@@ -102,15 +90,12 @@ public:
         if (r.writable && !out_.empty()) flush_out();
         if (!r.readable && !r.hangup && !r.error) return;
         for (;;) {
-            const ssize_t n = recv_with_fds(buf, kReadBuf);  // (a granted terminal rides along: DirectInput)
+            auto got = sock_.read_some(buf, kReadBuf, fds_);  // (a granted terminal rides along: DirectInput)
+            if (!got && got.error().code == std::errc::operation_would_block) return;
+            if (!got) { cx.emit(ServerLost{sys::describe("connection", got.error())}); return; }
+            const std::size_t n = *got;
             if (n == 0) { cx.emit(ServerLost{"connection closed"}); return; }
-            if (n < 0) {
-                if (errno == EINTR) continue;
-                if (errno == EAGAIN || errno == EWOULDBLOCK) return;
-                cx.emit(ServerLost{std::strerror(errno)});
-                return;
-            }
-            frames_.feed(std::string_view(buf, static_cast<std::size_t>(n)));
+            frames_.feed(std::string_view(buf, n));
             for (;;) {
                 auto msg = frames_.next();
                 if (!msg) { cx.emit(ServerLost{"corrupt data from server"}); return; }
@@ -125,7 +110,7 @@ public:
             }
             // drained: the loop is level-triggered, so if more comes it wakes
             // again -- no read just to hear EAGAIN (one syscall per keystroke)
-            if (static_cast<std::size_t>(n) < kReadBuf) return;
+            if (n < kReadBuf) return;
         }
     }
 
@@ -175,13 +160,12 @@ public:
         if (!out || !q.out_reg) return;
         char* const buf = buf_.get();
         for (;;) {
-            const ssize_t n = ::read(out->get(), buf, kReadBuf);  // (non-blocking: jaal's pipe)
-            if (n > 0) {
-                if (q.out.size() < (1u << 20)) q.out.append(buf, static_cast<std::size_t>(n));
+            auto n = mp::read_some_from(*out, buf, kReadBuf);  // (never waits)
+            if (n && *n > 0) {
+                if (q.out.size() < (1u << 20)) q.out.append(buf, *n);
                 continue;
             }
-            if (n < 0 && errno == EINTR) continue;
-            if (n == 0) q.out_reg.reset();  // its end: the exit says the rest
+            if (n && *n == 0) q.out_reg.reset();  // its end: the exit says the rest
             return;
         }
     }
@@ -211,7 +195,7 @@ public:
                 held_ += in->bytes;
                 return;
             }
-            if (direct_.get() >= 0) return direct(std::move(in->bytes));
+            if (direct_.valid()) return direct(std::move(in->bytes));
             // refused, or fell back after a full input: a moment later, ask again
             // (this key waits for the answer -- one round trip, once)
             if (std::chrono::steady_clock::now() - lost_at_ > std::chrono::seconds(1) && ask_direct()) {
@@ -232,10 +216,9 @@ public:
     }
     void flush_out() {
         while (out_off_ < out_.size()) {
-            const ssize_t n = ::send(sock_.get(), out_.data() + out_off_, out_.size() - out_off_, sys::kSendFlags);
-            if (n > 0) { out_off_ += static_cast<std::size_t>(n); continue; }
-            if (n < 0 && errno == EINTR) continue;
-            if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) break;
+            auto n = sock_.write_some(out_.data() + out_off_, out_.size() - out_off_);
+            if (n && *n > 0) { out_off_ += *n; continue; }
+            if (!n && n.error().code == std::errc::operation_would_block) break;
             out_.clear();  // gone: the read side says so (ServerLost)
             out_off_ = 0;
             break;
@@ -254,9 +237,8 @@ public:
         sys::lat("c.direct");
         std::size_t off = 0;
         while (off < bytes.size()) {
-            const ssize_t n = ::write(direct_.get(), bytes.data() + off, bytes.size() - off);
-            if (n > 0) { off += static_cast<std::size_t>(n); continue; }
-            if (n < 0 && errno == EINTR) continue;
+            auto n = mp::write_some_to(direct_.borrow(), bytes.data() + off, bytes.size() - off);
+            if (n && *n > 0) { off += *n; continue; }
             break;  // full (or gone): the server takes the rest, and what follows
         }
         if (off < bytes.size()) {
@@ -288,82 +270,70 @@ public:
     }
 
     bool ask_direct() {
-        if (split_ || asking_ || !tab_ || std::getenv("ZERO_NO_DIRECT")) return false;
+        // (Where a terminal can't travel to us -- Windows -- keys always go
+        // through the server: asking would only cost a round trip.)
+        if (split_ || asking_ || !tab_ || !mp::can_pass_handles() || std::getenv("ZERO_NO_DIRECT")) return false;
         asking_ = true;
         send(proto::WantDirect{tab_});
         return true;
     }
 
     void took_direct(const proto::DirectInput& d) {
-        Fd fd;
+        mp::owned_handle fd;
         if (!fds_.empty()) {
-            fd = Fd{fds_.front()};
-            fds_.pop_front();
+            fd = std::move(fds_.front());
+            fds_.erase(fds_.begin());
         }
         asking_ = false;
-        if (fd && d.tab == tab_ && !split_) direct_ = std::move(fd);
+        if (fd.valid() && d.tab == tab_ && !split_) direct_ = std::move(fd);
         else lost_at_ = std::chrono::steady_clock::now();  // refused: not again right away
         // the keys that waited for the answer, in order: straight, or through the server
         std::string held = std::exchange(held_, {});
         if (!held.empty()) {
-            if (direct_.get() >= 0) direct(std::move(held));
+            if (direct_.valid()) direct(std::move(held));
             else send(proto::Input{std::move(held)});
         }
-        if (direct_.get() < 0 && d.tab != tab_) ask_direct();  // (the answer was for a tab left since)
+        if (!direct_.valid() && d.tab != tab_) ask_direct();  // (the answer was for a tab left since)
     }
-
-    /// read(2), but keeping a file descriptor that rides along (SCM_RIGHTS).
-    ssize_t recv_with_fds(char* buf, std::size_t cap) {
-        iovec iov{buf, cap};
-        alignas(cmsghdr) char ctl[CMSG_SPACE(sizeof(int) * 4)];
-        msghdr mh{};
-        mh.msg_iov = &iov;
-        mh.msg_iovlen = 1;
-        mh.msg_control = ctl;
-        mh.msg_controllen = sizeof ctl;
-#if defined(MSG_CMSG_CLOEXEC)
-        const ssize_t n = ::recvmsg(sock_.get(), &mh, MSG_CMSG_CLOEXEC);
-#else
-        const ssize_t n = ::recvmsg(sock_.get(), &mh, 0);
-#endif
-        if (n > 0)
-            for (cmsghdr* c = CMSG_FIRSTHDR(&mh); c; c = CMSG_NXTHDR(&mh, c))
-                if (c->cmsg_level == SOL_SOCKET && c->cmsg_type == SCM_RIGHTS)
-                    for (std::size_t k = 0; k < (c->cmsg_len - CMSG_LEN(0)) / sizeof(int); ++k) {
-                        int fd;
-                        std::memcpy(&fd, CMSG_DATA(c) + k * sizeof(int), sizeof fd);
-                        sys::set_cloexec(fd);  // (never a shell's: never past exec)
-                        fds_.push_back(fd);
-                    }
-        return n;
-    }
-    /// A link clicked in a tab: the desktop opens it (xdg-open / open),
-    /// with its own session and no tty -- it can't touch this terminal.
-    /// ZERO_OPENER overrides.
+    /// A link clicked in a tab: the desktop opens it (xdg-open / open /
+    /// the Windows shell), with its own session and no tty -- it can't touch
+    /// this terminal. ZERO_OPENER overrides.
     void handle(OpenUrl o) {
         if (o.url.empty() || o.url.size() > 4096 || o.url.find_first_of(std::string_view("\0\n\r", 3)) != std::string::npos) return;
         const char* env = std::getenv("ZERO_OPENER");
-#ifdef __APPLE__
-        const std::string opener = env && *env ? env : "open";
-#else
-        const std::string opener = env && *env ? env : "xdg-open";
-#endif
-        helper({opener, o.url}, {});
+        helper(env && *env ? std::vector<std::string>{env, o.url} : mp::opener_argv(o.url), {});
     }
     /// Copied text, onto this machine's own clipboard too (OSC 52 already
     /// went to the terminal): macOS's Terminal ignores OSC 52 and iTerm2
     /// does unless you allow it, so on a Mac pbcopy is what makes a copy a
-    /// copy. Not over ssh (that's the remote machine's clipboard). The text
-    /// goes down its stdin as it reads. ZERO_COPIER names another command
-    /// (tests: a stand-in).
+    /// copy; conhost ignores OSC 52 too, so on Windows clip.exe does. Not
+    /// over ssh (that's the remote machine's clipboard). The text goes down
+    /// its stdin as it reads. ZERO_COPIER names another command (tests: a
+    /// stand-in).
     void handle(Clipboard c) {
         const char* env = std::getenv("ZERO_COPIER");
         std::string copier = env ? env : "";
-#ifdef __APPLE__
-        if (!env && !std::getenv("SSH_CONNECTION")) copier = "/usr/bin/pbcopy";
+        if (!env && !std::getenv("SSH_CONNECTION")) {
+#if MAYA_OS_APPLE
+            copier = "/usr/bin/pbcopy";
+#elif MAYA_OS_WINDOWS
+            // clip.exe reads its input in the console's code page (UTF-8
+            // isn't one it takes), so it's only right for ASCII; PowerShell's
+            // Set-Clipboard takes Unicode as it is.
+            if (is_ascii(c.text)) copier = mp::find_program("clip.exe");
+            if (copier.empty()) copier = mp::find_program("pwsh.exe").empty() ? "powershell.exe" : "pwsh.exe";
 #endif
+        }
         if (copier.empty() || c.text.empty() || c.text.size() > (64u << 20)) return;
-        helper({copier}, std::move(c.text));
+        if (copier.ends_with("powershell.exe") || copier.ends_with("pwsh.exe"))
+            helper({copier, "-NoProfile", "-NonInteractive", "-Command",
+                    "[Console]::InputEncoding=[Text.Encoding]::UTF8; Set-Clipboard -Value ([Console]::In.ReadToEnd())"},
+                   std::move(c.text));
+        else
+            helper({copier}, std::move(c.text));
+    }
+    static bool is_ascii(std::string_view s) {
+        return std::ranges::all_of(s, [](char ch) { return static_cast<unsigned char>(ch) < 0x80; });
     }
 
     // ── helpers: a program run for zero (an opener, a copier) ─────────────────
@@ -393,7 +363,6 @@ public:
         if (!h.in.empty()) {
             const auto in = h.proc.stdin_handle();
             if (!in) return;
-            sys::set_nonblocking(in->get());
             h.in_reg = watch_any_(in->get(), maya::platform::interest::write, token);
             if (!h.in_reg) return;
         }
@@ -411,24 +380,16 @@ public:
         }
         const auto in = h.proc.stdin_handle();
         while (in && h.in_off < h.in.size()) {
-            const ssize_t n = ::write(in->get(), h.in.data() + h.in_off, h.in.size() - h.in_off);
-            if (n > 0) { h.in_off += static_cast<std::size_t>(n); continue; }
-            if (n < 0 && errno == EINTR) continue;
-            if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return;  // more when it drains
+            auto n = mp::write_some_to(*in, h.in.data() + h.in_off, h.in.size() - h.in_off);
+            if (n && *n > 0) { h.in_off += *n; continue; }
+            if (!n && n.error().code == std::errc::operation_would_block) return;  // more when it drains
             break;  // it stopped reading: give up on the rest
         }
         h.in_reg.reset();
         h.proc.close_stdin();  // all of it: EOF, and it copies
     }
     void handle(Remember r) {
-        for (std::size_t i = 1; i < r.path.size(); ++i)
-            if (r.path[i] == '/') ::mkdir(r.path.substr(0, i).c_str(), 0700);
-        const std::string tmp = r.path + ".tmp";
-        if (FILE* f = std::fopen(tmp.c_str(), "w")) {
-            std::fputs(r.text.c_str(), f);
-            std::fclose(f);
-            std::rename(tmp.c_str(), r.path.c_str());
-        }
+        (void)sys::write_private(r.path, r.text);
     }
     void handle(Farewell f) {
         farewell_ = std::move(f.text);
@@ -458,7 +419,7 @@ public:
     }
 
 private:
-    Fd sock_;
+    sys::Stream sock_;
     // Read scratch, allocated once and never zero-filled. As a local array,
     // C++26 (erroneous behaviour) would memset all 64 KiB on every wake --
     // the largest cost of a keystroke's echo.
@@ -468,8 +429,8 @@ private:
     std::string out_;              // frames for the server the socket had no room for yet
     std::size_t out_off_ = 0;
     bool watching_write_ = false;
-    Fd direct_;                    // the shown tab's shell's terminal (direct input), or none
-    std::deque<int> fds_;          // descriptors received, for the DirectInput frames they came with
+    mp::owned_handle direct_;      // the shown tab's shell's terminal (direct input), or none
+    std::vector<mp::owned_handle> fds_;  // handles received, for the DirectInput frames they came with
     std::uint32_t tab_ = 0;        // the tab shown, as the server last said
     bool split_ = false;
     bool asking_ = false;          // WantDirect sent, no answer yet: keys wait in held_
@@ -483,8 +444,8 @@ private:
     std::uint64_t next_probe_ = 0;
     std::map<std::uint64_t, Helper> helpers_;  // openers and copiers, until the loop sees them exit
     std::uint64_t next_helper_ = 0;
-    std::function<std::optional<Registration>(int, maya::platform::interest, std::uint64_t)> watch_any_;  // the loop's, once attached
-    std::function<std::optional<Registration>(int, std::uint64_t)> watch_;  // the loop's, once attached
+    std::function<std::optional<Registration>(mp::native_handle, maya::platform::interest, std::uint64_t)> watch_any_;  // the loop's, once attached
+    std::function<std::optional<Registration>(mp::native_handle, std::uint64_t)> watch_;  // the loop's, once attached
     std::function<void(RemoteList)> emit_;
     std::vector<std::string> exec_;  // run this in the terminal next (going to another machine)
 
@@ -499,7 +460,7 @@ namespace {
 }  // namespace
 
 int attach(const AttachOptions& opt) {
-    if (!::isatty(0) || !::isatty(1)) {
+    if (!sys::is_terminal(0) || !sys::is_terminal(1)) {
         std::fprintf(stderr, "zero: attach needs a terminal (stdin and stdout must be a tty)\n");
         return 1;
     }
@@ -519,9 +480,9 @@ int attach(const AttachOptions& opt) {
     }
 
     // The terminal is maya's: raw, rescued on a crash, handed back clean.
-    // A helper that stops reading its stdin (a copier) is EPIPE, not death.
+    // A helper that stops reading its stdin (a copier) is an error, not death.
     // (Children start with every signal at its default: jaal's spawn.)
-    std::signal(SIGPIPE, SIG_IGN);
+    mp::log_crashes("zero");
     maya::SharedTty tty;
     if (!tty.open()) {
         std::fprintf(stderr, "zero: couldn't put the terminal in raw mode\n");
@@ -550,12 +511,9 @@ int attach(const AttachOptions& opt) {
     // A file next to zero's state remembers it was shown. ZERO_NO_TOUR=1
     // skips it (tests, demos and benchmarks drive zero with keys).
     if (const char* no = std::getenv("ZERO_NO_TOUR"); !(no && *no == '1')) {
-        std::string dir;
         if (const char* s = std::getenv("ZERO_SOCKET"); s && *s) model.tour_path = std::string(s) + ".toured";
-        else if (const char* x = std::getenv("XDG_STATE_HOME"); x && *x) dir = x;
-        else if (const char* h = std::getenv("HOME"); h && *h) dir = std::string(h) + "/.local/state";
-        if (model.tour_path.empty() && !dir.empty()) model.tour_path = dir + "/zero/toured";
-        if (!model.tour_path.empty() && ::access(model.tour_path.c_str(), F_OK) == 0) model.tour_path.clear();
+        else model.tour_path = sys::join(sys::state_dir(), "toured");
+        if (!model.tour_path.empty() && mp::path_exists(model.tour_path)) model.tour_path.clear();
     }
     const auto tsz = tty.size();
     proto::Size full{static_cast<std::uint16_t>(tsz.cols), static_cast<std::uint16_t>(tsz.rows)};
@@ -579,9 +537,14 @@ int attach(const AttachOptions& opt) {
     hello.history = opt.history;  // (0: all of it, inline)
     hello.fullscreen = model.settings.fullscreen();
     hello.command = opt.command.empty() ? model.settings.shell_command() : opt.command;
-    if (char cwd[PATH_MAX]; ::getcwd(cwd, sizeof cwd)) hello.cwd = cwd;
+    hello.cwd = sys::current_dir();
     if (const char* t = std::getenv("TERM")) hello.term = t;
+    // Windows has no TERM: what's on the other side is a VT terminal
+    // (Windows Terminal, conhost with VT on, mintty, WezTerm...). Say what
+    // every one of them is: an xterm with 256 colours and true colour.
+    if (hello.term.empty() && maya::platform::os == maya::platform::Os::Windows) hello.term = "xterm-256color";
     if (const char* t = std::getenv("COLORTERM")) hello.colorterm = t;
+    if (hello.colorterm.empty() && maya::platform::os == maya::platform::Os::Windows) hello.colorterm = "truecolor";
     {
         const char* tp = std::getenv("TERM_PROGRAM");
         ui::set_colors_256(ui::wants_256(tp ? tp : "", hello.colorterm));
@@ -609,11 +572,8 @@ int attach(const AttachOptions& opt) {
     d.resume_cmd = Client::Cmd::after("probe-end", std::chrono::milliseconds(400), ProbeEnd{});  // a terminal that doesn't answer
     const int rc = maya::run_on<Client>(host, std::move(ro), std::move(d));
     if (!host.exec().empty()) {  // on to another machine, in this same terminal
-        std::vector<char*> argv;
-        for (const auto& a : host.exec()) argv.push_back(const_cast<char*>(a.c_str()));
-        argv.push_back(nullptr);
-        ::execv(argv[0], argv.data());
-        std::perror("zero: exec");
+        auto r = mp::exec_replace(host.exec());
+        std::fprintf(stderr, "zero: %s\n", sys::describe("exec " + host.exec().front(), r.error()).c_str());
         return 1;
     }
     return rc;

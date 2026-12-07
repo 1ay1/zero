@@ -18,6 +18,8 @@
 #include <toe/term/width.hpp>
 #include <ctime>
 
+#include "zero/core/paths.hpp"
+
 #include "zero/server/server.hpp"
 
 namespace zero::server {
@@ -107,8 +109,8 @@ void each_client_of(Model& m, WindowId wid, F&& f) {
 }
 
 std::string base_name(std::string_view path) {
-    while (path.size() > 1 && path.back() == '/') path.remove_suffix(1);
-    const auto slash = path.rfind('/');
+    path = paths::trim_seps(path);
+    const auto slash = paths::last_sep(path);
     std::string b{slash == path.npos ? path : path.substr(slash + 1)};
     for (char& ch : b)
         if (ch == ' ' || ch == '.' || ch == ':') ch = '-';
@@ -131,12 +133,15 @@ std::string tab_cwd(const Tab& t) {
     if (cwd.starts_with("file://")) {  // OSC 7 gives a URI: file://host/path
         const auto slash = cwd.find('/', 7);
         cwd = slash == cwd.npos ? std::string{} : cwd.substr(slash);
+        // (Windows: file://host/C:/Users/... -- the drive, not a root slash)
+        if (cwd.size() > 2 && cwd[0] == '/' && cwd[2] == ':' && paths::is_sep('\\')) cwd.erase(0, 1);
     }
     return cwd;
 }
 
 bool is_shell(std::string_view p) {
-    static constexpr std::string_view shells[] = {"bash", "zsh", "fish", "sh", "dash", "nu", "elvish", "xonsh", "ksh", "tcsh"};
+    static constexpr std::string_view shells[] = {"bash", "zsh", "fish", "sh", "dash", "nu", "elvish", "xonsh", "ksh", "tcsh",
+                                                   "pwsh", "powershell", "cmd", "clink", "OpenConsole", "conhost", "wsl"};
     return p.empty() || std::ranges::find(shells, p) != std::end(shells);
 }
 
@@ -146,7 +151,7 @@ std::string label_of(const Tab& t) {
     if (!t.name.empty()) return t.name;
     if (!is_shell(t.program)) return t.program;
     std::string b = base_name(tab_cwd(t));
-    if (const char* home = std::getenv("HOME"); home && tab_cwd(t) == home) b = "~";
+    if (paths::is_home(tab_cwd(t))) b = "~";
     return b.empty() ? std::string("shell") : b;
 }
 
@@ -513,12 +518,12 @@ std::string divider(const Model& m, const Client& c, const Tab& t) {
     }
     const std::string title = " ⚡ " + (win.empty() || win == name ? "" : win + " › ") + num + name + " ";
     std::string folder = tab_cwd(t);
-    if (const char* home = std::getenv("HOME"); home && *home && folder.starts_with(home)) folder = "~" + folder.substr(std::strlen(home));
+    folder = paths::tilde(std::move(folder));
     if (folder == name || folder.empty()) folder.clear();
     char clock[8] = "";
     const std::time_t now = std::time(nullptr);
-    std::tm tmv{};
-    if (localtime_r(&now, &tmv)) std::strftime(clock, sizeof clock, "%H:%M", &tmv);
+    const std::tm tmv = paths::local_time(now);
+    std::strftime(clock, sizeof clock, "%H:%M", &tmv);
     const int cols = std::max<int>(c.size.cols, 40) - 1;  // (not the last column: the erase after it would take it)
     int left = cols - 2 - width(title);               // "──" chip
     if (!folder.empty() && width(folder) + 4 > left - 12) folder.clear();  // (no room: the folder goes first)
@@ -727,13 +732,13 @@ void disambiguate(std::vector<proto::TabInfo>& tabs, const std::vector<bool>& fr
     const auto parts = [](const std::string& cwd) {
         std::vector<std::string> out;  // innermost first
         std::string_view s = cwd;
-        while (!s.empty() && s.back() == '/') s.remove_suffix(1);
+        while (!s.empty() && paths::is_sep(s.back())) s.remove_suffix(1);
         while (!s.empty()) {
-            const auto cut = s.rfind('/');
+            const auto cut = paths::last_sep(s);
             out.emplace_back(cut == s.npos ? s : s.substr(cut + 1));
             if (cut == s.npos) break;
             s = s.substr(0, cut);
-            while (!s.empty() && s.back() == '/') s.remove_suffix(1);
+            while (!s.empty() && paths::is_sep(s.back())) s.remove_suffix(1);
         }
         return out;
     };

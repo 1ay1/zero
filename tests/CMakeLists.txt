@@ -42,6 +42,19 @@ if(TARGET zero AND CMAKE_SYSTEM_NAME MATCHES "Linux|Darwin")
     set_tests_properties(zero_e2e PROPERTIES TIMEOUT 180)
 endif()
 
+# the real zero in a pseudo-console, end to end, on every OS (maya's pty:
+# ConPTY on Windows): keys in, the shell's answer out, detach.
+if(TARGET zero)
+    add_executable(zero_smoke ${PROJECT_SOURCE_DIR}/tools/win_smoke.cpp)
+    target_link_libraries(zero_smoke PRIVATE zero_core)
+    add_dependencies(zero_smoke zero)
+    add_test(NAME zero_smoke COMMAND zero_smoke $<TARGET_FILE:zero>)
+    set_tests_properties(zero_smoke PROPERTIES TIMEOUT 60
+        ENVIRONMENT "ZERO_SOCKET=${CMAKE_CURRENT_BINARY_DIR}/smoke/s.sock;ZERO_STATE=")
+    add_executable(zero_handoff_probe ${PROJECT_SOURCE_DIR}/tools/handoff_probe.cpp)
+    target_link_libraries(zero_handoff_probe PRIVATE zero_core)
+endif()
+
 # a still of the real zero, scrollback included, as HTML (tools/zero_shot.cpp): not a test
 if(TARGET zero AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_executable(zero_shot ${PROJECT_SOURCE_DIR}/tools/zero_shot.cpp)

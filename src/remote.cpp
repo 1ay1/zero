@@ -18,16 +18,11 @@
 #include <cstdio>
 #include <fstream>
 #include <optional>
-#include <sys/stat.h>
 #include <cstdlib>
 #include <cstring>
-#include <fcntl.h>
-#include <poll.h>
 #include <random>
 #include <string>
-#include <sys/wait.h>
-#include <termios.h>
-#include <unistd.h>
+#include <thread>
 #include <vector>
 
 #include <maya/host/run.hpp>  // the screens of zero ssh: maya programs, on maya's terminal host
@@ -43,6 +38,8 @@
 namespace zero::remote {
 
 namespace {
+
+namespace mp = maya::platform;
 
 std::string quote(const std::string& s) {
     std::string q = "'";
@@ -60,83 +57,84 @@ bool same_platform(const std::string& machine) {
     while (!arch.empty() && (arch.back() == '\r' || arch.back() == ' ')) arch.pop_back();
     if (arch == "arm64") arch = "aarch64";
     if (arch == "amd64") arch = "x86_64";
-#if defined(__APPLE__)
-    const char* my_os = "Darwin";
-#else
-    const char* my_os = "Linux";
-#endif
-#if defined(__aarch64__)
-    const char* my_arch = "aarch64";
-#elif defined(__x86_64__)
-    const char* my_arch = "x86_64";
-#else
-    const char* my_arch = "";
-#endif
+    // (a Windows zero is never what a POSIX machine runs: the release is)
+    const char* my_os = MAYA_OS_APPLE ? "Darwin" : MAYA_OS_WINDOWS ? "Windows" : "Linux";
+    const char* my_arch = MAYA_CPU_ARM64 ? "aarch64" : MAYA_CPU_X86_64 ? "x86_64" : "";
     return os == my_os && (!*my_arch || arch == my_arch);
 }
 
-/// The ssh to run: $ZERO_SSH (tests use a stand-in), else ssh.
-const char* ssh_bin() {
+/// The ssh to run: $ZERO_SSH (tests use a stand-in), else ssh (OpenSSH,
+/// which Windows 10+ ships too).
+std::string ssh_bin() {
     const char* e = std::getenv("ZERO_SSH");
-    return e && *e ? e : "ssh";
+    if (e && *e) return e;
+    const std::string found = mp::find_program("ssh");
+    return found.empty() ? std::string("ssh") : found;
 }
 
-/// Run ssh with args; stdin from `in_fd` (-1 = /dev/null), stdout into `out`
-/// if given, stderr dropped if `quiet`. Returns its exit status.
-int run_ssh(const std::vector<std::string>& args, int in_fd, std::string* out, bool quiet = false) {
-    int pipefd[2] = {-1, -1};
-    if (out && ::pipe(pipefd) != 0) return -1;
-    const pid_t pid = ::fork();
-    if (pid < 0) return -1;
-    if (pid == 0) {
-        const int in = in_fd >= 0 ? in_fd : ::open("/dev/null", O_RDONLY);
-        ::dup2(in, 0);
-        if (out) {
-            ::dup2(pipefd[1], 1);
-            ::close(pipefd[0]);
+/// A child's exit status as a shell would say it (255: ssh couldn't connect,
+/// or the child couldn't run at all).
+int status_of(const mp::exit_status& st) {
+    return st.how == mp::exit_status::kind::exited ? (st.code & 0xff) : 255;
+}
+
+/// Run ssh with args (maya's process), waiting for it: this is one-shot
+/// work before any loop. stdin is `input` (empty: the null device), stdout
+/// into `out` if given, stderr dropped if `quiet`. Returns its exit status.
+int run_ssh(const std::vector<std::string>& args, std::string* out, bool quiet = false, const std::string& input = {}) {
+    mp::process_spec spec;
+    spec.argv = {ssh_bin()};
+    spec.argv.insert(spec.argv.end(), args.begin(), args.end());
+    spec.stdin_from = input.empty() ? mp::stream_to::null : mp::stream_to::pipe;
+    spec.stdout_to = out ? mp::stream_to::pipe : mp::stream_to::inherit;
+    spec.stderr_to = quiet ? mp::stream_to::null : mp::stream_to::inherit;
+    spec.new_session = false;  // (ssh may ask for a password on this terminal)
+    auto p = mp::native_process::spawn(spec);
+    if (!p) return 255;
+    // Feed and drain at once: a pipe is a small buffer, and a remote that
+    // writes while we write would otherwise wait on us forever.
+    std::size_t fed = 0;
+    const auto in = p->stdin_handle();
+    const auto o = p->stdout_handle();
+    bool out_open = out && o, in_open = !input.empty() && in;
+    char buf[65536];
+    for (;;) {
+        bool moved = false;
+        if (in_open) {
+            auto n = mp::write_some_to(*in, input.data() + fed, input.size() - fed);
+            if (n && *n > 0) { fed += *n; moved = true; }
+            else if (!n && n.error().code != std::errc::operation_would_block) in_open = false;
+            if (fed == input.size()) in_open = false;
+            if (!in_open) p->close_stdin();
         }
-        if (quiet) ::dup2(::open("/dev/null", O_WRONLY), 2);
-        std::vector<char*> argv;
-        argv.push_back(const_cast<char*>(ssh_bin()));
-        for (const auto& a : args) argv.push_back(const_cast<char*>(a.c_str()));
-        argv.push_back(nullptr);
-        ::execvp(ssh_bin(), argv.data());
-        ::_exit(127);
+        if (out_open) {
+            auto n = mp::read_some_from(*o, buf, sizeof buf);
+            if (n && *n > 0) { out->append(buf, *n); moved = true; }
+            else if (!n && n.error().code != std::errc::operation_would_block) out_open = false;
+            else if (n && *n == 0) out_open = false;
+        }
+        if (!in_open && !out_open) {
+            if (auto st = p->reap()) return status_of(*st);
+        }
+        if (!moved) std::this_thread::sleep_for(std::chrono::milliseconds(2));
     }
-    if (out) {
-        ::close(pipefd[1]);
-        char buf[4096];
-        ssize_t n;
-        while ((n = ::read(pipefd[0], buf, sizeof buf)) > 0) out->append(buf, static_cast<std::size_t>(n));
-        ::close(pipefd[0]);
-    }
-    int st = 0;
-    while (::waitpid(pid, &st, 0) < 0) {}
-    return WIFEXITED(st) ? WEXITSTATUS(st) : 255;
 }
 
-/// Run the interactive session: ssh owns the terminal until it ends.
+/// Run the interactive session: ssh owns this terminal (its stdio is ours)
+/// until it ends. Our Ctrl+C is ssh's to send on: we just wait.
 int run_session(const std::vector<std::string>& args) {
-    const pid_t pid = ::fork();
-    if (pid < 0) return 255;
-    if (pid == 0) {
-        std::vector<char*> argv;
-        argv.push_back(const_cast<char*>(ssh_bin()));
-        for (const auto& a : args) argv.push_back(const_cast<char*>(a.c_str()));
-        argv.push_back(nullptr);
-        ::execvp(ssh_bin(), argv.data());
-        ::_exit(127);
+    mp::process_spec spec;
+    spec.argv = {ssh_bin()};
+    spec.argv.insert(spec.argv.end(), args.begin(), args.end());
+    spec.stdin_from = spec.stdout_to = spec.stderr_to = mp::stream_to::inherit;
+    spec.new_session = false;
+    auto p = mp::native_process::spawn(spec);
+    if (!p) return 255;
+    const maya::TtySnapshot::KeysToChild held;  // ^C and ^\ are the session's, not ours
+    for (;;) {
+        if (auto st = p->reap()) return status_of(*st);
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
     }
-    // ssh gets the keyboard's signals; we just wait
-    struct sigaction ign{}, old_int{}, old_quit{};
-    ign.sa_handler = SIG_IGN;
-    ::sigaction(SIGINT, &ign, &old_int);
-    ::sigaction(SIGQUIT, &ign, &old_quit);
-    int st = 0;
-    while (::waitpid(pid, &st, 0) < 0) {}
-    ::sigaction(SIGINT, &old_int, nullptr);
-    ::sigaction(SIGQUIT, &old_quit, nullptr);
-    return WIFEXITED(st) ? WEXITSTATUS(st) : 255;
 }
 
 std::string new_token() {
@@ -150,7 +148,7 @@ std::string new_token() {
     return t;
 }
 
-void out(std::string_view s) { sys::write_all(1, s.data(), s.size()); }
+void out(std::string_view s) { mp::std_write(1, s); }
 
 /// Whatever the remote zero left set on this terminal (it couldn't clean up:
 /// the connection was gone), undone: region, modes, mouse, keyboard flags.
@@ -329,7 +327,7 @@ struct Reconnect {
 
     static void ask(maya::Sink<Msg> sink, std::vector<std::string> ping) {
         std::string ignore;
-        sink.send(Answer{run_ssh(ping, -1, &ignore, true)});
+        sink.send(Answer{run_ssh(ping, &ignore, true)});
     }
     static Cmd try_now(Model& m) {
         m.trying = true;
@@ -398,7 +396,7 @@ bool reconnect(const std::string& label, const std::string& host, std::vector<st
 int ssh(const std::string& host_arg, const std::string& name_arg, const std::string& prefix, bool install) {
     std::string host = host_arg, name = name_arg;
     if (host.empty()) {
-        if (!::isatty(0) || !::isatty(1)) {
+        if (!sys::is_terminal(0) || !sys::is_terminal(1)) {
             std::fprintf(stderr, "zero: usage: zero ssh [user@]host [window]\n");
             return 1;
         }
@@ -407,9 +405,11 @@ int ssh(const std::string& host_arg, const std::string& name_arg, const std::str
         host = k->host;
         if (name.empty()) name = k->window;
     }
-    // Reuse one connection for the probe and the copy.
-    const std::string ctl = "-oControlPath=/tmp/zero-ssh-%C";
-    const std::vector<std::string> mux = {"-oControlMaster=auto", ctl, "-oControlPersist=60"};
+    // Reuse one connection for the probe and the copy (where ssh can: the
+    // Windows OpenSSH has no connection sharing).
+    const std::vector<std::string> mux = MAYA_OS_WINDOWS
+        ? std::vector<std::string>{}
+        : std::vector<std::string>{"-oControlMaster=auto", "-oControlPath=/tmp/zero-ssh-%C", "-oControlPersist=60"};
     // The session itself gets its own connection, with keepalives so a dead
     // network is noticed in seconds instead of minutes.
     const std::vector<std::string> live = {"-oServerAliveInterval=5", "-oServerAliveCountMax=3", "-oConnectTimeout=8"};
@@ -418,7 +418,7 @@ int ssh(const std::string& host_arg, const std::string& name_arg, const std::str
     std::string where;
     auto probe = mux;
     probe.insert(probe.end(), {host, "uname -sm; command -v zero 2>/dev/null || { test -x ~/.local/bin/zero && echo ~/.local/bin/zero; }"});
-    if (run_ssh(probe, -1, &where) == 255) {
+    if (run_ssh(probe, &where) == 255) {
         std::fprintf(stderr, "zero: couldn't reach %s\n", host.c_str());
         return 1;
     }
@@ -440,13 +440,13 @@ int ssh(const std::string& host_arg, const std::string& name_arg, const std::str
         // to Linux, nor x86_64's to arm64: don't upload it to find out).
         int rc = 1;
         if (same_platform(machine)) {
-            const int self = ::open(sys::self_exe().c_str(), O_RDONLY);
-            if (self < 0) return std::fprintf(stderr, "zero: can't read my own binary\n"), 1;
+            std::ifstream f(sys::self_exe(), std::ios::binary);
+            const std::string self{std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>()};
+            if (self.empty()) return std::fprintf(stderr, "zero: can't read my own binary\n"), 1;
             auto copy = mux;
             copy.insert(copy.end(), {host, "mkdir -p ~/.local/bin && cat > ~/.local/bin/zero.tmp && chmod +x ~/.local/bin/zero.tmp && "
                                            "mv ~/.local/bin/zero.tmp ~/.local/bin/zero && ~/.local/bin/zero version >/dev/null"});
-            rc = run_ssh(copy, self, nullptr);
-            ::close(self);
+            rc = run_ssh(copy, nullptr, false, self);
         }
         if (rc != 0) {
             // ours doesn't run there (another OS or arch, an older libc): the
@@ -459,7 +459,7 @@ int ssh(const std::string& host_arg, const std::string& name_arg, const std::str
                                 "curl -fsSL https://raw.githubusercontent.com/1ay1/zero/main/install.sh 2>/dev/null | sh >/dev/null 2>&1 || "
                                 "wget -qO- https://raw.githubusercontent.com/1ay1/zero/main/install.sh 2>/dev/null | sh >/dev/null 2>&1; "
                                 "~/.local/bin/zero version >/dev/null"});
-            if (run_ssh(fetch, -1, nullptr) != 0) {
+            if (run_ssh(fetch, nullptr) != 0) {
                 std::fprintf(stderr, "zero: couldn't install zero on %s (no prebuilt binary for it, or no internet there)\n", host.c_str());
                 return 1;
             }
@@ -473,8 +473,8 @@ int ssh(const std::string& host_arg, const std::string& name_arg, const std::str
     const std::string token = new_token();
     const std::string zero = where.starts_with("~") ? where : quote(where);
     const std::string label = name.empty() ? host : name + "@" + host;
-    termios saved{};
-    const bool have_tty = ::tcgetattr(0, &saved) == 0;
+    const bool have_tty = sys::is_terminal(0);
+    const maya::TtySnapshot saved = maya::TtySnapshot::save();   // whatever a session leaves, put back
     for (int attempt = 0;; ++attempt) {
         std::string cmd = zero + " open --handle " + token;
         if (!name.empty()) cmd += " " + quote(name);
@@ -485,7 +485,7 @@ int ssh(const std::string& host_arg, const std::string& name_arg, const std::str
         auto args = live;
         args.insert(args.end(), {"-t", host, cmd});
         const int rc = run_session(args);
-        if (have_tty) ::tcsetattr(0, TCSANOW, &saved);  // whatever state the session left
+        if (have_tty) saved.restore();  // whatever state the session left
         if (rc != 255) {  // you detached, closed the window, or zero said why
             // mouse reports the terminal sent the remote zero as it left are
             // still on their way: they're not your shell's

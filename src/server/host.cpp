@@ -1,9 +1,9 @@
-// The server's host: every fd lives here. Listening socket, client sockets
-// (handshake, framing, buffered writes with backpressure) and pty masters.
+// The server's host: every handle lives here. The listening socket, client
+// connections (handshake, framing, buffered writes with backpressure) and
+// the tabs' terminals -- all maya's (local sockets, ptys), so the same code
+// runs on Linux, macOS and Windows.
 
-#include <cerrno>
 #include <chrono>
-#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -12,16 +12,7 @@
 #include <memory>
 #include <set>
 #include <sstream>
-#include <sys/stat.h>
-#include <sys/socket.h>
-#include <fcntl.h>
-#include <sys/mman.h>
-#include <sys/wait.h>
-#include <unistd.h>
-#if __has_include(<execinfo.h>)
-#include <execinfo.h>
-#define ZERO_HAVE_BACKTRACE 1
-#endif
+#include <thread>
 
 #include "zero/server/server.hpp"
 
@@ -29,26 +20,14 @@ namespace zero::server {
 
 namespace {
 
-/// An anonymous file the hand-off is written to and the next zero reads:
-/// memfd on Linux; elsewhere a temp file, unlinked at once.
-int handoff_file() {
-#if defined(__linux__)
-    return ::memfd_create("zero-handoff", 0);
-#else
-    std::string t = (std::getenv("TMPDIR") && *std::getenv("TMPDIR") ? std::string(std::getenv("TMPDIR")) : std::string("/tmp")) + "/zero-handoff-XXXXXX";
-    const int fd = ::mkstemp(t.data());
-    if (fd >= 0) ::unlink(t.c_str());
-    return fd;
-#endif
-}
-
-
+namespace mp = maya::platform;
 using maya::readiness;
-using Registration = maya::platform::native_reactor::registration;
+using Registration = mp::native_reactor::registration;
 
 constexpr std::uint64_t kListen = 1;
 constexpr std::uint64_t kClientBit = 1ull << 32;
-constexpr std::uint64_t kPtyBit = 2ull << 32;
+constexpr std::uint64_t kPtyBit = 2ull << 32;     // a terminal's output (and, where it's one handle, its input)
+constexpr std::uint64_t kPtyInBit = 4ull << 32;   // a terminal's input, where it's a handle of its own (ConPTY)
 constexpr std::size_t kPauseAt = 1u << 20;    // pause a pty when a client lags by 1 MiB
 constexpr std::size_t kResumeAt = 256u << 10;  // ...and resume once it's under 256 KiB
 
@@ -57,32 +36,29 @@ std::int64_t now_ms() {
     return duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
 }
 
-/// Where the server keeps its windows between runs: $XDG_STATE_HOME/zero/
-/// state (~/.local/state/zero/state), or next to $ZERO_SOCKET when set (so
-/// tests and second servers keep their own). Empty: don't persist.
+bool would_block(const auto& r) { return !r && r.error().code == std::errc::operation_would_block; }
+
+/// Where the server keeps its windows between runs: zero's state dir's
+/// `state`, or next to $ZERO_SOCKET when set (so tests and second servers
+/// keep their own). Empty: don't persist.
 std::string state_path() {
     if (const char* e = std::getenv("ZERO_STATE"); e) return e;  // "" turns it off
     if (const char* s = std::getenv("ZERO_SOCKET"); s && *s) return std::string(s) + ".state";
-    std::string dir;
-    if (const char* x = std::getenv("XDG_STATE_HOME"); x && *x) dir = x;
-    else if (const char* h = std::getenv("HOME"); h && *h) dir = std::string(h) + "/.local/state";
-    else return {};
-    return dir + "/zero/state";
+    return sys::join(sys::state_dir(), "state");
 }
 
-void write_state(const std::string& path, const std::string& bytes) {
-    if (path.empty()) return;
-    for (std::size_t i = 1; i < path.size(); ++i)
-        if (path[i] == '/') ::mkdir(path.substr(0, i).c_str(), 0700);
-    const std::string tmp = path + ".tmp";
-    {
-        std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
-        if (!f) return;
-        f.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
-        if (!f) return;
-    }
-    ::chmod(tmp.c_str(), 0600);       // what your shells printed is yours alone
-    std::rename(tmp.c_str(), path.c_str());  // atomic: never half a file
+/// Where a hand-off is written for the zero that comes next, where it can't
+/// travel in memory across exec (Windows).
+std::string handoff_path() {
+    if (const char* s = std::getenv("ZERO_SOCKET"); s && *s) return std::string(s) + ".handoff";
+    return sys::join(sys::state_dir(), "handoff");
+}
+
+std::string read_file(const std::string& path) {
+    std::ifstream f(path, std::ios::binary);
+    std::ostringstream ss;
+    ss << f.rdbuf();
+    return ss.str();
 }
 
 std::string handshake_bytes() { return proto::greeting(); }
@@ -94,11 +70,11 @@ public:
     using event_type = std::variant<Accepted, FromClient, ClientGone, PtyData, PtyClosed, Foreground, HandoffAsked>;
     using Cx = maya::host_context<Host>;
 
-    explicit Host(Fd listen) : listen_{std::move(listen)} {}
+    explicit Host(sys::Listener listen) : listen_{std::move(listen)} {}
 
     void attach(Cx& cx) {
         cx_ = &cx;
-        auto reg = cx.watch(listen_.get(), maya::platform::interest::read, kListen);
+        auto reg = cx.watch(listen_.handle().get(), mp::interest::read, kListen);
         if (!reg) { cx.stop(70); return; }
         listen_reg_.emplace(std::move(*reg));
         // shells started before the loop ran (windows brought back at start)
@@ -109,15 +85,18 @@ public:
     void on_ready(Cx& cx, const readiness& r) {
         if (r.token == kListen) return accept_all(cx);
         const std::uint32_t id = static_cast<std::uint32_t>(r.token);
+        if (r.token & kPtyInBit) {
+            if (auto it = ptys_.find(TabId{id}); it != ptys_.end() && (r.writable || r.hangup || r.error))
+                flush_pty(it->second);
+            return;
+        }
         if (r.token & kPtyBit) return pty_ready(cx, TabId{id}, r);
         if (r.token & kClientBit) return client_ready(cx, ClientId{id}, r);
     }
 
-    void on_signal(Cx&, maya::sig s) {
-        if (s != maya::sig::child) return;
-        int st = 0;
-        while (::waitpid(-1, &st, WNOHANG) > 0) {}  // reap; a tab ends when its pty closes
-    }
+    // (No children to reap: a tab's shell is started detached -- init's on
+    // POSIX -- and its end is its terminal's.)
+    void on_signal(Cx&, maya::sig) {}
 
     // ── effects ─────────────────────────────────────────────────────────
 
@@ -146,43 +125,27 @@ public:
     }
 
     /// The tab's shell's terminal to a client, with the frame that says so
-    /// (SCM_RIGHTS rides with its first byte). Only when nothing is queued
-    /// for that shell (the client's earlier keys must reach it first) nor for
-    /// that client (the frame must go out in order); else the frame goes alone
-    /// -- refused, and the client keeps sending its keys through us.
+    /// (the handle rides with its first byte, where the OS can pass one).
+    /// Only when nothing is queued for that shell (the client's earlier keys
+    /// must reach it first) nor for that client (the frame must go out in
+    /// order); else the frame goes alone -- refused, and the client keeps
+    /// sending its keys through us.
     void handle(GiveInput g) {
         const auto ct = conns_.find(g.client);
         if (ct == conns_.end()) return;
         Conn& c = ct->second;
         const auto pt = ptys_.find(g.tab);
-        if (pt == ptys_.end() || c.pending() > 0 || !pt->second.out.empty() || pt->second.paused) {
-            c.out.append(g.frame);  // the answer, without the terminal: refused
+        const auto refuse = [&] {
+            c.out.append(g.frame);  // the answer, without the terminal
             flush(c);
-            return;
-        }
-        int fd = pt->second.master.get();
-        iovec iov{g.frame.data(), g.frame.size()};
-        alignas(cmsghdr) char ctl[CMSG_SPACE(sizeof(int))]{};
-        msghdr mh{};
-        mh.msg_iov = &iov;
-        mh.msg_iovlen = 1;
-        mh.msg_control = ctl;
-        mh.msg_controllen = sizeof ctl;
-        cmsghdr* cm = CMSG_FIRSTHDR(&mh);
-        cm->cmsg_level = SOL_SOCKET;
-        cm->cmsg_type = SCM_RIGHTS;
-        cm->cmsg_len = CMSG_LEN(sizeof(int));
-        std::memcpy(CMSG_DATA(cm), &fd, sizeof fd);
-        ssize_t n;
-        do n = ::sendmsg(c.fd.get(), &mh, sys::kSendFlags);
-        while (n < 0 && errno == EINTR);
-        if (n <= 0) {  // nothing went: answer without the terminal
-            c.out.append(g.frame);
-            flush(c);
-            return;
-        }
-        if (static_cast<std::size_t>(n) < g.frame.size()) {  // the rest of the frame, as any bytes
-            c.out.append(g.frame, static_cast<std::size_t>(n));
+        };
+        if (!mp::can_pass_handles() || pt == ptys_.end() || !pt->second.term || c.pending() > 0
+            || !pt->second.out.empty() || pt->second.paused)
+            return refuse();
+        auto n = c.s.send_with(pt->second.term->input(), g.frame.data(), g.frame.size());
+        if (!n || *n == 0) return refuse();  // nothing went
+        if (*n < g.frame.size()) {           // the rest of the frame, as any bytes
+            c.out.append(g.frame, *n);
             flush(c);
         }
     }
@@ -192,28 +155,30 @@ public:
         auto it = ptys_.find(t.id);
         if (it == ptys_.end()) return;
         it->second.out.append(t.bytes);
-        flush_pty(it->first, it->second);
+        flush_pty(it->second);
     }
 
     void handle(SizePty s) {
-        if (auto it = ptys_.find(s.id); it != ptys_.end()) sys::set_pty_size(it->second.master.get(), s.size);
+        if (auto it = ptys_.find(s.id); it != ptys_.end() && it->second.term)
+            (void)it->second.term->resize(s.size.cols, s.size.rows);
     }
 
     Server::Msg handle(Spawn s) {
         auto sp = sys::spawn_pty(s.spec);
         if (!sp) return SpawnFailed{s.id, sp.error()};
         Pty& p = ptys_[s.id];
-        p.master = std::move(sp->master);
-        p.pid = sp->pid;
+        p.term.emplace(std::move(*sp));
         watch_pty(s.id, p);
-        return Spawned{s.id, p.pid};
+        return Spawned{s.id, static_cast<sys::Pid>(p.term->id())};
     }
 
-    void handle(Persist p) { write_state(state_path(), p.bytes); }
+    void handle(Persist p) {
+        if (const std::string sp = state_path(); !sp.empty()) (void)sys::write_private(sp, p.bytes);
+    }
 
     // Every so often, every terminal: a command that prints nothing is
-    // still what the tab runs. The job is an ioctl; its folder is read only
-    // when the job changed (or now and then, a cd).
+    // still what the tab runs. The job is one question to the OS; its folder
+    // is read only when the job changed (or now and then, a cd).
     void handle(SampleFg) {
         if (!cx_) return;
         for (auto& [id, p] : ptys_) sample(*cx_, id, p, true);
@@ -221,12 +186,13 @@ public:
 
     template <class C, class P>  // (P: Pty, declared below)
     void sample(C& cx, TabId id, P& p, bool slow) {
-        const pid_t fg = sys::foreground_pgrp(p.master.get());
+        if (!p.term) return;
+        const std::uint64_t fg = p.term->foreground();
         if (fg != p.fg || p.cwd_age++ > (slow ? 4 : 32)) {
             p.fg = fg;
             p.cwd_age = 0;
-            std::string cwd = sys::foreground_cwd(p.master.get());
-            std::string name = sys::foreground_name(p.master.get());
+            std::string cwd = mp::process_cwd(fg);
+            std::string name = mp::process_name(fg);
             if (name != p.fg_name || cwd != p.fg_cwd) {
                 p.fg_name = name;
                 p.fg_cwd = cwd;
@@ -238,67 +204,98 @@ public:
     /// A shell handed over by the zero before this one (same process,
     /// exec'd): its terminal is ours to watch now.
     void handle(Adopt a) {
-        sys::set_cloexec(a.fd);
-        sys::set_nonblocking(a.fd);
+        auto t = sys::adopt_pty(a.fd, a.pid);
+        if (!t) {
+            std::fprintf(stderr, "zero: %s\n", t.error().c_str());
+            return;
+        }
         Pty& p = ptys_[a.id];
-        p.master = Fd{a.fd};
-        p.pid = a.pid;
+        p.term.emplace(std::move(*t));
         watch_pty(a.id, p);
     }
 
-    /// Hand everything over to `h.exe`: the process stays (the shells are its
-    /// children), the shells' terminals, the listening socket and its lock
-    /// cross exec; the windows go as a hand-off file in memory. Clients'
-    /// connections close: they reconnect to the zero that comes up.
+    /// Hand everything over to `h.exe`.
+    ///
+    /// Where a process can become another binary (POSIX exec): the process
+    /// stays, so the shells stay its children; their terminals, the listening
+    /// socket and its lock cross exec, and the windows go as a hand-off file
+    /// in memory. Programs keep running through the upgrade.
+    ///
+    /// Where it can't (Windows): the windows are written down, the new
+    /// server is started on them, and this one ends. Each tab comes back in
+    /// its folder, under its last screen, with a new shell -- what a reboot
+    /// brings back, minus the reboot.
+    ///
+    /// Either way clients' connections close: they reconnect to the zero
+    /// that comes up.
     void handle(Handoff h) {
+        if (!sys::can_hand_over()) return restart_as(std::move(h));
         for (auto& w : h.state.windows)
             for (auto& t : w.tabs)
-                if (const auto it = ptys_.find(TabId{t.id}); it != ptys_.end()) t.fd = it->second.master.get();
-        h.state.listen_fd = listen_.get();
+                if (const auto it = ptys_.find(TabId{t.id}); it != ptys_.end() && it->second.term)
+                    t.fd = sys::handle_number(it->second.term->output());
+        h.state.listen_fd = sys::handle_number(listen_.handle());
         h.state.lock_fd = sys::server_lock_fd();
-        const std::string bytes = handoff::encode(h.state);
-        const int mem = handoff_file();  // (not close-on-exec: it's for the next one)
-        const bool ok = mem >= 0 && ::write(mem, bytes.data(), bytes.size()) == static_cast<ssize_t>(bytes.size()) && ::lseek(mem, 0, SEEK_SET) == 0;
-        if (!ok) {
-            std::fprintf(stderr, "zero: couldn't hand over: %s\n", std::strerror(errno));
-            if (mem >= 0) ::close(mem);
+        auto mem = mp::anonymous_file(handoff::encode(h.state));
+        if (!mem) {
+            std::fprintf(stderr, "zero: couldn't hand over: %s\n", sys::describe("hand-off file", mem.error()).c_str());
             return;
         }
-        std::vector<int> keep{h.state.listen_fd, h.state.lock_fd};
-        for (const auto& [_, p] : ptys_) keep.push_back(p.master.get());
-        for (const int fd : keep)
-            if (fd >= 0) ::fcntl(fd, F_SETFD, 0);
-        const std::string mem_s = std::to_string(mem);
+        std::vector<mp::native_handle> keep{mem->get()};
+        if (h.state.listen_fd >= 0) keep.push_back(sys::native_of(h.state.listen_fd));
+        if (h.state.lock_fd >= 0) keep.push_back(sys::native_of(h.state.lock_fd));
+        for (const auto& w : h.state.windows)
+            for (const auto& t : w.tabs)
+                if (t.fd >= 0) keep.push_back(sys::native_of(t.fd));
         std::fflush(stderr);
-        ::execl(h.exe.c_str(), h.exe.c_str(), "server", "--handoff", mem_s.c_str(), static_cast<char*>(nullptr));
+        auto r = mp::exec_keeping({h.exe, "server", "--handoff", std::to_string(sys::handle_number(mem->borrow()))}, keep);
         // still here: the binary didn't run -- carry on as we were
-        std::fprintf(stderr, "zero: couldn't hand over to %s: %s\n", h.exe.c_str(), std::strerror(errno));
-        for (const int fd : keep)
-            if (fd >= 0) sys::set_cloexec(fd);
-        ::close(mem);
+        std::fprintf(stderr, "zero: couldn't hand over to %s: %s\n", h.exe.c_str(), sys::describe("exec", r.error()).c_str());
+    }
+
+    /// No exec (Windows): write the windows down, start `h.exe` on them, and
+    /// end. The new server waits for this one's lock to go.
+    void restart_as(Handoff h) {
+        for (auto& w : h.state.windows)
+            for (auto& t : w.tabs) t.fd = -1;   // a new shell each, in its folder, under its screen
+        h.state.listen_fd = h.state.lock_fd = -1;
+        if (!sys::write_private(handoff_path(), handoff::encode(h.state))) {
+            std::fprintf(stderr, "zero: couldn't write the hand-off\n");
+            return;
+        }
+        auto pid = mp::spawn_detached({h.exe, "server", "--handoff", "0"}, sys::log_path());
+        if (!pid) {
+            std::fprintf(stderr, "zero: couldn't start %s: %s\n", h.exe.c_str(), sys::describe("spawn", pid.error()).c_str());
+            std::remove(handoff_path().c_str());
+            return;
+        }
+        std::fprintf(stderr, "zero: handed over to %s (pid %llu)\n", h.exe.c_str(), static_cast<unsigned long long>(*pid));
+        handed_off_ = true;
+        if (cx_) cx_->stop(0);
     }
 
     void handle(Hangup h) {
         auto it = ptys_.find(h.id);
         if (it == ptys_.end()) return;
-        const pid_t pid = it->second.pid;
-        ptys_.erase(it);  // closing the master hangs up the terminal
-        if (pid > 0) ::kill(-pid, SIGHUP);
+        if (it->second.term) it->second.term->hangup();
+        ptys_.erase(it);  // (its registrations go first: see Pty)
     }
 
     void release() {
         conns_.clear();
         for (auto& [_, p] : ptys_)
-            if (p.pid > 0) ::kill(-p.pid, SIGHUP);
+            if (p.term) p.term->hangup();
         ptys_.clear();
         listen_reg_.reset();
-        listen_.reset();
-        if (auto path = sys::socket_path()) ::unlink(path->c_str());
+        listen_.close();
+        // (Handed off: the socket's path is the next server's now.)
+        if (!handed_off_)
+            if (auto path = sys::socket_path()) mp::remove_socket_path(*path);
     }
 
 private:
     struct Conn {
-        Fd fd;
+        sys::Stream s;
         std::optional<Registration> reg;
         std::string hs;       // the client's handshake bytes, until complete
         bool hs_ok = false;
@@ -313,30 +310,33 @@ private:
     };
 
     struct Pty {
-        Fd master;
-        pid_t pid = -1;
-        pid_t fg = -1;
+        // Declared first, destroyed last: the registrations below are
+        // dropped before the terminal they watch (a reactor may be parked in
+        // a read on its output).
+        std::optional<sys::Pty> term;
+        std::uint64_t fg = 0;
         int cwd_age = 0;
         std::string fg_name, fg_cwd;
-        std::optional<Registration> reg;
+        std::optional<Registration> reg;     // output (+ input, where they're one handle)
+        std::optional<Registration> in_reg;  // input, while a write waits (where it's its own handle)
         bool paused = false;
         bool watching_write = false;
         std::string out;
+        TabId id{};
+        [[nodiscard]] bool one_handle() const noexcept { return term && term->input() == term->output(); }
     };
 
     void accept_all(Cx& cx) {
         for (;;) {
-            const int fd = sys::accept_unix(listen_.get());
-            if (fd >= 0) sys::bigger_buffers(fd);
-            if (fd < 0) {
-                if (errno == EINTR) continue;
-                return;  // EAGAIN, or out of fds: try again on the next wake
-            }
+            auto got = listen_.accept();
+            if (!got || !*got) return;  // none waiting (or out of handles): the next wake tries again
+            sys::Stream s = std::move(**got);
+            sys::bigger_buffers(s);
             const ClientId id{next_client_++};
+            auto reg = cx.watch(s.handle().get(), mp::interest::read, kClientBit | id.v);
+            if (!reg) continue;
             Conn& c = conns_[id];
-            c.fd.reset(fd);
-            auto reg = cx.watch(fd, maya::platform::interest::read, kClientBit | id.v);
-            if (!reg) { conns_.erase(id); continue; }
+            c.s = std::move(s);
             c.reg.emplace(std::move(*reg));
             c.out = handshake_bytes();
             flush(c);
@@ -362,15 +362,11 @@ private:
             auto it = conns_.find(id);
             if (it == conns_.end()) return false;
             Conn& c = it->second;
-            const ssize_t n = ::read(c.fd.get(), buf, kClientRead);
-            if (n == 0) { gone(cx, id); return false; }
-            if (n < 0) {
-                if (errno == EINTR) continue;
-                if (errno == EAGAIN || errno == EWOULDBLOCK) return true;
-                gone(cx, id);
-                return false;
-            }
-            std::string_view data{buf, static_cast<std::size_t>(n)};
+            auto got = c.s.read_some(buf, kClientRead);
+            if (would_block(got)) return true;
+            if (!got || *got == 0) { gone(cx, id); return false; }
+            const std::size_t n = *got;
+            std::string_view data{buf, n};
             if (!c.hs_ok) {
                 // the greeting, or (frozen, any version) a hand-off request:
                 // the magic, a length, a path
@@ -406,8 +402,8 @@ private:
                 if (!conns_.contains(id)) return false;  // the program dropped it
             }
             // drained (a short read): the loop is level-triggered and wakes again
-            // if more comes -- no read just to hear EAGAIN
-            if (static_cast<std::size_t>(n) < kClientRead) return true;
+            // if more comes -- no read just to hear would-block
+            if (n < kClientRead) return true;
         }
     }
 
@@ -423,10 +419,9 @@ private:
     void flush(Conn& c) {
         sys::lat("s.flush");
         while (c.pending() > 0) {
-            const ssize_t n = ::send(c.fd.get(), c.out.data() + c.out_off, c.pending(), sys::kSendFlags);
-            if (n > 0) { c.out_off += static_cast<std::size_t>(n); continue; }
-            if (n < 0 && errno == EINTR) continue;
-            break;  // EAGAIN, or a dead peer (its read side reports the hangup)
+            auto n = c.s.write_some(c.out.data() + c.out_off, c.pending());
+            if (n && *n > 0) { c.out_off += *n; continue; }
+            break;  // would block, or a dead peer (its read side reports the hangup)
         }
         if (c.out_off == c.out.size()) {
             c.out.clear();
@@ -437,7 +432,7 @@ private:
         }
         const bool want = c.pending() > 0;
         if (want != c.watching_write && c.reg &&
-            c.reg->modify(want ? maya::platform::interest::read_write : maya::platform::interest::read))
+            c.reg->modify(want ? mp::interest::read_write : mp::interest::read))
             c.watching_write = want;
         if (!want) maybe_resume(c.tab);
     }
@@ -445,11 +440,25 @@ private:
     // ── ptys ────────────────────────────────────────────────────────────
 
     void watch_pty(TabId id, Pty& p) {
-        if (!cx_ || p.paused) return;
-        const auto what = p.out.empty() ? maya::platform::interest::read : maya::platform::interest::read_write;
-        auto reg = cx_->watch(p.master.get(), what, kPtyBit | id.v);
+        if (!cx_ || p.paused || !p.term) return;
+        const bool one = p.one_handle();
+        const auto what = one && !p.out.empty() ? mp::interest::read_write : mp::interest::read;
+        p.reg.reset();
+        auto reg = cx_->watch(p.term->output().get(), what, kPtyBit | id.v);
         if (reg) p.reg.emplace(std::move(*reg));
-        p.watching_write = !p.out.empty();
+        p.watching_write = one && !p.out.empty();
+        p.id = id;
+        if (!one && !p.out.empty()) watch_input(p, true);
+    }
+
+    /// Where input is a handle of its own: watched for write only while a
+    /// write is waiting (an idle pipe's free space is not news).
+    void watch_input(Pty& p, bool want) {
+        if (!cx_ || !p.term || p.one_handle()) return;
+        if (!want) { p.in_reg.reset(); return; }
+        if (p.in_reg) return;
+        auto reg = cx_->watch(p.term->input().get(), mp::interest::write, kPtyInBit | p.id.v);
+        if (reg) p.in_reg.emplace(std::move(*reg));
     }
 
     void set_paused(TabId id, bool paused) {
@@ -479,8 +488,8 @@ private:
 
     void pty_ready(Cx& cx, TabId id, const readiness& r) {
         auto it = ptys_.find(id);
-        if (it == ptys_.end()) return;
-        if (r.writable) flush_pty(id, it->second);
+        if (it == ptys_.end() || !it->second.term) return;
+        if (r.writable) flush_pty(it->second);
         if (!r.readable && !r.hangup && !r.error) return;
 
         sys::lat("s.pty");
@@ -494,13 +503,12 @@ private:
         // (no stopping at a short read: a pty hands over 4 KB or less per
         // read, and draining to the cap is what batches a flood at all)
         bool closed = false;
-        const int fd = it->second.master.get();
+        auto& term = *it->second.term;
         std::size_t got = 0;
         while (got < kPtyBatch) {
-            const ssize_t n = ::read(fd, buf_.get() + got, kPtyBatch - got);
-            if (n > 0) { got += static_cast<std::size_t>(n); continue; }
-            if (n < 0 && errno == EINTR) continue;
-            if (!(n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))) closed = true;  // EIO: the tab is over
+            auto n = term.read_some(buf_.get() + got, kPtyBatch - got);
+            if (n && *n > 0) { got += *n; continue; }
+            if (!would_block(n)) closed = true;  // the end of its output: the tab is over
             break;
         }
         std::string data(buf_.get(), got);
@@ -516,21 +524,25 @@ private:
         }
     }
 
-    void flush_pty(TabId id, Pty& p) {
+    void flush_pty(Pty& p) {
+        if (!p.term) return;
         while (!p.out.empty()) {
-            const ssize_t n = ::write(p.master.get(), p.out.data(), p.out.size());
-            if (n > 0) { p.out.erase(0, static_cast<std::size_t>(n)); continue; }
-            if (n < 0 && errno == EINTR) continue;
+            auto n = p.term->write_some(p.out.data(), p.out.size());
+            if (n && *n > 0) { p.out.erase(0, *n); continue; }
+            if (!n && !would_block(n)) p.out.clear();  // the terminal is going: its end is on the read side
             break;
         }
         const bool want = !p.out.empty();
-        if (want != p.watching_write && p.reg &&
-            p.reg->modify(want ? maya::platform::interest::read_write : maya::platform::interest::read))
-            p.watching_write = want;
-        (void)id;
+        if (p.one_handle()) {
+            if (want != p.watching_write && p.reg &&
+                p.reg->modify(want ? mp::interest::read_write : mp::interest::read))
+                p.watching_write = want;
+        } else {
+            watch_input(p, want);
+        }
     }
 
-    Fd listen_;
+    sys::Listener listen_;
     std::optional<Registration> listen_reg_;
     // Read scratch, allocated once and never zero-filled. As local arrays,
     // C++26 (erroneous behaviour) would memset 64 + 128 KiB on every
@@ -541,92 +553,64 @@ private:
     std::map<ClientId, Conn> conns_;
     std::map<TabId, Pty> ptys_;
     std::uint32_t next_client_ = 1;
+    bool handed_off_ = false;
 };
 
-namespace {
-// The server is a daemon: its stderr is the log, and nobody watches it die.
-// A fatal signal leaves a line and a backtrace there (async-signal-safe:
-// write(2), backtrace_symbols_fd), then takes the process as it would have.
-constexpr int kFatal[] = {SIGSEGV, SIGBUS, SIGFPE, SIGILL, SIGABRT};
-
-void crashed(int sig) {
-    char msg[64] = "zero: server crashed (signal ";
-    std::size_t n = std::strlen(msg);
-    if (sig >= 10) msg[n++] = static_cast<char>('0' + sig / 10);
-    msg[n++] = static_cast<char>('0' + sig % 10);
-    msg[n++] = ')';
-    msg[n++] = '\n';
-    (void)!::write(2, msg, n);
-#ifdef ZERO_HAVE_BACKTRACE
-    void* frames[48];
-    ::backtrace_symbols_fd(frames, ::backtrace(frames, 48), 2);
-#endif
-    std::signal(sig, SIG_DFL);
-    ::raise(sig);
-}
-}  // namespace
-
 int run_server(bool foreground, int handoff_fd) {
-    std::signal(SIGPIPE, SIG_IGN);
-    if (!foreground) {
-#ifdef ZERO_HAVE_BACKTRACE
-        { void* warm[1]; (void)::backtrace(warm, 1); }  // (loads libgcc now: not in the handler)
-#endif
-        for (const int s : kFatal) std::signal(s, crashed);
-    }
+    if (!foreground) mp::log_crashes("zero: server");
     auto path = sys::socket_path();
     if (!path) {
         std::fprintf(stderr, "zero: %s\n", path.error().c_str());
         return 1;
     }
-    // Handed over (an upgrade): the socket, its lock and the shells come with
-    // the process; the windows, in the hand-off file.
+    // Handed over (an upgrade). POSIX: the socket, its lock and the shells
+    // came with the process; the windows, in the hand-off file. Windows: the
+    // windows, in a file the server before wrote (handoff_fd == 0) -- each
+    // tab gets a new shell under its screen.
     std::optional<handoff::State> taken;
-    if (handoff_fd >= 0) {
-        std::string bytes;
-        char b[65536];
-        for (ssize_t n; (n = ::read(handoff_fd, b, sizeof b)) > 0;) bytes.append(b, static_cast<std::size_t>(n));
-        ::close(handoff_fd);
-        taken = handoff::decode(bytes);
-        if (!taken) {
-            std::fprintf(stderr, "zero: the hand-off was unreadable; starting fresh\n");
-        } else {
-            sys::set_cloexec(taken->listen_fd);
-            sys::set_cloexec(taken->lock_fd);
+    if (handoff_fd > 0) {
+        auto bytes = mp::read_all(mp::owned_handle{sys::native_of(handoff_fd)});
+        if (bytes) taken = handoff::decode(*bytes);
+    } else if (handoff_fd == 0) {
+        const std::string hp = handoff_path();
+        taken = handoff::decode(read_file(hp));
+        std::remove(hp.c_str());
+    }
+    if (handoff_fd >= 0 && !taken) std::fprintf(stderr, "zero: the hand-off was unreadable; starting fresh\n");
+
+    sys::Result<sys::Listener> listener = std::unexpected(std::string("no listener"));
+    if (taken && taken->listen_fd >= 0) {
+        if (taken->lock_fd >= 0) {
+            mp::set_close_on_exec(sys::native_of(taken->lock_fd));
             sys::adopt_server_lock(taken->lock_fd);
+        } else {
+            sys::take_server_lock(*path);   // (it went with the exec: take it again)
+        }
+        listener = sys::Listener::adopt(sys::native_of(taken->listen_fd));
+    } else {
+        // (After a Windows hand-off the server before is still on its way
+        // out, holding the lock: wait for it, briefly.)
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(taken ? 5 : 0);
+        for (;;) {
+            listener = sys::listen_at(*path);
+            if (listener || std::chrono::steady_clock::now() >= until) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
         }
     }
-    auto fd = taken ? sys::Result<Fd>{Fd{taken->listen_fd}} : sys::listen_unix(*path);
-    if (!fd) {
-        std::fprintf(stderr, "zero: %s\n", fd.error().c_str());
+    if (!listener) {
+        std::fprintf(stderr, "zero: %s\n", listener.error().c_str());
         return 1;
     }
-    if (!foreground) std::fprintf(stderr, "zero: server %d listening on %s\n", ::getpid(), path->c_str());
-    // The client that started us waits on this: listening is ready (a
-    // connection now is queued and taken as soon as the loop runs).
-    if (const char* r = std::getenv("ZERO_READY_FD"); r && *r) {
-        const int rfd = std::atoi(r);
-        ::unsetenv("ZERO_READY_FD");  // (never a shell's)
-        if (rfd > 2) {
-            const char one = 1;
-            (void)!::write(rfd, &one, 1);
-            ::close(rfd);
-        }
-    }
-    Host host{std::move(*fd)};
+    if (!foreground) std::fprintf(stderr, "zero: server %lld listening on %s\n", static_cast<long long>(sys::current_pid()), path->c_str());
+    Host host{std::move(*listener)};
     maya::run_options opt;
     opt.kernel.fold_budget_time = std::chrono::milliseconds(100);
     // Bring back the windows of the last run (reboot, crash, kill -9).
     std::string saved;
-    if (const std::string sp = state_path(); !sp.empty()) {
-        std::ifstream f(sp, std::ios::binary);
-        std::ostringstream ss;
-        ss << f.rdbuf();
-        saved = ss.str();
-    }
+    if (const std::string sp = state_path(); !sp.empty()) saved = read_file(sp);
     auto [model, start] = taken ? Server::adopt(*taken, now_ms()) : Server::restore(saved, now_ms());
     const auto ended = [](int rc) {
-        std::fprintf(stderr, "zero: server %d ended (%d)\n", static_cast<int>(::getpid()), rc);
+        std::fprintf(stderr, "zero: server %lld ended (%d)\n", static_cast<long long>(sys::current_pid()), rc);
         return rc;
     };
     if (model.windows.empty()) return ended(maya::run_on<Server>(host, std::move(opt)));

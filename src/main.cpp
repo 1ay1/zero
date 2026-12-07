@@ -1,12 +1,11 @@
-#include <climits>
 #include <cstdio>
 #include <cstdlib>
-#include <unistd.h>
 
 #include "zero/client/client.hpp"
 #include "zero/commands.hpp"
 #include "zero/oneshot.hpp"
 #include "zero/server/server.hpp"
+#include "zero/sys/sys.hpp"
 
 #ifndef ZERO_VERSION
 #define ZERO_VERSION "0.1.0"
@@ -29,10 +28,7 @@ char prefix_from(const std::string& opt) {
     return 0;  // none given: the ⚙ setting decides
 }
 
-std::string cwd() {
-    char buf[PATH_MAX];
-    return ::getcwd(buf, sizeof buf) ? std::string(buf) : std::string();
-}
+std::string cwd() { return sys::current_dir(); }
 
 int usage() {
     std::printf("\x1b[1;35m⚡ zero\x1b[0m \x1b[2m%s\x1b[0m — windows and tabs that survive, scrollback that's yours\n\n", ZERO_VERSION);
@@ -73,6 +69,14 @@ struct Run {
 }  // namespace
 
 int main(int argc, char** argv) {
+    // (Windows: argv arrives in the ANSI code page; every path and name in
+    // zero is UTF-8, so take the command line as the OS has it.)
+    const auto args = maya::platform::utf8_args(argc, argv);
+    argc = static_cast<int>(args.size());
+    std::vector<char*> av;
+    for (const auto& a : args) av.push_back(const_cast<char*>(a.c_str()));
+    av.push_back(nullptr);
+    argv = av.data();
     auto parsed = cli::parse<cmd::Command>(argc, argv);
     if (!parsed) {
         // `zero work` → open the window "work"

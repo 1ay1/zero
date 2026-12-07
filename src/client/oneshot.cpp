@@ -3,8 +3,6 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
-#include <poll.h>
-#include <unistd.h>
 
 #include "zero/client/hosts.hpp"
 #include "zero/client/settings.hpp"
@@ -28,7 +26,7 @@ public:
     static std::expected<Conn, std::string> open(bool spawn) {
         auto path = sys::socket_path();
         if (!path) return std::unexpected(path.error());
-        if (!spawn && !sys::connect_unix(*path)) return std::unexpected(std::string("no server running"));
+        if (!spawn && !sys::connect_at(*path)) return std::unexpected(std::string("no server running"));
         auto fd = sys::connect_server();  // (another version hands over to this one first)
         if (!fd) return std::unexpected(fd.error());
         Conn c{std::move(*fd)};
@@ -42,7 +40,7 @@ public:
     void send(const proto::ClientMsg& m) {
         std::string f;
         wire::append_frame(f, m);
-        sys::write_all(fd_.get(), f.data(), f.size());
+        (void)s_.write_all(f.data(), f.size());
     }
 
     /// Next message, waiting up to `ms`.
@@ -76,18 +74,17 @@ public:
     }
 
 private:
-    explicit Conn(Fd fd) : fd_{std::move(fd)} {}
+    explicit Conn(sys::Stream s) : s_{std::move(s)} {}
 
     std::expected<std::string, std::string> read_some(int ms) {
-        pollfd p{fd_.get(), POLLIN, 0};
-        if (::poll(&p, 1, ms) <= 0) return std::unexpected(std::string("server didn't answer"));
         char buf[65536];
-        const ssize_t n = ::read(fd_.get(), buf, sizeof buf);
-        if (n <= 0) return std::unexpected(std::string("server closed the connection"));
-        return std::string(buf, static_cast<std::size_t>(n));
+        auto n = s_.read_blocking(buf, sizeof buf, ms);
+        if (!n && n.error().code == std::errc::timed_out) return std::unexpected(std::string("server didn't answer"));
+        if (!n || *n == 0) return std::unexpected(std::string("server closed the connection"));
+        return std::string(buf, *n);
     }
 
-    Fd fd_;
+    sys::Stream s_;
     wire::FrameReader<proto::ServerMsg> frames_;
 };
 
@@ -166,7 +163,7 @@ int list(bool tsv) {
     if (!s) return fail(s.error());
     const auto w = sys::tty_size(1).cols;
     ui::use_palette(ui::palette_of(client::Settings::load().theme()));  // (in your theme)
-    std::fputs(ui::table(*s, ::isatty(1) ? w : 100, now_ms()).c_str(), stdout);
+    std::fputs(ui::table(*s, sys::is_terminal(1) ? w : 100, now_ms()).c_str(), stdout);
     print_machines();
     return 0;
 }
@@ -209,7 +206,10 @@ int restart_server() {
     auto path = sys::socket_path();
     if (!path) return fail(path.error());
     if (auto h = sys::hand_over(*path); !h) return fail(h.error());
-    std::printf("\x1b[32m✓\x1b[0m server restarted as this zero; every window and program kept\n");
+    if (sys::can_hand_over())
+        std::printf("\x1b[32m✓\x1b[0m server restarted as this zero; every window and program kept\n");
+    else  // (no exec here: each tab's shell starts anew, in its folder, under its screen)
+        std::printf("\x1b[32m✓\x1b[0m server restarted as this zero; every window kept, each tab's shell started again in its folder\n");
     return 0;
 }
 

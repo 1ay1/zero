@@ -19,8 +19,6 @@
 #include <string_view>
 #include <vector>
 
-#include <sys/types.h>
-
 #include "zero/proto/protocol.hpp"
 
 namespace zero::handoff {
@@ -29,7 +27,7 @@ inline constexpr std::string_view kHeader = "zero-handoff 1\n";
 
 struct Tab {
     proto::SavedTab saved;   // where, what, its screen (terminal bytes), its place among the panes
-    pid_t pid = -1;          // the shell (a child of this process)
+    std::int64_t pid = -1;          // the shell (a child of this process)
     int fd = -1;             // its terminal's master side; -1: start a new shell
     std::uint32_t id = 0;    // (the writer's own tab id, for the writer; not in the file)
 };

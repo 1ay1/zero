@@ -6,10 +6,9 @@
 #include <ctime>
 #include <fstream>
 #include <sstream>
-#include <sys/stat.h>
-#include <unistd.h>
 
 #include "zero/client/hosts.hpp"
+#include "zero/core/paths.hpp"
 #include "zero/sys/sys.hpp"
 #include "zero/ui/fuzzy.hpp"
 
@@ -237,8 +236,7 @@ int section_of(int o) {
 proto::NewTab new_tab(const Model& m) {
     proto::NewTab nt;
     nt.command = m.settings.shell_command();
-    if (m.settings.new_tab_home())
-        if (const char* h = std::getenv("HOME")) nt.cwd = h;
+    if (m.settings.new_tab_home()) nt.cwd = paths::home();
     return nt;
 }
 
@@ -495,8 +493,7 @@ void draw_bar(Model& m, Fx& fx) {
     char clock[8] = "";
     if (m.settings.clock()) {
         const std::time_t now = std::time(nullptr);
-        std::tm tm{};
-        ::localtime_r(&now, &tm);
+        const std::tm tm = paths::local_time(now);
         std::strftime(clock, sizeof clock, "%H:%M", &tm);
     }
     v.clock = clock;
@@ -1252,9 +1249,9 @@ void activate(Model& m, ui::Target t, Fx& fx) {
             break;
         case Hit::btn_edit_config: {
             // your editor, on the file, in a new tab: save, and every zero applies it
-            if (::access(Settings::path().c_str(), F_OK) != 0) m.settings.save();
+            if (!maya::platform::path_exists(Settings::path())) m.settings.save();
             proto::NewTab nt;
-            nt.command = {"/bin/sh", "-c", "exec ${VISUAL:-${EDITOR:-vi}} \"$0\"", Settings::path()};
+            nt.command = maya::platform::editor_argv(Settings::path());
             close_panel(m, fx);
             fx.send(nt);
             break;
@@ -2082,14 +2079,16 @@ namespace {
 
 /// The terminal's config file here (kitty.conf, wezterm.lua), or "".
 std::string terminal_config(std::string_view term) {
+    // (kitty and WezTerm read ~/.config on every OS, Windows included,
+    // unless XDG_CONFIG_HOME says otherwise)
     const char* x = std::getenv("XDG_CONFIG_HOME");
-    const char* h = std::getenv("HOME");
-    const std::string cfg = x && *x ? x : h && *h ? std::string(h) + "/.config" : std::string{};
+    const std::string& h = paths::home();
+    const std::string cfg = x && *x ? std::string(x) : !h.empty() ? sys::join(h, ".config") : std::string{};
     if (cfg.empty()) return {};
-    if (term == "kitty") return cfg + "/kitty/kitty.conf";
+    if (term == "kitty") return sys::join(sys::join(cfg, "kitty"), "kitty.conf");
     if (term == "WezTerm") {
-        if (h && *h && ::access((std::string(h) + "/.wezterm.lua").c_str(), F_OK) == 0) return std::string(h) + "/.wezterm.lua";
-        return cfg + "/wezterm/wezterm.lua";
+        if (const std::string dot = sys::join(h, ".wezterm.lua"); !h.empty() && maya::platform::path_exists(dot)) return dot;
+        return sys::join(sys::join(cfg, "wezterm"), "wezterm.lua");
     }
     return {};
 }
@@ -2127,8 +2126,7 @@ void setup_native(Model& m, Fx& fx) {
             } else {
                 text += (text.empty() || text.back() == '\n' ? "" : "\n") + std::string("\n# zero: the wheel scrolls kitty's own scrollback, clicks keep working\n") + lines;
             }
-            for (std::size_t i = 1; i < path.size(); ++i)
-                if (path[i] == '/') ::mkdir(path.substr(0, i).c_str(), 0755);
+            maya::platform::make_parent_dirs(path);
             std::ofstream out(path, std::ios::trunc);
             if (out << text) {
                 toast(m, wez ? "wezterm.lua: added zero's lines · WezTerm reloads it by itself" : "kitty.conf: added zero's line · reload kitty (⌃⇧F5)", fx);
@@ -3974,7 +3972,7 @@ Cmd Client::update(Model& m, FromServer f) {
                 m.split = msg.split;
                 ensure_mode(m, fx);  // before its screen arrives
                 if (!m.handle_path.empty()) fx.cmds.emplace_back(Remember{m.handle_path, msg.name});
-                ::unsetenv("ZERO_RECONNECTS");  // connected: a later loss gets fresh tries
+                maya::platform::set_env("ZERO_RECONNECTS", "");  // connected: a later loss gets fresh tries
                 if (!m.key_rest.empty() && !m.open) live_input(m, "", fx);  // keys typed while we connected
                 m.outer.reset_tab();
                 if (!m.clock_started) {
@@ -4139,10 +4137,10 @@ Cmd Client::update(Model& m, ServerLost l) {
     int tries = 0;
     if (const char* t = std::getenv("ZERO_RECONNECTS")) tries = std::atoi(t);
     if (tries < 3 && !m.window_name.empty()) {
-        ::setenv("ZERO_RECONNECTS", std::to_string(tries + 1).c_str(), 1);
+        maya::platform::set_env("ZERO_RECONNECTS", std::to_string(tries + 1));
         std::vector<std::string> argv = {sys::self_exe(), "open", m.window_name, "--history", "200"};
         if (m.prefix_forced) argv.insert(argv.end(), {"--prefix", std::string(1, m.prefix)});
-        if (!m.handle_path.empty()) argv.insert(argv.end(), {"--handle", m.handle_path.substr(m.handle_path.rfind('/') + 1)});
+        if (!m.handle_path.empty()) argv.insert(argv.end(), {"--handle", m.handle_path.substr(paths::last_sep(m.handle_path) + 1)});
         fx.cmds.emplace_back(Farewell{"the server stopped (" + l.why + ") · bringing " + m.window_name + " back",
                                       bye + goodbye(m), std::move(argv)});
         fx.cmds.push_back(Cmd::quit(1));

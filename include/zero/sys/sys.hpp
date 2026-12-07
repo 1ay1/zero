@@ -1,14 +1,20 @@
 #pragma once
-// Thin, typed wrappers over the POSIX calls zero needs. Everything that can
-// fail returns std::expected with the errno text; nothing throws.
+// zero's view of the OS, every piece of it through maya (maya::platform:
+// the pty, the local socket, the session's directories, a detached server).
+// No OS header here or in src/sys: zero -> maya -> jaal. Everything that can
+// fail returns std::expected with a message; nothing throws.
 
+#include <cstdint>
 #include <expected>
+#include <memory>
+#include <optional>
 #include <string>
-#include <sys/socket.h>
-#include <sys/types.h>
+#include <string_view>
+#include <system_error>
 #include <vector>
 
-#include "zero/core/fd.hpp"
+#include <maya/runtime.hpp>
+
 #include "zero/proto/protocol.hpp"
 
 namespace zero::sys {
@@ -16,14 +22,25 @@ namespace zero::sys {
 using Error = std::string;
 template <class T> using Result = std::expected<T, Error>;
 
-[[nodiscard]] std::string errno_text(const char* what);
+/// A process id: what a pty's shell, its foreground job and the server are.
+/// Only for naming them (titles, logs): never for signalling one.
+using Pid = std::int64_t;
+
+/// "what: why" for an error maya reported (any {code, what} error).
+template <class E>
+[[nodiscard]] std::string describe(std::string_view what, const E& e) {
+    std::string s(what);
+    s += ": ";
+    s += std::make_error_code(e.code).message();
+    if (!e.what.empty()) {
+        s += " (";
+        s += e.what;
+        s += ")";
+    }
+    return s;
+}
 
 // ── pty ───────────────────────────────────────────────────────────────────
-
-struct Spawned {
-    Fd master;
-    pid_t pid = -1;
-};
 
 struct SpawnSpec {
     std::vector<std::string> argv;  // empty: the user's login shell
@@ -32,61 +49,83 @@ struct SpawnSpec {
     std::vector<std::string> env;   // extra KEY=VALUE pairs
 };
 
-/// fork a child on a fresh pty as session leader with the pty as its
-/// controlling terminal. The master is non-blocking and close-on-exec.
-[[nodiscard]] Result<Spawned> spawn_pty(const SpawnSpec& spec);
-bool set_pty_size(int master, proto::Size size) noexcept;
-/// The pty's foreground process group, or -1.
-[[nodiscard]] pid_t foreground_pgrp(int master) noexcept;
-/// argv[0] of the pty's foreground process ("vim", "cargo"), or "".
-[[nodiscard]] std::string foreground_name(int master);
+using Pty = maya::platform::native_pty;
+
+/// A shell on a fresh pty, its output non-blocking.
+[[nodiscard]] Result<Pty> spawn_pty(const SpawnSpec& spec);
+/// Across a hand-off (POSIX: the server execs another zero and keeps its
+/// shells' terminals): give a pty's terminal up as a descriptor, and take
+/// one back. Not available where can_hand_over() is false.
+[[nodiscard]] int release_pty(Pty& pty) noexcept;
+[[nodiscard]] Result<Pty> adopt_pty(int fd, Pid pid);
+/// The name of the program in front on `pty` ("vim", "cargo"), or "".
+[[nodiscard]] std::string foreground_name(const Pty& pty);
+/// Its working directory, or "".
+[[nodiscard]] std::string foreground_cwd(const Pty& pty);
 /// A process's working directory, or "".
-[[nodiscard]] std::string process_cwd(pid_t pid);
-/// The working directory of the pty's foreground process, or "".
-[[nodiscard]] std::string foreground_cwd(int master);
+[[nodiscard]] std::string process_cwd(Pid pid);
 
 // ── paths ─────────────────────────────────────────────────────────────────
 
-/// $ZERO_SOCKET, else $XDG_RUNTIME_DIR/zero/default.sock, else
-/// /tmp/zero-$UID/default.sock. The directory is created 0700.
+/// $ZERO_SOCKET, else the runtime dir's zero/default.sock (made private).
 [[nodiscard]] Result<std::string> socket_path();
 [[nodiscard]] std::string log_path();
 [[nodiscard]] std::string self_exe();
+/// Where zero keeps its state: $XDG_STATE_HOME/zero (~/.local/state/zero),
+/// %LOCALAPPDATA%\zero on Windows.
+[[nodiscard]] std::string state_dir();
+/// zero's config directory: $XDG_CONFIG_HOME/zero, %APPDATA%\zero.
+[[nodiscard]] std::string config_dir();
+[[nodiscard]] std::string home_dir();
+[[nodiscard]] std::string current_dir();
+[[nodiscard]] Pid current_pid() noexcept;
+/// Replace `path` with `bytes` atomically, private to the user.
+bool write_private(const std::string& path, const std::string& bytes) noexcept;
+/// a/b with this OS's separator.
+[[nodiscard]] std::string join(const std::string& a, const std::string& b);
 
-// ── sockets ───────────────────────────────────────────────────────────────
+// ── the server's socket ───────────────────────────────────────────────────
 
-[[nodiscard]] Result<Fd> listen_unix(const std::string& path);
-[[nodiscard]] Result<Fd> connect_unix(const std::string& path);
+using Stream = maya::platform::local_stream;
+using Listener = maya::platform::local_listener;
+
+/// Listen on `path`, one server per path: a lock beside it held for the
+/// server's life, a stale socket (nobody answers) removed first.
+[[nodiscard]] Result<Listener> listen_at(const std::string& path);
+[[nodiscard]] Result<Stream> connect_at(const std::string& path);
 /// Room for a burst of output in flight between server and client (1 MiB
 /// each way): fewer wakeups, and a flood never stalls on a full socket.
-void bigger_buffers(int fd) noexcept;
-/// A close-on-exec unix stream socket (non-blocking if asked), on every OS.
-[[nodiscard]] Fd unix_socket(bool nonblocking) noexcept;
-/// accept(2) a connection: close-on-exec, non-blocking. -1 on error (errno).
-[[nodiscard]] int accept_unix(int listen_fd) noexcept;
-/// send(2) flags that never raise SIGPIPE (Linux; macOS sockets get SO_NOSIGPIPE).
-#if defined(MSG_NOSIGNAL)
-inline constexpr int kSendFlags = MSG_NOSIGNAL;
-#else
-inline constexpr int kSendFlags = 0;
-#endif
-/// The lock listen_unix() holds on the server's socket (-1: none), and taking
-/// one over across a hand-off (it survives exec when not close-on-exec).
+void bigger_buffers(Stream& s) noexcept;
+/// The server's lock (listen_at), released when the server ends. Across a
+/// hand-off (POSIX exec) it is handed over as a descriptor.
 [[nodiscard]] int server_lock_fd() noexcept;
 void adopt_server_lock(int fd) noexcept;
-/// Connect, starting a server daemon first if none is listening.
-[[nodiscard]] Result<Fd> connect_or_spawn_server();
+/// Take the lock for `path` (false: someone else holds it).
+bool take_server_lock(const std::string& path);
+/// Start a server if none answers, and connect to it.
+[[nodiscard]] Result<Stream> connect_or_spawn_server();
 /// A connection to the server, greeted: started if none runs; another
 /// version's asked to hand its windows over to this binary first (they and
 /// their programs stay). Ready for frames.
-[[nodiscard]] Result<Fd> connect_server();
+[[nodiscard]] Result<Stream> connect_server();
 /// Ask the server on `path` to restart as this binary, keeping every window
 /// and program; returns once it answers as this version.
 [[nodiscard]] Result<void> hand_over(const std::string& path);
+/// Can a running server hand its windows to another binary here? (It execs
+/// itself, keeping its shells' terminals: POSIX. On Windows a server's
+/// windows come back from saved state instead.)
+[[nodiscard]] bool can_hand_over() noexcept;
 
-// ── tty ───────────────────────────────────────────────────────────────────
+/// A handle as the number the hand-off file carries (a descriptor), and
+/// back. Only meaningful where can_hand_over().
+[[nodiscard]] int handle_number(maya::platform::borrowed_handle h) noexcept;
+[[nodiscard]] maya::platform::native_handle native_of(int n) noexcept;
 
-[[nodiscard]] proto::Size tty_size(int fd) noexcept;
+// ── the terminal zero runs in ─────────────────────────────────────────────
+
+/// Is standard stream `which` (0, 1, 2) a terminal?
+[[nodiscard]] bool is_terminal(int which) noexcept;
+[[nodiscard]] proto::Size tty_size(int which) noexcept;
 
 /// Latency probe: with ZERO_LAT_LOG=<dir> set, records `tag` and the
 /// monotonic time in ns to <dir>/<pid>.lat (buffered; written at exit). Off:

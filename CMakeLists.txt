@@ -64,9 +64,9 @@ set_target_properties(vibe PROPERTIES C_STANDARD 11 POSITION_INDEPENDENT_CODE ON
 # Small translation units on purpose: the maya-heavy UI lives alone in
 # ui/*.cpp so editing the server or the protocol never recompiles it.
 add_library(zero_core STATIC
-    src/sys/fd.cpp
     src/sys/pty.cpp
     src/sys/paths.cpp
+    src/sys/paths_view.cpp
     src/term/snapshot.cpp
 )
 target_include_directories(zero_core PUBLIC include)

@@ -7,7 +7,9 @@
 #include <cstdlib>
 #include <fstream>
 #include <utility>
-#include <sys/stat.h>
+
+#include "zero/core/paths.hpp"
+#include "zero/sys/sys.hpp"
 
 namespace zero::client {
 
@@ -15,9 +17,7 @@ namespace {
 
 std::string hosts_path() {
     if (const char* s = std::getenv("ZERO_SOCKET"); s && *s) return std::string(s) + ".hosts";
-    if (const char* x = std::getenv("XDG_STATE_HOME"); x && *x) return std::string(x) + "/zero/hosts";
-    if (const char* h = std::getenv("HOME"); h && *h) return std::string(h) + "/.local/state/zero/hosts";
-    return {};
+    return sys::join(sys::state_dir(), "hosts");
 }
 
 std::int64_t now_ms() {
@@ -27,13 +27,9 @@ std::int64_t now_ms() {
 void save(const std::vector<Known>& hosts) {
     const std::string p = hosts_path();
     if (p.empty()) return;
-    for (std::size_t i = 1; i < p.size(); ++i)
-        if (p[i] == '/') ::mkdir(p.substr(0, i).c_str(), 0700);
-    {
-        std::ofstream f(p + ".tmp", std::ios::trunc);
-        for (const auto& k : hosts) f << k.host << '\t' << k.last_ms << '\t' << k.window << '\n';
-    }
-    std::rename((p + ".tmp").c_str(), p.c_str());
+    std::string text;
+    for (const auto& k : hosts) text += k.host + '\t' + std::to_string(k.last_ms) + '\t' + k.window + '\n';
+    (void)sys::write_private(p, text);
 }
 
 }  // namespace
