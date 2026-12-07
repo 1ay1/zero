@@ -50,6 +50,31 @@ std::string quote(const std::string& s) {
     return q + "'";
 }
 
+/// Could this binary run on a machine whose `uname -sm` is `machine`?
+/// Unknown (an odd shell, a stand-in ssh) says yes: trying costs one copy.
+bool same_platform(const std::string& machine) {
+    const auto sp = machine.find(' ');
+    if (sp == std::string::npos) return true;
+    const std::string os = machine.substr(0, sp);
+    std::string arch = machine.substr(sp + 1);
+    while (!arch.empty() && (arch.back() == '\r' || arch.back() == ' ')) arch.pop_back();
+    if (arch == "arm64") arch = "aarch64";
+    if (arch == "amd64") arch = "x86_64";
+#if defined(__APPLE__)
+    const char* my_os = "Darwin";
+#else
+    const char* my_os = "Linux";
+#endif
+#if defined(__aarch64__)
+    const char* my_arch = "aarch64";
+#elif defined(__x86_64__)
+    const char* my_arch = "x86_64";
+#else
+    const char* my_arch = "";
+#endif
+    return os == my_os && (!*my_arch || arch == my_arch);
+}
+
 /// The ssh to run: $ZERO_SSH (tests use a stand-in), else ssh.
 const char* ssh_bin() {
     const char* e = std::getenv("ZERO_SSH");
@@ -389,13 +414,18 @@ int ssh(const std::string& host_arg, const std::string& name_arg, const std::str
     // network is noticed in seconds instead of minutes.
     const std::vector<std::string> live = {"-oServerAliveInterval=5", "-oServerAliveCountMax=3", "-oConnectTimeout=8"};
 
-    // 1. where is zero over there?
+    // 1. where is zero over there, and what is the machine?
     std::string where;
     auto probe = mux;
-    probe.insert(probe.end(), {host, "command -v zero 2>/dev/null || { test -x ~/.local/bin/zero && echo ~/.local/bin/zero; }"});
+    probe.insert(probe.end(), {host, "uname -sm; command -v zero 2>/dev/null || { test -x ~/.local/bin/zero && echo ~/.local/bin/zero; }"});
     if (run_ssh(probe, -1, &where) == 255) {
         std::fprintf(stderr, "zero: couldn't reach %s\n", host.c_str());
         return 1;
+    }
+    std::string machine;
+    if (const auto nl = where.find('\n'); nl != std::string::npos) {
+        machine = where.substr(0, nl);
+        where.erase(0, nl + 1);
     }
     while (!where.empty() && (where.back() == '\n' || where.back() == '\r')) where.pop_back();
 
@@ -406,17 +436,23 @@ int ssh(const std::string& host_arg, const std::string& name_arg, const std::str
             return 1;
         }
         std::fprintf(stderr, "\x1b[2m[zero]\x1b[0m installing zero on %s → ~/.local/bin/zero\n", host.c_str());
-        const int self = ::open(sys::self_exe().c_str(), O_RDONLY);
-        if (self < 0) return std::fprintf(stderr, "zero: can't read my own binary\n"), 1;
-        auto copy = mux;
-        copy.insert(copy.end(), {host, "mkdir -p ~/.local/bin && cat > ~/.local/bin/zero.tmp && chmod +x ~/.local/bin/zero.tmp && "
-                                       "mv ~/.local/bin/zero.tmp ~/.local/bin/zero && ~/.local/bin/zero version >/dev/null"});
-        const int rc = run_ssh(copy, self, nullptr);
-        ::close(self);
+        // Ours, if it's the same kind of machine (a Mac's binary is no use
+        // to Linux, nor x86_64's to arm64: don't upload it to find out).
+        int rc = 1;
+        if (same_platform(machine)) {
+            const int self = ::open(sys::self_exe().c_str(), O_RDONLY);
+            if (self < 0) return std::fprintf(stderr, "zero: can't read my own binary\n"), 1;
+            auto copy = mux;
+            copy.insert(copy.end(), {host, "mkdir -p ~/.local/bin && cat > ~/.local/bin/zero.tmp && chmod +x ~/.local/bin/zero.tmp && "
+                                           "mv ~/.local/bin/zero.tmp ~/.local/bin/zero && ~/.local/bin/zero version >/dev/null"});
+            rc = run_ssh(copy, self, nullptr);
+            ::close(self);
+        }
         if (rc != 0) {
-            // ours doesn't run there (another arch, an older libc): the static
-            // release for its arch, fetched by the machine itself
-            std::fprintf(stderr, "\x1b[2m[zero]\x1b[0m this build doesn't run on %s; fetching the release for it\n", host.c_str());
+            // ours doesn't run there (another OS or arch, an older libc): the
+            // release for it, fetched by the machine itself
+            std::fprintf(stderr, "\x1b[2m[zero]\x1b[0m fetching the release for %s (%s)\n", host.c_str(),
+                         machine.empty() ? "?" : machine.c_str());
             auto fetch = mux;
             fetch.insert(fetch.end(),
                          {host, "rm -f ~/.local/bin/zero.tmp; "

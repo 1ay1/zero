@@ -1,5 +1,6 @@
 #!/bin/sh
 # zero: install the latest release into ~/.local/bin (no root, no compiler).
+# Linux (x86_64, aarch64) and macOS (Apple Silicon, Intel).
 #
 #   curl -fsSL https://raw.githubusercontent.com/1ay1/zero/main/install.sh | sh
 #
@@ -11,16 +12,22 @@ bin=${ZERO_BIN:-$HOME/.local/bin}
 version=${ZERO_VERSION:-latest}
 
 case "$(uname -s)" in
-    Linux) ;;
-    *) echo "zero: prebuilt binaries are Linux-only for now; build from source: https://github.com/$repo" >&2; exit 1 ;;
+    Linux) os=linux ;;
+    Darwin) os=macos ;;
+    *) echo "zero: no prebuilt binary for $(uname -s); build from source: https://github.com/$repo" >&2; exit 1 ;;
 esac
 case "$(uname -m)" in
     x86_64 | amd64) arch=x86_64 ;;
     aarch64 | arm64) arch=aarch64 ;;
     *) echo "zero: no prebuilt binary for $(uname -m); build from source: https://github.com/$repo" >&2; exit 1 ;;
 esac
+# Rosetta reports x86_64 to a translated shell; an Apple Silicon Mac gets
+# the native binary anyway.
+if [ "$os" = macos ] && [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ]; then
+    arch=aarch64
+fi
 
-asset=zero-linux-$arch
+asset=zero-$os-$arch
 if [ "$version" = latest ]; then
     url=https://github.com/$repo/releases/latest/download/$asset
 else
@@ -45,6 +52,9 @@ if [ "$want" != "$have" ]; then
     exit 1
 fi
 chmod +x "$tmp/zero"
+# curl doesn't set com.apple.quarantine, but a browser download moved here
+# would; either way the binary is ad-hoc signed, which is all arm64 needs.
+[ "$os" = macos ] && xattr -d com.apple.quarantine "$tmp/zero" 2>/dev/null || true
 mkdir -p "$bin"
 mv "$tmp/zero" "$bin/zero"
 echo "zero: installed $("$bin/zero" version) → $bin/zero"

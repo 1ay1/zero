@@ -1,4 +1,11 @@
 cmake_minimum_required(VERSION 3.28)
+# The oldest macOS a build runs on (must precede project()). Homebrew GCC
+# otherwise stamps the build machine's own version in, and a binary from a
+# macOS 15 runner refuses to start on 14. 14: the release links Homebrew's
+# libstdc++.a, built for the runner's macOS, and CI's oldest runner is 14.
+if(NOT DEFINED CMAKE_OSX_DEPLOYMENT_TARGET AND NOT DEFINED ENV{MACOSX_DEPLOYMENT_TARGET})
+    set(CMAKE_OSX_DEPLOYMENT_TARGET 14.0 CACHE STRING "Oldest macOS to run on")
+endif()
 project(zero VERSION 0.4.3 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 26)
@@ -28,6 +35,14 @@ option(ZERO_STATIC "Link a fully static binary (for copying to remote hosts)" OF
 # memcpy, SIGILL on CPUs without it.) A local build keeps the tuning.
 if(ZERO_STATIC)
     set(MAYA_NATIVE_TUNING OFF CACHE BOOL "" FORCE)
+endif()
+# macOS has no static libc (libSystem is the one dylib every program links),
+# so there "static" means everything else: GCC's libstdc++ and libgcc go
+# into the binary instead of pointing at Homebrew's /opt/homebrew/opt/gcc,
+# which a Mac without Homebrew GCC doesn't have.
+set(ZERO_STATIC_LINK -static)
+if(APPLE)
+    set(ZERO_STATIC_LINK -static-libstdc++ -static-libgcc)
 endif()
 
 # ── dependencies (vendored as submodules) ─────────────────────────────────

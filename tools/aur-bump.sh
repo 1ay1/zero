@@ -1,7 +1,7 @@
 #!/bin/sh
 # Point the packages that fetch a release at it: the AUR's zero-term-bin
 # (version, checksums from the release's own .sha256 files and the tagged
-# LICENSE, .SRCINFO) and the Nix flake. (.deb, .rpm, .apk and the Arch
+# LICENSE, .SRCINFO), the Nix flake and the Homebrew formula. (.deb, .rpm, .apk and the Arch
 # package are built by CI with the release itself: packaging/nfpm.yaml.)
 #
 #   tools/aur-bump.sh v0.4.2
@@ -33,3 +33,5 @@ sed -i -e "s/^      version = \".*\";/      version = \"$ver\";/" \
        -e "s/\(x86_64-linux = { arch = \"x86_64\"; sha256 = \"\)[0-9a-f]*/\1$x86/" \
        -e "s/\(aarch64-linux = { arch = \"aarch64\"; sha256 = \"\)[0-9a-f]*/\1$arm/" flake.nix
 echo "aur-bump: flake.nix is zero $ver"
+# Homebrew: macOS and Linux binaries
+sh tools/brew-bump.sh "$tag"

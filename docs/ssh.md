@@ -17,7 +17,7 @@ zero ssh              # pick from the machines you've been to
 
 ## Installing on the other end
 
-`zero ssh` finds zero on the host. If it isn't there, it copies this zero binary over. Pass `--no-install` to stop that. The binary is static, so it runs on any Linux host of the same architecture.
+`zero ssh` finds zero on the host. If it isn't there and the host is the same kind of machine (OS and architecture), it copies this zero binary over; otherwise the host fetches the release built for it (a Mac reaching a Linux server, an x86_64 laptop reaching an ARM box). Pass `--no-install` to stop that. Release binaries need nothing installed beside them, so they run on any Linux, or any macOS 14 or later, of their architecture.
 
 `ZERO_SSH` sets the ssh command zero runs (default `ssh`).
 

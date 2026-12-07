@@ -122,6 +122,80 @@ jobs:
             zero-linux-${{ matrix.arch }}.sha256
             pkgs/*
 
+  # macOS binaries: Homebrew GCC on each arch's own runner (cross-building
+  # with GCC isn't a thing on macOS). libstdc++/libgcc are linked in, so the
+  # binary needs only libSystem; it runs on macOS 14 and later.
+  # GCC's linker step leaves it unsigned once stripped, and arm64 macOS won't
+  # run unsigned code, so it's ad-hoc signed last.
+  release-macos:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [test, macos]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: aarch64, runner: macos-14 }   # oldest: its libstdc++.a is the floor
+          - { arch: x86_64,  runner: macos-15-intel }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - name: toolchain
+        run: |
+          brew install gcc ninja
+          GXX=$(ls "$(brew --prefix)"/bin/g++-[0-9]* | sort -V | tail -1)
+          echo "CXX=$GXX" >> "$GITHUB_ENV"
+          echo "CC=${GXX/g++/gcc}" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with: { submodules: recursive }
+      - name: build
+        run: |
+          cmake -S . -B out -G Ninja -DCMAKE_BUILD_TYPE=Release -DZERO_STATIC=ON -DZERO_BUILD_TESTS=OFF \
+                -DCMAKE_CXX_COMPILER="$CXX" -DCMAKE_C_COMPILER="$CC"
+          cmake --build out -j"$(sysctl -n hw.ncpu)" --target zero
+          if grep -q -- '-march=native' out/build.ninja; then echo 'release built with -march=native' >&2; exit 1; fi
+          strip out/zero
+          codesign --force --sign - out/zero
+          # nothing from Homebrew: only the system's own libraries
+          otool -L out/zero | tail -n +2 | tee /tmp/libs
+          if grep -v -e '^[[:space:]]*/usr/lib/' -e '^[[:space:]]*/System/' /tmp/libs; then echo 'links outside the system' >&2; exit 1; fi
+          vtool -show-build out/zero | grep -E 'minos|platform'
+          ./out/zero version
+          python3 tools/smoke.py out/zero
+          cp out/zero zero-macos-${{ matrix.arch }}
+          shasum -a 256 zero-macos-${{ matrix.arch }} > zero-macos-${{ matrix.arch }}.sha256
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            zero-macos-${{ matrix.arch }}
+            zero-macos-${{ matrix.arch }}.sha256
+
+  # The release on a clean Mac (no Homebrew GCC: removed before the test),
+  # the way a user gets it: install.sh, then Homebrew from this repo's tap.
+  macos-install:
+    needs: release-macos
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-14, macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: no GCC runtime on this Mac
+        run: brew uninstall --ignore-dependencies --force gcc || true; rm -rf "$(brew --prefix)/opt/gcc"
+      - name: install.sh
+        run: |
+          ZERO_VERSION=$GITHUB_REF_NAME ZERO_BIN=$HOME/zbin sh install.sh
+          export PATH=$HOME/zbin:$PATH ZERO_SOCKET=/tmp/zero-ci.sock ZERO_STATE=
+          zero version | grep -q "${GITHUB_REF_NAME#v}"
+          python3 tools/smoke.py "$HOME/zbin/zero"
+      - name: brew install
+        run: |
+          # the formula as tools/brew-bump.sh writes it for this release
+          sh tools/brew-bump.sh "$GITHUB_REF_NAME"
+          brew tap-new --no-git local/zero
+          cp HomebrewFormula/zero.rb "$(brew --repository)/Library/Taps/local/homebrew-zero/Formula/"
+          brew install local/zero/zero
+          brew test local/zero/zero
+
   # Every package, installed with its distro's own tool in that distro, and run:
   # the version, then a server, a window and its tab (a pty, a shell found
   # without $SHELL), as a first `zero` would.

@@ -11,7 +11,7 @@ order: 10
 curl -fsSL https://raw.githubusercontent.com/1ay1/zero/main/install.sh | sh
 ```
 
-That puts one static binary in `~/.local/bin/zero`. No root, nothing else to install. Prebuilt binaries exist for Linux on x86_64 and aarch64.
+That puts one binary in `~/.local/bin/zero`. No root, nothing else to install. Prebuilt binaries exist for Linux (x86_64, aarch64) and macOS 14 or later (Apple Silicon, Intel).
 
 Two environment variables change what the script does:
 
@@ -26,7 +26,16 @@ Other machines don't need this: `zero ssh host` copies zero over for you. See [s
 
 ## With your package manager
 
-Every release has native packages for x86_64 and aarch64 on its [release page](https://github.com/1ay1/zero/releases/latest). They hold the same static binary, so pick the one your system uses. Each is installed and run on that distro in CI before it's published.
+**macOS (or Linux) with Homebrew**: this repository is its own tap.
+
+```sh
+brew tap 1ay1/zero https://github.com/1ay1/zero
+brew install 1ay1/zero/zero
+```
+
+`brew upgrade` keeps it current. The macOS binary needs nothing but macOS itself (no GCC runtime, no Homebrew libraries); CI installs it on a clean Mac of each kind before every release.
+
+On Linux, every release also has native packages for x86_64 and aarch64 on its [release page](https://github.com/1ay1/zero/releases/latest). They hold the same static binary, so pick the one your system uses. Each is installed and run on that distro in CI before it's published.
 
 **Debian, Ubuntu, Mint, Pop!\_OS**: download the `.deb`, then
 
