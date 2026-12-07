@@ -4,7 +4,7 @@
 # "zero" and "zero-bin" belong to an unrelated coding agent that also
 # installs /usr/bin/zero, hence the conflicts.)
 #
-# A new release: bump pkgver, then `updpkgsums && makepkg --printsrcinfo > .SRCINFO`.
+# CI bumps and pushes it after every release (zero's .github/workflows/publish.yml).
 pkgname=zero-term-bin
 pkgver=0.4.3
 pkgrel=1

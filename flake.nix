@@ -4,7 +4,7 @@
   #   nix run github:1ay1/zero
   #   nix profile install github:1ay1/zero
   #
-  # tools/aur-bump.sh vX.Y.Z keeps the version and hashes here current.
+  # CI keeps the version and hashes here current after every release (publish.yml).
   description = "zero: terminal tabs that survive, with your terminal's own scrollback";
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 

@@ -4,7 +4,7 @@
 #   brew tap 1ay1/zero https://github.com/1ay1/zero
 #   brew install 1ay1/zero/zero
 #
-# tools/aur-bump.sh vX.Y.Z keeps the version and hashes here current.
+# CI keeps the version and hashes current after every release (publish.yml).
 class Zero < Formula
   desc "Terminal tabs that survive, with your terminal's own scrollback"
   homepage "https://1ay1.github.io/zero/"

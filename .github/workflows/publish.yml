@@ -1,0 +1,84 @@
+name: publish
+
+# A release's last step, on its own: once ci has built the tag's binaries,
+# attached them and installed them everywhere (every distro, clean Macs),
+# point every package that fetches a release at it -- the Homebrew formula,
+# the Nix flake and the AUR's zero-term-bin -- commit that to main, and push
+# the AUR package. Nothing to run by hand: tag, push, done.
+#
+# The AUR push needs AUR_SSH_KEY (a private key whose public half is on the
+# AUR account). Without it the AUR files are still bumped on main.
+#
+# Run it again for a release (say ci was re-run by hand): Actions -> publish
+# -> Run workflow, with the tag.
+
+on:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      tag: { description: "release tag, e.g. v0.4.4", required: true }
+
+permissions:
+  contents: write
+
+concurrency: publish
+
+jobs:
+  publish:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       startsWith(github.event.workflow_run.head_branch, 'v'))
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    env:
+      TAG: ${{ inputs.tag || github.event.workflow_run.head_branch }}
+    steps:
+      - name: tools
+        run: pacman -Syu --noconfirm --needed base-devel git curl perl openssh
+      - uses: actions/checkout@v4
+        with: { ref: main, fetch-depth: 0 }
+      - name: point the packages at ${{ env.TAG }}
+        run: |
+          git config --global --add safe.directory '*'
+          # makepkg (the AUR's .SRCINFO) won't run as root
+          useradd -m builder
+          chown -R builder "$PWD"
+          su builder -c "git config --global --add safe.directory '*' && sh tools/aur-bump.sh '$TAG'"
+          chown -R root "$PWD"
+          git diff --stat
+      - name: commit to main
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add HomebrewFormula flake.nix packaging/aur
+          if git diff --cached --quiet; then echo "already at $TAG"; exit 0; fi
+          git commit -m "Packages: ${TAG#v} (Homebrew, Nix, AUR)"
+          for i in 1 2 3 4 5; do
+            git push origin HEAD:main && exit 0
+            git pull --rebase origin main
+          done
+          exit 1
+      - name: push to the AUR
+        env:
+          AUR_SSH_KEY: ${{ secrets.AUR_SSH_KEY }}
+        run: |
+          if [ -z "$AUR_SSH_KEY" ]; then
+            echo "::warning::no AUR_SSH_KEY secret: zero-term-bin bumped on main, not pushed to the AUR"
+            exit 0
+          fi
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$AUR_SSH_KEY" > ~/.ssh/aur && chmod 600 ~/.ssh/aur
+          ssh-keyscan -t ed25519,rsa aur.archlinux.org >> ~/.ssh/known_hosts 2>/dev/null
+          export GIT_SSH_COMMAND="ssh -i ~/.ssh/aur -o IdentitiesOnly=yes"
+          git clone ssh://aur@aur.archlinux.org/zero-term-bin.git /tmp/aur
+          cp packaging/aur/zero-term-bin/PKGBUILD packaging/aur/zero-term-bin/.SRCINFO /tmp/aur/
+          cd /tmp/aur
+          git config user.name "Ayush Bhat"
+          git config user.email "tfeayush@gmail.com"
+          git add PKGBUILD .SRCINFO
+          if git diff --cached --quiet; then echo "the AUR has $TAG already"; exit 0; fi
+          git commit -m "${TAG#v}"
+          git push origin HEAD:master

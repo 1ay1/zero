@@ -6,8 +6,8 @@
 #
 #   tools/aur-bump.sh v0.4.2
 #
-# Run it once the release's binaries are up (CI attaches them). Then push
-# packaging/aur/zero-term-bin/{PKGBUILD,.SRCINFO} to the AUR repo.
+# CI runs it after every release (.github/workflows/publish.yml), commits
+# the result to main and pushes packaging/aur/zero-term-bin to the AUR.
 set -eu
 cd "$(dirname "$0")/.."
 tag=${1:?usage: tools/aur-bump.sh vX.Y.Z}
