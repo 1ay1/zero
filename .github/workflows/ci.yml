@@ -115,7 +115,10 @@ jobs:
           # (a Windows checkout has CRLF lines: compare without the CRs)
           tr -d '\r' < docs/reference.md > /tmp/want.md
           ./build/zero.exe reference | tr -d '\r' > /tmp/reference.md
-          diff -u /tmp/want.md /tmp/reference.md
+          if ! diff -u /tmp/want.md /tmp/reference.md > /tmp/ref.diff; then
+            echo "::error title=reference differs::$(head -c 1500 /tmp/ref.diff | sed -e 's/%/%25/g' -e ':a;N;$!ba;s/\n/%0A/g')"
+            exit 1
+          fi
       - name: end to end (zero.exe in a pseudo-console)
         run: |
           export ZERO_SOCKET="$(cygpath -w "$RUNNER_TEMP")\\zero-ci\\s.sock" ZERO_STATE=
