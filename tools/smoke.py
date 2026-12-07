@@ -13,10 +13,10 @@ env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "TERM": "xterm-256color"
 fails = []
 
 
-def window(script, seconds):
+def window(script, seconds, name="smoke"):
     pid, fd = pty.fork()
     if pid == 0:
-        os.execve(zero, [zero, "open", "smoke"], env)
+        os.execve(zero, [zero, "open", name], env)
     import fcntl, struct, termios
     fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
     out, start, i = b"", time.monotonic(), 0
@@ -57,6 +57,11 @@ try:
     subprocess.run([zero, "close", "smoke"], env=env, timeout=10, capture_output=True)
     ls = subprocess.run([zero, "ls"], env=env, timeout=10, capture_output=True, text=True).stdout
     check("smoke" not in ls, "zero close closes it")
+    # a busy tab closed from the bar: the bar asks (not the menu); n keeps it, y closes it
+    c = window([(2.0, b"sleep 30\r"), (3.0, b"\x02x"), (4.0, b"n"), (5.0, b"\x02x"), (6.0, b"y")], 7.5, "ask")
+    check(b"still running" in c and b"Keep" in c and b"Close" in c, "closing a busy tab: the bar asks")
+    ls = subprocess.run([zero, "ls"], env=env, timeout=10, capture_output=True, text=True).stdout
+    check("ask" not in ls, "and y closes it")
 finally:
     subprocess.run([zero, "kill-server"], env=env, timeout=10, capture_output=True)
     shutil.rmtree(home, ignore_errors=True)

@@ -207,6 +207,32 @@ Canvas bar(const BarView& v, int width) {
     acc = v.accent;
     acc2 = v.accent2;
     const auto hov = [&](Target t) { return v.hover == t; };
+    if (v.confirm) {
+        // a busy tab closed from the bar: the bar itself asks, and goes back
+        // after (the panel keeps its own question for closes made there)
+        const proto::TabInfo& t = *v.confirm;
+        const Target yes{Hit::bar_close_yes, -1}, no{Hit::bar_close_no, -1};
+        const std::string doing = t.running && !t.command.empty() ? t.command : t.program;
+        std::vector<Element> row;
+        row.push_back(span(" ✕ ", ink(c::crust, c::red, true)));
+        row.push_back(span(" Close ", ink(c::red, c::mantle, true)));
+        const std::string name = fit(t.label, std::max(8, width / 4));
+        row.push_back(span(name, ink(c::text, c::mantle, true)));
+        row.push_back(span("?", ink(c::red, c::mantle, true)));
+        const int tail = 7 + 1 + 6 + 15;  // the buttons and the keys
+        const int room = width - 3 - 7 - text_width(name) - 1 - tail - 2;
+        if (!doing.empty() && room > 20)
+            row.push_back(span(doing == t.label ? std::string("  it's still running")
+                                                : "  still running " + fit(doing, room - 16),
+                               ink(c::subtext0, c::mantle)));
+        row.push_back(spacer(c::mantle));
+        row.push_back(span(" Close ", ink(hov(yes) ? c::crust : c::red, hov(yes) ? c::red : c::surface0, true), yes));
+        row.push_back(span(" ", ink(c::text, c::mantle)));
+        row.push_back(span(" Keep ", ink(hov(no) ? c::crust : c::text, hov(no) ? c::text : c::surface0, true), no));
+        row.push_back(span("  y ↵ · esc ", ink(c::overlay0, c::mantle)));
+        const Element root = hstack().width(m::Dimension::fixed(width)).height(m::Dimension::fixed(1)).bg(col(c::mantle))(std::move(row));
+        return raster(root, width, 1, c::subtext0, c::mantle);
+    }
     if (v.armed) {
         // ⌃B pressed: the bar becomes the keys, each a clickable chip
         std::vector<Element> row;

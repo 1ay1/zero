@@ -90,7 +90,7 @@ In the menu:
 
 ## Close
 
-- A tab: <kbd>⌃B</kbd> <kbd>x</kbd>. Whether it asks first is the `tabs.confirm_close` setting (`busy` by default).
+- A tab: <kbd>⌃B</kbd> <kbd>x</kbd>, its ✕ on the bar, or a middle click on it. Whether it asks first is the `tabs.confirm_close` setting (`busy` by default). The question is asked where you closed it: on the bar (<kbd>y</kbd> or <kbd>↵</kbd> closes, <kbd>esc</kbd> keeps; anything else keeps it and goes to the tab as typed), or in the menu's list when you closed it from there.
 - A window and all its tabs: `zero close work`, or from the menu.
 
 ## One window, several terminals

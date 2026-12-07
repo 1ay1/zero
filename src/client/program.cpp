@@ -77,6 +77,15 @@ const proto::TabInfo* tab_at(const Model& m, int i) {
     return &w->tabs[static_cast<std::size_t>(i)];
 }
 
+/// The tab the bar is asking to close, while it still exists.
+const proto::TabInfo* confirming(const Model& m) {
+    if (!m.confirm_tab || m.open) return nullptr;
+    if (const auto* w = my_window(m))
+        for (const auto& t : w->tabs)
+            if (t.id == m.confirm_tab) return &t;
+    return nullptr;
+}
+
 /// The panel's rows: each window, its tabs under it.
 /// The menu's machines, as the view shows them: with what they answered.
 std::vector<ui::Machine> machine_rows(const Model& m) {
@@ -339,6 +348,7 @@ void close_themes(Model& m, bool keep, Fx& fx) {
 void settle_input(Model& m, Fx& fx) {
     if (m.nested_held) fx.send(proto::Input{*std::exchange(m.nested_held, std::nullopt)});
     m.armed = false;
+    m.confirm_tab = 0;  // (a question on the bar: whatever came instead answers it "keep")
     m.tab_drag = m.tab_drop = -1;
     m.program_drag = false;
     m.selecting = false;
@@ -490,6 +500,9 @@ void draw_bar(Model& m, Fx& fx) {
     }
     v.clock = clock;
     v.armed = m.armed && !m.open;
+    v.confirm = confirming(m);
+    if (!v.confirm) m.confirm_tab = 0;  // (it ended by itself meanwhile: nothing to ask)
+    if (v.confirm) v.armed = false;
     v.nested = current_tab(m) && current_tab(m)->nested;
     v.split_only_hidden = !m.split;
     v.drag_from = m.tab_drag;
@@ -1134,13 +1147,36 @@ void activate(Model& m, ui::Target t, Fx& fx) {
                 m.bar_hover = {};
                 break;
             }
-            if (!m.open) open_panel(m, fx);
+            if (!m.open) {
+                // closed from the bar (its ✕, a middle click, ⌃B x): the bar
+                // asks, right where you are. The menu asks only for closes
+                // made in the menu.
+                m.armed = false;
+                m.confirm_tab = tab->id;
+                m.bar_hover = {};
+                draw_bar(m, fx);
+                break;
+            }
             m.mode = PanelMode::confirm_close;
             m.selected = item_of_tab(m, t.index);
             note_target(m, m.selected);
             draw(m, fx);
             break;
         }
+        case Hit::bar_close_yes:
+            if (const auto* tab = confirming(m)) {
+                fx.send(proto::Close{tab->id, {}});
+                fx.send(proto::List{});
+            }
+            m.confirm_tab = 0;
+            m.bar_hover = {};
+            draw_bar(m, fx);
+            break;
+        case Hit::bar_close_no:
+            m.confirm_tab = 0;
+            m.bar_hover = {};
+            draw_bar(m, fx);
+            break;
         case Hit::row_close:
             m.mode = PanelMode::confirm_close;
             note_target(m, t.index);
@@ -2927,6 +2963,10 @@ void live_mouse(Model& m, const Mouse& ev, std::string& out, Fx& fx) {
         m.bar_hover = {};
         draw_bar(m, fx);
     }
+    if (m.confirm_tab && ev.press()) {  // a click away from the bar's question: keep the tab
+        m.confirm_tab = 0;
+        draw_bar(m, fx);
+    }
     if (y0 >= rows) {  // below a floating bar: nothing there
         fx.out += unlink(m);
         return set_pointer(m, "default", fx);
@@ -3072,6 +3112,41 @@ void live_input(Model& m, std::string_view input, Fx& fx) {
         m.native_up = 0;
     };
     while (i < in.size()) {
+        // the bar asks to close a tab: y / ↵ close it, n / esc keep it, any
+        // other key keeps it and goes on as typed (mouse reports go on: the
+        // bar's buttons answer too)
+        if (m.confirm_tab && !m.in_paste && !in.substr(i).starts_with("\x1b[<") && !in.substr(i).starts_with("\x1b[M")) {
+            std::string rest;
+            const auto ks = keys::decode(in.substr(i), rest, false);
+            if (ks.empty()) {
+                if (rest.size() < in.size() - i) {  // only a key release went by
+                    i = in.size() - rest.size();
+                    continue;
+                }
+                if (!rest.empty() && rest.size() < 32) m.key_rest.assign(rest);  // the key is still arriving
+                break;
+            }
+            const Key k = ks.front();
+            const bool yes = (k.cp == U'y' || k.cp == U'Y' || k.special == Special::enter) && !k.ctrl && !k.alt;
+            const bool no = k.special == Special::escape || ((k.cp == U'n' || k.cp == U'N') && !k.ctrl && !k.alt);
+            if (yes || no) {
+                std::size_t used = in.size() - i - rest.size();
+                for (std::size_t len = 1; len <= in.size() - i; ++len) {
+                    std::string r2;
+                    if (keys::decode(in.substr(i, len), r2, false).size() == 1 && r2.empty()) {
+                        used = len;
+                        break;
+                    }
+                }
+                i += used;
+                keystroke();
+                activate(m, {yes ? Hit::bar_close_yes : Hit::bar_close_no, -1}, fx);
+                continue;
+            }
+            m.confirm_tab = 0;  // something else: never mind, and it goes on as typed
+            draw_bar(m, fx);
+            continue;
+        }
         if (m.armed) {
             std::string rest;
             const auto ks = keys::decode(in.substr(i), rest, false);
@@ -3610,13 +3685,14 @@ Cmd Client::update(Model& m, EscTimeout) {
     Fx fx;
     if (m.key_rest.empty()) return Cmd::none();
     if (!m.open) {
-        if (m.armed) {  // ⌃B then Esc (or a sequence that never finished): never mind
+        if (m.armed || m.confirm_tab) {  // ⌃B then Esc, or Esc to the bar's question (or a sequence that never finished): never mind
             if (m.key_rest.starts_with("\x1b[<")) {
                 m.mouse_tail_until = m.now_ms + 3000;
                 m.mouse_tail_fields = 3 - static_cast<int>(std::ranges::count(m.key_rest, ';'));
             }
             m.key_rest.clear();
             m.armed = false;
+            m.confirm_tab = 0;
             draw_bar(m, fx);
             return fx.done(m);
         }

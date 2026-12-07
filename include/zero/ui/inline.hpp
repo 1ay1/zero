@@ -49,6 +49,8 @@ enum class Hit : std::uint8_t {
     setting_section,  // settings: a section in the sidebar, index = section
     setting_reset,    // settings: ↺ back to the default, index = row
     btn_edit_config,  // settings: open zero.vibe in your editor, in a new tab
+    bar_close_yes,    // the bar asking to close a tab: Close
+    bar_close_no,     //   ...and Keep
 };
 struct Target {
     Hit hit = Hit::none;
@@ -160,6 +162,7 @@ struct BarView {
     std::string_view toast;        // a passing message, shown on the right
     bool lent = false;             // the mouse is lent to the terminal (native scrollback)
     bool armed = false;            // the prefix was pressed: the bar shows what keys do
+    const proto::TabInfo* confirm = nullptr;  // closing this busy tab: the bar asks
     int drag_from = -1, drag_to = -1;  // a tab being dragged: from its index to a position
     bool nested = false;           // a zero runs in the current tab: the prefix is its
     bool split_only_hidden = true; // the current tab isn't split: hide pane-only keys
