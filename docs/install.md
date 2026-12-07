@@ -32,7 +32,7 @@ zero version
 
 ## Update
 
-Run the same line again. Your windows keep running: when the new zero meets a server of another version, the server hands everything over to the new binary in the same process, with your shells and the programs in them. Your terminals reconnect to the window and tab they showed. See [what survives what](survives.md#upgrading).
+Run the same line again. Your windows keep running through the update: the running server swaps itself for the new version, keeping your shells and the programs in them, and your terminals reconnect to the window and tab they showed. See [what survives what](survives.md#upgrading).
 
 > **Note** A server older than 0.4 can't hand over, and says so. Then `zero kill-server` (it closes your windows) and start again.
 
@@ -49,7 +49,7 @@ git submodule update --init --recursive
 cmake --preset release && cmake --build --preset release
 ```
 
-Add `-DZERO_STATIC=ON` for a static binary that `zero ssh` can copy to any Linux host of the same architecture.
+The release binaries are static: they run on any Linux of the same architecture, which is what lets `zero ssh` copy zero to a machine that doesn't have it. A binary you build yourself is static only with `-DZERO_STATIC=ON`.
 
 ### macOS
 

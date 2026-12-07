@@ -7,67 +7,49 @@ order: 100
 
 # How it works
 
-zero is a server that owns your shells, and a thin client that shows one window in your terminal.
+zero has two parts:
 
-```
- your terminal                     zero server
- ┌──────────────┐   unix socket   ┌─────────────────────────┐
- │ zero client  │ <─────────────> │ window "work"           │
- │  bar + tab   │                 │   tab 1 ── pty ── zsh   │
- └──────────────┘                 │   tab 2 ── pty ── nvim  │
- ┌──────────────┐                 │ window "build"          │
- │ zero client  │ <─────────────> │   tab 1 ── pty ── make  │
- └──────────────┘                 └─────────────────────────┘
-```
+- **The server** runs in the background. It owns your shells, and every window and tab they live in. It keeps running when you close your terminal.
+- **The client** is what you see when you type `zero`. It shows one window in your terminal: the tab you're in, and the bar under it.
 
-The socket is `$XDG_RUNTIME_DIR/zero/default.sock`. `ZERO_SOCKET` picks another path, which is another, separate zero.
+![Each terminal runs a zero client that shows one window. Clients talk over a unix socket to one zero server, which owns every window, tab, pty and shell.](diagrams/overview.svg)
 
-## The core trick
+Close the terminal and only the client goes away. Run `zero` again, in any terminal, and a new client shows the same window, exactly where you left it.
 
-tmux and zellij use your terminal as a canvas: they keep their own copy of each program's screen and repaint it into a box. That's why scrolling, selection and search become theirs.
+The client and server talk over a unix socket, `$XDG_RUNTIME_DIR/zero/default.sock`. Setting `ZERO_SOCKET` to another path gives you a second, completely separate zero.
 
-zero doesn't. The program's output passes through to your terminal byte for byte. The client keeps a mirror of your outer terminal (on [toe](https://github.com/1ay1/toe)) so it always knows what your terminal shows. A scroll region keeps the bar out of the program's way.
+## Your terminal stays your terminal
 
-```
- program ──> pty ──> server ──> client ──> your terminal
-                       │                   (bytes as written)
-                       └─ toe model of the tab
-```
+tmux and zellij use your terminal as a canvas: they keep their own copy of each program's screen and paint it into a box. That's why scrolling, selecting and searching become theirs, with their own keys.
 
-So native scrollback, reflow on resize, clickable links, kitty images, OSC 52 clipboard and OSC 133 prompt jumps work as they do in a bare terminal.
+zero passes a program's output to your terminal **byte for byte**. Your terminal draws it, so it's your terminal that scrolls, searches, selects, reflows on resize, shows images and opens links. zero only draws its bar, in the gaps, and keeps a scroll region so the program never writes over it.
 
-## Resync
+![Output goes from the program through its pty, the zero server and the zero client to your terminal, byte for byte. The server also keeps its own copy of the tab. Keys go from your terminal straight to the shell's pty.](diagrams/flow.svg)
 
-The server still emulates every tab on toe. When you open a window or switch tabs, it rebuilds the tab in your terminal from that model: history streamed as ordinary lines into native scrollback, soft wraps kept so your terminal can reflow them, then the screen, cursor and modes.
+The client also keeps a copy of what your terminal shows (on [toe](https://github.com/1ay1/toe), the terminal zero emulates), so it always knows where the program left the cursor and where the bar can go.
 
-## Layers
+## Switching tabs and coming back
 
-zero is built in strict layers:
+The server keeps a full copy of every tab's screen and history, also on toe. That copy is what makes the rest possible:
 
-```
- zero   policy: windows, tabs, the bar, the menu
-  │
- maya   the real terminal zero draws on, and the view/layout library
-  │
- jaal   the Elm-style runtime: model, update, Cmd, Sub, event loop
-```
+- **Switching to a tab** adds what you haven't seen of it to your terminal, as ordinary lines in your real scrollback, then its screen.
+- **Coming back** (`zero` after closing the terminal) rebuilds the window in your new terminal the same way.
+- **Previews** in the window list (<kbd>⌃B</kbd> <kbd>s</kbd>) are drawn from it, live.
 
-- **toe** is the terminal zero emulates: the VT parser, the screen model, painting a screen back to bytes, key and mouse encoding.
-- **maya** owns the real terminal: raw mode and restoring it after a crash, placed rows, terminal modes, terminal replies.
-- **jaal** runs the programs. Server and client are both `update(Model&, Msg) → Cmd` programs; effects are typed data a host performs.
-- **zero** is policy only. It never names jaal directly; [tools/hierarchy.sh](https://github.com/1ay1/zero/blob/main/tools/hierarchy.sh) enforces it.
+Long lines stay one line, so your terminal can still reflow them when you resize it.
 
-## Direct input
+## Keys take one hop
 
-For a tab with one pane, the server hands the client the shell's terminal file descriptor. Your keys go straight to the shell: one hop instead of two.
+For a tab with one pane, the server hands the client the shell's terminal. Your keys go straight to the shell, not through the server, so typing in zero is as fast as typing without it.
 
-Order is guaranteed. Direct input is granted only when nothing is queued, it ends before a tab switch or a split, and anything that doesn't fit goes through the server. `ZERO_NO_DIRECT=1` turns it off.
+Order is guaranteed: this is only used when nothing is waiting to be sent, it stops before a tab switch or a split, and anything else goes through the server as usual. `ZERO_NO_DIRECT=1` turns it off.
 
-## Hand-off
+## Upgrading without losing anything
 
-When a new zero meets a server of another version, the server execs the new binary in the same process. Shells are its children, so they stay; their terminals and the socket stay open across the exec. The state moves in a frozen format ([handoff.hpp](https://github.com/1ay1/zero/blob/main/include/zero/server/handoff.hpp)). See [what survives what](survives.md#upgrading).
+When a new version of zero meets an older server, the server replaces itself with the new program in the same process. Your shells are its children, so they keep running, and their terminals and the socket stay open. The windows' state crosses over in a fixed format ([handoff.hpp](https://github.com/1ay1/zero/blob/main/include/zero/server/handoff.hpp)). See [what survives what](survives.md#upgrading).
 
 ## More
 
-- [Architecture](architecture.md): the Elm programs in detail
+- [Architecture](architecture.md): the layers, and the programs inside zero
+- [Performance](performance.md): the numbers, and how to measure them
 - [The inline mouse](inline-mouse.md): sharing the mouse with your terminal

@@ -29,22 +29,50 @@ Inside zero's tabs, `ZERO_WINDOW` holds the window's name.
 
 ## The bar
 
-The bar sits right under your output and pins to the bottom once the screen is full (or set `bar.position` to `bottom`).
+The bar is the last line of zero. It sits right under your output and moves to the bottom row once the screen is full. (Set `bar.position` to `bottom` to keep it there.)
 
-- Tabs are named after what runs in them (`nvim`, `cargo`) or where they are (`api`).
-- A spinner `⠦` turns while output arrives in a tab you're not looking at.
-- ✓ means a command finished while you were elsewhere; ✗ means it failed. They stay until you look.
-- `!` is a bell, `•` is new output.
-- A split tab shows as `zero ⊞3`.
-- Click a tab to switch. Hover for ✕. Click ＋ for a new tab.
-- Drag tabs to reorder. Middle-click closes. Double-click renames.
-- The wheel over the bar flips tabs.
+![The tab bar, labelled: the window chip, your tab, a spinner for output arriving, a check for a finished command, a dot for unseen output, + for a new tab, ⌃B for the menu.](diagrams/bar.svg)
+
+- **Click** a tab to go to it, **drag** it to reorder, **double-click** to rename it, **middle-click** to close it. Hovering a tab shows ✕ in place of its number.
+- The **wheel over the bar** flips through the tabs.
+- **!** means a program rang the bell. A tab split into panes shows `⊞3` after its name.
+- ✓ and ✗ stay until you look at the tab.
+- The bar says `⌃B menu` for a few seconds after you open a window, then just `⌃B`. Hover it to see the word again.
+
+### How tabs are named
+
+You don't have to name tabs. Each one is called, in order of preference:
+
+1. the name you gave it (<kbd>⌃B</kbd> <kbd>,</kbd>), else
+2. the program running in it (`nvim`, `cargo`, `python3`), even one that's printing nothing yet, else
+3. its folder (`api`). If two tabs' folders have the same name, zero adds the parent folder to tell them apart: `a/zero` and `b/zero`.
+
+### On a narrow terminal
+
+When the tabs don't fit, the bar gives up the least useful things first:
+
+1. long names are shortened (`backend-service` becomes `backend…`),
+2. tabs far from yours show only their number (and their ✓ or •),
+3. only then do tabs scroll out of sight, and `‹2` or `3›` says how many are hidden on each side.
+
+Your own tab keeps its name the longest.
+
+## Every key on one screen
+
+<kbd>⌃B</kbd> <kbd>?</kbd> shows every key, grouped into tabs, panes and windows, and what the mouse does. Click any key on it to do that.
 
 ## The windows menu
 
 <kbd>⌃B</kbd> <kbd>s</kbd>, or click the ⚡ window name.
 
-It lists every window and tab. The tab you're on fills the window behind the list, live and at real size. Each row says what the tab last ran and how it went (`◌ cargo build 42s`, `✓ make`, `✗ make deploy`, `▣ nvim`) and its folder.
+It lists every window and tab. The tab you're on fills the window behind the list, live and at real size. Each row says what the tab last ran and how it went, and its folder:
+
+- `◌ cargo build 42s`: still running, for 42 seconds
+- `✓ make`: finished
+- `✗ make deploy`: failed
+- `▣ nvim`: a full-screen program
+
+In the menu:
 
 - Select a **window** and all its tabs show as live cards. Click one to go there.
 - <kbd>␣</kbd> on a tab zooms it across the whole window. <kbd>←</kbd> <kbd>→</kbd> flip, <kbd>↵</kbd> goes there, <kbd>esc</kbd> comes back.

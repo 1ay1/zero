@@ -33,7 +33,7 @@ For WezTerm it's a `user-var-changed` handler in `wezterm.lua`. zero asks the te
 
 ### Other terminals: zero lends the mouse
 
-zero lends the terminal the mouse, so the wheel is native, and takes it back when you're done: a click back into the window, a key, or 1.2 s after you stop scrolling (longer while you keep going).
+When you turn the wheel, zero lends your terminal the mouse, so the scrolling is your terminal's own. zero takes it back when you click in the window, press a key, or stop scrolling for a moment.
 
 Shift+drag is always your terminal's own selection.
 

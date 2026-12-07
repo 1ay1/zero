@@ -163,7 +163,7 @@ h2:hover .anchor, h3:hover .anchor { opacity: 1; }
 .prose li { margin: .3rem 0; }
 .prose li::marker { color: var(--o0); }
 .prose hr { border: 0; border-top: 1px solid var(--s0); margin: 2.5rem 0; }
-.prose img { max-width: 100%; border-radius: var(--r); }
+.prose img { display: block; width: 100%; max-width: 760px; height: auto; margin: 1.4rem 0; border-radius: 12px; }
 .prose blockquote { margin: 1.4rem 0; padding: .7rem 1.1rem; border-left: 3px solid var(--blue); background: color-mix(in srgb, var(--blue) 7%, transparent); border-radius: 0 8px 8px 0; }
 .prose blockquote p { margin: .3rem 0; }
 .code { position: relative; margin: 1.2rem 0; }

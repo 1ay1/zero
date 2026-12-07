@@ -7,21 +7,21 @@ order: 105
 
 # zero's architecture: Elm, on maya, on jaal
 
-## The hierarchy
+This page is for people reading or changing zero's code. To use zero, you don't need any of it.
 
-```
-zero  ──►  maya  ──►  jaal
- app       view +      runtime
-           runtime     (Elm kernel, effects, reactor)
-           façade
-```
+## The layers
 
-zero names **maya** and nothing below it: the runtime comes through
-`<maya/runtime.hpp>` (`maya::Cmd`, `maya::Sub`, `maya::pure_fx`,
-`maya::run_on`, `maya::platform::*`), the build links `maya::runtime`,
-`maya::maya` and `maya::app`. jaal is maya's implementation, never zero's
-dependency. `tools/hierarchy.sh` checks it on every CI run; a `jaal::` or
-`<jaal/...>` in zero's code fails the build.
+![zero holds the policy and uses maya and toe; maya runs on jaal, the runtime that owns the event loop and all concurrency.](diagrams/layers.svg)
+
+- **zero** is policy only: windows, tabs, the bar, the menu, what a key does.
+- **maya** owns the real terminal: raw mode and restoring it after a crash, drawing rows at any position, terminal modes and replies. It is also the view and layout library.
+- **jaal** is the runtime. It runs the event loop, timers, effects and every thread. Server and client are both `update(Model&, Msg) → Cmd` programs, and effects are plain data the runtime carries out.
+- **toe** is the terminal zero emulates: the parser, the screen and its history, painting a screen back to bytes, and key and mouse encoding.
+
+The rules, which CI checks with [tools/hierarchy.sh](https://github.com/1ay1/zero/blob/main/tools/hierarchy.sh):
+
+- zero names **maya** and nothing below it. The runtime comes through `<maya/runtime.hpp>` (`maya::Cmd`, `maya::Sub`, `maya::pure_fx`, `maya::run_on`, `maya::platform::*`), and the build links `maya::runtime`, `maya::maya` and `maya::app`. A `jaal::` or `<jaal/...>` in zero's code fails the build.
+- zero starts **no threads and takes no locks** of its own. Work that must happen off the event loop is a `maya::Cmd::task`, which jaal runs, checks and joins.
 
 ## Everything interactive is an Elm program
 
@@ -32,33 +32,17 @@ dependency. `tools/hierarchy.sh` checks it on every CI run; a `jaal::` or
 | `zero ssh` host picker | maya's terminal host (`maya::run`, inline) | maya |
 | `zero ssh` reconnect screen | maya's terminal host (`maya::run`, inline) | maya |
 
-Each is a Model, a Msg variant, `update` as the only place state changes,
-effects as values (`Cmd`), timers and streams as `Sub`. The client's attach
-is in the loop too: it asks the terminal its questions, and the answers
-arrive as `Stdin`, settled by `update` (`attach_settle`) -- nothing blocks
-before the loop runs.
+Each one has a model, a set of messages, `update` as the only place state changes, effects as values (`Cmd`), and timers and streams as subscriptions (`Sub`). Even the client's start-up is in the loop: it asks the terminal its questions, and the answers arrive as ordinary input, settled by `update` (`attach_settle`). Nothing blocks before the loop runs.
 
-Why the client and server have hosts of their own rather than
-`maya::run`: the client passes a program's output to the terminal byte for
-byte and draws zero's UI at an arbitrary row of a terminal it shares with
-that program, under a scroll region; the server is a daemon with no
-terminal at all. Both run the same jaal kernel through `maya::run_on`.
+Why the client and server have hosts of their own rather than `maya::run`: the client passes a program's output to the terminal byte for byte and draws zero's UI at any row of a terminal it shares with that program, under a scroll region; the server is a daemon with no terminal at all. Both run the same jaal kernel through `maya::run_on`.
 
-What remains outside the loop is one-shot CLI work with no interaction
-(`zero ls`, `zero version`, the ssh copy step) -- plain output, then exit.
+What stays outside the loop is one-shot command-line work with no interaction (`zero list`, `zero version`, the ssh copy step): plain output, then exit.
 
 ## Speed
 
-Measured numbers against a plain shell, tmux and zellij, the method and how
-to run it yourself: [performance](performance.md). From `tests/bench_path.cpp`
-(the hot path alone):
+The measured numbers against a plain shell, tmux and zellij, and how to run them yourself, are on [performance](performance.md). The hot path alone, from `tests/bench_path.cpp`:
 
 - One client `update` for a key: **0.1 µs**; for its echo: **0.34 µs**.
-- Server fold (the tab's emulator): ~300 MB/s; the pass filter ~1.9 GB/s;
-  the client's mirror ~290 MB/s. Throughput is bounded by keeping a full
-  terminal model per tab -- which is what makes reattach, previews, search
-  and reboot recovery possible.
-- A keystroke to a one-pane tab goes client → pty directly (direct input);
-  its echo pty → server → client.
-- Plain output goes to the terminal byte for byte; synchronized-output
-  brackets wrap only frames zero draws into (the bar, the menu).
+- Keeping a tab's copy (toe): about **4 ns a byte**, a single thread. This bounds how fast a huge burst of output goes through zero, and it's what makes reattach, previews, search and reboot recovery possible.
+- A key for a one-pane tab goes client → pty directly; its echo goes pty → server → client.
+- Plain output reaches the terminal byte for byte. Only frames zero draws itself (the bar, the menu) are wrapped in synchronized-output brackets.

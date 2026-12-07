@@ -41,7 +41,7 @@ ssh into a machine that runs zero, and the prefix goes to the inner zero. Its ta
 
 To give the remote end a different prefix: `zero ssh -p a box`.
 
-To run zero inside zero on the same machine on purpose, set `ZERO_NESTED`.
+zero refuses to start inside one of its own tabs on the same machine, since two bars would fight over the same keys. If you really want that, run `ZERO_NESTED=1 zero`.
 
 ## Remote windows in the menu
 

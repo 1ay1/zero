@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 250" width="760" height="250" role="img" aria-labelledby="t d">
+  <title id="t">zero's layers</title>
+  <desc id="d">zero holds the policy: windows, tabs, the bar and the menu. It uses maya, which owns the real terminal and draws views, and toe, the terminal zero emulates. maya runs on jaal, the Elm-style runtime that owns the event loop and all concurrency. zero names only maya, never jaal, and CI checks it.</desc>
+  <defs>
+    <marker id="ah" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0 0L10 5L0 10z" fill="#928374"/>
+    </marker>
+    <style>
+      text { font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, "DejaVu Sans Mono", monospace; fill: #ebdbb2; }
+      .n { font-size: 16px; font-weight: 700; }
+      .d { font-size: 12px; fill: #bdae93; }
+      .s { font-size: 11px; fill: #928374; }
+      .arr { stroke: #928374; stroke-width: 1.4; fill: none; }
+    </style>
+  </defs>
+  <rect width="760" height="250" rx="12" fill="#1d2021"/>
+
+  <rect x="30" y="28" width="480" height="52" rx="8" fill="#3c2a1a" stroke="#fe8019" stroke-width="1.4"/>
+  <text class="n" x="50" y="60" style="fill:#fe8019">zero</text>
+  <text class="d" x="130" y="59">policy: windows, tabs, the bar, the menu</text>
+
+  <rect x="30" y="102" width="480" height="52" rx="8" fill="#282828" stroke="#83a598" stroke-width="1.2"/>
+  <text class="n" x="50" y="134" style="fill:#83a598">maya</text>
+  <text class="d" x="130" y="133">the real terminal, views and layout</text>
+
+  <rect x="30" y="176" width="480" height="52" rx="8" fill="#282828" stroke="#8ec07c" stroke-width="1.2"/>
+  <text class="n" x="50" y="208" style="fill:#8ec07c">jaal</text>
+  <text class="d" x="130" y="207">runtime: update, Cmd, Sub, loop, threads</text>
+
+  <path class="arr" d="M270 80 V98" marker-end="url(#ah)"/>
+  <path class="arr" d="M270 154 V172" marker-end="url(#ah)"/>
+
+  <rect x="544" y="28" width="200" height="52" rx="8" fill="#282828" stroke="#d3869b" stroke-width="1.2"/>
+  <text class="n" x="560" y="52" style="fill:#d3869b">toe</text>
+  <text class="s" x="560" y="70">the terminal zero emulates</text>
+  <path class="arr" d="M510 54 H540" marker-end="url(#ah)"/>
+
+  <text class="s" x="560" y="122">zero names maya only,</text>
+  <text class="s" x="560" y="138">never jaal; threads and</text>
+  <text class="s" x="560" y="154">locks are jaal's alone.</text>
+  <text class="s" x="560" y="178">tools/hierarchy.sh</text>
+  <text class="s" x="560" y="194">checks it on every CI run.</text>
+</svg>

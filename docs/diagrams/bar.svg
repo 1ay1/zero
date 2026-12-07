@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 230" width="760" height="230" role="img" aria-labelledby="t d">
+  <title id="t">zero's tab bar, labelled</title>
+  <desc id="d">The bar reads: the window chip "⚡ work", then tabs: 1 zsh (yours, highlighted), 2 api with a spinner for output arriving, 3 make with a check mark for a command that finished, 4 nvim with a dot for new output; then a plus to open a tab, and ⌃B for the menu.</desc>
+  <style>
+    text { font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, "DejaVu Sans Mono", monospace; }
+    .t { font-size: 14px; fill: #d5c4a1; }
+    .n { font-size: 14px; fill: #928374; font-weight: 700; }
+    .l { font-size: 12px; fill: #bdae93; }
+    .lead { stroke: #665c54; stroke-width: 1.1; fill: none; }
+    .dot { fill: #665c54; }
+  </style>
+  <rect width="760" height="230" rx="12" fill="#1d2021"/>
+  <rect x="20" y="96" width="720" height="30" rx="4" fill="#282828"/>
+
+  <rect x="28" y="100" width="78" height="22" rx="3" fill="#fe8019"/>
+  <text x="36" y="116" style="font-size:14px;fill:#1d2021;font-weight:700">⚡ work</text>
+
+  <rect x="126" y="100" width="66" height="22" rx="3" fill="#504945"/>
+  <text x="134" y="116" style="font-size:14px;fill:#fe8019;font-weight:700">1</text>
+  <text x="150" y="116" style="font-size:14px;fill:#ebdbb2;font-weight:700">zsh</text>
+
+  <text class="n" x="226" y="116">2</text><text class="t" x="242" y="116">api</text>
+  <text x="276" y="116" style="font-size:14px;fill:#8ec07c;font-weight:700">⠦</text>
+
+  <text class="n" x="340" y="116">3</text><text class="t" x="356" y="116">make</text>
+  <text x="400" y="116" style="font-size:14px;fill:#b8bb26;font-weight:700">✓</text>
+
+  <text class="n" x="460" y="116">4</text><text class="t" x="476" y="116">nvim</text>
+  <text x="520" y="116" style="font-size:14px;fill:#fe8019;font-weight:700">•</text>
+
+  <text x="572" y="116" style="font-size:15px;fill:#b8bb26;font-weight:700">+</text>
+
+  <rect x="694" y="100" width="34" height="22" rx="3" fill="#504945"/>
+  <text x="702" y="116" style="font-size:14px;fill:#ebdbb2;font-weight:700">⌃B</text>
+
+  <!-- above: window, spinner, finished -->
+  <path class="lead" d="M67 96 V62"/><circle class="dot" cx="67" cy="62" r="2"/>
+  <text class="l" x="36" y="36">this window;</text>
+  <text class="l" x="36" y="52">click: every window</text>
+
+  <path class="lead" d="M280 96 V62"/><circle class="dot" cx="280" cy="62" r="2"/>
+  <text class="l" x="280" y="52" text-anchor="middle">output arriving</text>
+
+  <path class="lead" d="M404 96 V62"/><circle class="dot" cx="404" cy="62" r="2"/>
+  <text class="l" x="420" y="36" text-anchor="middle">a command finished</text>
+  <text class="l" x="420" y="52" text-anchor="middle">(✗ if it failed)</text>
+
+  <path class="lead" d="M711 96 V62"/><circle class="dot" cx="711" cy="62" r="2"/>
+  <text class="l" x="724" y="36" text-anchor="end">the menu: press ⌃B</text>
+  <text class="l" x="724" y="52" text-anchor="end">for every key, as buttons</text>
+
+  <!-- below: your tab, new output, new tab -->
+  <path class="lead" d="M159 126 V160"/><circle class="dot" cx="159" cy="160" r="2"/>
+  <text class="l" x="36" y="180">your tab · click any tab to go</text>
+  <text class="l" x="36" y="196">there, drag to reorder</text>
+
+  <path class="lead" d="M524 126 V160"/><circle class="dot" cx="524" cy="160" r="2"/>
+  <text class="l" x="474" y="180" text-anchor="middle">new output</text>
+  <text class="l" x="474" y="196" text-anchor="middle">you haven't seen</text>
+
+  <path class="lead" d="M576 126 V160"/><circle class="dot" cx="576" cy="160" r="2"/>
+  <text class="l" x="610" y="180" text-anchor="middle">a new tab</text>
+</svg>

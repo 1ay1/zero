@@ -216,6 +216,8 @@ def make_link(base, slugs):
             if path.startswith("../") or name not in slugs:  # outside docs: on GitHub
                 return f"{REPO}/blob/main/{os.path.normpath(os.path.join('docs', path))}{frag}"
             return url_of(base, name) + frag
+        if path.startswith("diagrams/"):  # docs/diagrams/*.svg: published under /docs/diagrams/
+            return f"{base}docs/{path}{frag}"
         return href
     return link
 
@@ -354,6 +356,8 @@ def main():
                 open(os.path.join(a.out, "casts", f + ".gz"), "wb").write(gzip.compress(src.read(), 9, mtime=0))
     if os.path.isdir(os.path.join(SITE, "demos")):
         shutil.copytree(os.path.join(SITE, "demos"), os.path.join(a.out, "demos"), ignore=shutil.ignore_patterns("*.gif"))
+    if os.path.isdir(os.path.join(DOCS, "diagrams")):
+        shutil.copytree(os.path.join(DOCS, "diagrams"), os.path.join(a.out, "docs", "diagrams"))
     pages = load_docs()
     slugs = {p["slug"] for p in pages}
     link = make_link(base, slugs)

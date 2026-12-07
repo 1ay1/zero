@@ -40,7 +40,7 @@ Or press <kbd>⌃B</kbd> twice to send it to the program.
 
 ## zero inside zero
 
-Over ssh, the prefix goes to the inner zero; press it twice for the outer. To run zero inside zero on the same machine on purpose, set `ZERO_NESTED`.
+Over ssh, the prefix goes to the inner zero; press it twice for the outer. zero refuses to start inside one of its own tabs on the same machine, since two bars would fight over the same keys. If you really want that, run `ZERO_NESTED=1 zero`.
 
 ## Where are the logs?
 

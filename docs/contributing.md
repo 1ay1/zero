@@ -47,7 +47,7 @@ ctest --preset release
 
 ## The layering rule
 
-zero → maya → jaal, strictly. zero is policy and never names jaal. toe is the emulated terminal. See [how it works](how-it-works.md#layers) and [architecture](architecture.md).
+zero → maya → jaal, strictly. zero is policy and never names jaal. toe is the emulated terminal. See [how it works](architecture.md#the-layers) and [architecture](architecture.md).
 
 ## Before a pull request
 

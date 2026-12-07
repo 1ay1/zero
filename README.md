@@ -60,30 +60,20 @@ zero ssh box    # the same, on another machine (zero installs itself there)
 
 ## Fast
 
-Median of five runs on an idle machine ([method](https://1ay1.github.io/zero/docs/performance/), `python3 tools/bench.py 64 --runs=5` to run it yourself):
+Medians of interleaved runs on an idle machine ([method](https://1ay1.github.io/zero/docs/performance/); `python3 tools/bench.py 64 --runs=5` runs it on yours):
 
 | | `cat` 64 MB of build log | bytes to your terminal | keystroke echo |
 |---|---:|---:|---:|
-| plain shell | 0.40 s | 64.6 MB | 44 µs |
-| **zero** | **0.61 s** | **65.9 MB** | **81 µs** |
-| tmux 3.8 | 2.65 s | 74.4 MB | 56 µs |
+| plain shell | 0.40 s | 64.6 MB | 62 µs |
+| **zero** | **0.44 s** | **64.6 MB** | **107 µs** |
+| tmux 3.8 | 2.70 s | 74.4 MB | 109 µs |
 | zellij 0.46 | 0.54 s | 0.4 MB | 287 µs |
 
-zero is 4× faster than tmux at moving output and 3.5× faster than zellij at answering a key. zellij finishes the `cat` first by sending your terminal only the last screens of it; zero sends every line, into your scrollback. tmux is ahead on echo by a few tens of microseconds; [where the time goes](https://1ay1.github.io/zero/docs/performance/#where-the-time-goes).
+zero moves output 6× faster than tmux, within about 10% of a plain shell, and answers a key as fast as tmux. zellij seems close on the `cat` only because it sends your terminal just the last screens of it; zero sends every line, into your scrollback. [Where the time goes](https://1ay1.github.io/zero/docs/performance/#where-the-time-goes).
 
 ## How it works
 
-```
- your terminal ◀── output, verbatim ──┐
-   (scrollback, search,               │
-    selection, images)          zero client ──── tab bar, menus,
-        │ keys                        │          drawn between the program's bytes
-        └──────────────▶──────────────┤
-                                      │ unix socket
-                                 zero server ──── every tab's screen and history
-                                      │
-                                  your shells
-```
+<p align="center"><img src="docs/diagrams/flow.svg" alt="Output goes from your shell through its pty, the zero server and the zero client to your terminal, byte for byte; the server keeps a copy of the tab; keys go straight to the shell's pty" width="760"></p>
 
 The client mirrors your terminal in a real terminal emulator ([toe](https://github.com/1ay1/toe)), so after drawing its bar it can put the cursor, colours and modes back exactly where your program left them. Everything you see of zero itself is laid out with [maya](https://github.com/1ay1/maya), on an Elm-style runtime ([jaal](https://github.com/agentty-org/jaal)): **zero → maya → jaal**, strictly. More in [how it works](https://1ay1.github.io/zero/docs/how-it-works/) and [architecture](docs/architecture.md).
 

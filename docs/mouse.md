@@ -36,7 +36,7 @@ When zero holds the mouse:
 - alt+drag selects a block
 - shift+click extends a selection; shift+arrows move its ends, <kbd>↵</kbd> copies
 
-It copies with OSC 52, so it reaches your clipboard over ssh too. A plain click is a click, never a one-character copy. A selection stays on its text as output scrolls it up, and ends when that text changes.
+It copies through your terminal (the OSC 52 escape code), so the text reaches your clipboard even over ssh. A plain click is a click, never a one-character copy. A selection stays on its text as output scrolls it up, and ends when that text changes.
 
 Middle-click pastes what zero copied, bracketed when the program wants it.
 
@@ -44,11 +44,11 @@ To use your terminal's own selection instead, hold Shift while you drag.
 
 ## Links
 
-An OSC 8 hyperlink or a URL in the text underlines under the pointer, in scrollback too. Ctrl+click opens it with `xdg-open` (`open` on macOS), or whatever `ZERO_OPENER` names. Over ssh it's copied instead. Only web, file and mail links are opened.
+A link (a URL in the text, or a link a program printed) underlines under the pointer, in scrollback too. Ctrl+click opens it with `xdg-open` (`open` on macOS), or whatever `ZERO_OPENER` names. Over ssh it's copied instead. Only web, file and mail links are opened.
 
 ## The pointer
 
-The pointer changes shape: an I-beam over text, a hand over links and the bar, a grabbing hand while you drag a tab. This needs OSC 22 (kitty, foot, Ghostty, WezTerm, xterm).
+The pointer changes shape: an I-beam over text, a hand over links and the bar, a grabbing hand while you drag a tab. Terminals that let programs set the pointer shape do this: kitty, foot, Ghostty, WezTerm and xterm.
 
 ## The wheel
 

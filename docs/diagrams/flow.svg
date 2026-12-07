@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 270" width="760" height="270" role="img" aria-labelledby="t d">
+  <title id="t">The path of output and keys through zero</title>
+  <desc id="d">Output goes from the program through its pty to the zero server, to the zero client, to your terminal, byte for byte. The server also folds it into its own copy of the tab (toe), for previews, reattach and search. The client draws the tab bar between the program's bytes. Your keys go from your terminal straight to the shell's pty, one hop.</desc>
+  <defs>
+    <marker id="out" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0 0L10 5L0 10z" fill="#8ec07c"/>
+    </marker>
+    <marker id="key" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0 0L10 5L0 10z" fill="#fe8019"/>
+    </marker>
+    <style>
+      text { font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, "DejaVu Sans Mono", monospace; fill: #ebdbb2; }
+      .h { font-size: 13px; font-weight: 700; }
+      .s { font-size: 11px; fill: #a89984; }
+      .o { font-size: 12px; fill: #8ec07c; }
+      .kk { font-size: 12px; fill: #fe8019; }
+      .box { fill: #282828; stroke: #504945; stroke-width: 1.2; }
+      .out { stroke: #8ec07c; stroke-width: 1.8; fill: none; }
+      .keys { stroke: #fe8019; stroke-width: 1.6; fill: none; stroke-dasharray: 6 5; }
+      .side { stroke: #665c54; stroke-width: 1.2; fill: none; }
+    </style>
+  </defs>
+  <rect width="760" height="270" rx="12" fill="#1d2021"/>
+
+  <text class="o" x="545" y="40" text-anchor="middle">output, byte for byte</text>
+
+  <rect class="box" x="20" y="56" width="120" height="56" rx="8"/>
+  <text class="h" x="80" y="80" text-anchor="middle">your shell</text>
+  <text class="s" x="80" y="98" text-anchor="middle">or a program</text>
+
+  <rect class="box" x="170" y="56" width="120" height="56" rx="8"/>
+  <text class="h" x="230" y="89" text-anchor="middle">pty</text>
+
+  <rect x="320" y="56" width="120" height="56" rx="8" fill="#282828" stroke="#fe8019" stroke-width="1.4"/>
+  <text class="h" x="380" y="80" text-anchor="middle">zero</text>
+  <text class="h" x="380" y="98" text-anchor="middle">server</text>
+
+  <rect x="470" y="56" width="120" height="56" rx="8" fill="#282828" stroke="#fe8019" stroke-width="1.4"/>
+  <text class="h" x="530" y="80" text-anchor="middle">zero</text>
+  <text class="h" x="530" y="98" text-anchor="middle">client</text>
+
+  <rect x="620" y="56" width="120" height="56" rx="8" fill="#32302f" stroke="#8ec07c" stroke-width="1.4"/>
+  <text class="h" x="680" y="80" text-anchor="middle">your</text>
+  <text class="h" x="680" y="98" text-anchor="middle">terminal</text>
+
+  <path class="out" d="M140 84 H166" marker-end="url(#out)"/>
+  <path class="out" d="M290 84 H316" marker-end="url(#out)"/>
+  <path class="out" d="M440 84 H466" marker-end="url(#out)"/>
+  <path class="out" d="M590 84 H616" marker-end="url(#out)"/>
+
+  <!-- the server's copy -->
+  <path class="side" d="M380 112 V140"/>
+  <rect class="box" x="270" y="140" width="220" height="44" rx="6"/>
+  <text class="h" x="380" y="159" text-anchor="middle">the tab's copy</text>
+  <text class="s" x="380" y="175" text-anchor="middle">previews · reattach · search</text>
+
+  <text class="s" x="530" y="132" text-anchor="middle">+ the tab bar,</text>
+  <text class="s" x="530" y="146" text-anchor="middle">drawn in between</text>
+
+  <text class="s" x="680" y="132" text-anchor="middle">its own scrollback,</text>
+  <text class="s" x="680" y="146" text-anchor="middle">search, selection</text>
+
+  <!-- keys -->
+  <path class="keys" d="M680 160 V220 H230 V116" marker-end="url(#key)"/>
+  <text class="kk" x="455" y="244" text-anchor="middle">your keys, straight to the shell's pty: one hop</text>
+</svg>
