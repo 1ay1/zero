@@ -158,8 +158,8 @@ jobs:
   # The Nix flake (flake.nix: the release binary), built and run on NixOS.
   nix:
     runs-on: ubuntu-latest
-    container: nixos/nix:latest
     steps:
       - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@v31
       - name: nix run
-        run: nix --extra-experimental-features 'nix-command flakes' run . -- version
+        run: nix run . -- version
