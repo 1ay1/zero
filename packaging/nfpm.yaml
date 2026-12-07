@@ -1,0 +1,40 @@
+# nfpm: zero's release binary as a native package for every major distro.
+#
+#   cp zero-linux-x86_64 dist/zero
+#   VERSION=0.4.3 ARCH=amd64 nfpm pkg -f packaging/nfpm.yaml -p deb
+#
+# One static binary, so one recipe: .deb (Debian, Ubuntu, Mint, Pop!_OS),
+# .rpm (Fedora, RHEL, Rocky, Alma, openSUSE), .apk (Alpine) and an Arch
+# package. CI (.github/workflows/ci.yml, release) builds all four for
+# x86_64 and aarch64 and attaches them to the GitHub release.
+name: zero-term
+version: ${VERSION}
+release: 1
+arch: ${ARCH}
+platform: linux
+section: utils
+priority: optional
+maintainer: Ayush Bhat <tfeayush@gmail.com>
+vendor: zero
+homepage: https://1ay1.github.io/zero/
+license: MIT
+description: |
+  Terminal tabs that survive, with your terminal's own scrollback.
+  zero gives your terminal tabs, like a browser's, and keeps them running
+  when you close it. Unlike tmux it doesn't repaint your programs into a box:
+  their output goes straight to your terminal, so scrolling, search,
+  selection, links and images stay your terminal's own.
+# the unrelated "zero" coding agent installs /usr/bin/zero too
+conflicts:
+  - zero
+  - zero-bin
+contents:
+  - src: dist/zero          # (the binary to package: copied here first)
+    dst: /usr/bin/zero
+    file_info: { mode: 0755 }
+  - src: LICENSE
+    dst: /usr/share/licenses/zero-term/LICENSE
+    file_info: { mode: 0644 }
+  - src: README.md
+    dst: /usr/share/doc/zero-term/README.md
+    file_info: { mode: 0644 }

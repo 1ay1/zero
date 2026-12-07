@@ -24,15 +24,40 @@ Make sure the directory is on your `PATH`.
 
 Other machines don't need this: `zero ssh host` copies zero over for you. See [ssh](ssh.md).
 
-## Arch Linux
+## With your package manager
 
-zero is on the AUR as `zero-term-bin`, the same release binary, managed by pacman:
+Every release has native packages for x86_64 and aarch64 on its [release page](https://github.com/1ay1/zero/releases/latest). They hold the same static binary, so pick the one your system uses. Each is installed and run on that distro in CI before it's published.
+
+**Debian, Ubuntu, Mint, Pop!\_OS**: download the `.deb`, then
+
+```sh
+sudo apt install ./zero-term_*_amd64.deb
+```
+
+**Fedora, RHEL, Rocky, Alma**: download the `.rpm`, then
+
+```sh
+sudo dnf install ./zero-term-*.x86_64.rpm
+```
+
+**openSUSE**: `sudo zypper install --allow-unsigned-rpm ./zero-term-*.x86_64.rpm`
+
+**Alpine**: `sudo apk add --allow-untrusted ./zero-term_*_x86_64.apk`
+
+**Arch Linux**: from the AUR, which also keeps it updated:
 
 ```sh
 yay -S zero-term-bin      # or paru, or any AUR helper
 ```
 
-(The AUR packages called `zero` and `zero-bin` are a different program, so `zero-term-bin` replaces them if you have one installed.)
+**NixOS, or Nix anywhere**:
+
+```sh
+nix run github:1ay1/zero               # try it
+nix profile install github:1ay1/zero   # install it
+```
+
+On aarch64, take the `arm64` / `aarch64` file instead. The packages are named `zero-term`, because `zero` is taken by an unrelated program in some repositories; the command is still `zero`.
 
 ## Check it works
 
@@ -42,7 +67,7 @@ zero version
 
 ## Update
 
-Run the same line again (or let your AUR helper update `zero-term-bin`). Your windows keep running through the update: the running server swaps itself for the new version, keeping your shells and the programs in them, and your terminals reconnect to the window and tab they showed. See [what survives what](survives.md#upgrading).
+Run the same line again (or update with your package manager). Your windows keep running through the update: the running server swaps itself for the new version, keeping your shells and the programs in them, and your terminals reconnect to the window and tab they showed. See [what survives what](survives.md#upgrading).
 
 > **Note** A server older than 0.4 can't hand over, and says so. Then `zero kill-server` (it closes your windows) and start again.
 

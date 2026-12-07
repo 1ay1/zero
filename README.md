@@ -26,7 +26,7 @@ That last line is zero. Everything above it is your shell, in your terminal's sc
 curl -fsSL https://raw.githubusercontent.com/1ay1/zero/main/install.sh | sh
 ```
 
-One static binary for Linux (x86_64, aarch64) in `~/.local/bin`. No root, nothing else. The same line updates it, and **updating keeps your windows and the programs in them running**. On Arch: `yay -S zero-term-bin`. macOS builds from source: [install](https://1ay1.github.io/zero/docs/install/).
+One static binary for Linux (x86_64, aarch64) in `~/.local/bin`. No root, nothing else. The same line updates it, and **updating keeps your windows and the programs in them running**. Packages for Debian/Ubuntu, Fedora/RHEL, openSUSE, Alpine, Arch (`yay -S zero-term-bin`) and Nix (`nix run github:1ay1/zero`): [install](https://1ay1.github.io/zero/docs/install/#with-your-package-manager). macOS builds from source: [install](https://1ay1.github.io/zero/docs/install/).
 
 ```sh
 zero            # a window here: the one you left, or a new one

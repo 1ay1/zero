@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.28)
-project(zero VERSION 0.4.2 LANGUAGES C CXX)
+project(zero VERSION 0.4.3 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 26)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -21,6 +21,14 @@ endif()
 
 option(ZERO_BUILD_TESTS "Build zero's tests" ${PROJECT_IS_TOP_LEVEL})
 option(ZERO_STATIC "Link a fully static binary (for copying to remote hosts)" OFF)
+
+# A static build is the one that ships (releases, packages, `zero ssh` copies
+# it to other machines): it must run on any CPU of its architecture, so no
+# -march=native in maya. (v0.4.2 had it: the build machine's AVX-512 in
+# memcpy, SIGILL on CPUs without it.) A local build keeps the tuning.
+if(ZERO_STATIC)
+    set(MAYA_NATIVE_TUNING OFF CACHE BOOL "" FORCE)
+endif()
 
 # ── dependencies (vendored as submodules) ─────────────────────────────────
 set(TOE_BUILD_TESTS OFF CACHE BOOL "" FORCE)

@@ -96,12 +96,70 @@ jobs:
           git config --global --add safe.directory '*'
           cmake -S . -B out -G Ninja -DCMAKE_BUILD_TYPE=Release -DZERO_STATIC=ON -DZERO_BUILD_TESTS=OFF
           cmake --build out -j"$(nproc)" --target zero
+          # a release runs on any CPU of its arch: nothing tuned to the build machine
+          if grep -q -- '-march=native' out/build.ninja; then echo 'release built with -march=native' >&2; exit 1; fi
           strip out/zero
           ./out/zero version
           cp out/zero zero-linux-${{ matrix.arch }}
           sha256sum zero-linux-${{ matrix.arch }} > zero-linux-${{ matrix.arch }}.sha256
+      - name: packages (deb, rpm, apk, arch)
+        run: |
+          v=${GITHUB_REF_NAME#v}
+          case ${{ matrix.arch }} in x86_64) a=amd64; n=x86_64 ;; aarch64) a=arm64; n=arm64 ;; esac
+          curl -fsSL https://github.com/goreleaser/nfpm/releases/download/v2.43.0/nfpm_2.43.0_Linux_$n.tar.gz | tar xz nfpm
+          mkdir -p dist pkgs && cp zero-linux-${{ matrix.arch }} dist/zero
+          for f in deb rpm apk archlinux; do VERSION=$v ARCH=$a ./nfpm pkg -f packaging/nfpm.yaml -p $f -t pkgs/; done
+          (cd pkgs && sha256sum * > SHA256SUMS-${{ matrix.arch }})
+          ls -l pkgs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pkgs-${{ matrix.arch }}
+          path: pkgs/
       - uses: softprops/action-gh-release@v2
         with:
           files: |
             zero-linux-${{ matrix.arch }}
             zero-linux-${{ matrix.arch }}.sha256
+            pkgs/*
+
+  # Every package, installed with its distro's own tool in that distro, and run:
+  # the version, then a server, a window and its tab (a pty, a shell found
+  # without $SHELL), as a first `zero` would.
+  packages:
+    needs: release
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { distro: 'debian:stable',        install: 'apt-get update -qq && apt-get install -y -qq ./pkgs/*.deb' }
+          - { distro: 'ubuntu:latest',        install: 'apt-get update -qq && apt-get install -y -qq ./pkgs/*.deb' }
+          - { distro: 'fedora:latest',        install: 'dnf install -y -q ./pkgs/*.rpm' }
+          - { distro: 'rockylinux:9',         install: 'dnf install -y -q ./pkgs/*.rpm' }
+          - { distro: 'opensuse/tumbleweed',  install: 'zypper --non-interactive install --allow-unsigned-rpm ./pkgs/*.rpm' }
+          - { distro: 'alpine:latest',        install: 'apk add --allow-untrusted ./pkgs/*.apk' }
+          - { distro: 'archlinux:latest',     install: 'pacman -U --noconfirm ./pkgs/*.pkg.tar.zst' }
+    runs-on: ubuntu-latest
+    container: ${{ matrix.distro }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: pkgs-x86_64, path: pkgs }
+      - name: install
+        run: ${{ matrix.install }}
+      - name: run
+        run: |
+          zero version
+          export HOME=$(mktemp -d) ZERO_SOCKET=/tmp/zero-ci.sock ZERO_STATE=
+          unset SHELL
+          zero new -d ci
+          zero list | tee /tmp/list
+          grep -q ci /tmp/list
+          zero kill-server
+
+  # The Nix flake (flake.nix: the release binary), built and run on NixOS.
+  nix:
+    runs-on: ubuntu-latest
+    container: nixos/nix:latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: nix run
+        run: nix --extra-experimental-features 'nix-command flakes' run . -- version
