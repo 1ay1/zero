@@ -24,6 +24,16 @@ Make sure the directory is on your `PATH`.
 
 Other machines don't need this: `zero ssh host` copies zero over for you. See [ssh](ssh.md).
 
+## Arch Linux
+
+zero is on the AUR as `zero-term-bin`, the same release binary, managed by pacman:
+
+```sh
+yay -S zero-term-bin      # or paru, or any AUR helper
+```
+
+(The AUR packages called `zero` and `zero-bin` are a different program, so `zero-term-bin` replaces them if you have one installed.)
+
 ## Check it works
 
 ```sh
@@ -32,7 +42,7 @@ zero version
 
 ## Update
 
-Run the same line again. Your windows keep running through the update: the running server swaps itself for the new version, keeping your shells and the programs in them, and your terminals reconnect to the window and tab they showed. See [what survives what](survives.md#upgrading).
+Run the same line again (or let your AUR helper update `zero-term-bin`). Your windows keep running through the update: the running server swaps itself for the new version, keeping your shells and the programs in them, and your terminals reconnect to the window and tab they showed. See [what survives what](survives.md#upgrading).
 
 > **Note** A server older than 0.4 can't hand over, and says so. Then `zero kill-server` (it closes your windows) and start again.
 
