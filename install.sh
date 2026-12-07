@@ -1,6 +1,6 @@
 #!/bin/sh
 # zero: install the latest release into ~/.local/bin (no root, no compiler).
-# Linux (x86_64, aarch64) and macOS (Apple Silicon, Intel).
+# Linux (x86_64, aarch64) and macOS (Apple Silicon, Intel). Windows: install.ps1.
 #
 #   curl -fsSL https://raw.githubusercontent.com/1ay1/zero/main/install.sh | sh
 #
@@ -14,6 +14,8 @@ version=${ZERO_VERSION:-latest}
 case "$(uname -s)" in
     Linux) os=linux ;;
     Darwin) os=macos ;;
+    MINGW* | MSYS* | CYGWIN*)
+        echo "zero: on Windows, in PowerShell: irm https://raw.githubusercontent.com/$repo/main/install.ps1 | iex" >&2; exit 1 ;;
     *) echo "zero: no prebuilt binary for $(uname -s); build from source: https://github.com/$repo" >&2; exit 1 ;;
 esac
 case "$(uname -m)" in

@@ -11,7 +11,15 @@ order: 10
 curl -fsSL https://raw.githubusercontent.com/1ay1/zero/main/install.sh | sh
 ```
 
-That puts one binary in `~/.local/bin/zero`. No root, nothing else to install. Prebuilt binaries exist for Linux (x86_64, aarch64) and macOS 15 or later (Apple Silicon, Intel).
+That puts one binary in `~/.local/bin/zero`. No root, nothing else to install. Prebuilt binaries exist for Linux (x86_64, aarch64), macOS 15 or later (Apple Silicon, Intel) and Windows 10 1809 or later (x86_64).
+
+**Windows**, in PowerShell (no admin):
+
+```powershell
+irm https://raw.githubusercontent.com/1ay1/zero/main/install.ps1 | iex
+```
+
+That puts `zero.exe` in `%LOCALAPPDATA%\Programs\zero` and adds it to your `PATH`; `$env:ZERO_VERSION` and `$env:ZERO_BIN` work as below. See [zero on Windows](windows.md).
 
 Two environment variables change what the script does:
 
@@ -116,3 +124,10 @@ rm -r ~/.config/zero ~/.local/state/zero
 ```
 
 `~/.config/zero` holds your settings; `~/.local/state/zero` holds saved windows.
+
+On Windows:
+
+```powershell
+zero kill-server
+Remove-Item -Recurse "$env:LOCALAPPDATA\Programs\zero", "$env:APPDATA\zero", "$env:LOCALAPPDATA\zero"
+```

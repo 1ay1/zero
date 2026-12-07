@@ -3,7 +3,8 @@ name: ci
 # zero needs GCC >= 16 (C++26 reflection). Arch ships it, so everything
 # builds in an Arch container: tests on every push, and on a tag, static
 # binaries for x86_64 and aarch64 attached to the GitHub release (what
-# install.sh and `zero ssh` hand out).
+# install.sh and `zero ssh` hand out). macOS builds with Homebrew's GCC and
+# Windows with MSYS2's (UCRT64), each tested on its own runner.
 
 on:
   push:
@@ -78,6 +79,67 @@ jobs:
         run: cd "$RUNNER_TEMP" && "$GITHUB_WORKSPACE"/build/tests/zero_e2e
       - name: smoke (the real binary in a pty)
         run: python3 tools/smoke.py build/zero
+
+  windows:
+    # zero on Windows, natively: MSYS2's UCRT64 GCC (16+), jaal's ConPTY pty
+    # and AF_UNIX sockets, the console as maya's shared terminal. The smoke
+    # test runs the real zero.exe in a pseudo-console: a command typed in
+    # runs in its shell, ^B d detaches, reattaching finds it all. On a tag,
+    # the static zero.exe goes on the release.
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            git zip
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+      - uses: actions/checkout@v4
+        with: { submodules: recursive }
+      - name: zero -> maya -> jaal
+        run: sh tools/hierarchy.sh
+      - name: build
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DZERO_BUILD_TESTS=ON
+          cmake --build build -j"$(nproc)" --target zero zero_tests zero_smoke
+      - name: unit tests
+        run: ./build/tests/zero_tests.exe
+      - name: the manual's reference is the program's
+        run: |
+          ./build/zero.exe reference | tr -d '\r' > /tmp/reference.md
+          diff -u docs/reference.md /tmp/reference.md
+      - name: end to end (zero.exe in a pseudo-console)
+        run: |
+          export ZERO_SOCKET="$(cygpath -w "$RUNNER_TEMP")\\zero-ci\\s.sock" ZERO_STATE=
+          mkdir -p "$RUNNER_TEMP/zero-ci"
+          ./build/tests/zero_smoke.exe ./build/zero.exe
+      - name: release build
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          cmake -S . -B out -G Ninja -DCMAKE_BUILD_TYPE=Release -DZERO_STATIC=ON -DZERO_BUILD_TESTS=OFF -DMAYA_NATIVE_TUNING=OFF
+          cmake --build out -j"$(nproc)" --target zero
+          if grep -q -- '-march=native' out/build.ninja; then echo 'release built with -march=native' >&2; exit 1; fi
+          strip out/zero.exe
+          # nothing from MSYS2: only Windows' own DLLs
+          if objdump -p out/zero.exe | grep -i 'DLL Name' | grep -iv -e kernel32 -e user32 -e advapi32 -e ws2_32 -e shell32 -e ole32 -e winmm -e ntdll -e api-ms-win -e ucrtbase -e msvcrt -e gdi32 -e dwmapi -e d3d -e dxgi -e imm32 -e bcrypt -e shlwapi -e combase -e version -e uuid -e dbghelp; then
+            echo 'links a DLL Windows does not ship' >&2; exit 1
+          fi
+          ./out/zero.exe version
+          cp out/zero.exe zero.exe
+          zip -9 zero-windows-x86_64.zip zero.exe
+          sha256sum zero-windows-x86_64.zip > zero-windows-x86_64.zip.sha256
+      - uses: softprops/action-gh-release@v2
+        if: startsWith(github.ref, 'refs/tags/v')
+        with:
+          files: |
+            zero-windows-x86_64.zip
+            zero-windows-x86_64.zip.sha256
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')

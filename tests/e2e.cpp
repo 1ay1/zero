@@ -8,6 +8,7 @@
 // Isolated: its own socket in a temp dir, /bin/sh with a fixed prompt. Never
 // touches the user's windows. Every wait is bounded.
 
+#include <cerrno>
 #include <chrono>
 #include <csignal>
 #include <cstdio>
@@ -26,6 +27,9 @@
 #if defined(__APPLE__)
 #include <libproc.h>     // proc_listallpids
 #include <sys/sysctl.h>  // KERN_PROCARGS2: a process's argv and environment
+#include <util.h>        // forkpty
+#else
+#include <pty.h>         // forkpty
 #endif
 
 #include <toe/term/paint.hpp>
@@ -38,6 +42,43 @@ using namespace std::chrono;
 using namespace zero;
 
 namespace {
+
+// (the suite drives ptys itself, POSIX: its own small owner and writer)
+class Fd {
+public:
+    Fd() = default;
+    explicit Fd(int fd) noexcept : fd_{fd} {}
+    Fd(Fd&& o) noexcept : fd_{std::exchange(o.fd_, -1)} {}
+    Fd& operator=(Fd&& o) noexcept {
+        if (this != &o) reset(std::exchange(o.fd_, -1));
+        return *this;
+    }
+    Fd(const Fd&) = delete;
+    Fd& operator=(const Fd&) = delete;
+    ~Fd() { reset(); }
+    [[nodiscard]] int get() const noexcept { return fd_; }
+    [[nodiscard]] explicit operator bool() const noexcept { return fd_ >= 0; }
+    void reset(int fd = -1) noexcept {
+        if (fd_ >= 0 && fd_ != fd) ::close(fd_);
+        fd_ = fd;
+    }
+private:
+    int fd_ = -1;
+};
+
+void write_all(int fd, const char* p, std::size_t n) {
+    while (n > 0) {
+        const ssize_t w = ::write(fd, p, n);
+        if (w > 0) { p += w; n -= static_cast<std::size_t>(w); continue; }
+        if (w < 0 && errno == EINTR) continue;
+        if (w < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+            pollfd pf{fd, POLLOUT, 0};
+            if (::poll(&pf, 1, 5000) <= 0) return;
+            continue;
+        }
+        return;
+    }
+}
 
 int failures = 0;
 std::string sock_dir;
@@ -76,17 +117,29 @@ public:
                      return c;
                  }(),
                  toe::Extent{cols, rows}} {
-        sys::SpawnSpec spec;
-        spec.argv = std::move(argv);
-        spec.size = {static_cast<std::uint16_t>(cols), static_cast<std::uint16_t>(rows)};
-        spec.env = base_env();
-        auto s = sys::spawn_pty(spec);
-        if (!s) {
-            std::fprintf(stderr, "spawn: %s\n", s.error().c_str());
+        std::vector<std::string> args = std::move(argv);
+        const std::vector<std::string> env = base_env();
+        winsize ws{};
+        ws.ws_col = static_cast<unsigned short>(cols);
+        ws.ws_row = static_cast<unsigned short>(rows);
+        std::vector<char*> cargv;
+        for (auto& a : args) cargv.push_back(a.data());
+        cargv.push_back(nullptr);
+        int master = -1;
+        const pid_t pid = ::forkpty(&master, nullptr, nullptr, &ws);
+        if (pid < 0) {
+            std::perror("forkpty");
             std::exit(2);
         }
-        fd_ = std::move(s->master);
-        pid_ = s->pid;
+        if (pid == 0) {
+            for (const auto& kv : env) ::putenv(const_cast<char*>(kv.c_str()));
+            ::execvp(cargv[0], cargv.data());
+            ::_exit(127);
+        }
+        ::fcntl(master, F_SETFL, ::fcntl(master, F_GETFL) | O_NONBLOCK);
+        ::fcntl(master, F_SETFD, FD_CLOEXEC);
+        fd_ = Fd{master};
+        pid_ = pid;
     }
     ~Term() {
         if (pid_ > 0) {
@@ -99,7 +152,7 @@ public:
         }
     }
 
-    void type(std::string_view s) { sys::write_all(fd_.get(), s.data(), s.size()); }
+    void type(std::string_view s) { write_all(fd_.get(), s.data(), s.size()); }
 
     /// Pump output until `pred` holds or `ms` pass. Returns pred().
     template <class F>

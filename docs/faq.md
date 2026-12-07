@@ -44,7 +44,7 @@ Over ssh, the prefix goes to the inner zero; press it twice for the outer. zero 
 
 ## Where are the logs?
 
-Next to the socket: `$XDG_RUNTIME_DIR/zero/default.sock.log`.
+Next to the socket: `$XDG_RUNTIME_DIR/zero/default.sock.log` (`%LOCALAPPDATA%\Temp\zero\default.sock.log` on Windows).
 
 ## My terminal looks wrong
 
@@ -66,3 +66,7 @@ Yes. Each `ZERO_SOCKET` path is its own server.
 ```sh
 ZERO_SOCKET=/tmp/other.sock zero
 ```
+
+## Does it work on Windows?
+
+Yes, natively: no WSL or Cygwin. Each tab is a ConPTY, so PowerShell, cmd, Git Bash and WSL all run in tabs, and they keep running when you close Windows Terminal. See [zero on Windows](windows.md).

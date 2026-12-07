@@ -12,7 +12,9 @@
     <dt>install</dt>
     <dd class="home-install">
       <div class="copyrow"><span class="copyrow-caret" aria-hidden="true">$</span><code id="install-line">curl -fsSL https://raw.githubusercontent.com/1ay1/zero/main/install.sh <span class="nobr">| sh</span></code><button class="copy" data-copy="#install-line" aria-label="Copy the install line">copy</button></div>
-      <span class="install-meta">Linux x86_64 &amp; aarch64 · one static binary, no root · <a href="{{base}}docs/install/#macos">macOS from source</a> · the same line updates it, and your windows keep running</span>
+      <span class="install-meta">Linux x86_64 &amp; aarch64 · macOS · one static binary, no root · the same line updates it, and your windows keep running</span>
+      <div class="copyrow"><span class="copyrow-caret" aria-hidden="true">PS&gt;</span><code id="install-line-win">irm https://raw.githubusercontent.com/1ay1/zero/main/install.ps1 <span class="nobr">| iex</span></code><button class="copy" data-copy="#install-line-win" aria-label="Copy the Windows install line">copy</button></div>
+      <span class="install-meta"><b>Windows, natively</b> · ConPTY tabs for PowerShell, cmd, Git Bash and WSL · no WSL needed for zero itself · <a href="{{base}}docs/windows/">zero on Windows</a></span>
     </dd>
   </dl>
 </section>
@@ -29,13 +31,14 @@
     <dt>survives</dt><dd>closing the terminal, a dropped ssh, even upgrading zero: <code class="c-cmd">zero</code> brings it all back</dd>
     <dt>keys</dt><dd><kbd>^B</kbd> alone shows every key on the bar; <kbd>^B</kbd> <kbd>c</kbd> new tab, <kbd>^B</kbd> <kbd>s</kbd> every window, <kbd>^B</kbd> <kbd>|</kbd> split</dd>
     <dt>remote</dt><dd><code class="c-cmd">zero ssh box</code>: the same, on another machine; zero installs itself there</dd>
+    <dt>windows</dt><dd>a native multiplexer for Windows: tabs are ConPTYs, they outlive Windows Terminal, and they come back after a reboot</dd>
     <dt>setup</dt><dd>none; every setting is in a menu, saved to <code class="c-path">~/.config/zero/zero.vibe</code></dd>
     <dt>tmux-like</dt><dd>settings → mode → fullscreen, and leaving gives your terminal back exactly as it was</dd>
   </dl>
 </section>
 
 <nav class="home-links" aria-label="More">
-  <a href="{{base}}docs/">docs</a><a href="{{base}}docs/quick-start/">quick start</a><a href="{{base}}docs/reference/">keys &amp; commands</a><a href="{{base}}docs/compare/">compare</a><a href="{{base}}docs/how-it-works/">how it works</a><a href="https://github.com/1ay1/zero">github</a><a href="https://github.com/1ay1/zero/releases">releases</a>
+  <a href="{{base}}docs/">docs</a><a href="{{base}}docs/quick-start/">quick start</a><a href="{{base}}docs/windows/">windows</a><a href="{{base}}docs/reference/">keys &amp; commands</a><a href="{{base}}docs/compare/">compare</a><a href="{{base}}docs/how-it-works/">how it works</a><a href="https://github.com/1ay1/zero">github</a><a href="https://github.com/1ay1/zero/releases">releases</a>
   <span class="home-license">MIT · the demos are the real zero, recorded as <a href="https://github.com/1ay1/maya">maya</a> cell frames and replayed here as text</span>
 </nav>
 </div>

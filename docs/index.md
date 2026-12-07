@@ -14,9 +14,16 @@ curl -fsSL https://raw.githubusercontent.com/1ay1/zero/main/install.sh | sh
 zero
 ```
 
+On Windows (natively: ConPTY, no WSL), in PowerShell:
+
+```powershell
+irm https://raw.githubusercontent.com/1ay1/zero/main/install.ps1 | iex
+```
+
 ## Start
 
 - [Install](install.md): one line, updating, building, removing
+- [Windows](windows.md): zero on Windows, natively
 - [Quick start](quick-start.md): the first five minutes
 
 ## Guide

@@ -18,6 +18,7 @@ All four keep programs running after you close the terminal. They differ in what
 | Upgrade keeps running programs | yes | no | no | no |
 | Config reloads live on save | yes | no, `source-file` | yes | no |
 | Installs itself on an ssh host | `zero ssh` | no | no | no |
+| Runs natively on Windows | yes (ConPTY: PowerShell, cmd, WSL...) | no (WSL, Cygwin or MSYS2) | no | no (Cygwin) |
 | `cat` of 64 MB ([measured](performance.md)) | 0.44 s, all of it to your terminal | 2.70 s | 0.54 s, 0.4 MB of it to your terminal | not measured |
 | Keystroke echo, median ([measured](performance.md)) | 107 µs | 109 µs | 287 µs | not measured |
 
@@ -36,5 +37,6 @@ The tmux, zellij and screen columns are from their default behaviour as widely d
 ## What zero doesn't do
 
 - Running programs don't survive a reboot or a server crash. You get a new shell in the same folder.
-- Prebuilt binaries: Linux (x86_64, aarch64) and macOS (Apple Silicon, Intel). Other systems build from source. See [install](install.md).
+- Prebuilt binaries: Linux (x86_64, aarch64), macOS (Apple Silicon, Intel) and Windows (x86_64). Other systems build from source. See [install](install.md).
+- On Windows, `zero restart-server` brings every window back with a new shell in each tab rather than the same programs (Windows has no `exec`). See [zero on Windows](windows.md).
 - Split panes need the whole window, so a split tab goes fullscreen. See [inline and fullscreen](inline-and-fullscreen.md).

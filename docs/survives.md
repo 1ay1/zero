@@ -12,8 +12,8 @@ order: 85
 | Detach (<kbd>⌃B</kbd> <kbd>d</kbd>) | kept | keep running | kept |
 | Close the terminal | kept | keep running | kept |
 | ssh connection drops | kept | keep running | kept |
-| Upgrade zero | kept | keep running | kept |
-| `zero restart-server` | kept | keep running | kept |
+| Upgrade zero | kept | keep running (Windows: new shell, same folder) | kept |
+| `zero restart-server` | kept | keep running (Windows: new shell, same folder) | kept |
 | Server crash or `kill -9` | restored | new shell, same folder | restored |
 | Reboot | restored | new shell, same folder | restored |
 | `zero close name` | that window closed | ended | gone |
@@ -25,7 +25,7 @@ The server owns your shells, not the terminal. Detach or close the terminal and 
 
 ## Crash, kill -9, reboot
 
-zero saves your windows as they change, in `~/.local/state/zero/state` (readable only by you; `ZERO_STATE` moves it, empty turns it off). For each tab it keeps the name, folder, command, layout and its last 2000 lines.
+zero saves your windows as they change, in `~/.local/state/zero/state` (`%LOCALAPPDATA%\zero\state` on Windows; readable only by you; `ZERO_STATE` moves it, empty turns it off). For each tab it keeps the name, folder, command, layout and its last 2000 lines.
 
 When the server starts again, every window comes back. Each tab is a fresh shell in the same folder, under the output it had, with a dim line:
 
@@ -42,6 +42,8 @@ Running programs can't survive a reboot. Your place in them does.
 When a new zero meets a server of another version, the server hands everything over: the same process execs the new binary, keeping your shells (its children), their terminals and the socket. Attached terminals reconnect to the same window and tab.
 
 `zero restart-server` does the same on purpose.
+
+On Windows there is no `exec`, so a process can't become another binary and keep its children. There the server writes every window down, starts the new binary on them and ends: each tab comes back in its folder, under its output, with a new shell -- as after a reboot.
 
 The hand-off format is frozen ([handoff.hpp](https://github.com/1ay1/zero/blob/main/include/zero/server/handoff.hpp)), so future versions can read it.
 

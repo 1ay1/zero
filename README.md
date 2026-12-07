@@ -28,6 +28,14 @@ curl -fsSL https://raw.githubusercontent.com/1ay1/zero/main/install.sh | sh
 
 One binary for Linux (x86_64, aarch64) and macOS (Apple Silicon, Intel) in `~/.local/bin`. No root, nothing else. The same line updates it, and **updating keeps your windows and the programs in them running**. Homebrew (`brew tap 1ay1/zero https://github.com/1ay1/zero && brew install 1ay1/zero/zero`), and packages for Debian/Ubuntu, Fedora/RHEL, openSUSE, Alpine, Arch (`yay -S zero-term-bin`) and Nix (`nix run github:1ay1/zero`): [install](https://1ay1.github.io/zero/docs/install/#with-your-package-manager).
 
+**Windows, natively** (10 1809 or later; no WSL, no Cygwin), in PowerShell:
+
+```powershell
+irm https://raw.githubusercontent.com/1ay1/zero/main/install.ps1 | iex
+```
+
+Each tab is a ConPTY running PowerShell, cmd, Git Bash, WSL or anything else, and it keeps running when you close Windows Terminal: a multiplexer for Windows' own shells. See [zero on Windows](https://1ay1.github.io/zero/docs/windows/).
+
 ```sh
 zero            # a window here: the one you left, or a new one
 zero work       # the window called "work" (made if it isn't there)
@@ -56,6 +64,7 @@ zero ssh box    # the same, on another machine (zero installs itself there)
 - **Mouse first, and every key too.** Click and drag tabs, middle-click to close, drag to select and copy (OSC 52, over ssh too), click links.
 - **Panes when you need them.** A split tab takes the whole window; back to one pane, it's inline again, and what it printed meanwhile is in your scrollback.
 - **Over ssh.** `zero ssh host` installs zero there over the same connection, reconnects by itself when the network drops, and lists the remote windows next to yours.
+- **Linux, macOS and Windows.** The same zero on all three, natively: ptys and termios on one side, ConPTY and the Windows console on the other, under one API ([maya](https://github.com/1ay1/maya) on [jaal](https://github.com/agentty-org/jaal)).
 - **No config to write.** Every setting is in a menu and applies at once. 616 themes, previewed as you browse. Save the plain-text file from your editor and every running zero applies it.
 
 ## Fast

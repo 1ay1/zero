@@ -1,0 +1,81 @@
+---
+title: Windows
+description: zero runs natively on Windows -- ConPTY, AF_UNIX sockets, the console as it is. No WSL, no Cygwin.
+section: Start
+order: 12
+---
+
+# zero on Windows
+
+zero runs natively on Windows 10 (1809) and later: one `zero.exe`, no WSL, no Cygwin, no MSYS2 runtime. It is the same zero as on Linux and macOS -- tabs that keep running when you close the terminal, windows that come back after a crash or a reboot, and your terminal's own scrollback, selection and search -- built on Windows' own pieces:
+
+- **Each tab is a ConPTY**, the pseudo-console Windows Terminal and VS Code use. PowerShell, cmd, Git Bash, WSL, Nushell, vim, htop-likes: anything that runs in a console runs in a tab.
+- **The server is a background process** of its own, with no console window. Close Windows Terminal and your tabs keep running; `zero` in a new one brings them back.
+- **Client and server talk over an AF_UNIX socket** in your profile, which Windows has had since 1803.
+- **The terminal you run zero in** is used as it is: Windows Terminal, the classic console, WezTerm, Alacritty, mintty. Keys arrive as the terminal sends them, including Windows Terminal's full keyboard encoding (`Ctrl+B` is a key, not an escape sequence).
+
+There aren't many terminal multiplexers that run on Windows itself. tmux and screen need a POSIX layer (WSL, Cygwin, MSYS2), and inside one they manage that layer's shells, not PowerShell's. zellij doesn't build for Windows. zero runs where your shells are.
+
+## Install
+
+In PowerShell:
+
+```powershell
+irm https://raw.githubusercontent.com/1ay1/zero/main/install.ps1 | iex
+```
+
+That puts `zero.exe` in `%LOCALAPPDATA%\Programs\zero` and adds it to your user `PATH`. Open a new terminal and run `zero`. To pick a release or a folder:
+
+```powershell
+$env:ZERO_VERSION = "v0.5.0"; $env:ZERO_BIN = "C:\tools"; irm https://raw.githubusercontent.com/1ay1/zero/main/install.ps1 | iex
+```
+
+Or download `zero-windows-x86_64.zip` from the [releases](https://github.com/1ay1/zero/releases) and put `zero.exe` anywhere on your `PATH`. On ARM64 Windows the x86_64 build runs under emulation.
+
+## Which shell a tab runs
+
+A new tab runs your shell: `%SHELL%` if it names a program that exists, else PowerShell 7 (`pwsh`), else Windows PowerShell, else `cmd`. The ⚙ settings list every shell zero finds -- `pwsh`, `powershell`, `cmd`, Git Bash, Nushell, `wsl` -- and one click makes it the default. A command after the window name runs that instead:
+
+```powershell
+zero new build cargo watch -x test
+zero new logs wsl -- journalctl -f
+```
+
+## Where things are
+
+| | Windows | Linux, macOS |
+|---|---|---|
+| Settings | `%APPDATA%\zero\zero.vibe` | `~/.config/zero/zero.vibe` |
+| Saved windows, hosts | `%LOCALAPPDATA%\zero\` | `~/.local/state/zero/` |
+| Socket, server log | `%LOCALAPPDATA%\Temp\zero\default.sock(.log)` | `$XDG_RUNTIME_DIR/zero/` or `/tmp/zero-$UID/` |
+
+`ZERO_SOCKET` and `ZERO_STATE` work the same everywhere.
+
+## What's the same, what's different
+
+Everything in the [guide](windows-and-tabs.md) works: tabs and windows, the bar and the menu, panes, find, the mouse, themes, the inline and fullscreen modes, saved windows after a crash or a reboot, `zero ssh` to your Linux and macOS machines (with Windows' own OpenSSH).
+
+Four things work differently, because Windows is different:
+
+- **`zero restart-server` keeps your windows but not the programs in them.** On Linux and macOS the server becomes the new binary in place (`exec`), and its shells never notice. Windows has no `exec`: the new server brings back every window and tab -- in its folder, under its last screen -- with a new shell in each, exactly as after a reboot.
+- **Keys go to a tab through the server.** On Linux and macOS a one-pane tab gets its shell's terminal handed straight to your client, one hop less per key. Windows can't pass a handle over a socket, so keys take the server's way; it adds a few microseconds.
+- **What a tab runs** (its title) is the newest program started in it, since ConPTY has no foreground process group. Its folder comes from what the shell reports (OSC 7 / OSC 9;9), or from the process itself.
+- **Copying** puts the text on the Windows clipboard as well (OSC 52 reaches the terminal too). Links open with your default browser.
+
+## Terminals
+
+Use Windows Terminal if you can: it is fast, speaks every sequence zero uses, and sends keys exactly. The classic console (conhost) works too -- zero turns on its VT modes and turns off quick-edit, which would freeze output on a stray click. mintty (Git Bash, MSYS2) works as it does with any program.
+
+## Building from source
+
+zero needs GCC 16 or later for C++26 reflection; MSYS2's UCRT64 environment has it.
+
+```sh
+pacman -S --needed git mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja
+git clone --recursive https://github.com/1ay1/zero && cd zero
+cmake --preset release
+cmake --build --preset release
+ctest --preset release      # unit tests, and zero.exe end to end in a pseudo-console
+```
+
+`-DZERO_STATIC=ON` links a `zero.exe` that needs nothing but Windows' own DLLs (what the releases ship). How the Windows support is built -- ConPTY, AF_UNIX sockets and the console in maya and jaal, under the same API as forkpty and termios -- is in [architecture](architecture.md).
