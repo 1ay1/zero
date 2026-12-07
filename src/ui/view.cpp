@@ -7,6 +7,7 @@
 // In the theme you pick (◆ Settings → Theme); Catppuccin Mocha by default.
 
 #include <algorithm>
+#include <cstdio>
 #include <cstdlib>
 
 #include <maya/maya.hpp>
@@ -255,6 +256,13 @@ Canvas bar(const BarView& v, int width) {
         rw += text_width(s);
         right.push_back(span(std::move(s), st, t));
     };
+    // Room is spent on the tabs first: on a tight bar the menu word, the
+    // clock and a long window name give way before any tab loses its name.
+    int natural = 0;  // the tabs as they'd like to be, + the window chip, ＋, the prefix chip
+    if (v.window)
+        for (const auto& t : v.window->tabs) natural += 4 + text_width(std::to_string(natural)) + std::min(text_width(t.label), 24) + 2;
+    natural += (v.window ? std::min(text_width(v.window->name), 16) : 4) + 6 + 4 + 5;
+    const bool tight = natural + (v.toast.empty() ? 0 : text_width(v.toast) + 4) + 6 > width;
     if (!v.toast.empty()) {
         add_right("● ", ink(acc, c::mantle, true));
         add_right(fit(v.toast, std::max(8, width / 2)) + "  ", ink(c::subtext1, c::mantle));
@@ -276,31 +284,36 @@ Canvas bar(const BarView& v, int width) {
             add_right(" " + prefix_label(v.prefix) + " ", ink(h ? c::crust : c::text, h ? acc : c::surface1, true), menu);
             // the word for newcomers: on arrival and under the pointer; else
             // the chip alone, and the bar stays quiet
-            if (v.menu_word || h) add_right(" menu ", ink(h ? c::text : c::overlay1, h ? c::surface0 : c::mantle, h), menu);
+            if ((v.menu_word || h) && !tight) add_right(" menu ", ink(h ? c::text : c::overlay1, h ? c::surface0 : c::mantle, h), menu);
             else add_right(" ", ink(c::text, c::mantle), menu);
         }
     }
-    if (!v.clock.empty()) add_right("  " + std::string(v.clock) + " ", ink(c::overlay0, c::mantle));
+    if (!v.clock.empty() && !tight) add_right("  " + std::string(v.clock) + " ", ink(c::overlay0, c::mantle));
 
     // ── left: the window (⚡ + its name), then its tabs, then ＋
     std::vector<Element> left;
     const Target logo{Hit::logo, -1};
-    const std::string wname = v.window ? fit(v.window->name, 16) : std::string("zero");
-    const std::string logo_s = v.active ? " ⚡ " + wname + " ✕ " : " ⚡ " + wname + " ▾ ";
+    // tight: the window's name shrinks, then goes (a name of 1-2 letters is noise)
+    const int wcap = tight ? width / 12 : 16;
+    const std::string wname = !v.window ? std::string("zero") : wcap >= 3 ? fit(v.window->name, wcap) : std::string{};
+    const std::string logo_s = wname.empty() ? (v.active ? " ⚡ ✕ " : " ⚡ ")
+                               : v.active   ? " ⚡ " + wname + " ✕ " : " ⚡ " + wname + " ▾ ";
     const int logo_w = text_width(logo_s);
     left.push_back(span(logo_s, ink(c::crust, acc, true), logo));
     left.push_back(span(" ", ink(c::text, c::mantle)));
 
     struct Tab {
         int i;
-        std::string num, name, extra;
+        std::string num, label, panes, extra;  // label: the full name; panes: " ⊞2"
         std::uint32_t extra_fg;
-        int w;
+        int nw = 0;      // columns its name gets now (0: the number alone)
+        std::string name;
+        int w = 0;
     };
     std::vector<Tab> tabs;
     for (int i = 0; i < n; ++i) {
         const auto& s = list[static_cast<std::size_t>(i)];
-        Tab t{i, std::to_string(i + 1), fit(s.label, 18) + (s.panes > 1 ? " ⊞" + std::to_string(s.panes) : ""), "", c::overlay1, 0};
+        Tab t{i, std::to_string(i + 1), s.label, s.panes > 1 ? " ⊞" + std::to_string(s.panes) : "", "", c::overlay1};
         const bool unseen = v.seen && i != cur &&
                             (!v.seen->contains(s.id) || v.seen->at(s.id) < s.active_ms);
         // output arriving right now in a tab you're not looking at: a spinner
@@ -314,7 +327,7 @@ Canvas bar(const BarView& v, int width) {
         else if (streaming) t.extra = " " + std::string(spin[(v.now_ms / 120) % 10]), t.extra_fg = c::teal;
         else if (s.running && i != cur) t.extra = " ◌", t.extra_fg = c::yellow;
         else if (unseen) t.extra = " •", t.extra_fg = c::peach;
-        t.w = 1 + text_width(t.num) + 1 + text_width(t.name) + text_width(t.extra) + 1;
+        t.nw = std::min(text_width(t.label), 24);
         tabs.push_back(std::move(t));
     }
     // dragging: show the tab where it would land; hits are positions then
@@ -329,30 +342,137 @@ Canvas bar(const BarView& v, int width) {
         if (tabs[static_cast<std::size_t>(k)].i == cur) cpos = k;
     const int add_w = 4;
     const int room = width - logo_w - 1 - add_w - rw - 1;
+    // ── fit the tabs to the room, giving up the least first:
+    //   1. every name whole (up to 24 columns)
+    //   2. names shortened evenly -- the longest loses a column, again and
+    //      again -- down to 3 (yours to 8): "backend-service" reads as
+    //      "backe…" long before anything else is lost
+    //   3. names dropped, the tabs farthest from yours first (a number and
+    //      its status still say which is which; hover shows the name)
+    //   4. yours shortened to 3, then to its number
+    //   5. only then do tabs scroll out of sight (‹2 … 3›) around yours
+    const auto width_of = [](const Tab& t) {
+        // " 3 name • " -- or, the number alone, " 3• " / " 3 "
+        const int ex = text_width(t.extra);
+        return 1 + text_width(t.num) + (t.nw > 0 ? 1 + t.nw + text_width(t.panes) + ex : ex > 0 ? ex - 1 : 0) + 1;
+    };
+    const auto total = [&] {
+        int s = 0;
+        for (const auto& t : tabs) s += width_of(t) + 1;
+        return s;
+    };
+    const auto floor_of = [&](int j) { return j == cpos ? 8 : 3; };
+    if (n > 0) {
+        while (total() > room) {  // 2
+            int k = -1;
+            for (int j = 0; j < n; ++j) {
+                const auto& t = tabs[static_cast<std::size_t>(j)];
+                if (t.nw > floor_of(j) && (k < 0 || t.nw > tabs[static_cast<std::size_t>(k)].nw)) k = j;
+            }
+            if (k < 0) break;
+            --tabs[static_cast<std::size_t>(k)].nw;
+        }
+        for (int d = n; d > 1 && total() > room; --d)  // 3: not yours, nor its neighbours, while there's a choice
+            for (const int j : {cpos - d, cpos + d})
+                if (j >= 0 && j < n && total() > room) tabs[static_cast<std::size_t>(j)].nw = 0;
+        for (const int j : {cpos + 1, cpos - 1})
+            if (j >= 0 && j < n && total() > room) tabs[static_cast<std::size_t>(j)].nw = 0;
+        auto& me = tabs[static_cast<std::size_t>(cpos)];  // 4
+        while (total() > room && me.nw > 3) --me.nw;
+        // 5 is coming: yours must fit between the markers ("‹9 ", "9› ") alone
+        while (width_of(me) + 1 + 6 > room && me.nw > 0) me.nw = me.nw > 3 ? me.nw - 1 : 0;
+        // what dropping whole names left over goes back, nearest yours first:
+        // a lost name returns at 3, then names grow toward whole
+        if (total() <= room) {
+            std::vector<int> order{cpos};
+            for (int d = 1; d < n; ++d)
+                for (const int j : {cpos + d, cpos - d})
+                    if (j >= 0 && j < n) order.push_back(j);
+            const auto want = [&](int j) { return std::min(text_width(tabs[static_cast<std::size_t>(j)].label), 24); };
+            for (bool grew = true; grew;) {
+                grew = false;
+                for (const int j : order) {
+                    auto& t = tabs[static_cast<std::size_t>(j)];
+                    const int was = t.nw;
+                    t.nw = t.nw == 0 ? std::min(3, want(j)) : t.nw + 1;
+                    if (t.nw > want(j) || total() > room) t.nw = was;
+                    else grew = true;
+                }
+            }
+        }
+    }
+    for (auto& t : tabs) {
+        t.name = t.nw > 0 ? fit(t.label, t.nw) + t.panes : std::string{};
+        t.w = width_of(t);
+    }
+    // "‹2 " and "3› ": their real widths, while tabs are hidden on that side
+    const auto mark_w = [&](int f, int l) {
+        return (f > 0 ? 2 + text_width(std::to_string(f)) : 0) + (l < n ? 2 + text_width(std::to_string(n - l)) : 0);
+    };
     // the window of tabs shown: grow around the current one
     int first = 0, last = 0;  // [first, last)
     {
         int used = 0;
         first = last = std::clamp(cpos, 0, std::max(n - 1, 0));
-        if (n > 0 && tabs[static_cast<std::size_t>(cpos)].w + 1 <= room) {
+        if (n > 0) {  // (yours always shows: step 5 made it fit)
             used = tabs[static_cast<std::size_t>(cpos)].w + 1;
             last = cpos + 1;
             for (bool grew = true; grew;) {
                 grew = false;
-                if (last < n && used + tabs[static_cast<std::size_t>(last)].w + 1 <= room - 4) {
+                // (the markers: room for "‹N " and "N› " while anything is hidden)
+                const auto marks = [&](int f, int l) { return mark_w(f, l); };
+                if (last < n && used + tabs[static_cast<std::size_t>(last)].w + 1 + marks(first, last + 1) <= room) {
                     used += tabs[static_cast<std::size_t>(last++)].w + 1;
                     grew = true;
                 }
-                if (first > 0 && used + tabs[static_cast<std::size_t>(first - 1)].w + 1 <= room - 4) {
+                if (first > 0 && used + tabs[static_cast<std::size_t>(first - 1)].w + 1 + marks(first - 1, last) <= room) {
                     used += tabs[static_cast<std::size_t>(--first)].w + 1;
                     grew = true;
                 }
             }
-            if (last == n - 1 && used + tabs.back().w + 1 <= room) used += tabs[static_cast<std::size_t>(last++)].w + 1;
-            if (first == 1 && used + tabs.front().w + 1 <= room) used += tabs[static_cast<std::size_t>(--first)].w + 1;
         }
     }
-    if (first > 0) left.push_back(span("‹" + std::to_string(first) + " ", ink(c::overlay0, c::mantle), Target{Hit::tab, first - 1}));
+    if (n > 0 && (first > 0 || last < n)) {
+        // scrolled: what's left of the room goes to the names on show, yours first
+        int used = mark_w(first, last);
+        for (int k = first; k < last; ++k) used += tabs[static_cast<std::size_t>(k)].w + 1;
+        std::vector<int> order{cpos};
+        for (int k = first; k < last; ++k)
+            if (k != cpos) order.push_back(k);
+        for (bool grew = true; grew;) {
+            grew = false;
+            for (const int j : order) {
+                auto& t = tabs[static_cast<std::size_t>(j)];
+                const int want = std::min(text_width(t.label), 24), was = t.nw, was_w = t.w;
+                if (t.nw >= want) continue;
+                t.nw = t.nw == 0 ? std::min(3, want) : t.nw + 1;
+                t.w = width_of(t);
+                if (used - was_w + t.w > room) t.nw = was, t.w = was_w;
+                else used += t.w - was_w, grew = true;
+            }
+        }
+        for (int k = first; k < last; ++k) {
+            auto& t = tabs[static_cast<std::size_t>(k)];
+            t.name = t.nw > 0 ? fit(t.label, t.nw) + t.panes : std::string{};
+        }
+    }
+    // the markers only if they fit beside what's shown (a very narrow bar: yours alone)
+    int shown_w = 0;
+    for (int k = first; k < last; ++k) shown_w += tabs[static_cast<std::size_t>(k)].w + 1;
+    const bool marks = shown_w + mark_w(first, last) <= room;
+    if (!marks && n > 0 && cpos >= first && cpos < last) {  // no markers: their room goes to your name
+        auto& me = tabs[static_cast<std::size_t>(cpos)];
+        const int want = std::min(text_width(me.label), 24);
+        while (me.nw < want) {
+            const int was = me.nw, was_w = me.w;
+            me.nw = me.nw == 0 ? std::min(3, want) : me.nw + 1;
+            me.w = width_of(me);
+            if (shown_w - was_w + me.w > room) { me.nw = was, me.w = was_w; break; }
+            shown_w += me.w - was_w;
+        }
+        me.name = me.nw > 0 ? fit(me.label, me.nw) + me.panes : std::string{};
+    }
+    if (first > 0 && marks) left.push_back(span("‹" + std::to_string(first) + " ", ink(c::overlay0, c::mantle), Target{Hit::tab, first - 1}));
     for (int k = first; k < last; ++k) {
         const Tab& t = tabs[static_cast<std::size_t>(k)];
         const bool is_cur = t.i == cur;
@@ -369,14 +489,14 @@ Canvas bar(const BarView& v, int width) {
         } else {
             kids.push_back(span(t.num, ink(held ? c::crust : is_cur ? acc : c::overlay0, bg, true)));
         }
-        kids.push_back(span(" ", ink(c::text, bg)));
-        kids.push_back(span(t.name, ink(held ? c::crust : is_cur ? c::text : h ? c::subtext1 : c::subtext0, bg, is_cur || held)));
-        if (!t.extra.empty()) kids.push_back(span(t.extra, ink(t.extra_fg, bg, true)));
-        kids.push_back(span(" ", ink(c::text, bg)));
+        kids.push_back(span(" ", ink(c::text, bg)));  // (cell_box pads to t.w: no trailing space needed when it's the number alone)
+        if (!t.name.empty()) kids.push_back(span(t.name, ink(held ? c::crust : is_cur ? c::text : h ? c::subtext1 : c::subtext0, bg, is_cur || held)));
+        if (!t.extra.empty()) kids.push_back(span(t.name.empty() ? t.extra.substr(1) : t.extra, ink(t.extra_fg, bg, true)));
+        if (!t.name.empty() || !t.extra.empty()) kids.push_back(span(" ", ink(c::text, bg)));
         left.push_back(cell_box(t.w, bg, std::move(kids), tg));
         left.push_back(span(" ", ink(c::text, c::mantle)));
     }
-    if (last < n) left.push_back(span(std::to_string(n - last) + "› ", ink(c::overlay0, c::mantle), Target{Hit::tab, last}));
+    if (last < n && marks) left.push_back(span(std::to_string(n - last) + "› ", ink(c::overlay0, c::mantle), Target{Hit::tab, last}));
     const Target add{Hit::add, -1};
     left.push_back(span(" ＋ ", ink(hov(add) ? c::crust : c::green, hov(add) ? c::green : c::mantle, true), add));
 

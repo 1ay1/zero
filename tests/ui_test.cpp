@@ -30,3 +30,63 @@ TEST("fit_path: the last folder survives, whatever the width") {
     CHECK(fit_path("anything", 0).empty());
     for (int w = 1; w < 30; ++w) CHECK(text_width(fit_path("~/Projects/zero/external/toe/src", w)) <= w);
 }
+
+namespace {
+int bar_width = 0;  // the last bar_text canvas, in cells
+std::string bar_text(int width, int current = 2) {
+    static zero::proto::WindowInfo w = [] {
+        zero::proto::WindowInfo w;
+        w.name = "zero";
+        const char* labels[] = {"zero", "frontend", "backend-service", "documentation", "infrastructure-terraform", "notes"};
+        std::uint32_t id = 1;
+        for (const char* l : labels) {
+            zero::proto::TabInfo t;
+            t.id = id++;
+            t.label = l;
+            t.program = "bash";
+            w.tabs.push_back(t);
+        }
+        return w;
+    }();
+    zero::ui::BarView v;
+    v.window = &w;
+    v.current_tab = static_cast<std::uint32_t>(current + 1);
+    v.menu_word = false;
+    const auto cv = zero::ui::bar(v, width);
+    bar_width = cv.width();
+    std::string s;
+    for (int x = 0; x < cv.width(); ++x) {
+        const char32_t cp = cv.cp_at(x, 0);
+        if (cp == 0) continue;
+        if (text_width(std::string_view(reinterpret_cast<const char*>(u8"\uff0b"))) == 2 && (cp == U'⚡' || cp == U'＋')) ++x;  // (its second cell)
+        if (cp < 0x80) s += static_cast<char>(cp);
+        else if (cp < 0x800) s += static_cast<char>(0xc0 | (cp >> 6)), s += static_cast<char>(0x80 | (cp & 0x3f));
+        else s += static_cast<char>(0xe0 | (cp >> 12)), s += static_cast<char>(0x80 | ((cp >> 6) & 0x3f)), s += static_cast<char>(0x80 | (cp & 0x3f));
+    }
+    return s;
+}
+bool has(const std::string& s, std::string_view part) { return s.find(part) != std::string::npos; }
+}  // namespace
+
+TEST("bar: tabs give up the least first, and yours keeps its name longest") {
+    // wide: every name whole
+    const auto w120 = bar_text(120);
+    CHECK(has(w120, " backend-service ") && has(w120, " documentation ") && has(w120, " notes "));
+    // narrower: names shorten evenly, all still there
+    const auto w80 = bar_text(80);
+    CHECK(has(w80, " 1 zero") && has(w80, "6 no") && has(w80, " 3 backend"));
+    CHECK(!has(w80, "‹") && !has(w80, "›"));
+    // narrower still: far tabs to their number; yours named; nothing hidden
+    const auto w60 = bar_text(60);
+    CHECK(has(w60, " 3 backend") && !has(w60, "‹") && has(w60, " 6 "));
+    // then scrolling around yours, which stays named
+    const auto w44 = bar_text(44);
+    CHECK((has(w44, "‹") || has(w44, "›")) && has(w44, " 3 ba"));
+    // at every width: the bar is exactly the width, ＋ and the prefix chip show, yours shows
+    for (int width = 16; width <= 140; ++width) {
+        const auto s = bar_text(width);
+        CHECK(bar_width == width);
+        CHECK(has(s, "⚡"));  // (an overflowing row squeezed the chip's glyph out)
+        CHECK(has(s, "＋") && has(s, "⌃B") && has(s, " 3"));
+    }
+}
