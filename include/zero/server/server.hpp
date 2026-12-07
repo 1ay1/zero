@@ -48,8 +48,7 @@ struct Foreground { TabId id; std::string program; std::string cwd; };  // the p
 struct Tick       {};  // throttled repaint of mirror clients
 struct Push       {};  // throttled window/tab list update to attached clients
 struct SaveTick   {};  // a second went by: save the state if it changed
-struct FgTick     {};
-struct ParseDone  {};  // the parser's thread has news (replies, a bell, a title, a finished command)  // look at what each tab runs (a quiet command prints nothing to notice it by)
+struct FgTick     {};  // look at what each tab runs (a quiet command prints nothing to notice it by)
 
 // ── program → host ────────────────────────────────────────────────────────
 // already framed; `from`: the pty whose output this is (a pane of the tab),
@@ -172,7 +171,7 @@ struct Server {
     };
 
     using Msg = std::variant<Accepted, FromClient, ClientGone, PtyData, PtyClosed, Spawned, SpawnFailed,
-                             Foreground, Tick, Push, SaveTick, FgTick, ParseDone, HandoffAsked>;
+                             Foreground, Tick, Push, SaveTick, FgTick, HandoffAsked>;
     // jaal wants the effect row sorted by name (one canonical type per set).
     using Cmd = maya::Cmd<Msg, adopt_pty, drop_client, give_input, hand_off, hangup, persist, sample_fg, size_pty, spawn, to_client, to_pty>;
     using Sub = maya::Sub<Msg>;
@@ -189,7 +188,6 @@ struct Server {
     static Cmd update(Model&, Push);
     static Cmd update(Model&, SaveTick);
     static Cmd update(Model&, FgTick);
-    static Cmd update(Model&, ParseDone);
     static Cmd update(Model&, HandoffAsked);
 
     /// The saved state of `m` (its windows, tabs, folders and recent output).

@@ -106,7 +106,7 @@ def main():
                     % (line, line % 97, line, line % 900, "x" * (line % 60)))
     size = os.path.getsize(path)
     base = {"PATH": os.environ["PATH"], "TERM": "xterm-256color", "HOME": tmp, "SHELL": "/bin/sh",
-            "PS1": "$ ", "ENV": "", "LANG": "C.UTF-8", **{k: v for k, v in os.environ.items() if k.startswith("ZERO_SYNC")}}
+            "PS1": "$ ", "ENV": "", "LANG": "C.UTF-8"}
     tools = {
         "plain": (["/bin/sh"], base),
         "zero": ([ZERO, "open", "bench"], dict(base, **{k: v for k, v in os.environ.items() if k.startswith("ZERO_") and k != "ZERO_BIN"},

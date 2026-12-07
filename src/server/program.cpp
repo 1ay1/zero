@@ -18,7 +18,6 @@
 #include <toe/term/width.hpp>
 #include <ctime>
 
-#include "zero/server/parse.hpp"
 #include "zero/server/server.hpp"
 
 namespace zero::server {
@@ -1464,7 +1463,6 @@ struct OnClient {
 // ── update ────────────────────────────────────────────────────────────────
 
 Cmd Server::update(Model& m, Accepted a) {
-    Parser::get().settle();  // (the screens are this thread's again)
     Client c;
     c.id = a.id;
     m.clients.emplace(a.id, std::move(c));
@@ -1472,7 +1470,6 @@ Cmd Server::update(Model& m, Accepted a) {
 }
 
 Cmd Server::update(Model& m, FromClient f) {
-    Parser::get().settle();  // (the screens are this thread's again)
     auto it = m.clients.find(f.id);
     if (it == m.clients.end()) return Cmd::none();
     Fx fx;
@@ -1490,44 +1487,9 @@ Cmd Server::update(Model& m, FromClient f) {
 }
 
 Cmd Server::update(Model& m, ClientGone g) {
-    Parser::get().settle();  // (the screens are this thread's again)
     m.clients.erase(g.id);
     m.dirty = m.layout_dirty = true;
     return Cmd::none();
-}
-
-/// What parsing a tab's output found -- replies for its program, a bell, a
-/// new title, a finished command -- acted on (on the main thread, whether
-/// it was parsed here or on the parser's thread).
-void apply_parsed(Model& m, Parser::Done& d, Fx& fx) {
-    Tab* t = find_tab(m, d.tab);
-    if (!t) return;
-    Tab* root = root_of(m, *t);
-    if (!root) root = t;
-    const bool watched = viewers_of(m, root->id) > 0;
-    for (auto& r : d.replies) fx.cmds.emplace_back(ToPty{t->id, std::move(r)});
-    if (d.bell && !watched && !root->bell) {
-        root->bell = true;
-        m.dirty = m.layout_dirty = true;
-        for (auto& [_, c] : m.clients)
-            if (c.attach_mode) fx.notice(c, proto::Level::warning, where(m, *t), "🔔 bell in " + where(m, *t));
-    }
-    if (d.title) m.dirty = true;
-    // A command finished while nobody was watching: say so, wherever they are.
-    if (d.cmd_id && d.cmd_id != t->seen_command) {
-        t->seen_command = d.cmd_id;
-        if (!watched) {  // the tab's ✓ / ✗ on the bar
-            root->done = d.cmd_ok ? 1 : 2;
-            m.dirty = true;
-        }
-        if (!watched && d.cmd_ms >= 3000) {
-            const std::string text = (d.cmd_text.empty() ? std::string("command") : "`" + d.cmd_text + "`") +
-                                     (d.cmd_ok ? " finished" : " failed (exit " + std::to_string(d.cmd_exit) + ")") +
-                                     " in " + where(m, *t) + " after " + human_ms(d.cmd_ms);
-            for (auto& [_, c] : m.clients)
-                if (c.attach_mode) fx.notice(c, d.cmd_ok ? proto::Level::success : proto::Level::error, where(m, *t), text);
-        }
-    }
 }
 
 Cmd Server::update(Model& m, PtyData d) {
@@ -1536,6 +1498,8 @@ Cmd Server::update(Model& m, PtyData d) {
     Fx fx;
     fx.source = d.id;
     t->active_ms = d.now_ms;
+    toe::term::Model& tm = *t->term;
+    const std::string title_before = tm.title;
 
     Tab* root = root_of(m, *t);
     if (!root) root = t;
@@ -1551,36 +1515,43 @@ Cmd Server::update(Model& m, PtyData d) {
             m.dirty = true;
         }
     }
-    // Background activity shows on the tab bar; an open panel shows every
-    // screen live.
+    for (auto& cmd : toe::term::feed_output(tm, d.bytes, d.now_ms)) {
+        if (auto* w = std::get_if<toe::WriteChild>(&cmd)) {
+            // (an image's answer is the terminal's -- it's the one showing it,
+            // and the command went through to it untouched)
+            if (w->bytes.starts_with("\x1b_G")) continue;
+            fx.cmds.emplace_back(ToPty{t->id, std::move(w->bytes)});
+        } else if (std::holds_alternative<toe::RingBell>(cmd) && !watched && !root->bell) {
+            root->bell = true;
+            m.dirty = m.layout_dirty = true;
+            for (auto& [_, c] : m.clients)
+                if (c.attach_mode) fx.notice(c, proto::Level::warning, where(m, *t), "🔔 bell in " + where(m, *t));
+        }
+    }
+    // Background activity and title changes show on the tab bar; an open
+    // panel shows every screen live.
     bool previews = false;
     for (const auto& [_, c] : m.clients) previews = previews || (c.attach_mode && c.watching);
-    if (!watched || previews) m.dirty = true;
+    if (!watched || tm.title != title_before || previews) m.dirty = true;
     m.screen_dirty = true;
 
-    // The flood path. A tab of one pane whose terminals all mirror it: its
-    // bytes go on to them now, and the parser's thread folds them into the
-    // tab's screen meanwhile -- your terminal isn't kept waiting on the
-    // server's own copy. (Anything that needs the screen -- a pane, a
-    // terminal catching up -- waits for the parser and goes the old way.)
-    Parser& parser = Parser::get();
-    bool fast = parser.threaded() && !is_split(*root);
-    each_viewer(m, t->id, [&](Client& c) { fast = fast && c.synced && c.primary_valid; });
-    if (fast) {
-        each_viewer(m, t->id, [&](Client& c) {
-            std::string out;
-            c.filter->feed(d.bytes, out);
-            fx.output(c, std::move(out));
-        });
-        parser.submit(t->id, t->term, std::move(d.bytes), d.now_ms);
-        parser.wait_below(4u << 20);  // (a flood can't run more than 4 MB ahead of its screen)
-        return fx.done();
+    // A command finished while nobody was watching: say so, wherever they are.
+    if (const auto* b = tm.commands.last_completed(); b && b->id != t->seen_command) {
+        t->seen_command = b->id;
+        if (!watched) {  // the tab's ✓ / ✗ on the bar
+            root->done = b->succeeded() ? 1 : 2;
+            m.dirty = true;
+        }
+        if (!watched && b->duration_ms() >= 3000) {
+            const std::string cmd = first_line(tm.screen.text_between_abs(b->input_row, b->output_row, b->input_col), 48);
+            const bool ok = b->succeeded();
+            const std::string text = (cmd.empty() ? std::string("command") : "`" + cmd + "`") +
+                                     (ok ? " finished" : " failed (exit " + std::to_string(b->exit_code.value_or(-1)) + ")") +
+                                     " in " + where(m, *t) + " after " + human_ms(b->duration_ms());
+            for (auto& [_, c] : m.clients)
+                if (c.attach_mode) fx.notice(c, ok ? proto::Level::success : proto::Level::error, where(m, *t), text);
+        }
     }
-
-    parser.settle();
-    toe::term::Model& tm = *t->term;
-    Parser::Done done = parser.parse_now(t->id, tm, d.bytes, d.now_ms);
-    apply_parsed(m, done, fx);
 
     const bool alt = tm.screen.on_alt_screen();
     if (is_split(*root)) {  // a pane: the rows it changed, in its rectangle
@@ -1606,15 +1577,7 @@ Cmd Server::update(Model& m, PtyData d) {
     return fx.done();
 }
 
-/// The parser's thread finished batches with news in them.
-Cmd Server::update(Model& m, ParseDone) {
-    Fx fx;
-    for (auto& d : Parser::get().take()) apply_parsed(m, d, fx);
-    return fx.done();
-}
-
 Cmd Server::update(Model& m, PtyClosed p) {
-    Parser::get().settle();  // (the screens are this thread's again)
     Fx fx;
     m.dirty = m.layout_dirty = true;
     if (m.tabs.size() == 1 && find_tab(m, p.id)) std::fprintf(stderr, "zero: the last tab's shell exited\n");
@@ -1623,13 +1586,11 @@ Cmd Server::update(Model& m, PtyClosed p) {
 }
 
 Cmd Server::update(Model& m, Spawned s) {
-    Parser::get().settle();  // (the screens are this thread's again)
     if (Tab* t = find_tab(m, s.id)) t->pid = s.pid;
     return Cmd::none();
 }
 
 Cmd Server::update(Model& m, SpawnFailed f) {
-    Parser::get().settle();  // (the screens are this thread's again)
     Fx fx;
     std::fprintf(stderr, "zero: couldn't start a shell: %s\n", f.why.c_str());  // (at a restart nobody's attached to be told)
     each_viewer(m, f.id, [&](Client& c) { fx.notice(c, proto::Level::error, "", "couldn't start shell: " + f.why); });
@@ -1638,7 +1599,6 @@ Cmd Server::update(Model& m, SpawnFailed f) {
 }
 
 Cmd Server::update(Model& m, Foreground f) {
-    Parser::get().settle();  // (the screens are this thread's again)
     if (Tab* t = find_tab(m, f.id)) {
         if (t->program != f.program) m.dirty = m.layout_dirty = true;  // the tab's label may change
         t->program = std::move(f.program);
@@ -1651,7 +1611,6 @@ Cmd Server::update(Model& m, Foreground f) {
 }
 
 Cmd Server::update(Model& m, Tick) {
-    Parser::get().settle();  // (the screens are this thread's again)
     Fx fx;
     for (auto& [_, c] : m.clients) {
         if (!c.dirty) continue;
@@ -1669,7 +1628,6 @@ Cmd Server::update(Model& m, Tick) {
 }
 
 Cmd Server::update(Model& m, Push) {
-    Parser::get().settle();  // (the screens are this thread's again)
     if (!m.dirty) return Cmd::none();
     m.dirty = false;
     Fx fx;
@@ -1920,13 +1878,11 @@ std::pair<Server::Model, Server::Cmd> Server::from_saved(const proto::Saved& st,
 }
 
 Cmd Server::update(Model& m, HandoffAsked h) {
-    Parser::get().settle();  // (the screens are this thread's again)
     std::fprintf(stderr, "zero: handing %zu window(s) over to %s\n", m.windows.size(), h.exe.c_str());
     return Handoff{std::move(h.exe), handoff(m)};
 }
 
 Cmd Server::update(Model& m, SaveTick) {
-    Parser::get().settle();  // (the screens are this thread's again)
     ++m.save_ticks;
     if (!m.layout_dirty && !(m.screen_dirty && m.save_ticks >= kScreenEvery)) return Cmd::none();
     m.layout_dirty = m.screen_dirty = false;
