@@ -492,6 +492,14 @@ void start_watchdog() {
 }  // namespace
 
 int main() {
+    // The terminal running the tests isn't the one zero runs in: its identity
+    // (KITTY_WINDOW_ID, WEZTERM_PANE, TERM_PROGRAM, TMUX...) would leak into
+    // every fake terminal -- a WezTerm test run from kitty took the kitty
+    // path. Each section that wants one says so (setenv_for_terms).
+    for (const char* v : {"KITTY_WINDOW_ID", "KITTY_PID", "KITTY_PUBLIC_KEY", "KITTY_LISTEN_ON", "KITTY_INSTALLATION_DIR",
+                          "WEZTERM_PANE", "WEZTERM_UNIX_SOCKET", "WEZTERM_EXECUTABLE", "TERM_PROGRAM", "TERM_PROGRAM_VERSION",
+                          "VTE_VERSION", "TMUX", "TMUX_PANE", "ZELLIJ", "ZERO_WINDOW", "TERMINFO", "COLORTERM"})
+        ::unsetenv(v);
     char tmpl[] = "/tmp/zero-e2e-XXXXXX";
     sock_dir = ::mkdtemp(tmpl);
     if (FILE* f = std::fopen((sock_dir + "/opener").c_str(), "w")) {  // "opens" a link: notes it (never a real browser)

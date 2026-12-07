@@ -22,5 +22,16 @@ if [ -n "$cm" ]; then
     echo "$cm"
     status=1
 fi
+# Concurrency is the runtime's: zero's code (src/, include/) starts no thread
+# and takes no lock of its own -- background work is a maya Cmd::task, which
+# jaal runs, checks and joins. (tests/ drive processes and may.)
+conc=$(grep -rnE 'std::(thread|jthread|mutex|recursive_mutex|shared_mutex|timed_mutex|condition_variable(_any)?|async|lock_guard|unique_lock|scoped_lock|shared_lock)\b|\bpthread_(create|mutex_|cond_)' src include \
+    --include='*.cpp' --include='*.hpp' \
+    | awk -F: '{ code=$0; sub(/^[^:]+:[0-9]+:/, "", code); sub(/\/\/.*$/, "", code); if (code ~ /std::|pthread_/) print $0 }' || true)
+if [ -n "$conc" ]; then
+    echo "zero runs threads or locks itself (use a maya Cmd::task; jaal owns concurrency):"
+    echo "$conc"
+    status=1
+fi
 [ $status -eq 0 ] && echo "ok  zero -> maya -> jaal"
 exit $status
