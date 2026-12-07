@@ -133,10 +133,10 @@ jobs:
           cmake --build out -j"$(nproc)" --target zero
           if grep -q -- '-march=native' out/build.ninja; then echo 'release built with -march=native' >&2; exit 1; fi
           strip out/zero.exe
-          # nothing from MSYS2: only Windows' own DLLs
-          if objdump -p out/zero.exe | grep -i 'DLL Name' | grep -iv -e kernel32 -e user32 -e advapi32 -e ws2_32 -e shell32 -e ole32 -e winmm -e ntdll -e api-ms-win -e ucrtbase -e msvcrt -e gdi32 -e dwmapi -e d3d -e dxgi -e imm32 -e bcrypt -e shlwapi -e combase -e version -e uuid -e dbghelp; then
-            echo 'links a DLL Windows does not ship' >&2; exit 1
-          fi
+          # nothing from MSYS2: only DLLs every Windows has
+          bad=$(objdump -p out/zero.exe | sed -n 's/.*DLL Name: *//p' | tr 'A-Z' 'a-z' | sed 's/\.dll$//' \
+                | grep -v -x -E 'kernel32|user32|advapi32|ws2_32|shell32|ole32|oleaut32|winmm|ntdll|gdi32|shlwapi|combase|bcrypt|version|dbghelp|ucrtbase|api-ms-win-.*') || true
+          if [ -n "$bad" ]; then echo "links DLLs Windows does not ship: $bad" >&2; exit 1; fi
           ./out/zero.exe version
           cp out/zero.exe zero.exe
           zip -9 zero-windows-x86_64.zip zero.exe
