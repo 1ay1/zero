@@ -2192,7 +2192,7 @@ int main() {
         EXPECT(p.wait_text("$"), "no prompt");
         p.type("echo BEFORE-SPLIT\r");
         EXPECT(p.until([&] { return p.count_rows("BEFORE-SPLIT") >= 2; }), "no output");
-        const auto one_pane_inline = [&](const char* how, const char* text) {
+        const auto one_frame_inline = [&](const char* how, const char* text) {
             EXPECT(p.until([&] { return !p.on_alt() && p.bar().find("⊞") == std::string::npos; }), "%s: not back inline", how);
             p.drain(300);
             EXPECT(p.count_rows("│") == 0, "%s: the panes' border was left on the inline screen", how);
@@ -2226,7 +2226,7 @@ int main() {
         // 1. split, then the new pane's shell exits
         split("|");
         p.type("exit\r");
-        one_pane_inline("the new pane exited", "BEFORE-SPLIT");
+        one_frame_inline("the new pane exited", "BEFORE-SPLIT");
 
         // 2. split, then the FIRST pane's shell exits (the other pane becomes the tab)
         split("-");
@@ -2235,7 +2235,7 @@ int main() {
         p.click(5, 3);  // the top pane: the tab's own shell
         p.drain(200);
         p.type("exit\r");
-        one_pane_inline("the tab's own pane exited", "IN-THE-HEIR");
+        one_frame_inline("the tab's own pane exited", "IN-THE-HEIR");
 
         // 3. per tab: a split tab is fullscreen, its neighbour of one pane is inline
         split("|");
@@ -2259,7 +2259,7 @@ int main() {
         p.drain(200);
         p.type(kPrefix);
         p.type("x");
-        one_pane_inline("⌃B x left one pane", "WHILE-SPLIT-60");
+        one_frame_inline("⌃B x left one pane", "WHILE-SPLIT-60");
         each_line_once("WHILE-SPLIT-", "joined back inline");
         p.type("echo STILL-TYPING\r");
         EXPECT(p.until([&] { return p.count_rows("STILL-TYPING") >= 2; }), "inline again, the tab doesn't type");
@@ -2285,6 +2285,94 @@ int main() {
         p.type("d");
         EXPECT(p.until([&] { return p.exited(); }), "detach should end it");
         run_zero({"close", "modes"});
+    }
+
+    {
+        section("buffers inline: one frame showing another tab's buffer stays inline; ⌃B ] [ step, ⌃B b picks, ⌃B q puts away");
+        Term p({zero_bin(), "open", "bufs"}, 100, 30);
+        EXPECT(p.wait_text("$"), "no prompt");
+        p.type("echo ONE-$((40+2))\r");
+        EXPECT(p.until([&] { return p.screen_has("ONE-42"); }), "tab 1 doesn't type");
+        p.type(kPrefix);
+        p.type("c");
+        EXPECT(p.until([&] { return p.bar().find("2 ") != std::string::npos; }), "no second tab");
+        p.drain(300);
+        p.type("echo TWO-$((40+3))\r");
+        EXPECT(p.until([&] { return p.screen_has("TWO-43"); }), "tab 2 doesn't type");
+        p.drain(200);
+
+        // ] : tab 2's frame shows tab 1's buffer -- still inline, its text here
+        p.type(kPrefix);
+        p.type("]");
+        EXPECT(p.until([&] { return p.screen_has("ONE-42"); }), "⌃B ] didn't show tab 1's buffer");
+        p.drain(300);
+        EXPECT(!p.on_alt(), "one frame showing another buffer should stay inline");
+        EXPECT(p.count_rows("│") == 0, "a frame border on the inline screen");
+        p.type("for i in $(seq 1 60); do echo SHOWN-$i; done\r");  // typed into tab 1's shell, through tab 2
+        EXPECT(p.until([&] { return p.screen_has("SHOWN-60"); }), "typing didn't reach the buffer shown");
+        p.drain(300);
+        {
+            int missing = 0, doubled = 0;
+            for (int i = 1; i <= 60; ++i) {
+                const std::string want = "SHOWN-" + std::to_string(i);
+                int n = 0;
+                for (std::int64_t a = 0; a < p.model_top() + p.rows(); ++a) {
+                    std::string l = p.line(a);
+                    while (!l.empty() && l.back() == ' ') l.pop_back();
+                    n += l == want;
+                }
+                missing += n == 0;
+                doubled += n > 1;
+            }
+            EXPECT(missing == 0 && doubled == 0, "another buffer inline: of 60 lines, %d missing from scrollback, %d twice", missing, doubled);
+        }
+
+        // [ : back to its own buffer, inline, its own text
+        p.type(kPrefix);
+        p.type("[");
+        EXPECT(p.until([&] { return p.screen_has("TWO-43"); }), "⌃B [ didn't come back to tab 2's own buffer");
+        p.drain(300);
+        EXPECT(!p.on_alt(), "back on its own buffer: not inline");
+        p.type("echo OWN-$((40+4))\r");
+        EXPECT(p.until([&] { return p.screen_has("OWN-44"); }), "its own shell doesn't type");
+
+        // b : the picker, filtered to buffers; ↵ shows the one picked
+        p.type(kPrefix);
+        p.type("b");
+        EXPECT(p.until([&] { return p.screen_has("◫"); }), "⌃B b didn't open the buffer picker");
+        p.drain(200);
+        p.type("\r");  // the first: tab 1's (this window's, not here)
+        EXPECT(p.until([&] { return !p.screen_has("◫") && p.screen_has("SHOWN-60"); }), "↵ in the picker didn't show tab 1's buffer");
+        p.drain(300);
+        EXPECT(!p.on_alt(), "picked inline: still inline");
+
+        // | in the picker: beside -- two frames take the window; x: inline again
+        p.type(kPrefix);
+        p.type("b");
+        EXPECT(p.until([&] { return p.screen_has("◫"); }), "⌃B b again");
+        p.drain(200);
+        p.type("|");
+        EXPECT(p.until([&] { return p.on_alt() && p.bar().find("⊞2") != std::string::npos; }), "| in the picker didn't split with that buffer");
+        p.drain(300);
+        p.type(kPrefix);
+        p.type("x");  // closes the new frame: a shown buffer only stops being shown
+        EXPECT(p.until([&] { return !p.on_alt() && p.bar().find("⊞") == std::string::npos; }), "⌃B x didn't join back inline");
+        p.drain(300);
+        EXPECT(p.count_rows("│") == 0, "joined: a border left inline");
+
+        // q: puts the shown buffer away -- the frame shows its own again, inline,
+        // and tab 1's shell still runs (its tab is there)
+        p.type(kPrefix);
+        p.type("q");
+        p.drain(400);
+        EXPECT(!p.on_alt(), "put away: not inline");
+        p.type("echo AFTER-Q-$((40+5))\r");
+        EXPECT(p.until([&] { return p.screen_has("AFTER-Q-45"); }), "after ⌃B q the frame doesn't type");
+
+        p.type(kPrefix);
+        p.type("d");
+        EXPECT(p.until([&] { return p.exited(); }), "detach should end it");
+        run_zero({"close", "bufs"});
     }
 
     {

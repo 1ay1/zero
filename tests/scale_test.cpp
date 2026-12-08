@@ -224,7 +224,7 @@ int main(int argc, char** argv) {
     std::snprintf(label, sizeof label, "%d tabs, after 3000 more came+went", many);
     print(label, cl);
     std::size_t remembered = 0;
-    for (const auto& [_, c] : lots.m.clients) remembered += c.shown.size() + c.pane_rows.size();
+    for (const auto& [_, c] : lots.m.clients) remembered += c.shown.size() + c.frame_rows.size();
     std::printf("  tabs alive %zu · per-terminal memory of tabs %zu entries\n", lots.m.tabs.size(), remembered);
 
     // the history budget: re-capped a few tabs a tick, until all follow it

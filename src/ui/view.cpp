@@ -757,8 +757,9 @@ Element keys_view(const PanelView& v, int inner_w, int rows) {
     const std::vector<Group> groups = {
         {"tabs", {pick("create", "new tab"), pick("next", "next"), pick("previous", "previous"), pick("last", "the last one"),
                   pick("rename", "rename"), pick("kill", "close"), K{"1-9", "go to tab n", {}}}},
-        {"panes", {pick("split_right", "split right"), pick("split_down", "split below"), pick("zoom_pane", "zoom one"),
-                   pick("history", "search history")}},
+        {"frames", {pick("split_right", "split right"), pick("split_down", "split below"), pick("zoom_frame", "zoom one"),
+                    pick("buffers", "any buffer here"), pick("next_buffer", "next buffer"), pick("put_away", "put away"),
+                    pick("history", "search history")}},
         {"windows", {pick("switcher", "every window"), pick("find", "find anything"), pick("detach", "detach"),
                      pick("settings", "settings"), pick("help", "this screen"), K{pk, "send " + pk + " on", {}}}},
     };
@@ -1506,7 +1507,7 @@ Canvas panel(const PanelView& v, int width, int height) {
             const int i = v.scroll + r;
             if (i >= nfound) {
                 if (i == 0 && nfound == 0)
-                    lrows.push_back(cell_box(list_w, c::base, {span("   nothing matches — ↵ makes a window called that", ink(c::overlay0, c::base))}));
+                    lrows.push_back(cell_box(list_w, c::base, {span(v.pick_buffers ? "   no buffer matches" : "   nothing matches — ↵ makes a window called that", ink(c::overlay0, c::base))}));
                 else
                     lrows.push_back(cell_box(list_w, c::base, {}));
                 continue;
@@ -1523,6 +1524,7 @@ Canvas panel(const PanelView& v, int width, int height) {
                 case Found::Kind::action: glyph = "⚡", gc = acc; break;
                 case Found::Kind::setting: glyph = "✦", gc = c::yellow; break;
                 case Found::Kind::machine: glyph = "⇄", gc = c::teal; break;
+                case Found::Kind::buffer: glyph = "◫", gc = c::green; break;
             }
             std::vector<Element> k;
             k.push_back(span(sel ? "▌" : " ", ink(acc, rb)));
@@ -1757,6 +1759,7 @@ Canvas panel(const PanelView& v, int width, int height) {
         }
         foot.push_back(spacer(c::base));
         const std::string hint = v.mode == PanelMode::keys       ? "esc back "
+                                 : search && v.pick_buffers      ? (inner_w >= 70 ? "↵ here  ⌃V right  ⌃S below  esc " : "↵ here  ⌃V │  ⌃S ─  esc ")
                                  : search                        ? "↑↓ pick  ↵ go  esc back "
                                  : v.mode == PanelMode::settings ? "↑↓ pick  ←→ change  ⇥ section  ⌫ default  esc "
                                  : v.mode == PanelMode::themes   ? "type to filter  ↑↓ try  ↵ keep  esc back "
@@ -1820,7 +1823,7 @@ Canvas panel(const PanelView& v, int width, int height) {
                 x = cv.text(x, 0, fit(v.input, field_w - 5), Style{c::text, fb, true}, st, fx0 + field_w - 1);
                 cv.text(x, 0, "▏", Style{acc, fb}, st);
             } else {
-                cv.text(x, 0, "find anything", Style{c::overlay0, fb}, st, fx0 + field_w - 3);
+                cv.text(x, 0, v.pick_buffers ? "buffers" : "find anything", Style{c::overlay0, fb}, st, fx0 + field_w - 3);
                 cv.text(fx0 + field_w - 2, 0, "/", Style{c::overlay1, fb, true}, st);
             }
         }

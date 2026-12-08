@@ -52,6 +52,7 @@ enum class Hit : std::uint8_t {
     bar_close_yes,    // the bar asking to close a tab: Close
     bar_close_no,     //   ...and Keep
     fit,              // "↕ 80×24": the tab has another terminal's size; click: this one's
+    buffer,           // the buffer picker: show buffer `index` (its id) in the focused frame
 };
 struct Target {
     Hit hit = Hit::none;
@@ -188,7 +189,7 @@ enum class PanelMode : std::uint8_t { list, input_new, input_rename, confirm_clo
 /// One search result: a window, a tab, an action or a setting -- with what
 /// clicking it (or ↵) does, so every kind runs through the same path.
 struct Found {
-    enum class Kind : std::uint8_t { window, tab, action, setting, machine } kind = Kind::action;
+    enum class Kind : std::uint8_t { window, tab, action, setting, machine, buffer } kind = Kind::action;
     std::string title, detail;
     std::string about;                // longer, for the preview side (settings: what it does)
     std::vector<std::uint16_t> hits;  // byte offsets in `title` that matched
@@ -246,6 +247,7 @@ struct PanelView {
     // themes mode (the gallery): `input` filters, `selected` / `scroll` index `themes`
     const std::vector<int>* themes = nullptr;  // indices into ui::themes(), as filtered
     int theme_saved = 0;                       // the one in the file (✓)
+    bool pick_buffers = false;                 // search is the buffer picker (⌃B b)
 };
 /// Where things go in a panel of `width` x `height`, at any width: wide,
 /// the list on the left and a live preview of the screen beside it; narrow,

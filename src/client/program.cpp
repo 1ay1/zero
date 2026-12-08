@@ -677,6 +677,7 @@ void draw_panel(Model& m, Fx& fx) {
     v.zoom_window = m.zoom ? m.zoom_win : -1;
     v.zoom_parent = m.zoom && m.zoom_parent >= 0;
     v.found = &m.found;
+    v.pick_buffers = m.pick_buffers;
     const std::vector<ui::Machine> mrows = machine_rows(m);
     v.machines = &mrows;
     v.accent = m.settings.accent();
@@ -834,6 +835,7 @@ void close_panel(Model& m, Fx& fx) {
     if (!m.open) return;
     m.open = false;
     m.mode = PanelMode::list;
+    m.pick_buffers = false;
     m.input.clear();
     m.target = -1;
     m.hover = {};
@@ -1297,6 +1299,10 @@ void activate(Model& m, ui::Target t, Fx& fx) {
             if (m.mode != PanelMode::search) begin_search(m, fx);
             break;
         case Hit::found: run_found(m, t.index, fx); break;
+        case Hit::buffer:
+            close_panel(m, fx);
+            fx.send(proto::ShowBuffer{static_cast<std::uint32_t>(t.index), 0});
+            break;
         case Hit::card: open_item(m, t.index, fx); break;  // a tab of the window shown: go there
         case Hit::zoom_prev:
         case Hit::zoom_next:
@@ -1356,6 +1362,66 @@ void refresh_found(Model& m) {
         f.hits = std::move(hits);
         out.push_back(std::move(f));
     };
+
+    if (m.pick_buffers) {
+        // ⌃B b: every buffer, this window's first, the busiest on top; one
+        // already in this tab can't be shown again, so it goes last
+        struct B {
+            std::uint32_t id;
+            const proto::WindowInfo* w;
+            std::string label, home, cwd, program, title;
+            std::uint8_t shown;
+            bool running;
+            std::int64_t active_ms;
+        };
+        std::vector<B> bs;
+        for (const auto& w : m.windows.list) {
+            for (const auto& t : w.tabs)
+                if (t.panes <= 1 && t.shows == 0)  // (the tab speaks for its own buffer)
+                    bs.push_back({t.id, &w, t.label, {}, t.cwd, t.program, t.title, 1, t.running, t.active_ms});
+            for (const auto& b : w.buffers) {
+                std::string home;
+                if (b.home != b.id)
+                    for (const auto& t : w.tabs)
+                        if (t.id == b.home) home = t.label;
+                bs.push_back({b.id, &w, b.label, std::move(home), b.cwd, b.program, b.title, b.shown, b.running, b.active_ms});
+            }
+        }
+        const proto::TabInfo* here = current_tab(m);
+        const auto in_here = [&](const B& b) {
+            if (!here) return false;
+            if (here->panes <= 1) return b.id == (here->shows ? here->shows : here->id);
+            return false;  // (several frames: the server says if it's there already)
+        };
+        std::ranges::stable_sort(bs, [&](const B& a, const B& b) {
+            const auto key = [&](const B& x) { return std::tuple{in_here(x), x.w->id != m.window, -x.active_ms}; };
+            return key(a) < key(b);
+        });
+        for (const B& b : bs) {
+            ui::Found f;
+            f.kind = K::buffer;
+            f.title = b.label;
+            std::string d;
+            const auto add = [&](std::string s) {
+                if (s.empty()) return;
+                if (!d.empty()) d += " · ";
+                d += std::move(s);
+            };
+            if (in_here(b)) add("here");
+            else if (b.shown == 0) add("put away");
+            if (b.running) add("● running");
+            if (b.w->id != m.window) add(b.w->name);
+            if (!b.home.empty()) add("in " + b.home);
+            add(home_short(b.cwd));
+            f.detail = std::move(d);
+            f.target = {Hit::buffer, static_cast<int>(b.id)};
+            best_of(std::move(f), {b.program, b.cwd, b.title, b.w->name, b.home});
+        }
+        if (!q.empty()) std::ranges::stable_sort(out, [](const ui::Found& a, const ui::Found& b) { return a.score > b.score; });
+        if (out.size() > 200) out.resize(200);
+        m.found = std::move(out);
+        return;
+    }
 
     // tabs: this window's first, then the rest
     for (int pass = 0; pass < 2; ++pass)
@@ -1436,9 +1502,12 @@ void refresh_found(Model& m) {
     act("Rename this tab", "", {Hit::btn_rename, -1});
     if (here >= 0) act("Rename this window", m.window_name, {Hit::row_rename, here});
     act("Close this tab", "", key(A::kill));
-    act("Split right", "a new pane beside this one", key(A::split_right));
-    act("Split down", "a new pane below this one", key(A::split_down));
-    if (m.split) act("Zoom this pane", "fill the tab with it; again: back", key(A::zoom_pane));
+    act("Split right", "a new frame beside this one", key(A::split_right));
+    act("Split down", "a new frame below this one", key(A::split_down));
+    if (m.split) act("Zoom this frame", "fill the tab with it; again: back", key(A::zoom_frame));
+    act("Buffers", "show any tab's buffer in this frame", key(A::buffers));
+    act("Next buffer", "this frame shows the next one", key(A::next_buffer));
+    act("Put this buffer away", "it keeps running; Buffers brings it back", key(A::put_away));
     act("Detach", "leave; this window keeps running", {Hit::btn_detach, -1});
     act("Search this tab's history", "every match lit, n/N to jump", key(A::history));
     act("Keys & mouse", "what everything does", {Hit::btn_keys, -1});
@@ -1471,14 +1540,25 @@ void refresh_found(Model& m) {
 void begin_search(Model& m, Fx& fx) {
     m.mode = PanelMode::search;
     m.zoom = false;
+    m.pick_buffers = false;
     m.input.clear();
     m.selected = m.scroll = 0;
     m.hover = {};
     draw(m, fx);
 }
 
+/// ⌃B b: the find view, only buffers -- ↵ shows the one picked in this
+/// frame, ⌃V beside it, ⌃S below (| and - too, before you type).
+void begin_buffers(Model& m, Fx& fx) {
+    begin_search(m, fx);
+    m.pick_buffers = true;
+    m.selected = 0;
+    draw(m, fx);
+}
+
 void end_search(Model& m, Fx& fx) {
     m.mode = PanelMode::list;
+    m.pick_buffers = false;
     m.input.clear();
     m.found.clear();
     m.selected = current_item(m);
@@ -1490,7 +1570,7 @@ void end_search(Model& m, Fx& fx) {
 void run_found(Model& m, int i, Fx& fx) {
     refresh_found(m);
     if (i < 0 || i >= static_cast<int>(m.found.size())) {
-        if (m.input.empty()) return;
+        if (m.input.empty() || m.pick_buffers) return;
         // nothing matched: a new window called that
         const std::string name = m.input;
         close_panel(m, fx);
@@ -1500,6 +1580,7 @@ void run_found(Model& m, int i, Fx& fx) {
     const ui::Found f = m.found[static_cast<std::size_t>(i)];
     // leave search first, so actions that change the panel's mode win
     m.mode = PanelMode::list;
+    m.pick_buffers = false;
     m.input.clear();
     m.found.clear();
     if (f.target.hit == Hit::setting_choice) m.selected = f.target.index / ui::kChoiceStride;
@@ -1554,8 +1635,20 @@ void panel_key(Model& m, const Key& k, Fx& fx) {
     if (m.mode == PanelMode::search) {
         m.hover = {};
         const int nf = static_cast<int>(m.found.size());
-        if (esc || (k.special == Special::backspace && m.input.empty())) return end_search(m, fx);
+        if (esc || (k.special == Special::backspace && m.input.empty())) return m.pick_buffers ? close_panel(m, fx) : end_search(m, fx);
         if (k.special == Special::enter) return run_found(m, m.selected, fx);
+        if (m.pick_buffers) {  // beside this frame: ⌃V right, ⌃S below (| and -, before you type)
+            const bool right = (k.ctrl && k.cp == U'v') || (m.input.empty() && !k.ctrl && !k.alt && k.cp == U'|');
+            const bool below = (k.ctrl && k.cp == U's') || (m.input.empty() && !k.ctrl && !k.alt && k.cp == U'-');
+            if (right || below) {
+                refresh_found(m);
+                if (m.selected < 0 || m.selected >= nf) return;
+                const ui::Found f = m.found[static_cast<std::size_t>(m.selected)];
+                close_panel(m, fx);
+                fx.send(proto::Split{below, m.settings.shell_command(), static_cast<std::uint32_t>(f.target.index)});
+                return;
+            }
+        }
         if (k.special == Special::up || k.special == Special::backtab || (k.ctrl && (k.cp == U'p' || k.cp == U'k'))) {
             m.selected = nf ? (m.selected + nf - 1) % nf : 0;
         } else if (k.special == Special::down || k.special == Special::tab || (k.ctrl && (k.cp == U'n' || k.cp == U'j'))) {
@@ -1879,12 +1972,25 @@ void run_action(Model& m, keys::Action a, Fx& fx) {
             close_panel(m, fx);
             fx.send(proto::Split{a == A::split_down, m.settings.shell_command()});
             break;
-        case A::zoom_pane:
-            if (m.split) fx.send(proto::ZoomPane{});
+        case A::zoom_frame:
+            if (m.split) fx.send(proto::ZoomFrame{});
+            break;
+        case A::buffers:
+            open_panel(m, fx);
+            begin_buffers(m, fx);
+            break;
+        case A::next_buffer:
+        case A::prev_buffer:
+            close_panel(m, fx);
+            fx.send(proto::ShowBuffer{0, static_cast<std::int8_t>(a == A::next_buffer ? 1 : -1)});
+            break;
+        case A::put_away:
+            close_panel(m, fx);
+            fx.send(proto::PutAway{});
             break;
         case A::kill: {
             if (m.split) {  // split: just this pane
-                fx.send(proto::ClosePane{});
+                fx.send(proto::CloseFrame{});
                 break;
             }
             bool found = false;
@@ -2896,7 +3002,7 @@ void live_mouse(Model& m, const Mouse& ev, std::string& out, Fx& fx) {
         if (ev.motion() && !ev.buttons_up()) {
             const Outer::Span& a = m.sel_anchor;
             const bool pane = a.right >= 0;  // inside one pane: its rows and columns
-            const int r = pane ? std::clamp(y0, m.pane_top, m.pane_bottom) : std::clamp(y0, 0, sel_last_row(m));
+            const int r = pane ? std::clamp(y0, m.frame_top, m.frame_bottom) : std::clamp(y0, 0, sel_last_row(m));
             const int c = pane ? std::clamp(x0, a.left, a.right) : std::clamp(x0, 0, cols - 1);
             if (!m.sel_moved && m.clicks == 1 && r == a.r0 && c == a.c0) return;  // a click until it leaves its cell
             m.sel_moved = true;
@@ -3012,26 +3118,26 @@ void live_mouse(Model& m, const Mouse& ev, std::string& out, Fx& fx) {
     if (m.split) {  // panes: the server knows which is where (focus, borders, each one's mouse)
         set_pointer(m, "default", fx);
         if (ev.press()) fx.out += clear_selection(m);
-        // a left press may become a selection (the server answers PaneSelect): note where
+        // a left press may become a selection (the server answers FrameSelect): note where
         if (ev.press() && ev.button() == 0) {
             const bool again = m.now_ms - m.last_click_ms < 400 && std::abs(x0 - m.last_click_x) <= 1 && y0 == m.last_click_y;
             m.clicks = again ? m.clicks % 3 + 1 : 1;
             m.last_click_ms = m.now_ms;
             m.last_click_x = x0;
             m.last_click_y = y0;
-            m.pane_down = true;
-            m.pane_up = false;
-            ++m.pane_seq;
-            m.pane_px = m.pane_lx = x0;
-            m.pane_py = m.pane_ly = y0;
+            m.frame_down = true;
+            m.frame_up = false;
+            ++m.frame_seq;
+            m.frame_px = m.frame_lx = x0;
+            m.frame_py = m.frame_ly = y0;
             m.sel_anchor.block = ev.alt();
         } else if (ev.motion() && !ev.buttons_up()) {
-            m.pane_lx = x0, m.pane_ly = y0;
+            m.frame_lx = x0, m.frame_ly = y0;
         } else if (ev.release || ev.buttons_up()) {
-            if (m.pane_down) m.pane_up = true;  // (the answer may still be on its way)
-            m.pane_down = false;
+            if (m.frame_down) m.frame_up = true;  // (the answer may still be on its way)
+            m.frame_down = false;
         }
-        fx.send(proto::PaneMouse{ev.b, ev.x, ev.y, ev.release, m.pane_seq});
+        fx.send(proto::FrameMouse{ev.b, ev.x, ev.y, ev.release, m.frame_seq});
         return;
     }
 
@@ -3222,10 +3328,10 @@ void live_input(Model& m, std::string_view input, Fx& fx) {
                             k.special == Special::down)) {
                 const std::int8_t dir = k.special == Special::left ? 0 : k.special == Special::right ? 1 : k.special == Special::up ? 2 : 3;
                 if (k.shift) {  // ⌃B Shift+arrow: move the border; more Shift+arrows keep going
-                    fx.send(proto::ResizePane{dir});
+                    fx.send(proto::ResizeFrame{dir});
                     m.resize_until = m.now_ms + 800;
                 } else {        // ⌃B arrow: the next pane that way
-                    fx.send(proto::FocusPane{dir});
+                    fx.send(proto::FocusFrame{dir});
                 }
                 draw_bar(m, fx);
                 continue;
@@ -3341,7 +3447,7 @@ void live_input(Model& m, std::string_view input, Fx& fx) {
             std::string_view("DCAB").find(rest[5]) != std::string_view::npos) {
             if (!out.empty()) fx.send(proto::Input{std::exchange(out, {})});
             const char f = rest[5];
-            fx.send(proto::ResizePane{static_cast<std::int8_t>(f == 'D' ? 0 : f == 'C' ? 1 : f == 'A' ? 2 : 3)});
+            fx.send(proto::ResizeFrame{static_cast<std::int8_t>(f == 'D' ? 0 : f == 'C' ? 1 : f == 'A' ? 2 : 3)});
             m.resize_until = m.now_ms + 800;
             i += 6;
             continue;
@@ -4139,20 +4245,20 @@ Cmd Client::update(Model& m, FromServer f) {
                 toast(m, msg.text, fx);
             } else if constexpr (std::is_same_v<T, proto::Wheel>) {
                 if (m.outer.fullscreen() && !m.open) scroll_by(m, msg.delta, fx);
-            } else if constexpr (std::is_same_v<T, proto::PaneSelect>) {
+            } else if constexpr (std::is_same_v<T, proto::FrameSelect>) {
                 // the press in that pane selects: from where it was, to where the pointer is now
-                if (!m.split || m.open || m.history || msg.seq != m.pane_seq || !(m.pane_down || m.pane_up) || msg.w <= 0 || msg.h <= 0) return;
-                const bool released = m.pane_up;
-                m.pane_up = false;
+                if (!m.split || m.open || m.history || msg.seq != m.frame_seq || !(m.frame_down || m.frame_up) || msg.w <= 0 || msg.h <= 0) return;
+                const bool released = m.frame_up;
+                m.frame_up = false;
                 const int right = msg.x + msg.w - 1;
-                m.pane_top = msg.y;
-                m.pane_bottom = std::min(msg.y + msg.h - 1, m.outer.program_size().rows - 1);
-                const int r = std::clamp(m.pane_py, m.pane_top, m.pane_bottom), c = std::clamp(m.pane_px, msg.x, right);
+                m.frame_top = msg.y;
+                m.frame_bottom = std::min(msg.y + msg.h - 1, m.outer.program_size().rows - 1);
+                const int r = std::clamp(m.frame_py, m.frame_top, m.frame_bottom), c = std::clamp(m.frame_px, msg.x, right);
                 m.sel_anchor = {r, c, r, c, m.sel_anchor.block && m.clicks == 1, msg.x, right};
                 m.sel_pushed = m.outer.pushed_rows();
                 m.selecting = true;
                 m.sel_moved = false;
-                m.pane_down = false;
+                m.frame_down = false;
                 if (m.clicks > 1) {  // a word (double) or the pane's line (triple), never past its edges
                     Outer::Span u = m.clicks == 2 ? unit_at(m, r, c) : Outer::Span{r, msg.x, r, right};
                     u.c0 = std::clamp(u.c0, msg.x, right);
@@ -4162,11 +4268,11 @@ Cmd Client::update(Model& m, FromServer f) {
                     u.right = right;
                     paint_sel(m, u, fx);
                 }
-                if (m.pane_lx != m.pane_px || m.pane_ly != m.pane_py) {  // it moved meanwhile: catch up
+                if (m.frame_lx != m.frame_px || m.frame_ly != m.frame_py) {  // it moved meanwhile: catch up
                     Mouse ev;
                     ev.b = 32;
-                    ev.x = m.pane_lx + 1;
-                    ev.y = m.pane_ly + 1;
+                    ev.x = m.frame_lx + 1;
+                    ev.y = m.frame_ly + 1;
                     std::string none;
                     live_mouse(m, ev, none, fx);
                 }

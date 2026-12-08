@@ -128,7 +128,7 @@ struct TranscriptCache {
                                        std::vector<std::uint64_t>* seen = nullptr);
 /// The model's modes (keys, paste, mouse, cursor shape, title) and its
 /// cursor, placed at (x, y) + its position: what the focused pane needs.
-[[nodiscard]] std::string pane_focus(const toe::term::Model& m, int x, int y, std::string_view title_prefix);
+[[nodiscard]] std::string frame_focus(const toe::term::Model& m, int x, int y, std::string_view title_prefix);
 /// The wheel over a full-screen program that doesn't take the mouse (less,
 /// man): three arrow presses, as most terminals do -- spelled the way the
 /// program's cursor-key mode wants (toe::encode_key).

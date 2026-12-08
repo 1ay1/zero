@@ -289,7 +289,7 @@ std::string paint_region(const toe::term::Model& m, int x, int y, int w, int h, 
     return out;
 }
 
-std::string pane_focus(const toe::term::Model& m, int x, int y, std::string_view title_prefix) {
+std::string frame_focus(const toe::term::Model& m, int x, int y, std::string_view title_prefix) {
     std::string out;
     settle(out, m, title_prefix, y, x);
     return out;

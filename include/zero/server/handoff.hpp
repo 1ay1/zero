@@ -40,6 +40,7 @@ struct Tab {
     std::int64_t created_ms = 0, active_ms = 0, unseen_ms = 0, left_ms = 0;  // `created` `active` `unseen` `left`
     std::uint8_t bell = 0, done = 0, focused = 0, zoom = 0;  // `bell` `done` `focused` (this pane has the keys) `zoom`
     std::uint64_t seen_command = 0;  // `seen`
+    std::int32_t focus_leaf = -1;    // `focus`: the focused frame, by its place among the tab's frames
     proto::Size area{};      // `area_cols` `area_rows`: a split tab's space
 };
 struct Window {

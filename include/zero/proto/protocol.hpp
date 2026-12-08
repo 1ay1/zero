@@ -91,13 +91,20 @@ struct Watch   { bool on = false; std::uint32_t window = 0; };  // the panel is 
 inline constexpr std::uint32_t kWatchAll = 0xffffffffu;
 struct MoveTab { std::uint32_t tab = 0; std::uint32_t to = 0; };  // reorder: tab to position `to` in its window
 struct SetMode  { bool fullscreen = false; };          // the Mode setting changed (see shows_fullscreen)
-// Split panes (fullscreen): in my tab, the focused pane.
-struct Split     { bool down = false; std::vector<std::string> command; };  // a new pane beside (or below) it
-struct FocusPane { std::int8_t dir = 0; };              // 0 left, 1 right, 2 up, 3 down
-struct ClosePane {};
-struct ZoomPane  {};                                     // the focused pane fills the tab (again: back)
-struct ResizePane { std::int8_t dir = 0; };             // the focused pane's border that way moves that way (0 ← 1 → 2 ↑ 3 ↓)
-struct PaneMouse { std::int32_t b = 0, x = 0, y = 0; bool release = false; std::uint32_t seq = 0; };  // SGR, 1-based, in my tab's area; seq: the press's (echoed in PaneSelect)
+// Frames (fullscreen while a tab has more than one): in my tab, the focused frame.
+struct Split     { bool down = false; std::vector<std::string> command; std::uint32_t buffer = 0; };  // a new frame beside (or below) it: a new shell, or `buffer` shown
+struct FocusFrame { std::int8_t dir = 0; };              // 0 left, 1 right, 2 up, 3 down
+struct CloseFrame {};                                     // the frame goes; the buffer it shows with it, unless it's another tab's (then it's only no longer shown here)
+struct ZoomFrame  {};                                     // the focused frame fills the tab (again: back)
+struct ResizeFrame { std::int8_t dir = 0; };             // the focused frame's border that way moves that way (0 ← 1 → 2 ↑ 3 ↓)
+/// Buffers: the focused frame shows `buffer` instead (any buffer: this tab's,
+/// another tab's, any window's). `step` instead: the next (+1) or previous
+/// (-1) buffer, in the buffer list's order.
+struct ShowBuffer { std::uint32_t buffer = 0; std::int8_t step = 0; };
+/// Put the focused frame's buffer away: it keeps running, shown nowhere
+/// (⌃B b brings it back); the frame shows the next buffer, else it goes.
+struct PutAway {};
+struct FrameMouse { std::int32_t b = 0, x = 0, y = 0; bool release = false; std::uint32_t seq = 0; };  // SGR, 1-based, in my tab's area; seq: the press's (echoed in FrameSelect)
 // Show the tab's history, `offset` rows up. With `find`: highlight it in
 // view, and with dir +1 (older) / -1 (newer) jump to the next match from
 // row `from` (-1: from the bottom of the view, inclusive -- search as you type).
@@ -106,8 +113,8 @@ struct PaneMouse { std::int32_t b = 0, x = 0, y = 0; bool release = false; std::
 struct Scroll  { std::int32_t offset = 0; std::uint16_t rows = 0; std::string find; std::int8_t dir = 0; std::int64_t from = -1; std::uint64_t pushed = 0; };
 
 using ClientMsg = std::variant<Hello, Input, Resize, SelectTab, NewTab, NewWindow, Open, Rename, Close, Cycle,
-                               Detach, List, Redraw, Shutdown, Watch, MoveTab, SetMode, Scroll, Split, FocusPane,
-                               ClosePane, ZoomPane, PaneMouse, ResizePane, WantDirect, Typed, Look, RestartReady>;
+                               Detach, List, Redraw, Shutdown, Watch, MoveTab, SetMode, Scroll, Split, FocusFrame,
+                               CloseFrame, ZoomFrame, FrameMouse, ResizeFrame, WantDirect, Typed, Look, RestartReady, ShowBuffer, PutAway>;
 
 // ── server → client ───────────────────────────────────────────────────────
 
@@ -144,8 +151,9 @@ struct TabInfo {
     bool bell = false;           // rang while nobody was looking
     std::uint8_t done = 0;       // a command finished while nobody was looking: 1 ok, 2 failed
     bool nested = false;         // a zero runs in it (zero ssh box): its keys go there
-    std::uint8_t panes = 1;      // split into this many panes
+    std::uint8_t panes = 1;      // its frames
     bool zoomed = false;         // ...one of them filling the tab
+    std::uint32_t shows = 0;     // one frame, showing another tab's buffer (that tab's id; its label in `label`)
     bool alt_screen = false;     // a full-screen program is running
     bool running = false;        // a command is running (OSC 133)
     std::string command;         // the last (or running) command line, when the shell marks them
@@ -156,6 +164,20 @@ struct TabInfo {
     ScreenShot screen;           // empty unless this terminal is watching
 };
 
+/// A buffer: a shell or a program, with its screen. Every one, shown or not
+/// -- what ⌃B b picks from.
+struct BufferInfo {
+    std::uint32_t id = 0;
+    std::uint32_t home = 0;      // the tab it lives in (its own id: it IS that tab's buffer)
+    std::uint32_t window = 0;    // ...in this window
+    std::string label;           // what it is ("cargo", "~/src/zero", its name)
+    std::string cwd, program, title;
+    std::uint8_t shown = 0;      // frames showing it, everywhere (0: put away, still running)
+    std::int64_t active_ms = 0;  // last output
+    bool running = false;        // a command is running (OSC 133)
+    ScreenShot screen;           // with the window list's previews (Watch)
+};
+
 struct WindowInfo {
     std::uint32_t id = 0;
     std::string name;
@@ -164,6 +186,7 @@ struct WindowInfo {
     std::int64_t active_ms = 0;  // last output in any of its tabs
     std::uint32_t active = 0;    // the tab it shows
     std::vector<TabInfo> tabs;   // in order
+    std::vector<BufferInfo> buffers;  // the buffers its tabs own besides their own (frames, and put away)
 };
 
 struct Attached {
@@ -214,7 +237,7 @@ struct HistoryView {
 struct Wheel { std::int32_t delta = 0; };
 /// A left press in a pane whose program doesn't use the mouse (or with
 /// shift): select there, within the pane's rectangle (0-based, in the tab's area).
-struct PaneSelect { std::int32_t x = 0, y = 0, w = 0, h = 0; std::uint32_t seq = 0; };
+struct FrameSelect { std::int32_t x = 0, y = 0, w = 0, h = 0; std::uint32_t seq = 0; };
 
 /// The server is about to restart as `exe` (an upgrade) and keep everything:
 /// it stops here, after every byte this terminal is owed. Send what's left,
@@ -229,7 +252,7 @@ struct Restarting { std::string exe; bool in_use = true; };  // in_use: this ter
 /// tab except its place, name and label. Costs what changed, not what exists.
 struct TabsChanged { std::vector<TabInfo> tabs; };
 
-using ServerMsg = std::variant<Attached, Output, Windows, Notice, Bye, HistoryView, Wheel, PaneSelect, TabShape, DirectInput, Sizing, Restarting, TabsChanged>;
+using ServerMsg = std::variant<Attached, Output, Windows, Notice, Bye, HistoryView, Wheel, FrameSelect, TabShape, DirectInput, Sizing, Restarting, TabsChanged>;
 
 // ── saved state ───────────────────────────────────────────────────────────
 // What survives the server: written as it changes, read when it starts, so

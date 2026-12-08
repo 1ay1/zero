@@ -134,6 +134,7 @@ struct Client {
         std::uint32_t target_tab = 0;
         std::string target_window, target_host;  // fullscreen: looking at history, this many rows up (0: live)
         std::vector<ui::Found> found;    // search: the results, best first
+        bool pick_buffers = false;       // ...only buffers (⌃B b): ↵ shows one in the focused frame, | or - beside it
 
         // what's on screen, for hit testing
         ui::Canvas bar_cv, panel_cv;
@@ -153,13 +154,13 @@ struct Client {
         std::string sel_text;            // what the painted selection says (it stays while the text does)
         std::uint64_t sel_pushed = 0;    // Outer::pushed_rows() when sel was placed: output moves it up
         bool sel_moved = false;          // this press has become a drag (one cell isn't a selection)
-        // panes: the server says where a press may select (PaneSelect); until it does, where it went
-        bool pane_down = false;          // the left button is held (in split mode)
-        std::uint32_t pane_seq = 0;      // the latest left press's number (PaneSelect answers it)
-        bool pane_up = false;            // ...let go before the answer came (select, then finish at once)
-        int pane_px = -1, pane_py = -1;  // where it was pressed (0-based)
-        int pane_lx = -1, pane_ly = -1;  // where the pointer is now
-        int pane_top = 0, pane_bottom = 0;  // the selecting pane's rows
+        // panes: the server says where a press may select (FrameSelect); until it does, where it went
+        bool frame_down = false;          // the left button is held (in split mode)
+        std::uint32_t frame_seq = 0;      // the latest left press's number (FrameSelect answers it)
+        bool frame_up = false;            // ...let go before the answer came (select, then finish at once)
+        int frame_px = -1, frame_py = -1;  // where it was pressed (0-based)
+        int frame_lx = -1, frame_ly = -1;  // where the pointer is now
+        int frame_top = 0, frame_bottom = 0;  // the selecting pane's rows
         std::string clip;                // the last text zero copied: a middle click pastes it
         std::optional<Outer::Link> link; // the link under the pointer, underlined
         // the same over the history view (fullscreen scrolling). Its rows are

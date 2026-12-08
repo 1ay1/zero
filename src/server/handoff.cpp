@@ -69,6 +69,7 @@ std::string encode(const State& s) {
             opt("focused", t.focused);
             opt("zoom", t.zoom);
             opt("seen", static_cast<long long>(t.seen_command));
+            if (t.focus_leaf >= 0) put(o, "focus", t.focus_leaf);
             opt("area_cols", t.area.cols);
             opt("area_rows", t.area.rows);
         }
@@ -140,6 +141,7 @@ std::optional<State> decode(std::string_view in) {
             else if (key == "focused") num(v, t->focused);
             else if (key == "zoom") num(v, t->zoom);
             else if (key == "seen") num(v, t->seen_command);
+            else if (key == "focus") num(v, t->focus_leaf);
             else if (key == "area_cols") num(v, t->area.cols);
             else if (key == "area_rows") num(v, t->area.rows);
         }
