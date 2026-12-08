@@ -57,7 +57,7 @@ A shell can be in several frames at once, even in one tab: the frame you type in
 
 ## Close
 
-![Three cases. ⌃B x on a frame whose shell is shown only there: the frame closes and the shell ends. ⌃B x on a frame whose shell tab 1 also shows: the frame closes and the shell runs on in tab 1. ⌃B q: the shell keeps running, in no frame, and ⌃B b brings it back.](diagrams/close.svg)
+![⌃B x on a tab or frame: if its shell is shown in another tab too, no question, it runs on there. If it is running something, the bar asks Close, Keep running or Cancel: ↵ ends the shell, k closes the tab but keeps the shell running, hidden (◫ 1 hidden, ⌃B b shows it again), esc closes nothing.](diagrams/close.svg)
 
 <kbd>⌃B</kbd> <kbd>x</kbd> closes this frame, and its shell ends with it. There's one exception: if another frame still shows the shell, it keeps running there, and the bar says where (`frame closed · its shell still shown in tab 2`). Closing a tab's last frame closes the tab.
 

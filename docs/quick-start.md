@@ -32,7 +32,7 @@ You never need to learn the keys: everything is on the bar and in the menu.
 - <kbd>⌃B</kbd> <kbd>c</kbd>, or click **＋** on the bar: a new tab
 - <kbd>⌃B</kbd> <kbd>n</kbd> / <kbd>p</kbd>, or click a tab: switch
 - <kbd>⌃B</kbd> <kbd>1</kbd>–<kbd>9</kbd>: go to that tab
-- <kbd>⌃B</kbd> <kbd>x</kbd>, or hover a tab and click ✕: close it
+- <kbd>⌃B</kbd> <kbd>x</kbd>, or hover a tab and click ✕: close it. If something is running in it, the bar asks first, and <kbd>k</kbd> **Keep running** closes the tab but keeps the program going, hidden (<kbd>⌃B</kbd> <kbd>b</kbd> brings it back)
 
 ## Leave and come back
 
