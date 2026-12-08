@@ -2096,7 +2096,7 @@ int main() {
         // ⌃B - in the left pane: it splits top and bottom
         p.type(kPrefix);
         p.type("-");
-        EXPECT(p.until([&] { for (int y = 8; y < 22; ++y) if (p.row(y).starts_with("──")) return true; return false; }), "no horizontal split");
+        EXPECT(p.until([&] { for (int y = 8; y < 22; ++y) if (p.row(y).starts_with("──") || p.row(y).starts_with("─ ")) return true; return false; }), "no horizontal split");
         EXPECT(p.until([&] { return p.bar().find("⊞3") != std::string::npos; }), "3 panes on the bar: '%s'", p.bar().c_str());
         // drag the vertical border left by 10 columns (its 1-based column is the byte index of "│" counted in cells)
         const int bcol = p.column_of(5, "│");
@@ -2477,6 +2477,51 @@ int main() {
         const int was = last_tick();
         EXPECT(p.until([&] { return last_tick() > was; }), "the kept shell's loop didn't run on (%d)", was);
         run_zero({"close", "keeprun"});
+    }
+
+    if (want("frames say what they show: a title over each, ⌃B ' numbers them, the menu lists every frame and hidden shell")) {
+        section("frames say what they show: a title over each, ⌃B ' numbers them, the menu lists every frame and hidden shell");
+        Term p({zero_bin(), "open", "titled"}, 110, 30);
+        EXPECT(p.wait_text("$"), "no prompt");
+        p.type(kPrefix);
+        p.type("|");
+        EXPECT(p.until([&] { return p.on_alt() && p.bar().find("⊞2") != std::string::npos; }), "no split");
+        p.drain(300);
+        // the top row: each frame's title, numbered, the focused one (2) with the keys
+        EXPECT(p.until([&] { return p.row(0).find("─ 1 ") != std::string::npos && p.row(0).find("─ 2 ") != std::string::npos; }),
+               "no frame titles on the top row: '%s'", p.row(0).c_str());
+        // ⌃B ': big numbers; 1 moves the keys to the left frame
+        p.type(kPrefix);
+        p.type("'");
+        EXPECT(p.until([&] { return p.bar().find("go to frame") != std::string::npos; }), "⌃B ' didn't ask for a frame: '%s'", p.bar().c_str());
+        EXPECT(p.until([&] { return p.screen_has("█"); }), "⌃B ' drew no numbers");
+        p.type("1");
+        EXPECT(p.until([&] { return !p.screen_has("█"); }), "the numbers didn't go");
+        p.drain(200);
+        p.type("echo LEFT-$((6*7))\r");
+        EXPECT(p.until([&] { const int r = p.find_row("LEFT-42"); return r >= 0 && p.column_of(r, "LEFT-42") < 50; }), "⌃B ' 1 didn't move the keys left");
+        // a hidden shell: a new tab, its shell hidden with ⌃B q (it shows another)
+        p.type(kPrefix);
+        p.type("c");
+        EXPECT(p.until([&] { return p.bar().find(" 2 ") != std::string::npos; }), "no second tab");
+        p.drain(300);
+        p.type("sleep 999\r");
+        p.drain(300);
+        p.type(kPrefix);
+        p.type("q");
+        EXPECT(p.until([&] { return p.bar().find("hidden") != std::string::npos; }), "⌃B q didn't hide the shell: '%s'", p.bar().c_str());
+        p.drain(300);
+        // the menu: the split tab's frames under it, the hidden shell under the window
+        p.type(kPrefix);
+        p.type("s");
+        EXPECT(p.until([&] { return p.screen_has("1 hidden") && p.screen_has("◫ 1") && p.screen_has("◫ 2") && p.screen_has("→ ↵ shows it here"); }),
+               "the menu doesn't list the frames and the hidden shell");
+        p.type("\x1b");
+        p.drain(300);
+        p.type(kPrefix);
+        p.type("d");
+        EXPECT(p.until([&] { return p.exited(); }), "detach should end it");
+        run_zero({"close", "titled"});
     }
 
     if (want("zero inside zero (over ssh): the prefix goes to the inner one, twice is the outer's")) {

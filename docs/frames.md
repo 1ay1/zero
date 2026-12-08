@@ -53,17 +53,17 @@ A shell can be in several frames at once, even in one tab: the frame you type in
 
 ## Hide a shell
 
-<kbd>⌃B</kbd> <kbd>q</kbd> hides this frame's shell (the third case in the picture under [Close](#close)). It keeps running and no frame shows it. If the tab is split, the frame goes; if it has one frame, the frame shows another of the window's shells. While a window has hidden shells, the bar says so on the right, `◫ 2 hidden`; click it for the list. <kbd>⌃B</kbd> <kbd>b</kbd> lists them first, marked `hidden`, so you can show them again.
+<kbd>⌃B</kbd> <kbd>q</kbd> hides this frame's shell (the third case in the picture under [Close](#close)). It keeps running and no frame shows it. If the tab is split, the frame goes; if it has one frame, the frame shows another of the window's shells. While a window has hidden shells, the bar says so on the right, `○ 2 hidden`; click it for the list. <kbd>⌃B</kbd> <kbd>b</kbd> lists them first, marked `hidden`, so you can show them again.
 
 ## Close
 
-![⌃B x on a tab or frame: if its shell is shown in another tab too, no question, it runs on there. If it is running something, the bar asks Close, Keep running or Cancel: ↵ ends the shell, k closes the tab but keeps the shell running, hidden (◫ 1 hidden, ⌃B b shows it again), esc closes nothing.](diagrams/close.svg)
+![⌃B x on a tab or frame: if its shell is shown in another tab too, no question, it runs on there. If it is running something, the bar asks Close, Keep running or Cancel: ↵ ends the shell, k closes the tab but keeps the shell running, hidden (○ 1 hidden, ⌃B b shows it again), esc closes nothing.](diagrams/close.svg)
 
 <kbd>⌃B</kbd> <kbd>x</kbd> closes this frame, and its shell ends with it. There's one exception: if another frame still shows the shell, it keeps running there, and the bar says where (`frame closed · its shell still shown in tab 2`). Closing a tab's last frame closes the tab.
 
 Closing a tab works the same way. Its shells end unless a frame in another tab shows them, or you hid them with <kbd>⌃B</kbd> <kbd>q</kbd>.
 
-![A busy tab is closed with ⌃B x: the bar asks Close, Keep running or Cancel; k keeps it running, hidden, and the bar counts ◫ 1 hidden; ⌃B b lists it first with its screen live underneath; ↵ brings it back, still counting](../site/demos/close.gif)
+![A busy tab is closed with ⌃B x: the bar asks Close, Keep running or Cancel; k keeps it running, hidden, and the bar counts ○ 1 hidden; ⌃B b lists it first with its screen live underneath; ↵ brings it back, still counting](../site/demos/close.gif)
 
 zero only asks when something running would end (the `tabs.confirm_close` setting: `busy` by default, or `always`, or `never`). The question is on the bar, and the choice that keeps things is always in it:
 
@@ -80,11 +80,21 @@ Keep running is offered when the window has another tab to keep the shell in. Af
 
 So nothing ever ends while you can still see it, and nothing keeps running out of sight unless you chose to keep it.
 
+## Every frame says what it shows
+
+![Three frames, each titled on the line above it: 1 vim, 2 tests, 3 serve. ⌃B ' shows a big number in each; 1 moves the keys to the editor. ⌃B z zooms one, and the bar says ▣ 1/3.](../site/demos/frames.gif)
+
+The line above each frame is its title: its number, `●` if something runs in it, the shell's name, and what it runs. The frame with the keys is lit. The title also says when it matters:
+
+- `↔ 2 here`: the same shell is in another frame of this tab
+- `from 2 build`: it's another tab's shell, shown here too
+- `✂ 120×40`: another frame sizes the shell, so this one shows it cut to fit
+
 ## Move, resize, zoom
 
-- **Move:** click a frame, or <kbd>⌃B</kbd> then an arrow key.
+- **Move:** click a frame or its title, or <kbd>⌃B</kbd> then an arrow key. Or <kbd>⌃B</kbd> <kbd>'</kbd>: every frame shows its number, big; press one to go there.
 - **Resize:** drag a border (double-click it to even it out), or <kbd>⌃B</kbd> <kbd>⇧←</kbd> / <kbd>⇧→</kbd> / <kbd>⇧↑</kbd> / <kbd>⇧↓</kbd>, and keep pressing the arrows.
-- **Zoom:** <kbd>⌃B</kbd> <kbd>z</kbd> fills the tab with this frame; press it again to go back.
+- **Zoom:** <kbd>⌃B</kbd> <kbd>z</kbd>, or a double-click on its title, fills the tab with this frame; again to go back. The bar shows `▣ 1/3` while one of three is zoomed.
 
 ## Select and scroll
 
@@ -92,7 +102,7 @@ Drag in a frame to select its text: double-click selects a word, triple-click a 
 
 ## The bar
 
-A tab with several frames shows `⊞3` after its name. Unless you rename it, a tab is named after the shell in its focused frame.
+A tab with several frames shows `⊞3` after its name (`▣ 1/3` while zoomed). Unless you rename it, a tab is named after the shell in its focused frame. In the menu (<kbd>⌃B</kbd> <kbd>s</kbd>) its frames are listed under it, each previewed live.
 
 ## Inline or fullscreen
 

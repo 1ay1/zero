@@ -153,6 +153,8 @@ struct Resolved {
     const proto::TabInfo* tab = nullptr;  // null: the window's own row
     const Known* machine = nullptr;       // a machine row (or one of its windows)
     std::string remote_window;            // ...that window's name
+    int frame = -1;                       // a frame of `tab` (its place, 0-based)
+    const proto::BufferInfo* shell = nullptr;  // a shell no tab shows on its own
 };
 Resolved resolve(const Model& m, int item) {
     const auto its = items(m);
@@ -166,7 +168,10 @@ Resolved resolve(const Model& m, int item) {
         return r;
     }
     const auto* w = &m.windows.list[static_cast<std::size_t>(it.window)];
-    return {w, it.tab >= 0 ? &w->tabs[static_cast<std::size_t>(it.tab)] : nullptr, nullptr, {}};
+    Resolved r{w, it.tab >= 0 ? &w->tabs[static_cast<std::size_t>(it.tab)] : nullptr, nullptr, {}};
+    r.frame = it.frame;
+    if (it.shell >= 0) r.shell = &w->buffers[static_cast<std::size_t>(it.shell)];
+    return r;
 }
 
 std::string osc_notify(const Model& m, std::string_view title, std::string_view body) {
@@ -511,6 +516,8 @@ void draw_bar(Model& m, Fx& fx, bool relayout) {
     }
     v.nested = current_tab(m) && current_tab(m)->nested;
     v.split_only_hidden = !m.split;
+    if (m.picking_frame)
+        if (const auto* t = current_tab(m)) v.picking = t->panes;
     v.drag_from = m.tab_drag;
     v.drag_to = m.tab_drop;
     v.shine = chip_shine(m, fx);
@@ -552,7 +559,7 @@ int list_rows(const Model& m, int items) {
         if (m.mode == PanelMode::list && !m.zoom) {
             const auto its = ui::panel_items(m.windows, machine_rows(m));
             if (m.selected >= 0 && m.selected < static_cast<int>(its.size()))
-                compact = its[static_cast<std::size_t>(m.selected)].tab < 0;
+                compact = its[static_cast<std::size_t>(m.selected)].is_window();
         }
         return std::max(1, ui::stage_card(m.outer.full().cols, m.panel_h, items, compact).h - 3);
     }
@@ -653,7 +660,9 @@ void draw_panel(Model& m, Fx& fx) {
     if (m.mode == PanelMode::settings) want = std::min(std::max(want, 22), std::max(8, pr - 1));  // the biggest section's cards, and the file
     if (m.mode == PanelMode::themes) want = std::min(std::max(want, 24), std::max(8, pr - 1));
     if (m.zoom && m.mode == PanelMode::list) want = std::max(8, pr - 1);  // zoomed: as big as the screen allows
-    if (m.pick_buffers) want = std::max(8, pr - 1);  // the shell picker: room for the picked shell, live, beside or under the list
+    if (m.pick_buffers || m.mode == PanelMode::list || m.mode == PanelMode::search || m.mode == PanelMode::confirm_close ||
+        m.mode == PanelMode::input_new || m.mode == PanelMode::input_rename)
+        want = std::max(8, pr);  // the menu is one panel: every row above the bar, the live view beside
     int top, h;
     if (m.staged || (m.zoom && m.mode == PanelMode::list)) top = 0, h = pr;  // the stage, or zoomed: every row above the bar
     else if (below >= want) top = bar + 1, h = want;
@@ -902,6 +911,8 @@ void open_item(Model& m, int item, Fx& fx) {
     close_panel(m, fx);
     if (r.window->id != m.window) fx.send(proto::Open{r.window->name});
     if (r.tab && r.tab->id != m.tab) fx.send(proto::SelectTab{r.tab->id});
+    if (r.frame >= 0) fx.send(proto::FocusFrame{0, static_cast<std::uint8_t>(r.frame + 1)});  // a frame: that tab, keys to it
+    if (r.shell && r.window->id == m.window) fx.send(proto::ShowBuffer{r.shell->id, 0});  // a shell: here, in this frame
 }
 
 /// ↵ on a machine: hand this terminal to `zero ssh` there -- into the
@@ -926,7 +937,7 @@ void step_tab(Model& m, int dir) {
     int i = std::clamp(m.selected, 0, n - 1);
     for (int k = 0; k < n; ++k) {
         i = (i + dir + n) % n;
-        if (its[static_cast<std::size_t>(i)].tab >= 0) break;
+        if (its[static_cast<std::size_t>(i)].is_tab()) break;
     }
     m.selected = i;
 }
@@ -937,7 +948,7 @@ void focus_window(Model& m, int w) {
     int first = -1;
     for (int i = 0; i < static_cast<int>(its.size()); ++i) {
         const auto& it = its[static_cast<std::size_t>(i)];
-        if (it.window != w || it.tab < 0 || it.machine >= 0) continue;
+        if (it.window != w || !it.is_tab()) continue;
         if (first < 0) first = i;
         if (m.windows.list[static_cast<std::size_t>(w)].tabs[static_cast<std::size_t>(it.tab)].id == m.windows.list[static_cast<std::size_t>(w)].active)
             return void(m.selected = i);
@@ -949,7 +960,7 @@ void focus_window(Model& m, int w) {
 int window_row(const Model& m, int w) {
     const auto its = items(m);
     for (int i = 0; i < static_cast<int>(its.size()); ++i)
-        if (its[static_cast<std::size_t>(i)].window == w && its[static_cast<std::size_t>(i)].tab < 0 && its[static_cast<std::size_t>(i)].machine < 0) return i;
+        if (its[static_cast<std::size_t>(i)].window == w && its[static_cast<std::size_t>(i)].is_window() && its[static_cast<std::size_t>(i)].machine < 0) return i;
     return 0;
 }
 
@@ -967,14 +978,14 @@ void set_zoom(Model& m, bool on, Fx& fx) {
     if (on) {
         const auto its = items(m);
         const int n = static_cast<int>(its.size());
-        const bool on_window = m.selected >= 0 && m.selected < n && its[static_cast<std::size_t>(m.selected)].tab < 0 &&
+        const bool on_window = m.selected >= 0 && m.selected < n && its[static_cast<std::size_t>(m.selected)].is_window() &&
                                its[static_cast<std::size_t>(m.selected)].machine < 0 && its[static_cast<std::size_t>(m.selected)].window >= 0;
         if (on_window && m.windows.list[static_cast<std::size_t>(its[static_cast<std::size_t>(m.selected)].window)].tabs.size() > 1) {
             m.zoom_win = its[static_cast<std::size_t>(m.selected)].window;  // a window: its tabs, as cards
             focus_window(m, m.zoom_win);
         } else if (on_window) {
             focus_window(m, its[static_cast<std::size_t>(m.selected)].window);  // one tab: that's the window
-        } else if (m.selected >= n || its[static_cast<std::size_t>(m.selected)].tab < 0) {
+        } else if (m.selected >= n || its[static_cast<std::size_t>(m.selected)].is_window()) {
             step_tab(m, 1);  // "new window" (or a machine): the first tab
         }
     }
@@ -1002,7 +1013,7 @@ void grid_step(Model& m, int dx, int dy) {
     std::vector<int> tabs;  // the window's tab items, in order
     int at = 0;
     for (int i = 0; i < static_cast<int>(its.size()); ++i)
-        if (its[static_cast<std::size_t>(i)].window == m.zoom_win && its[static_cast<std::size_t>(i)].tab >= 0 &&
+        if (its[static_cast<std::size_t>(i)].window == m.zoom_win && its[static_cast<std::size_t>(i)].is_tab() &&
             its[static_cast<std::size_t>(i)].machine < 0) {
             if (i == m.selected) at = static_cast<int>(tabs.size());
             tabs.push_back(i);
@@ -1026,7 +1037,7 @@ void zoom_step(Model& m, int dir) {
     std::vector<int> tabs;
     int at = 0;
     for (int i = 0; i < static_cast<int>(its.size()); ++i)
-        if (its[static_cast<std::size_t>(i)].window == m.zoom_parent && its[static_cast<std::size_t>(i)].tab >= 0 &&
+        if (its[static_cast<std::size_t>(i)].window == m.zoom_parent && its[static_cast<std::size_t>(i)].is_tab() &&
             its[static_cast<std::size_t>(i)].machine < 0) {
             if (i == m.selected) at = static_cast<int>(tabs.size());
             tabs.push_back(i);
@@ -1471,7 +1482,7 @@ void refresh_found(Model& m) {
             const auto& it = its[static_cast<std::size_t>(i)];
             if (it.machine >= 0) continue;
             const auto& w = m.windows.list[static_cast<std::size_t>(it.window)];
-            if ((w.id == m.window) != (pass == 0) || it.tab < 0) continue;
+            if ((w.id == m.window) != (pass == 0) || !it.is_tab()) continue;
             const auto& t = w.tabs[static_cast<std::size_t>(it.tab)];
             ui::Found f;
             f.kind = K::tab;
@@ -1509,7 +1520,7 @@ void refresh_found(Model& m) {
             best_of(std::move(f), {k.window, "ssh"});
             continue;
         }
-        if (it.tab >= 0) continue;
+        if (!it.is_window()) continue;
         const auto& w = m.windows.list[static_cast<std::size_t>(it.window)];
         ui::Found f;
         f.kind = K::window;
@@ -1524,7 +1535,7 @@ void refresh_found(Model& m) {
     // actions
     int here = -1;  // this window's row, for "rename this window"
     for (int i = 0; i < static_cast<int>(its.size()); ++i)
-        if (its[static_cast<std::size_t>(i)].machine < 0 && its[static_cast<std::size_t>(i)].tab < 0 && m.windows.list[static_cast<std::size_t>(its[static_cast<std::size_t>(i)].window)].id == m.window)
+        if (its[static_cast<std::size_t>(i)].machine < 0 && its[static_cast<std::size_t>(i)].is_window() && m.windows.list[static_cast<std::size_t>(its[static_cast<std::size_t>(i)].window)].id == m.window)
             here = i;
     const auto act = [&](std::string title, std::string detail, ui::Target t) {
         ui::Found f;
@@ -2017,6 +2028,14 @@ void run_action(Model& m, keys::Action a, Fx& fx) {
             break;
         case A::zoom_frame:
             if (m.split) fx.send(proto::ZoomFrame{});
+            break;
+        case A::pick_frame:
+            if (!m.split) break;
+            close_panel(m, fx);
+            m.picking_frame = true;
+            m.armed = true;  // (the next key is the frame's number)
+            fx.send(proto::ShowNumbers{true});
+            draw_bar(m, fx);
             break;
         case A::buffers:
             open_panel(m, fx);
@@ -3408,6 +3427,13 @@ void live_input(Model& m, std::string_view input, Fx& fx) {
                 } else {        // ⌃B arrow: the next pane that way
                     fx.send(proto::FocusFrame{dir});
                 }
+                draw_bar(m, fx);
+                continue;
+            }
+            if (m.picking_frame) {  // ⌃B w, then: the frame with that number; anything else: never mind
+                m.picking_frame = false;
+                fx.send(proto::ShowNumbers{false});
+                if (k.cp >= U'1' && k.cp <= U'9' && !k.ctrl) fx.send(proto::FocusFrame{0, static_cast<std::uint8_t>(k.cp - U'0')});
                 draw_bar(m, fx);
                 continue;
             }

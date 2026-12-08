@@ -133,12 +133,19 @@ private:
 [[nodiscard]] std::string fit_path(std::string_view path, int w);
 
 // ── windows and tabs, as the panel lists them ─────────────────────────────
-// One row per window, its tabs indented under it.
+// One row per window; under it its tabs, a split tab's frames under the
+// tab, then -- when it has any no tab shows on its own -- its shells.
 struct Item {
     int window = -1;  // index into Windows::list
     int tab = -1;     // index into that window's tabs; -1: the window's own row
     int machine = -1; // a machine you reach with zero ssh (index into the machines), after the windows
     int remote = -1;  // one of that machine's windows (index), under it
+    int frame = -1;   // one of the tab's frames (index into TabInfo::frames)
+    int shell = -1;   // one of the window's shells no tab shows alone: hidden, or only in frames (index into WindowInfo::buffers)
+    [[nodiscard]] bool is_window() const { return machine < 0 && window >= 0 && tab < 0 && shell < 0; }
+    [[nodiscard]] bool is_tab() const { return machine < 0 && tab >= 0 && frame < 0; }
+    [[nodiscard]] bool is_frame() const { return machine < 0 && frame >= 0; }
+    [[nodiscard]] bool is_shell() const { return machine < 0 && shell >= 0; }
 };
 /// The machines of the menu: where `zero ssh` has taken you, and what's
 /// running there (asked over ssh in the background when the menu opens).
@@ -172,6 +179,7 @@ struct BarView {
     std::string_view toast;        // a passing message, shown on the right
     bool lent = false;             // the mouse is lent to the terminal (native scrollback)
     bool armed = false;            // the prefix was pressed: the bar shows what keys do
+    int picking = 0;               // ⌃B ': the frames' numbers show (how many frames); the bar says so
     const proto::TabInfo* confirm = nullptr;  // closing this busy tab: the bar asks
     bool confirm_frame = false;    // ...only its focused frame (End it / Hide it)
     bool confirm_keep = false;     // ...offering Keep running (the window has another tab)

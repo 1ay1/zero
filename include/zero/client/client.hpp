@@ -136,6 +136,7 @@ struct Client {
         std::string target_window, target_host;  // fullscreen: looking at history, this many rows up (0: live)
         std::vector<ui::Found> found;    // search: the results, best first
         bool pick_buffers = false;       // ...only buffers (⌃B b): ↵ shows one in the focused frame, | or - beside it
+        bool picking_frame = false;      // ⌃B ': the frames' numbers show; the next key picks one
 
         // what's on screen, for hit testing
         ui::Canvas bar_cv, panel_cv;

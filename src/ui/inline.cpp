@@ -39,8 +39,18 @@ int cp_width(char32_t cp) {
 std::vector<Item> panel_items(const proto::Windows& ws, const std::vector<Machine>& machines) {
     std::vector<Item> out;
     for (int w = 0; w < static_cast<int>(ws.list.size()); ++w) {
+        const auto& win = ws.list[static_cast<std::size_t>(w)];
         out.push_back({w, -1});
-        for (int t = 0; t < static_cast<int>(ws.list[static_cast<std::size_t>(w)].tabs.size()); ++t) out.push_back({w, t});
+        for (int t = 0; t < static_cast<int>(win.tabs.size()); ++t) {
+            out.push_back({w, t});
+            const auto& fr = win.tabs[static_cast<std::size_t>(t)].frames;
+            if (fr.size() > 1)
+                for (int f = 0; f < static_cast<int>(fr.size()); ++f) out.push_back({w, t, -1, -1, f});
+        }
+        // its hidden shells (running, in no frame): every other shell is a
+        // tab, or a frame under one
+        for (int s = 0; s < static_cast<int>(win.buffers.size()); ++s)
+            if (win.buffers[static_cast<std::size_t>(s)].shown == 0) out.push_back({w, -1, -1, -1, -1, s});
     }
     for (int k = 0; k < static_cast<int>(machines.size()); ++k) {
         out.push_back({-1, -1, k});

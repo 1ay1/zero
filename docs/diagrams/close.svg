@@ -60,7 +60,7 @@
   <rect class="hidden" x="326" y="240" width="100" height="26" rx="13"/>
   <text class="h" x="376" y="258" text-anchor="middle" style="fill:#a89984">make ●</text>
   <rect x="440" y="242" width="96" height="20" rx="2" fill="#3c3836"/>
-  <text x="488" y="256" text-anchor="middle" style="font-size:11px;fill:#ebdbb2">◫ 1 hidden</text>
+  <text x="488" y="256" text-anchor="middle" style="font-size:11px;fill:#ebdbb2">○ 1 hidden</text>
   <text class="s" x="312" y="284">the tab goes, the shell runs on, hidden;</text>
   <text class="s" x="312" y="298">⌃B b shows it again, live</text>
 

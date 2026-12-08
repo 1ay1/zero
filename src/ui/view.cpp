@@ -249,6 +249,20 @@ Canvas bar(const BarView& v, int width) {
         const Element root = hstack().width(m::Dimension::fixed(width)).height(m::Dimension::fixed(1)).bg(col(c::mantle))(std::move(row));
         return raster(root, width, 1, c::subtext0, c::mantle);
     }
+    if (v.armed && v.picking > 0) {
+        // ⌃B ': each frame shows its number; the bar says what to press
+        std::vector<Element> row;
+        row.push_back(span(" " + prefix_label(v.prefix) + " ' ", ink(c::crust, c::peach, true)));
+        row.push_back(span("  go to frame  ", ink(c::text, c::mantle, true)));
+        for (int k = 1; k <= std::min(v.picking, 9); ++k) {
+            row.push_back(span(" " + std::to_string(k) + " ", ink(c::crust, acc, true)));
+            row.push_back(span(" ", ink(c::text, c::mantle)));
+        }
+        row.push_back(spacer(c::mantle));
+        row.push_back(span("esc ", ink(c::overlay0, c::mantle)));
+        const Element root = hstack().width(m::Dimension::fixed(width)).height(m::Dimension::fixed(1)).bg(col(c::mantle))(std::move(row));
+        return raster(root, width, 1, c::subtext0, c::mantle);
+    }
     if (v.armed) {
         // ⌃B pressed: the bar becomes the keys, each a clickable chip
         std::vector<Element> row;
@@ -269,7 +283,7 @@ Canvas bar(const BarView& v, int width) {
             if (what.ends_with(" the screen")) what.resize(what.size() - 11);
             if (what == "new") what = "new tab";
             if (what == "redraw" || what == "previous shell") continue;  // (rarely needed / ] has a twin: keep the strip short)
-            if (v.split_only_hidden && (what == "zoom")) continue;  // (only when split)
+            if (v.split_only_hidden && (what == "zoom" || what == "go to frame")) continue;  // (only when split)
             while (!what.empty() && what.back() == ' ') what.pop_back();
             const Target t{Hit::action, action};
             const int w = 3 + text_width(what) + 3;
@@ -329,7 +343,7 @@ Canvas bar(const BarView& v, int width) {
     if (v.hidden > 0 && !v.active) {  // shells running hidden: a click shows the picker
         const Target pick{Hit::action, static_cast<int>(keys::Action::buffers)};
         const bool h = hov(pick);
-        add_right(tight ? " ◫" + std::to_string(v.hidden) + " " : " ◫ " + std::to_string(v.hidden) + " hidden ",
+        add_right(tight ? " ○" + std::to_string(v.hidden) + " " : " ○ " + std::to_string(v.hidden) + " hidden ",
                   ink(h ? c::crust : c::overlay1, h ? acc : c::mantle, h), pick);
         add_right(" ", ink(c::text, c::mantle));
     }
@@ -374,7 +388,8 @@ Canvas bar(const BarView& v, int width) {
     std::vector<Tab> tabs;
     for (int i = 0; i < n; ++i) {
         const auto& s = list[static_cast<std::size_t>(i)];
-        Tab t{i, std::to_string(i + 1), s.label, s.panes > 1 ? " ⊞" + std::to_string(s.panes) : "", "", c::overlay1};
+        Tab t{i, std::to_string(i + 1), s.label,
+              s.panes > 1 ? (s.zoomed ? " ▣ 1/" + std::to_string(s.panes) : " ⊞" + std::to_string(s.panes)) : "", "", c::overlay1};
         const bool unseen = v.seen && i != cur &&
                             (!v.seen->contains(s.id) || v.seen->at(s.id) < s.active_ms);
         // output arriving right now in a tab you're not looking at: a spinner
@@ -1321,7 +1336,10 @@ void paint_shell_preview(Canvas& cv, const PanelLayout& L, const proto::Windows&
             if (run.text.find_first_not_of(' ') != std::string::npos || run.bg != proto::kDefaultColor) any = true;
         if (any) last = k;
     }
-    const int first = std::max(0, last + 1 - h);
+    // a log reads from its newest line up; a full-screen program (vim, htop)
+    // from its top, the way it's laid out
+    const bool whole_screen = last + 1 >= static_cast<int>(shot->rows.size()) - 1 && static_cast<int>(shot->cursor_row) < h;
+    const int first = whole_screen ? 0 : std::max(0, last + 1 - h);
     tail.rows.assign(shot->rows.begin() + first, shot->rows.begin() + std::max(first, last + 1));
     tail.cursor_row = static_cast<std::uint16_t>(std::max(0, static_cast<int>(shot->cursor_row) - first));
     tail.cursor = shot->cursor && static_cast<int>(shot->cursor_row) >= first;
@@ -1386,6 +1404,27 @@ void paint_preview(Canvas& cv, const PanelLayout& L, const proto::Windows& ws, c
         return;
     }
     const auto& w = ws.list[static_cast<std::size_t>(it.window)];
+    if (it.is_frame() || it.is_shell()) {  // a frame, or a hidden shell: that shell, live
+        Found f;
+        f.kind = Found::Kind::buffer;
+        std::uint32_t id = 0;
+        if (it.is_shell()) {
+            const auto& b = w.buffers[static_cast<std::size_t>(it.shell)];
+            id = b.id, f.title = b.label, f.detail = b.running ? "hidden · ● running" : "hidden";
+        } else {
+            const auto& tb = w.tabs[static_cast<std::size_t>(it.tab)];
+            id = tb.frames[static_cast<std::size_t>(it.frame)];
+            f.title = "shell";
+            for (const auto& x : w.tabs)
+                if (x.id == id) f.title = x.label;
+            for (const auto& b : w.buffers)  // (its own name: a tab's label may speak for another shell)
+                if (b.id == id) f.title = b.label;
+            f.detail = "frame " + std::to_string(it.frame + 1) + " of tab " + std::to_string(it.tab + 1) + (it.frame == tb.focus_frame ? " · has the keys" : "");
+        }
+        f.target = {Hit::buffer, static_cast<int>(id)};
+        paint_shell_preview(cv, L, ws, f);
+        return;
+    }
     const proto::TabInfo* t = nullptr;  // a window previews the tab it shows
     if (it.tab >= 0) t = &w.tabs[static_cast<std::size_t>(it.tab)];
     else
@@ -1393,12 +1432,12 @@ void paint_preview(Canvas& cv, const PanelLayout& L, const proto::Windows& ws, c
             if (x.id == w.active) t = &x;
     if (!t && !w.tabs.empty()) t = &w.tabs.front();
     if (!t) return;
-    if (it.tab < 0 && w.tabs.size() > 1 && !zoom && pw >= 20 && ph >= 6) {  // a window: all its tabs, as cards
+    if (it.is_window() && w.tabs.size() > 1 && !zoom && pw >= 20 && ph >= 6) {  // a window: all its tabs, as cards
         int x = cv.text(x0, y0, w.name, Style{c::lavender, c::base, true}, {}, x0 + pw);
         cv.text(x, y0, "  " + std::to_string(w.tabs.size()) + " tabs · click one to open it", Style{c::overlay0, c::base}, {}, x0 + pw);
         std::vector<int> item_of(w.tabs.size(), show);
         for (int i = 0; i < n; ++i)
-            if (items[static_cast<std::size_t>(i)].window == it.window && items[static_cast<std::size_t>(i)].tab >= 0 &&
+            if (items[static_cast<std::size_t>(i)].window == it.window && items[static_cast<std::size_t>(i)].is_tab() &&
                 items[static_cast<std::size_t>(i)].machine < 0)
                 item_of[static_cast<std::size_t>(items[static_cast<std::size_t>(i)].tab)] = i;
         tab_grid(cv, w, item_of, x0, y0 + 2, pw, ph - 2, g_hover, now_ms, false, 0, nullptr);
@@ -1416,7 +1455,7 @@ void paint_preview(Canvas& cv, const PanelLayout& L, const proto::Windows& ws, c
         if (zoom) {  // where you are among the tabs: ‹ 2/5 ›
             int k = 0, total = 0;
             for (int i = 0; i < n; ++i)
-                if (items[static_cast<std::size_t>(i)].tab >= 0) {
+                if (items[static_cast<std::size_t>(i)].is_tab()) {
                     ++total;
                     if (i <= show) k = total;
                 }
@@ -1705,6 +1744,49 @@ Canvas panel(const PanelView& v, int width, int height) {
             const Target rn{Hit::row_rename, i}, cl{Hit::row_close, i};
             const bool hv = hov(t) || hov(rn) || hov(cl);
             const std::uint32_t rb = sel ? c::surface0 : hv ? c::mantle : c::base;
+            // a shell, as this window knows it: its name, and whether it's busy
+            const auto shell_named = [&](std::uint32_t id, bool& running) -> std::string {
+                for (const auto& b : w.buffers)
+                    if (b.id == id) return running = b.running, b.label;
+                for (const auto& x : w.tabs)
+                    if (x.id == id) return running = x.running, x.label;
+                return "shell";
+            };
+            if (it.is_frame()) {  // a frame of a split tab: the shell it shows
+                const auto& tb = w.tabs[static_cast<std::size_t>(it.tab)];
+                const bool last = it.frame + 1 == static_cast<int>(tb.frames.size());
+                const bool keys_here = it.frame == tb.focus_frame;
+                bool running = false;
+                const std::string name = shell_named(tb.frames[static_cast<std::size_t>(it.frame)], running);
+                int views = 0;
+                for (const auto f : tb.frames) views += f == tb.frames[static_cast<std::size_t>(it.frame)];
+                k.push_back(span(sel ? "▌" : " ", ink(acc, rb)));
+                k.push_back(span(it.tab + 1 == static_cast<int>(w.tabs.size()) ? "       " : "   │   ", ink(c::surface2, rb)));
+                k.push_back(span(last ? "└ " : "├ ", ink(c::surface2, rb)));
+                k.push_back(span("◫ ", ink(keys_here ? acc : c::overlay0, rb, true)));
+                k.push_back(span(std::to_string(it.frame + 1) + " ", ink(c::overlay0, rb)));
+                k.push_back(span(fit(name, name_w), ink(keys_here ? c::text : c::subtext1, rb, keys_here)));
+                std::string note = running ? "  ● running" : "";
+                if (views > 1) note += "  ↔ same shell";
+                if (keys_here) note += "  · has the keys";
+                k.push_back(span(fit(note, std::max(0, list_w - name_w - 16)), ink(running ? c::green : c::overlay0, rb)));
+                k.push_back(spacer(rb));
+                lrows.push_back(cell_box(list_w, rb, std::move(k), t));
+                continue;
+            }
+            if (it.is_shell()) {  // a hidden shell: running, in no frame -- ↵ shows it here
+                const auto& b = w.buffers[static_cast<std::size_t>(it.shell)];
+                k.push_back(span(sel ? "▌" : " ", ink(acc, rb)));
+                k.push_back(span("   ○ ", ink(c::yellow, rb, true)));
+                k.push_back(cell_box(name_w + 3, rb, {span(fit(b.label, name_w + 2), ink(c::text, rb, true))}));
+                std::string where = "hidden";
+                if (b.running) where += " · ● running";
+                where += "  → ↵ shows it here";
+                k.push_back(span(fit(where, std::max(0, list_w - name_w - 12)), ink(c::yellow, rb)));
+                k.push_back(spacer(rb));
+                lrows.push_back(cell_box(list_w, rb, std::move(k), t));
+                continue;
+            }
             const bool is_tab = it.tab >= 0;
             const proto::TabInfo* tab = is_tab ? &w.tabs[static_cast<std::size_t>(it.tab)] : nullptr;
             const std::string what = is_tab ? "tab " + tab->label : "window " + w.name;
@@ -1745,7 +1827,10 @@ Canvas panel(const PanelView& v, int width, int height) {
                 k.push_back(span(this_window ? "▣" : "▢", ink(this_window ? c::green : shown ? c::teal : c::overlay1, rb, true)));
                 k.push_back(span(" ", ink(c::text, rb)));
                 k.push_back(span(fit(w.name, name_w), ink(this_window ? c::green : c::text, rb, true)));
+                int hidden_n = 0;
+                for (const auto& b : w.buffers) hidden_n += b.shown == 0;
                 std::string info = "  " + std::to_string(w.tabs.size()) + (w.tabs.size() == 1 ? " tab" : " tabs");
+                if (hidden_n) info += " · " + std::to_string(hidden_n) + " hidden";
                 info += this_window ? " · this window" : shown ? " · open elsewhere" : "";
                 k.push_back(span(fit(info, std::max(0, list_w - name_w - 6 - tools_w)), ink(c::overlay1, rb)));
                 k.push_back(spacer(rb));
@@ -1828,12 +1913,15 @@ Canvas panel(const PanelView& v, int width, int height) {
             used += text_width(label) + 3;
         }
         foot.push_back(spacer(c::base));
+        const Item* sel_it = !search && v.selected >= 0 && v.selected < n ? &items[static_cast<std::size_t>(v.selected)] : nullptr;
         const std::string hint = v.mode == PanelMode::keys       ? "esc back "
                                  : search && v.pick_buffers      ? (inner_w >= 70 ? "↵ here  ⌃V right  ⌃S below  esc " : "↵ here  ⌃V │  ⌃S ─  esc ")
                                  : search                        ? "↑↓ pick  ↵ go  esc back "
                                  : v.mode == PanelMode::settings ? "↑↓ pick  ←→ change  ⇥ section  ⌫ default  esc "
                                  : v.mode == PanelMode::themes   ? "type to filter  ↑↓ try  ↵ keep  esc back "
                                  : zoom                          ? "←→ flip  ↵ open  space back "
+                                 : sel_it && sel_it->is_frame()  ? "↑↓ move  ↵ go to this frame  esc "
+                                 : sel_it && sel_it->is_shell()  ? "↑↓ move  ↵ show it here  esc "
                                                                  : "↑↓ move  ␣ zoom in  ↵ open  esc ";
         if (used + text_width(hint) + 2 < inner_w) foot.push_back(span(hint, ink(c::overlay0, c::base)));
     }
@@ -2084,7 +2172,7 @@ Canvas window_zoomed(const PanelView& v, int W, int H) {
     const auto& w = ws.list[static_cast<std::size_t>(wi)];
     std::vector<int> item_of(w.tabs.size(), -1);
     for (int i = 0; i < static_cast<int>(items.size()); ++i)
-        if (items[static_cast<std::size_t>(i)].window == wi && items[static_cast<std::size_t>(i)].tab >= 0 &&
+        if (items[static_cast<std::size_t>(i)].window == wi && items[static_cast<std::size_t>(i)].is_tab() &&
             items[static_cast<std::size_t>(i)].machine < 0)
             item_of[static_cast<std::size_t>(items[static_cast<std::size_t>(i)].tab)] = i;
 
@@ -2151,7 +2239,7 @@ Canvas zoomed(const PanelView& v, int W, int H) {
     const proto::TabInfo* tab = nullptr;
     if (show >= 0 && show < n && at(show).machine < 0 && at(show).window >= 0) {
         win = &ws.list[static_cast<std::size_t>(at(show).window)];
-        if (at(show).tab >= 0) tab = &win->tabs[static_cast<std::size_t>(at(show).tab)];
+        if (at(show).is_tab()) tab = &win->tabs[static_cast<std::size_t>(at(show).tab)];
         else
             for (const auto& t : win->tabs)
                 if (t.id == win->active) tab = &t;
@@ -2160,7 +2248,7 @@ Canvas zoomed(const PanelView& v, int W, int H) {
     std::vector<int> tabs;
     int pos = -1;
     for (int i = 0; i < n; ++i)
-        if (at(i).machine < 0 && at(i).tab >= 0) {
+        if (at(i).machine < 0 && at(i).is_tab()) {
             const auto& w = ws.list[static_cast<std::size_t>(at(i).window)];
             if (&w.tabs[static_cast<std::size_t>(at(i).tab)] == tab) pos = static_cast<int>(tabs.size());
             tabs.push_back(i);
@@ -2501,11 +2589,11 @@ Canvas staged(const PanelView& v, int W, int H) {
 
     Canvas cv(W, H, Style{proto::kDefaultColor, proto::kDefaultColor});
     // a window (not one of its tabs): every tab of it, as cards, over its shown tab dimmed far back
-    const bool win_row = real && !zoom && show >= 0 && show < n && items[static_cast<std::size_t>(show)].tab < 0 &&
+    const bool win_row = real && !zoom && show >= 0 && show < n && items[static_cast<std::size_t>(show)].is_window() &&
                          items[static_cast<std::size_t>(show)].machine < 0 && win && !win->tabs.empty();
     // the list's height goes by the selection (the client scrolls it the same way), not the hover
     const bool compact_list = v.mode == PanelMode::list && !zoom && v.selected >= 0 && v.selected < n &&
-                              items[static_cast<std::size_t>(v.selected)].tab < 0;
+                              items[static_cast<std::size_t>(v.selected)].is_window();
     if (tab) {
         // this terminal's own tab, before the server's preview of it arrives: the screen it's showing
         const bool own = win && win->id == v.current_window && tab->id == v.current_tab;
@@ -2518,7 +2606,7 @@ Canvas staged(const PanelView& v, int W, int H) {
         CardRect r = stage_card(W, H, search ? nfound : n, compact_list);
         std::vector<int> item_of(win->tabs.size(), show);
         for (int i = 0; i < n; ++i)
-            if (items[static_cast<std::size_t>(i)].window == items[static_cast<std::size_t>(show)].window && items[static_cast<std::size_t>(i)].tab >= 0 &&
+            if (items[static_cast<std::size_t>(i)].window == items[static_cast<std::size_t>(show)].window && items[static_cast<std::size_t>(i)].is_tab() &&
                 items[static_cast<std::size_t>(i)].machine < 0)
                 item_of[static_cast<std::size_t>(items[static_cast<std::size_t>(i)].tab)] = i;
         const int top = 2, bottom = std::max(top + 4, r.y - 1);
@@ -2552,7 +2640,7 @@ Canvas staged(const PanelView& v, int W, int H) {
         if (zoom) {
             int k = 0, total = 0;
             for (int i = 0; i < n; ++i)
-                if (items[static_cast<std::size_t>(i)].tab >= 0) {
+                if (items[static_cast<std::size_t>(i)].is_tab()) {
                     ++total;
                     if (i <= show) k = total;
                 }

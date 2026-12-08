@@ -119,6 +119,7 @@ Press the prefix (<kbd>⌃B</kbd> unless you changed it), then the key. The pref
 | <kbd>\|</kbd> <kbd>%</kbd> | split right: a new frame beside this one |
 | <kbd>-</kbd> <kbd>"</kbd> | split below: a new frame under this one |
 | <kbd>z</kbd> | zoom: this frame fills the tab (again: back) |
+| <kbd>'</kbd> | go to frame: their numbers show; press one |
 | <kbd>b</kbd> | shells: show any of this window's shells in this frame (↵ here, ⌃V right, ⌃S below) |
 | <kbd>]</kbd> | next shell: this frame shows the window's next one |
 | <kbd>[</kbd> | previous shell: this frame shows the one before |

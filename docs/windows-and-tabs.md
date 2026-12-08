@@ -66,11 +66,23 @@ Your own tab keeps its name the longest.
 
 ## The windows menu
 
-![⌃B s: every window and tab, each previewed live as you move; ↵ opens one](../site/demos/windows.gif)
+![⌃B s: the window's tabs, a split tab's frames under it, a hidden shell at the end, each previewed live as you move](../site/demos/panel.gif)
 
-<kbd>⌃B</kbd> <kbd>s</kbd>, or click the ⚡ window name.
+<kbd>⌃B</kbd> <kbd>s</kbd>, or click the ⚡ window name. It's one panel for everything, as tall as your terminal: whatever you select plays live beside the list.
 
-It lists every window and tab. The tab you're on fills the window behind the list, live and at real size. Each row says what the tab last ran and how it went, and its folder:
+```
+▣ app  3 tabs · 1 hidden · this window
+  │ 1 tests       ~/src/app        now
+  │   ├ ◫ 1 vim                            a split tab's frames, under it
+  │   └ ◫ 2 tests  · has the keys
+  │ 2 serve       ~/src/app        now
+  ╰ 3 vim         ~/src/app        now
+  ○ sleep         hidden  → ↵ shows it here    a hidden shell
+```
+
+<kbd>↵</kbd> does what the row is: goes to the tab, to the frame (it gets the keys), or shows the hidden shell in your frame. The footer says which.
+
+Each tab row says what the tab last ran and how it went, and its folder:
 
 - `◌ cargo build 42s`: still running, for 42 seconds
 - `✓ make`: finished
@@ -80,6 +92,7 @@ It lists every window and tab. The tab you're on fills the window behind the lis
 In the menu:
 
 - Select a **window** and all its tabs show as live cards. Click one to go there.
+- Its header counts its tabs and its hidden shells (`3 tabs · 1 hidden`).
 - <kbd>␣</kbd> on a tab zooms it across the whole window. <kbd>←</kbd> <kbd>→</kbd> flip, <kbd>↵</kbd> goes there, <kbd>esc</kbd> comes back.
 - Rename, close, new window and detach are in the menu too.
 - Machines you've `zero ssh`'d to are listed with their windows. See [ssh](ssh.md#remote-windows-in-the-menu).

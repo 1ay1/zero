@@ -1,0 +1,42 @@
+# One panel for everything: ⌃B s lists the window's tabs, a split tab's
+# frames under it, its hidden shells -- each previewed live as you move.
+size 120 30
+sh mkdir -p ~/.local/bin && cd ~/.local/bin && printf '#!/bin/sh\nfor i in $(seq 1 999); do printf "\\033[32m✓\\033[0m test %%d of 999\\n" $i; sleep 0.3; done\n' > tests && printf '#!/bin/sh\nfor i in $(seq 1 999); do echo "$(date +%%T) GET /api 200"; sleep 0.6; done\n' > serve && chmod +x tests serve
+sh mkdir -p src/app/src && cd src/app && printf '#include "bar.hpp"\n\n// tabs, then the clock\nvoid Bar::draw(Canvas& c) {\n    int x = 0;\n    for (auto& t : tabs_)\n        x = c.text(x, 0, t.name) + 2;\n    c.text(c.width() - 5, 0, now());\n}\n' > src/bar.cpp && printf 'syntax on\nset number\nset laststatus=0\n' > ~/.vimrc
+dir src/app
+wait 300
+run zero
+wait 600
+run vim src/bar.cpp
+wait 800
+prefix |
+wait 500
+run tests
+wait 800
+prefix c
+wait 500
+run serve
+wait 800
+prefix c
+wait 500
+run sleep 999
+wait 500
+prefix q
+wait 900
+# the one panel
+prefix s
+wait 1500
+key down
+wait 900
+key down
+wait 900
+key down
+wait 900
+key down
+wait 900
+key down
+wait 900
+key down
+wait 1400
+key esc
+wait 600

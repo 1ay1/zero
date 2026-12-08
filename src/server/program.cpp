@@ -375,6 +375,7 @@ struct Laid {
     std::vector<FrameRect> frames;
     std::vector<Border> borders;
     std::vector<std::array<int, 4>> area;  // per node: x, y, w, h
+    bool titled = false;                   // each frame has a title line above it (row 0, or the border over it)
 };
 
 void lay_node(const std::vector<FrameNode>& L, int n, int x, int y, int w, int h, Laid& out) {
@@ -397,13 +398,20 @@ void lay_node(const std::vector<FrameNode>& L, int n, int x, int y, int w, int h
 Laid lay(const Tab& root) {
     Laid out;
     const int w = std::max<int>(root.area.cols, 1), h = std::max<int>(root.area.rows, 1);
+    // Every frame says what it shows on the line above it: the tab's top row
+    // for the frames along the top, the border between them for the rest --
+    // one row for the whole tab. (Too small a tab: no titles.)
+    const bool titled = h >= 6 && w >= 16;
+    const int top = titled ? 1 : 0;
+    out.titled = titled;
+    if (titled) out.borders.push_back({0, 0, w, false, -1});  // (not a split: nothing to drag)
     if (root.zoom) {  // the focused frame alone
         if (const int li = leaf_index(root.layout, root.focus_frame); li >= 0)
-            out.frames.push_back({root.focus_frame, root.layout[static_cast<std::size_t>(li)].buffer, 0, 0, w, h});
+            out.frames.push_back({root.focus_frame, root.layout[static_cast<std::size_t>(li)].buffer, 0, top, w, std::max(h - top, 1)});
         return out;
     }
     out.area.resize(root.layout.size());
-    if (!root.layout.empty()) lay_node(root.layout, 0, 0, 0, w, h, out);
+    if (!root.layout.empty()) lay_node(root.layout, 0, 0, top, w, std::max(h - top, 1), out);
     return out;
 }
 
@@ -529,6 +537,89 @@ std::string borders(const Tab& root, const Laid& l) {
     return out;
 }
 
+/// What a frame's title says: its shell's name, what it runs, and -- when
+/// it matters -- that the shell is in another frame too (↔ 2), or that
+/// another frame sizes it and this one shows it cut (✂ cropped), or that
+/// another tab's frames show it too.
+struct FrameTitle {
+    std::string name;    // the shell, as the bar names a tab
+    std::string note;    // dimmer, after it
+    bool busy = false;   // something runs in it (a dot before the name)
+};
+
+FrameTitle frame_title(const Model& m, const Tab& root, const FrameRect& r);
+std::string tab_ref(const Model& m, const Tab& t);
+std::string first_line(std::string s, std::size_t max);
+
+/// What runs in a shell's tab right now, to offer again after a restart: the
+/// command line the shell marked (OSC 133), else the program in front; ""
+/// at a prompt, or for a tab that runs a program of its own (it starts again).
+std::string running_in(const Tab& t) {
+    if (is_shell(t.program) || (!t.command.empty() && !is_shell(base_name(t.command.front())))) return {};
+    const auto& log = t.term->commands;
+    if (const auto* b = log.in_progress(); b && b->input_row >= 0 && b->output_row > b->input_row)
+        if (std::string line = first_line(t.term->screen.text_between_abs(b->input_row, b->output_row, b->input_col), 400); !line.empty()) return line;
+    return t.program;
+}
+
+/// Every frame's title, on the line above it -- the focused frame's lit,
+/// with its number: ⌃B w and a digit (or a click on the title) go there.
+std::string titles(const Model& m, const Tab& root, const Laid& l, const Client& c) {
+    if (!l.titled) return {};
+    const auto rgb = [](std::uint32_t v) {
+        return "\x1b[38;2;" + std::to_string(v >> 16) + ";" + std::to_string((v >> 8) & 255) + ";" + std::to_string(v & 255) + "m";
+    };
+    const bool themed = c.look.accent != 0;
+    const std::string acc = themed ? rgb(c.look.accent) : "\x1b[1;39m";
+    const std::string dim = themed ? rgb(c.look.dim) : "\x1b[0;90m";
+    std::string out;
+    std::vector<std::uint32_t> order;
+    leaf_ids(root.layout, 0, order);
+    for (const auto& r : l.frames) {
+        const int room = r.w - 4;  // "─ " ... " ─"
+        if (room < 3) continue;
+        const bool lit = r.frame == root.focus_frame;
+        const FrameTitle t = frame_title(m, root, r);
+        int num = 0;
+        for (std::size_t k = 0; k < order.size(); ++k)
+            if (order[k] == r.frame) num = static_cast<int>(k) + 1;
+        std::string head = (num > 0 && num <= 9 ? std::to_string(num) + " " : std::string{});
+        std::string name = t.name;
+        std::string note = t.note.empty() ? std::string{} : "  " + t.note;
+        const auto width = [](std::string_view s) {
+            int w = 0;
+            for (std::size_t i = 0; i < s.size(); ++i)
+                if ((static_cast<unsigned char>(s[i]) & 0xC0) != 0x80) ++w;
+            return w;
+        };
+        const auto cut = [&](std::string s, int n) {
+            if (width(s) <= n) return s;
+            std::string o;
+            int w = 0;
+            for (std::size_t i = 0; i < s.size() && w < std::max(0, n - 1);) {
+                std::size_t k = 1;
+                while (i + k < s.size() && (static_cast<unsigned char>(s[i + k]) & 0xC0) == 0x80) ++k;
+                o += s.substr(i, k);
+                i += k;
+                ++w;
+            }
+            return o + "…";
+        };
+        const int dot = t.busy ? 2 : 0;
+        if (width(head) + dot + width(name) + width(note) > room) note.clear();
+        if (width(head) + dot + width(name) > room) head.clear();
+        name = cut(name, room - width(head) - dot);
+        at(out, r.y - 1, r.x + 1);
+        out += "\x1b[0m";
+        if (lit) {
+            out += acc + "\x1b[1m " + head + (t.busy ? "● " : "") + name + "\x1b[22m" + dim + note + " \x1b[0m";
+        } else {
+            out += dim + " " + head + (t.busy ? "● " : "") + name + note + " \x1b[0m";
+        }
+    }
+    return out;
+}
+
 /// A split tab as one screen, for the menu's preview: every pane's rows in
 /// its rectangle, borders between them.
 proto::ScreenShot split_shot(const Model& m, const Tab& root) {
@@ -594,12 +685,51 @@ proto::ScreenShot split_shot(const Model& m, const Tab& root) {
     return out;
 }
 
+/// ⌃B ': each frame's number, big, in the middle of it (the focused one
+/// in the accent) -- kept over the frames' output until a key picks one.
+std::string numbers_overlay(const Tab& root, const Client& c) {
+    // each frame's number, big, in the middle of it: three rows of block
+    // glyphs, in the accent (the focused one inverted), and a hint under
+    const Laid l = lay(root);
+    std::vector<std::uint32_t> order;
+    leaf_ids(root.layout, 0, order);
+    // five cells wide, three tall: half blocks, so each digit is a clean 5x6
+    static constexpr const char* kDigits[10][3] = {
+        {"█▀▀▀█", "█   █", "▀▀▀▀▀"}, {"  ▄█ ", "   █ ", "  ▀▀▀"}, {"▀▀▀▀█", "█▀▀▀▀", "▀▀▀▀▀"}, {"▀▀▀▀█", " ▀▀▀█", "▀▀▀▀▀"},
+        {"█   █", "▀▀▀▀█", "    ▀"}, {"█▀▀▀▀", "▀▀▀▀█", "▀▀▀▀▀"}, {"█▀▀▀▀", "█▀▀▀█", "▀▀▀▀▀"}, {"▀▀▀▀█", "   █ ", "   ▀ "},
+        {"█▀▀▀█", "█▀▀▀█", "▀▀▀▀▀"}, {"█▀▀▀█", "▀▀▀▀█", "▀▀▀▀▀"}};
+    const auto rgb = [](std::uint32_t v, bool bg) {
+        return std::string(bg ? "\x1b[48;2;" : "\x1b[38;2;") + std::to_string(v >> 16) + ";" + std::to_string((v >> 8) & 255) + ";" +
+               std::to_string(v & 255) + "m";
+    };
+    const bool themed = c.look.accent != 0;
+    std::string out;
+    for (std::size_t k = 0; k < order.size() && k < 9; ++k) {
+        const FrameRect* r = rect_of(l, order[k]);
+        if (!r || r->w < 9 || r->h < 5) continue;
+        const bool lit = r->frame == root.focus_frame;
+        const std::string fg = themed ? rgb(lit ? (c.look.on_accent ? c.look.on_accent : 0x1e1e2e) : c.look.accent, false) : (lit ? "\x1b[30m" : "\x1b[1;33m");
+        const std::string bg = themed ? rgb(lit ? c.look.accent : c.look.rule, true) : (lit ? "\x1b[43m" : "\x1b[100m");
+        const int cx = r->x + r->w / 2 - 5, cy = r->y + r->h / 2 - 2;
+        for (int row = 0; row < 5; ++row) {
+            at(out, cy + row, cx);
+            out += "\x1b[0m" + bg + fg + "\x1b[1m";
+            if (row == 0 || row == 4) out += "           ";
+            else out += "   " + std::string(kDigits[k + 1][row - 1]) + "   ";
+        }
+        out += "\x1b[0m";
+    }
+    return out;
+}
+
 /// The whole split tab, for a terminal that needs it all.
 std::string composed(Model& m, Tab& root, Client& c) {
     const Laid l = lay(root);
     std::string out = "\x1b[?2026h\x1b[?25l\x1b[0m\x1b[H\x1b[2J";
     c.frame_rows.clear();
     out += borders(root, l);
+    c.titles_painted = titles(m, root, l, c);
+    out += c.titles_painted;
     for (const auto& r : l.frames)
         if (Tab* p = find_tab(m, r.buffer)) out += term::paint_region(*p->term, r.x, r.y, r.w, r.h, &c.frame_rows[r.frame], crop_top(*p, r.h));
     Tab* f = focused(m, root);
@@ -620,9 +750,18 @@ std::string frame_update(Model& m, Tab& root, Tab& pane, Client& c) {
             body += term::paint_region(*pane.term, r.x, r.y, r.w, r.h, &c.frame_rows[r.frame], crop_top(pane, r.h));
         }
     if (!any) return {};  // hidden (another pane is zoomed)
+    // a title changes with what runs in it (a command starts, ends): only then
+    if (l.titled) {
+        const std::string t = titles(m, root, l, c);
+        if (t != c.titles_painted) {
+            c.titles_painted = t;
+            body += borders(root, l) + t;
+        }
+    }
     Tab* f = focused(m, root);
     const FrameRect* fr = rect_of(l, root.focus_frame);
     if (body.empty() && f != &pane) return {};
+    if (c.numbers_on && !body.empty()) body += numbers_overlay(root, c);  // (picking a frame: the numbers stay over the output)
     std::string out = "\x1b[?2026h\x1b[?25l" + body;
     if (fr) out += term::frame_focus(*f->term, fr->x, fr->y - crop_top(*f, fr->h), title_prefix(m, root));
     out += "\x1b[?2026l";
@@ -1243,6 +1382,14 @@ proto::TabInfo tab_info(const Model& m, const Tab& t, bool preview) {
             }
         }
     }
+    if (is_split(t)) {  // its frames, for the menu: the shell each shows, and which has the keys
+        std::vector<std::uint32_t> ids;
+        leaf_ids(t.layout, 0, ids);
+        for (std::size_t k = 0; k < ids.size(); ++k) {
+            if (const int li = leaf_index(t.layout, ids[k]); li >= 0) i.frames.push_back(t.layout[static_cast<std::size_t>(li)].buffer.v);
+            if (ids[k] == t.focus_frame) i.focus_frame = static_cast<std::uint8_t>(std::min<std::size_t>(k, 255));
+        }
+    }
     return i;
 }
 
@@ -1412,6 +1559,33 @@ int views_of(const Model& m, const Tab& b) {
     if (const auto h = m.tabs.find(b.split_of ? b.split_of : b.id); h != m.tabs.end() && std::ranges::find(b.hosts, h->first) == b.hosts.end())
         n += frames_showing(h->second, b.id);
     return n;
+}
+
+FrameTitle frame_title(const Model& m, const Tab& root, const FrameRect& r) {
+    FrameTitle t;
+    const auto it = m.tabs.find(r.buffer);
+    if (it == m.tabs.end()) return t;
+    const Tab& s = it->second;
+    t.name = label_of(s);
+    t.busy = busy(s);
+    // the command running, when the name doesn't already say it
+    if (std::string line = running_in(s); !line.empty() && line != t.name) {
+        if (line.size() > 40) line = line.substr(0, 39) + "…";
+        t.note = line;
+    }
+    const auto add = [&](std::string s2) { t.note += (t.note.empty() ? "" : " · ") + s2; };
+    // the same shell in another frame of this tab, or in another tab
+    const int here = frames_showing(root, s.id), all = views_of(m, s);
+    if (here > 1) add("↔ " + std::to_string(here) + " here");
+    else if (all > here) {
+        const Tab& home = s.split_of ? (m.tabs.contains(s.split_of) ? m.tabs.at(s.split_of) : s) : s;
+        if (home.id != root.id) add("from " + tab_ref(m, home));
+        else add("also in " + std::to_string(all - here) + (all - here == 1 ? " tab" : " tabs"));
+    }
+    // another frame sizes it: this one shows it cut to fit
+    if (const auto sz = proto::Size{static_cast<std::uint16_t>(r.w), static_cast<std::uint16_t>(r.h)}; s.size != sz && !root.zoom)
+        add("✂ " + std::to_string(s.size.cols) + "×" + std::to_string(s.size.rows));
+    return t;
 }
 
 /// Shell `s` (not a tab's first) is kept by tab `home` from now on -- where
@@ -2114,9 +2288,31 @@ struct OnClient {
         show_in_focused(*root, *next);
     }
 
+    void operator()(const proto::ShowNumbers& sn) {
+        Tab* root = current();
+        if (!root || !is_split(*root)) return;
+        c.numbers_on = sn.on;
+        if (!sn.on) {  // let go: the frames as they are
+            if (c.synced) resync(m, c, *root, true, fx);
+            return;
+        }
+        fx.output(c, "\x1b[?2026h\x1b[?25l" + numbers_overlay(*root, c) + "\x1b[?2026l");
+    }
+
     void operator()(const proto::FocusFrame& fp) {
         Tab* root = current();
         if (!root || !is_split(*root)) return;
+        if (fp.number > 0) {  // ⌃B w, then the frame's number (as its title shows it)
+            std::vector<std::uint32_t> order;
+            leaf_ids(root->layout, 0, order);
+            if (fp.number > order.size()) return;
+            root->zoom = false;
+            root->focus_frame = order[fp.number - 1];
+            apply_layout(m, *root, fx);
+            repaint(m, *root, fx);
+            m.dirty = true;
+            return;
+        }
         root->zoom = false;
         const Laid l = lay(*root);
         const FrameRect* f = rect_of(l, root->focus_frame);
@@ -2222,9 +2418,23 @@ struct OnClient {
             c.press_x = x0;
             c.press_y = y0;
         }
+        // a press on a frame's title (the line above it): that frame takes
+        // the keys; twice, it fills the tab (and back)
+        if (press && (pm.b & 3) == 0 && l.titled)
+            for (const auto& fr : l.frames)
+                if (y0 == fr.y - 1 && x0 >= fr.x && x0 < fr.x + fr.w) {
+                    const bool zoom_it = twice && fr.frame == root->focus_frame;
+                    if (fr.frame == root->focus_frame && !zoom_it) break;  // (a border's drag, below, if it's one)
+                    root->focus_frame = fr.frame;
+                    if (zoom_it) root->zoom = !root->zoom;
+                    apply_layout(m, *root, fx);
+                    repaint(m, *root, fx);
+                    m.dirty = true;
+                    return;
+                }
         if (press && (pm.b & 3) == 0)
             for (const auto& b : l.borders)
-                if (b.vertical ? (x0 == b.x && y0 >= b.y && y0 < b.y + b.len) : (y0 == b.y && x0 >= b.x && x0 < b.x + b.len)) {
+                if (b.node >= 0 && (b.vertical ? (x0 == b.x && y0 >= b.y && y0 < b.y + b.len) : (y0 == b.y && x0 >= b.x && x0 < b.x + b.len))) {
                     if (twice) {  // double click on a border: even it out
                         root->layout[static_cast<std::size_t>(b.node)].pct = 50;
                         apply_layout(m, *root, fx);
@@ -2613,17 +2823,6 @@ constexpr std::int64_t kSavePaintUs = 1000;
 int saved_lines_for(std::size_t tabs) { return std::clamp(kSavedBudget / static_cast<int>(std::max<std::size_t>(tabs, 1)), 300, kSavedLines); }
 
 namespace {
-/// What runs in a shell's tab right now, to offer again after a restart: the
-/// command line the shell marked (OSC 133), else the program in front; ""
-/// at a prompt, or for a tab that runs a program of its own (it starts again).
-std::string running_in(const Tab& t) {
-    if (is_shell(t.program) || (!t.command.empty() && !is_shell(base_name(t.command.front())))) return {};
-    const auto& log = t.term->commands;
-    if (const auto* b = log.in_progress(); b && b->input_row >= 0 && b->output_row > b->input_row)
-        if (std::string line = first_line(t.term->screen.text_between_abs(b->input_row, b->output_row, b->input_col), 400); !line.empty()) return line;
-    return t.program;
-}
-
 /// The model as saved state; `order` gets each saved tab's id, in the order
 /// they're saved (window by window), and `full` paints each tab whole
 /// (rebuild: modes, cursor, the alternate screen) instead of as lines.
