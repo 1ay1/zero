@@ -115,7 +115,7 @@ Press the prefix (<kbd>⌃B</kbd> unless you changed it), then the key. The pref
 | <kbd>p</kbd> <kbd>(</kbd> | previous tab |
 | <kbd>l</kbd> | last tab you were in |
 | <kbd>,</kbd> | rename this tab |
-| <kbd>x</kbd> | close this frame: its shell ends, unless another frame shows it (the last frame: the tab) |
+| <kbd>x</kbd> | close this frame: its shell ends unless shown elsewhere; a busy one asks (end it, or hide it) |
 | <kbd>\|</kbd> <kbd>%</kbd> | split right: a new frame beside this one |
 | <kbd>-</kbd> <kbd>"</kbd> | split below: a new frame under this one |
 | <kbd>z</kbd> | zoom: this frame fills the tab (again: back) |

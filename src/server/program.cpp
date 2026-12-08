@@ -1168,6 +1168,15 @@ const proto::ScreenShot& preview_of(const Model& m, const Tab& t, const Tab& lea
 
 /// What the bar and the menu show of one tab: the buffer it shows speaks
 /// for it (several frames: the focused one's). `preview`: with its live screen.
+int views_of(const Model& m, const Tab& b);
+/// Busy, as the bar's close question means it: a command running (OSC 133),
+/// a full-screen program, or a foreground program that isn't a shell.
+bool busy(const Tab& b) {
+    static constexpr std::string_view shells[] = {"bash", "zsh", "fish", "sh", "dash", "nu", "elvish", "xonsh", "ksh", "tcsh"};
+    const bool shell = b.program.empty() || std::ranges::find(shells, b.program) != std::end(shells);
+    return b.term->commands.in_progress() != nullptr || b.term->screen.on_alt_screen() || !shell;
+}
+
 proto::TabInfo tab_info(const Model& m, const Tab& t, bool preview) {
     const Tab* lead = shown_of(m, t);
     if (is_split(t))
@@ -1212,6 +1221,28 @@ proto::TabInfo tab_info(const Model& m, const Tab& t, bool preview) {
     }
     i.program = lead->program;
     if (preview) i.screen = preview_of(m, t, *lead);
+    // what closing it would do: which of its shells end, which live on
+    i.focus_shell = lead->id.v;
+    i.focus_views = static_cast<std::uint8_t>(std::min(views_of(m, *lead), 255));
+    {
+        const std::vector<TabId> framed = t.layout.empty() ? std::vector<TabId>{t.id} : frames_of(t);
+        std::vector<TabId> seen;
+        for (const TabId s : framed) {
+            if (std::ranges::find(seen, s) != seen.end()) continue;
+            seen.push_back(s);
+            const auto bit = m.tabs.find(s);
+            if (bit == m.tabs.end()) continue;
+            const Tab* b = &bit->second;
+            const bool mine = b->id == t.id || b->split_of == t.id;
+            const bool elsewhere = !mine || std::ranges::any_of(b->hosts, [&](TabId h) { return h != t.id; });
+            if (elsewhere) {
+                if (i.lives_on < 255) ++i.lives_on;
+            } else {
+                if (i.ends < 255) ++i.ends;
+                if (busy(*b)) i.ends_busy = true;
+            }
+        }
+    }
     return i;
 }
 
@@ -1399,7 +1430,7 @@ void adopt(Model& m, Tab& s, Tab& home) {
 /// Close tab `r`: its frames go. A shell they showed ends -- unless a frame
 /// in another tab shows it too; a hidden shell (⌃B q) keeps running. The
 /// window keeps what survives; with no tab left to keep it in, it ends too.
-void close_tab(Model& m, Tab& r, std::string_view why, Fx& fx) {
+void close_tab(Model& m, Tab& r, std::string_view why, Fx& fx, bool keep = false) {
     const TabId rid = r.id;
     const WindowId wid = r.window;
     const std::vector<TabId> framed = r.layout.empty() ? std::vector<TabId>{rid} : frames_of(r);
@@ -1423,7 +1454,7 @@ void close_tab(Model& m, Tab& r, std::string_view why, Fx& fx) {
     const auto survives = [&](const Tab& s) {
         const bool in_frames = std::ranges::find(framed, s.id) != framed.end();
         const bool elsewhere = std::ranges::any_of(s.hosts, [&](TabId h) { return h != rid; });
-        return (elsewhere || !in_frames) && home_for(s) != nullptr;
+        return (keep || elsewhere || !in_frames) && home_for(s) != nullptr;
     };
     const std::vector<TabId> owned = r.owned;
     for (const TabId p : owned) {
@@ -1846,7 +1877,7 @@ struct OnClient {
         if (cl.tab) {
             Tab* t = find_tab(m, TabId{cl.tab});
             if (!t) return fx.notice(c, proto::Level::error, "", "no such tab");
-            close_tab(m, *t, "was closed", fx);  // (a shell shown in another tab, or hidden, runs on)
+            close_tab(m, *t, "was closed", fx, cl.keep);  // (a shell shown in another tab, or hidden, runs on)
             return;
         }
         Window* w = cl.window.empty() ? window() : find_window(m, cl.window);
@@ -2110,12 +2141,12 @@ struct OnClient {
 
     /// ⌃B x: this frame closes. Its shell ends with it -- unless another
     /// frame shows it too. The last frame closes the tab.
-    void operator()(const proto::CloseFrame&) {
+    void operator()(const proto::CloseFrame& cf) {
         Tab* root = current();
         if (!root) return;
-        if (!is_split(*root)) return close_tab(m, *root, "was closed", fx);
+        if (!is_split(*root)) return close_tab(m, *root, "was closed", fx, cf.keep);
         Tab* b = focused(m, *root);
-        if (views_of(m, *b) > 1) return drop_frame(m, *root, root->focus_frame, fx);  // shown elsewhere: it runs on there
+        if (cf.keep || views_of(m, *b) > 1) return drop_frame(m, *root, root->focus_frame, fx);  // shown elsewhere (or kept, hidden): it runs on
         fx.cmds.emplace_back(Hangup{b->id});
         end_tab(m, b->id, "was closed", fx);
     }

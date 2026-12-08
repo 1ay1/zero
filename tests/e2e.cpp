@@ -617,6 +617,12 @@ void section(const char* name) {
     std::fflush(stdout);
 }
 
+/// ZERO_E2E_ONLY=<text>: run only the sections whose name has it.
+bool want(const char* name) {
+    const char* only = std::getenv("ZERO_E2E_ONLY");
+    return !only || !*only || std::string_view(name).find(only) != std::string_view::npos;
+}
+
 void start_watchdog() {
     std::thread([] {
         for (;;) {
@@ -674,7 +680,7 @@ int main() {
         return false;
     };
 
-    {
+    if (want("inline: what the terminal showed before zero stays -- on screen, then in its own scrollback; nothing is ever wiped")) {
         section("inline: what the terminal showed before zero stays -- on screen, then in its own scrollback; nothing is ever wiped");
         Term t({"/bin/sh", "-c", "for i in $(seq 1 60); do echo before$i; done; printf 'NEOFETCH-LIKE\\n'; exec " + std::string(zero_bin()) + " open keep"});
         EXPECT(t.until([&] { return t.screen_has("$"); }, 20000), "no prompt");  // (the very first start: a cold server, maybe a slow machine)
@@ -710,7 +716,7 @@ int main() {
         run_zero({"close", "keep"});
     }
 
-    {
+    if (want("inline: after `clear`, the menu dropping over what was there before zero leaves nothing behind")) {
         section("inline: after `clear`, the menu dropping over what was there before zero leaves nothing behind");
         Term t({"/bin/sh", "-c", "for i in $(seq 1 20); do echo before$i; done; exec " + std::string(zero_bin()) + " open cleared"});
         EXPECT(t.wait_text("$"), "no prompt");
@@ -734,7 +740,7 @@ int main() {
         run_zero({"close", "cleared"});
     }
 
-    {
+    if (want("out of the box, inline: the bar answers the mouse any time; the wheel is the terminal's own scrollback; the mouse always comes back")) {
         section("out of the box, inline: the bar answers the mouse any time; the wheel is the terminal's own scrollback; the mouse always comes back");
         std::remove((sock_dir + "/.config/zero/zero.vibe").c_str());  // no config at all
         Term o({zero_bin(), "open", "native"});
@@ -807,7 +813,7 @@ int main() {
         run_zero({"close", "native"});
     }
 
-    {
+    if (want("a terminal with passive mouse tracking (2029): zero holds clicks, the wheel and selection never leave the terminal")) {
         section("a terminal with passive mouse tracking (2029): zero holds clicks, the wheel and selection never leave the terminal");
         Term o({zero_bin(), "open", "passive"});
         o.be_contour();
@@ -841,7 +847,7 @@ int main() {
         run_zero({"close", "passive"});
     }
 
-    {
+    if (want("an answer that comes late or out of order (tmux, slow ssh) is never typed -- and a late yes to passive tracking counts")) {
         section("an answer that comes late or out of order (tmux, slow ssh) is never typed -- and a late yes to passive tracking counts");
         Term o({zero_bin(), "open", "late"});
         EXPECT(o.wait_text("$"), "no prompt");
@@ -872,7 +878,7 @@ int main() {
         run_zero({"close", "late"});
     }
 
-    {
+    if (want("a terminal without SGR mouse (the Linux console): the classic encoding, clicks still work")) {
         section("a terminal without SGR mouse (the Linux console): the classic encoding, clicks still work");
         setenv_for_terms = {"TERM=linux"};
         Term o({zero_bin(), "open", "console"});
@@ -892,7 +898,7 @@ int main() {
         run_zero({"close", "console"});
     }
 
-    {
+    if (want("Mouse = terminal: the terminal keeps the mouse while zero is idle; zero takes it only while it's used")) {
         section("Mouse = terminal: the terminal keeps the mouse while zero is idle; zero takes it only while it's used");
         set_config("mouse { owner terminal }\n");
         Term o({zero_bin(), "open", "native2"});
@@ -910,7 +916,7 @@ int main() {
         set_config("");
     }
 
-    {
+    if (want("attach starts a server and a shell, the tab bar inline right under the prompt")) {
         section("attach starts a server and a shell, the tab bar inline right under the prompt");
         {  // these tests scroll back in zero's own view (Settings → Wheel = zero); kitty's native one is tested below
             set_config("mouse { owner zero wheel zero }\n");
@@ -1253,7 +1259,7 @@ int main() {
         EXPECT(a.model_cursor_row() <= 2, "the shell's prompt should come back inline, right under the content");
     }
 
-    {
+    if (want("re-attach replays history into native scrollback")) {
         section("re-attach replays history into native scrollback");
         Term b({zero_bin(), "attach", "work"});
         EXPECT(b.wait_text("$"), "no prompt after re-attach");
@@ -1638,7 +1644,7 @@ int main() {
         b.until([&] { return b.exited(); });
     }
 
-    {
+    if (want("fullscreen mode: the whole window, the wheel scrolls the tab's history, leaving restores the terminal")) {
         section("fullscreen mode: the whole window, the wheel scrolls the tab's history, leaving restores the terminal");
         // the setting, as the ✦ page would write it
         set_config("general { mode fullscreen }\n");
@@ -1768,7 +1774,7 @@ int main() {
         set_config("");
     }
 
-    {
+    if (want("inline in kitty: the wheel scrolls kitty's own scrollback, zero keeps the mouse, a click comes back")) {
         section("inline in kitty: the wheel scrolls kitty's own scrollback, zero keeps the mouse, a click comes back");
         setenv_for_terms = {"TERM=xterm-kitty"};
         Term k({zero_bin(), "open", "kit"});
@@ -1846,7 +1852,7 @@ int main() {
         run_zero({"close", "kit"});
     }
 
-    {
+    if (want("the first zero ever shows every key, once")) {
         section("the first zero ever shows every key, once");
         setenv_for_terms = {"ZERO_NO_TOUR=0"};  // (later in the list: wins over the base env's 1)
         Term f({zero_bin(), "open", "tour"});
@@ -1869,7 +1875,7 @@ int main() {
         run_zero({"close", "tour"});
     }
 
-    {
+    if (want("inline in WezTerm: set up, the wheel scrolls its own scrollback too (zero keeps the mouse)")) {
         section("inline in WezTerm: set up, the wheel scrolls its own scrollback too (zero keeps the mouse)");
         setenv_for_terms = {"TERM_PROGRAM=WezTerm", "WEZTERM_PANE=1"};
         Term z({zero_bin(), "open", "wez"});
@@ -1890,7 +1896,7 @@ int main() {
         run_zero({"close", "wez"});
     }
 
-    {
+    if (want("any other terminal: the lend ends on a click back into the window (focus), a key, or a moment")) {
         section("any other terminal: the lend ends on a click back into the window (focus), a key, or a moment");
         Term w({zero_bin(), "open", "focus"});
         EXPECT(w.wait_text("$"), "no prompt");
@@ -1910,7 +1916,7 @@ int main() {
         run_zero({"close", "focus"});
     }
 
-    {
+    if (want("zero.vibe: saved from an editor, applied at once; a mistake is named and the rest still applies")) {
         section("zero.vibe: saved from an editor, applied at once; a mistake is named and the rest still applies");
         Term c({zero_bin(), "open", "cfg"});
         EXPECT(c.wait_text("$"), "no prompt");
@@ -1930,7 +1936,7 @@ int main() {
         set_config("");
     }
 
-    {
+    if (want("inline, Wheel = terminal (not kitty): the mouse is lent; typing, or a moment, takes it back")) {
         section("inline, Wheel = terminal (not kitty): the mouse is lent; typing, or a moment, takes it back");
         set_config("mouse { owner zero wheel terminal }\n");
         Term w({zero_bin(), "open", "wt"});
@@ -1957,7 +1963,7 @@ int main() {
         set_config("");
     }
 
-    {
+    if (want("inline, Wheel = zero: the wheel shows zero's history, and clicks keep working there")) {
         section("inline, Wheel = zero: the wheel shows zero's history, and clicks keep working there");
         set_config("mouse { owner zero wheel zero }\n");
         Term w({zero_bin(), "open", "wz"});
@@ -1998,7 +2004,7 @@ int main() {
         set_config("");
     }
 
-    {
+    if (want("no bytes leak: mouse reports in flight at exit, a late cursor reply, a mouse report split over a slow link")) {
         section("no bytes leak: mouse reports in flight at exit, a late cursor reply, a mouse report split over a slow link");
         // 1. moving the mouse as zero exits: the reports on their way must not reach the shell after it
         {
@@ -2045,7 +2051,7 @@ int main() {
         run_zero({"close", "leak"});
     }
 
-    {
+    if (want("split panes: ⌃B | and ⌃B -, each a shell; click to focus, drag a border, ⌃B x closes one")) {
         section("split panes: ⌃B | and ⌃B -, each a shell; click to focus, drag a border, ⌃B x closes one");
         Term p({zero_bin(), "open", "panes"}, 100, 30);
         EXPECT(p.wait_text("$"), "no prompt");
@@ -2183,7 +2189,7 @@ int main() {
         p.until([&] { return p.exited(); });
     }
 
-    {
+    if (want("panes take the window, one pane gives it back: split -> fullscreen, joined -> inline, per tab")) {
         // The rule: a tab split into panes needs the whole window (fullscreen);
         // a tab of one pane is inline, under your prompt, in your scrollback.
         // It follows the tab you're looking at, whichever way it changes.
@@ -2287,7 +2293,7 @@ int main() {
         run_zero({"close", "modes"});
     }
 
-    {
+    if (want("shells are the window's, frames show them: one frame showing another shell stays inline; ⌃B ] [ step, ⌃B b picks, ⌃B q hides, closing a tab keeps a shell shown elsewhere")) {
         section("shells are the window's, frames show them: one frame showing another shell stays inline; ⌃B ] [ step, ⌃B b picks, ⌃B q hides, closing a tab keeps a shell shown elsewhere");
         Term p({zero_bin(), "open", "bufs"}, 100, 30);
         EXPECT(p.wait_text("$"), "no prompt");
@@ -2400,7 +2406,7 @@ int main() {
         run_zero({"close", "bufs"});
     }
 
-    {
+    if (want("one shell, two frames: ⌃B b then ⌃V on the shell that's here shows it twice, live in both; ⌃B x closes one view, the shell runs on")) {
         section("one shell, two frames: ⌃B b then ⌃V on the shell that's here shows it twice, live in both; ⌃B x closes one view, the shell runs on");
         Term p({zero_bin(), "open", "twice"}, 100, 30);
         EXPECT(p.wait_text("$"), "no prompt");
@@ -2434,7 +2440,46 @@ int main() {
         run_zero({"close", "twice"});
     }
 
-    {
+    if (want("closing asks only when a running shell would end: keep running hides it, ⌃B b shows it again")) {
+        section("closing asks only when a running shell would end: keep running hides it, ⌃B b shows it again");
+        Term p({zero_bin(), "open", "keeprun"}, 100, 30);
+        EXPECT(p.wait_text("$"), "no prompt");
+        // a foreground program that isn't the shell: busy
+        p.type("awk 'BEGIN{for(i=1;i<9999;i++){print \"TICK-\" i; system(\"sleep 0.7\")}}'\r");
+        EXPECT(p.until([&] { return p.screen_has("TICK-2"); }, 8000), "the loop doesn't run");
+        p.type(kPrefix);
+        p.type("c");
+        EXPECT(p.until([&] { return p.bar().find(" 2 ") != std::string::npos; }), "⌃B c made no second tab: '%s'", p.bar().c_str());
+        p.drain(250);
+        p.type(kPrefix);
+        p.type("1");
+        EXPECT(p.until([&] { return p.screen_has("TICK-"); }), "⌃B 1 didn't go back");
+        p.drain(250);
+        p.type(kPrefix);
+        p.type("x");
+        EXPECT(p.until([&] { return p.screen_has("Keep running"); }), "⌃B x on a busy tab didn't offer Keep running: '%s'", p.bar().c_str());
+        p.type("k");
+        EXPECT(p.until([&] { return p.bar().find("hidden") != std::string::npos; }), "after k the bar doesn't say hidden: '%s'", p.bar().c_str());
+        p.drain(250);
+        p.type(kPrefix);
+        p.type("b");
+        EXPECT(p.until([&] { return p.screen_has("hidden") && p.screen_has("●"); }), "the picker doesn't list the hidden shell");
+        p.drain(300);
+        p.type("\r");
+        const auto last_tick = [&] {
+            const std::string all = p.screen_text();
+            int best = 0;
+            for (std::size_t at = all.find("TICK-"); at != std::string::npos; at = all.find("TICK-", at + 1))
+                best = std::max(best, std::atoi(all.c_str() + at + 5));
+            return best;
+        };
+        EXPECT(p.until([&] { return last_tick() > 0; }), "↵ didn't show the hidden shell");
+        const int was = last_tick();
+        EXPECT(p.until([&] { return last_tick() > was; }), "the kept shell's loop didn't run on (%d)", was);
+        run_zero({"close", "keeprun"});
+    }
+
+    if (want("zero inside zero (over ssh): the prefix goes to the inner one, twice is the outer's")) {
         section("zero inside zero (over ssh): the prefix goes to the inner one, twice is the outer's");
         Term o({zero_bin(), "open", "outer"});
         EXPECT(o.wait_text("$"), "no prompt");
@@ -2475,7 +2520,7 @@ int main() {
         o.until([&] { return o.exited(); });
     }
 
-    {
+    if (want("zero ssh: the connection drops, zero reconnects by itself, into the tab you were in")) {
         section("zero ssh: the connection drops, zero reconnects by itself, into the tab you were in");
         {
             const std::string bin_dir = std::filesystem::path(zero_bin()).parent_path();
@@ -2578,7 +2623,7 @@ int main() {
         }
     }
 
-    {
+    if (want("a window in the menu shows all its tabs as live cards; a click opens one (fullscreen: the menu is a stage)")) {
         section("a window in the menu shows all its tabs as live cards; a click opens one (fullscreen: the menu is a stage)");
         set_config("general { mode fullscreen }\n");
         Term d({zero_bin(), "open", "cards"}, 120, 36);
@@ -2684,7 +2729,7 @@ int main() {
         set_config("");
     }
 
-    {
+    if (want("the keyboard is never left broken: a program's key modes don't outlive it, a tab, or zero (even killed)")) {
         section("the keyboard is never left broken: a program's key modes don't outlive it, a tab, or zero (even killed)");
         Term k({zero_bin(), "open", "keys"});
         EXPECT(k.wait_text("$"), "no prompt");
@@ -2727,7 +2772,7 @@ int main() {
         run_zero({"close", "keys2"});
     }
 
-    {
+    if (want("inline is native: images show in the terminal itself, and a flood of output streams at the terminal's pace")) {
         section("inline is native: images show in the terminal itself, and a flood of output streams at the terminal's pace");
         Term k({zero_bin(), "open", "native"});
         EXPECT(k.wait_text("$"), "no prompt");
@@ -2774,7 +2819,7 @@ int main() {
         run_zero({"close", "native"});
     }
 
-    {
+    if (want("a phone over ssh (40 columns): the bar, the menu, settings and zoom all fit and work")) {
         section("a phone over ssh (40 columns): the bar, the menu, settings and zoom all fit and work");
         Term p({zero_bin(), "open", "phone"}, 40, 20);
         EXPECT(p.wait_text("$"), "no prompt");
@@ -2807,7 +2852,7 @@ int main() {
         run_zero({"close", "phone"});
     }
 
-    {
+    if (want("the menu says what each tab last ran, and how it went")) {
         section("the menu says what each tab last ran, and how it went");
         Term d({zero_bin(), "open", "cmds"});
         EXPECT(d.wait_text("$"), "no prompt");
@@ -2827,7 +2872,7 @@ int main() {
         run_zero({"close", "cmds"});
     }
 
-    {
+    if (want("a tab streaming output out of sight spins on the bar, and stops when it does")) {
         section("a tab streaming output out of sight spins on the bar, and stops when it does");
         Term d({zero_bin(), "open", "spin"});
         EXPECT(d.wait_text("$"), "no prompt");
@@ -2851,7 +2896,7 @@ int main() {
         run_zero({"close", "spin"});
     }
 
-    {
+    if (want("the bar is a browser's: a ✓ for a command that finished out of sight, drag to reorder, middle-click to close")) {
         section("the bar is a browser's: a ✓ for a command that finished out of sight, drag to reorder, middle-click to close");
         Term d({zero_bin(), "open", "tabs"});
         EXPECT(d.wait_text("$"), "no prompt");
@@ -2887,7 +2932,7 @@ int main() {
         d.until([&] { return d.exited(); });
     }
 
-    {
+    if (want("direct input: keys go straight to a one-pane tab's shell, in order, across switches, splits and a full input")) {
         // Direct input: a tab of one pane gets its keys straight from the
         // client (the server hands its shell's terminal over). Order is the
         // whole point: nothing may be reordered, whatever happens around it.
@@ -3005,7 +3050,7 @@ int main() {
         run_zero({"close", "direct"});
     }
 
-    {
+    if (want("zero restart-server (an upgrade): the server restarts as this zero, and every window keeps its own running shell")) {
         section("zero restart-server (an upgrade): the server restarts as this zero, and every window keeps its own running shell");
         Term w({zero_bin(), "open", "live"}, 100, 30);
         EXPECT(w.wait_text("$"), "no prompt");
@@ -3086,7 +3131,7 @@ int main() {
         run_zero({"close", "live"});
     }
 
-    {
+    if (want("where you left off: a bare `zero` brings back the window this terminal had, after a detach and after the server dies")) {
         section("where you left off: a bare `zero` brings back the window this terminal had, after a detach and after the server dies");
         const auto in = [](Term& t, std::string_view win) {
             return t.until([&] { return t.bar().find(std::string("⚡ ") + std::string(win)) != std::string::npos; }, 6000);
@@ -3165,7 +3210,7 @@ int main() {
         run_zero({"close", "left-b"});
     }
 
-    {
+    if (want("two terminals of different sizes on one window: the one in use sizes the tab, the other mirrors it and says so")) {
         section("two terminals of different sizes on one window: the one in use sizes the tab, the other mirrors it and says so");
         Term big({zero_bin(), "open", "sizes"}, 100, 30);
         EXPECT(big.wait_text("$"), "no prompt");
@@ -3277,7 +3322,7 @@ int main() {
         EXPECT(!state_has_bulk(), "closed windows are still in the saved state");
     }
 
-    {
+    if (want("the server dies (kill -9): `zero` brings every window back, output and folder")) {
         section("the server dies (kill -9): `zero` brings every window back, output and folder");
         {
             Term w({zero_bin(), "open", "keep"});

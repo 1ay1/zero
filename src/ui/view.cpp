@@ -211,25 +211,41 @@ Canvas bar(const BarView& v, int width) {
         // a busy tab closed from the bar: the bar itself asks, and goes back
         // after (the panel keeps its own question for closes made there)
         const proto::TabInfo& t = *v.confirm;
-        const Target yes{Hit::bar_close_yes, -1}, no{Hit::bar_close_no, -1};
+        const Target yes{Hit::bar_close_yes, -1}, no{Hit::bar_close_no, -1}, keep{Hit::bar_close_keep, -1};
         const std::string doing = t.running && !t.command.empty() ? t.command : t.program;
+        const bool frame = v.confirm_frame;
+        const bool offer_keep = frame || v.confirm_keep;
         std::vector<Element> row;
         row.push_back(span(" ✕ ", ink(c::crust, c::red, true)));
-        row.push_back(span(" Close ", ink(c::red, c::mantle, true)));
-        const std::string name = fit(t.label, std::max(8, width / 4));
-        row.push_back(span(name, ink(c::text, c::mantle, true)));
+        std::string name;
+        if (frame) {
+            row.push_back(span(" Close this frame", ink(c::red, c::mantle, true)));
+        } else {
+            row.push_back(span(" Close ", ink(c::red, c::mantle, true)));
+            name = fit(t.label, std::max(8, width / 4));
+            row.push_back(span(name, ink(c::text, c::mantle, true)));
+        }
         row.push_back(span("?", ink(c::red, c::mantle, true)));
-        const int tail = 7 + 1 + 6 + 15;  // the buttons and the keys
-        const int room = width - 3 - 7 - text_width(name) - 1 - tail - 2;
-        if (!doing.empty() && room > 20)
-            row.push_back(span(doing == t.label ? std::string("  it's still running")
-                                                : "  still running " + fit(doing, room - 16),
-                               ink(c::subtext0, c::mantle)));
+        const std::string a = frame ? " End it " : " Close ";
+        const std::string b = frame ? " Hide it " : " Keep running ";
+        const std::string keys = frame ? "  ↵ h esc " : offer_keep ? "  ↵ k esc " : "  ↵ esc ";
+        const int tail = text_width(a) + 1 + (offer_keep ? text_width(b) + 1 : 0) + 8 + text_width(keys);
+        const int room = width - 3 - (frame ? 17 : 7 + text_width(name)) - 1 - tail - 2;
+        std::string why;
+        if (!frame && t.panes > 1 && t.ends > 1) why = std::to_string(t.ends) + " shells end";
+        else if (!doing.empty() && doing != t.label) why = fit(doing, std::max(4, room - 14)) + " is running";
+        else if (!frame) why = "its shell is running";
+        else why = "its shell is running";
+        if (room > 12) row.push_back(span("  " + fit(why, room - 2), ink(c::subtext0, c::mantle)));
         row.push_back(spacer(c::mantle));
-        row.push_back(span(" Close ", ink(hov(yes) ? c::crust : c::red, hov(yes) ? c::red : c::surface0, true), yes));
+        row.push_back(span(a, ink(hov(yes) ? c::crust : c::red, hov(yes) ? c::red : c::surface0, true), yes));
         row.push_back(span(" ", ink(c::text, c::mantle)));
-        row.push_back(span(" Keep ", ink(hov(no) ? c::crust : c::text, hov(no) ? c::text : c::surface0, true), no));
-        row.push_back(span("  y ↵ · esc ", ink(c::overlay0, c::mantle)));
+        if (offer_keep) {
+            row.push_back(span(b, ink(hov(keep) ? c::crust : c::green, hov(keep) ? c::green : c::surface0, true), keep));
+            row.push_back(span(" ", ink(c::text, c::mantle)));
+        }
+        row.push_back(span(" Cancel ", ink(hov(no) ? c::crust : c::text, hov(no) ? c::text : c::surface0, true), no));
+        row.push_back(span(keys, ink(c::overlay0, c::mantle)));
         const Element root = hstack().width(m::Dimension::fixed(width)).height(m::Dimension::fixed(1)).bg(col(c::mantle))(std::move(row));
         return raster(root, width, 1, c::subtext0, c::mantle);
     }
@@ -310,6 +326,13 @@ Canvas bar(const BarView& v, int width) {
         add_right(v.others == 1 ? "◫ also open in another terminal " : "◫ also open in " + std::to_string(v.others) + " other terminals ", ink(c::overlay1, c::mantle));
     }
     const Target menu{Hit::logo, -1};
+    if (v.hidden > 0 && !v.active) {  // shells running hidden: a click shows the picker
+        const Target pick{Hit::action, static_cast<int>(keys::Action::buffers)};
+        const bool h = hov(pick);
+        add_right(tight ? " ◫" + std::to_string(v.hidden) + " " : " ◫ " + std::to_string(v.hidden) + " hidden ",
+                  ink(h ? c::crust : c::overlay1, h ? acc : c::mantle, h), pick);
+        add_right(" ", ink(c::text, c::mantle));
+    }
     if (v.active) {
         add_right("esc", ink(c::subtext1, c::mantle, true));
         add_right(" close ", ink(c::overlay1, c::mantle));
@@ -1267,6 +1290,46 @@ void tab_grid(Canvas& cv, const proto::WindowInfo& w, const std::vector<int>& it
               const Target& hover, std::int64_t now_ms, bool own, std::uint32_t own_tab, const proto::ScreenShot* here,
               int focus_item = -1);
 
+void paint_screen(Canvas& cv, const proto::ScreenShot& shot, int W, int H);
+
+/// The shell picker's preview: the picked shell's live screen, under a
+/// header saying what it is, where it's shown, and its size.
+void paint_shell_preview(Canvas& cv, const PanelLayout& L, const proto::Windows& ws, const Found& f) {
+    const int x0 = L.pv_x, y0 = L.pv_y, pw = L.pv_w, ph = L.pv_h;
+    const auto id = static_cast<std::uint32_t>(f.target.index);
+    const proto::ScreenShot* shot = nullptr;
+    for (const auto& w : ws.list) {
+        for (const auto& t : w.tabs)
+            if (t.id == id && t.panes <= 1) shot = &t.screen;
+        for (const auto& b : w.buffers)
+            if (b.id == id) shot = &b.screen;
+    }
+    int x = cv.text(x0, y0, "◫ " + f.title, Style{c::lavender, c::base, true}, {}, x0 + pw);
+    std::string d = "  " + f.detail;
+    if (shot && shot->cols) d += " · " + std::to_string(shot->cols) + "×" + std::to_string(shot->rows.size());
+    cv.text(x, y0, d, Style{c::overlay0, c::base}, {}, x0 + pw);
+    if (!shot || shot->rows.empty() || pw < 4 || ph < 4) {
+        cv.text(x0, y0 + 2, "…", Style{c::overlay0, c::base});
+        return;
+    }
+    const int h = ph - 2;
+    proto::ScreenShot tail = *shot;
+    int last = shot->cursor ? static_cast<int>(shot->cursor_row) : -1;
+    for (int k = static_cast<int>(shot->rows.size()) - 1; k > last; --k) {
+        bool any = false;
+        for (const auto& run : shot->rows[static_cast<std::size_t>(k)])
+            if (run.text.find_first_not_of(' ') != std::string::npos || run.bg != proto::kDefaultColor) any = true;
+        if (any) last = k;
+    }
+    const int first = std::max(0, last + 1 - h);
+    tail.rows.assign(shot->rows.begin() + first, shot->rows.begin() + std::max(first, last + 1));
+    tail.cursor_row = static_cast<std::uint16_t>(std::max(0, static_cast<int>(shot->cursor_row) - first));
+    tail.cursor = shot->cursor && static_cast<int>(shot->cursor_row) >= first;
+    Canvas inner(pw, h, Style{proto::kDefaultColor, proto::kDefaultColor});
+    paint_screen(inner, tail, pw, h);
+    cv.blit(inner, x0, y0 + 2);
+}
+
 void paint_preview(Canvas& cv, const PanelLayout& L, const proto::Windows& ws, const std::vector<Item>& items, int show,
                    std::int64_t now_ms, bool zoom) {
     const int n = static_cast<int>(items.size());
@@ -1527,6 +1590,7 @@ Canvas panel(const PanelView& v, int width, int height) {
                 case Found::Kind::machine: glyph = "⇄", gc = c::teal; break;
                 case Found::Kind::buffer: glyph = "◫", gc = c::green; break;
             }
+            if (!f.glyph.empty()) glyph = f.glyph.c_str(), gc = f.glyph == "○" ? c::overlay1 : c::green;
             std::vector<Element> k;
             k.push_back(span(sel ? "▌" : " ", ink(acc, rb)));
             k.push_back(span(std::string(" ") + glyph + " ", ink(gc, rb, true)));
@@ -1656,7 +1720,12 @@ Canvas panel(const PanelView& v, int width, int height) {
                 k.push_back(span("?  ", ink(c::red, c::surface0, true)));
                 k.push_back(button("Close", c::red, yes, hov(yes)));
                 k.push_back(span(" ", ink(c::text, c::surface0)));
-                k.push_back(button("Keep", c::text, no, hov(no)));
+                if (is_tab && tab->ends > 0 && w.tabs.size() > 1) {
+                    const Target kp{Hit::confirm_keep, i};
+                    k.push_back(button("Keep running", c::green, kp, hov(kp)));
+                    k.push_back(span(" ", ink(c::text, c::surface0)));
+                }
+                k.push_back(button(is_tab ? "Cancel" : "Keep", c::text, no, hov(no)));
                 k.push_back(spacer(c::surface0));
                 lrows.push_back(cell_box(list_w, c::surface0, std::move(k)));
                 continue;
@@ -1802,6 +1871,7 @@ Canvas panel(const PanelView& v, int width, int height) {
                  v.mode == PanelMode::keys       ? " keys & mouse "
                  : v.mode == PanelMode::settings ? " settings "
                  : v.mode == PanelMode::themes   ? " themes "
+                 : search && v.pick_buffers      ? " shells "
                  : search                        ? " find "
                                                  : " windows ",
                  Style{c::subtext1, c::base, true});
@@ -1848,7 +1918,9 @@ Canvas panel(const PanelView& v, int width, int height) {
                 for (int x = 1; x < W - 1; ++x) cv.text(x, L.pv_y - 1, "─", Style{c::surface0, c::base});
             else if (!zoom)
                 for (int y = 1; y < H - 2; ++y) cv.text(1 + list_w, y, "│", Style{c::surface0, c::base});
-            if (search && show == -2) {
+            if (search && show == -2 && picked && picked->kind == Found::Kind::buffer) {
+                paint_shell_preview(cv, L, ws, *picked);
+            } else if (search && show == -2) {
                 // an action or a setting: say what ↵ will do
                 if (picked) {
                     cv.text(L.pv_x, L.pv_y, picked->title, Style{c::lavender, c::base, true}, {}, L.pv_x + L.pv_w);

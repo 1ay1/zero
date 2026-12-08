@@ -97,7 +97,7 @@ In the menu:
 
 ## Close
 
-- A tab: <kbd>⌃B</kbd> <kbd>x</kbd>, its ✕ on the bar, or a middle click on it. Whether it asks first is the `tabs.confirm_close` setting (`busy` by default). The question is asked where you closed it: on the bar (<kbd>y</kbd> or <kbd>↵</kbd> closes, <kbd>esc</kbd> keeps; anything else keeps it and goes to the tab as typed), or in the menu's list when you closed it from there.
+- A tab: <kbd>⌃B</kbd> <kbd>x</kbd>, its ✕ on the bar, or a middle click on it. zero asks only when a running shell would end (the `tabs.confirm_close` setting: `busy` by default). The bar asks right where you are: <kbd>↵</kbd> closes, <kbd>k</kbd> **Keep running** closes the tab but keeps its shell running, hidden (<kbd>⌃B</kbd> <kbd>b</kbd> shows it again), <kbd>esc</kbd> keeps the tab; anything else keeps it and goes to the tab as typed. Closed from the menu, the menu asks the same. A shell another tab also shows never ends with this one: the bar says where it lives on. See [frames](frames.md#close).
 - A window and all its tabs: `zero close work`, or from the menu.
 
 ## One window, several terminals

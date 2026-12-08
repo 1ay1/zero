@@ -83,6 +83,7 @@ struct Client {
         char prefix = 'b';
         bool armed = false;           // the prefix was pressed
         std::uint32_t confirm_tab = 0;  // a busy tab closed from the bar: the bar asks first (0: no)
+        bool confirm_frame = false;     // ...only its focused frame (End it / Hide it)
         bool in_paste = false;        // inside a bracketed paste: no prefix detection
         std::string key_rest;         // a half-received key / mouse sequence (panel open)
         std::int64_t now_ms = 0;

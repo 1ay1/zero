@@ -28,7 +28,7 @@ enum class Hit : std::uint8_t {
     row_close,   // the ✕ on a row
     new_row,     // "＋ New window" row
     btn_new, btn_rename, btn_detach, btn_keys, btn_close,
-    confirm_yes, confirm_no,
+    confirm_yes, confirm_no, confirm_keep,
     input,       // the text field
     list,        // background of the list (for the wheel)
     action,      // a key-binding chip on the armed bar, index = keys::Action
@@ -51,6 +51,7 @@ enum class Hit : std::uint8_t {
     btn_edit_config,  // settings: open zero.vibe in your editor, in a new tab
     bar_close_yes,    // the bar asking to close a tab: Close
     bar_close_no,     //   ...and Keep
+    bar_close_keep,   //   ...or Keep running (hidden)
     fit,              // "↕ 80×24": the tab has another terminal's size; click: this one's
     buffer,           // the buffer picker: show buffer `index` (its id) in the focused frame
 };
@@ -172,6 +173,9 @@ struct BarView {
     bool lent = false;             // the mouse is lent to the terminal (native scrollback)
     bool armed = false;            // the prefix was pressed: the bar shows what keys do
     const proto::TabInfo* confirm = nullptr;  // closing this busy tab: the bar asks
+    bool confirm_frame = false;    // ...only its focused frame (End it / Hide it)
+    bool confirm_keep = false;     // ...offering Keep running (the window has another tab)
+    int hidden = 0;                // the window's hidden shells (the ◫ chip; 0: none)
     int drag_from = -1, drag_to = -1;  // a tab being dragged: from its index to a position
     bool nested = false;           // a zero runs in the current tab: the prefix is its
     bool split_only_hidden = true; // the current tab isn't split: hide pane-only keys
@@ -192,6 +196,7 @@ struct Found {
     enum class Kind : std::uint8_t { window, tab, action, setting, machine, buffer } kind = Kind::action;
     std::string title, detail;
     std::string about;                // longer, for the preview side (settings: what it does)
+    std::string glyph;                // overrides the kind's glyph (shells: ● running, ○ hidden)
     std::vector<std::uint16_t> hits;  // byte offsets in `title` that matched
     Target target;                    // what it does
     int item = -1;                    // windows and tabs: their panel row (for the preview)

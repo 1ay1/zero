@@ -504,6 +504,11 @@ void draw_bar(Model& m, Fx& fx, bool relayout) {
     v.confirm = confirming(m);
     if (!v.confirm) m.confirm_tab = 0;  // (it ended by itself meanwhile: nothing to ask)
     if (v.confirm) v.armed = false;
+    v.confirm_frame = m.confirm_frame;
+    if (const auto* w = my_window(m)) {
+        v.confirm_keep = w->tabs.size() > 1;
+        for (const auto& b : w->buffers) v.hidden += b.shown == 0;
+    }
     v.nested = current_tab(m) && current_tab(m)->nested;
     v.split_only_hidden = !m.split;
     v.drag_from = m.tab_drag;
@@ -630,7 +635,8 @@ void draw_panel(Model& m, Fx& fx) {
     // zoomed window, else the selected row's) -- asked for when it changes.
     {
         std::uint32_t want = m.window;
-        if (m.zoom_win >= 0 && m.zoom_win < static_cast<int>(m.windows.list.size())) want = m.windows.list[static_cast<std::size_t>(m.zoom_win)].id;
+        if (m.pick_buffers) want = m.window;  // the shell picker: this window's shells
+        else if (m.zoom_win >= 0 && m.zoom_win < static_cast<int>(m.windows.list.size())) want = m.windows.list[static_cast<std::size_t>(m.zoom_win)].id;
         else if (const auto r = resolve(m, m.selected); r.window) want = r.window->id;
         if (want != m.watch_sent) {
             m.watch_sent = want;
@@ -647,6 +653,7 @@ void draw_panel(Model& m, Fx& fx) {
     if (m.mode == PanelMode::settings) want = std::min(std::max(want, 22), std::max(8, pr - 1));  // the biggest section's cards, and the file
     if (m.mode == PanelMode::themes) want = std::min(std::max(want, 24), std::max(8, pr - 1));
     if (m.zoom && m.mode == PanelMode::list) want = std::max(8, pr - 1);  // zoomed: as big as the screen allows
+    if (m.pick_buffers) want = std::max(8, pr - 1);  // the shell picker: room for the picked shell, live, beside or under the list
     int top, h;
     if (m.staged || (m.zoom && m.mode == PanelMode::list)) top = 0, h = pr;  // the stage, or zoomed: every row above the bar
     else if (below >= want) top = bar + 1, h = want;
@@ -1100,7 +1107,8 @@ int target_item(const Model& m) {
 }
 
 /// Close a panel row's tab or window (after the confirm).
-void close_item(Model& m, int item, Fx& fx) {
+std::string prefix_label(char prefix);
+void close_item(Model& m, int item, Fx& fx, bool keep = false) {
     const auto r = resolve(m, item);
     m.mode = PanelMode::list;
     m.target = -1;
@@ -1115,8 +1123,9 @@ void close_item(Model& m, int item, Fx& fx) {
     if (!r.window) return;
     if (r.tab) {
         const std::string what = r.tab->label;
-        fx.send(proto::Close{r.tab->id, {}});
-        toast(m, "closed tab " + what, fx);
+        keep = keep && r.tab->ends > 0 && r.window->tabs.size() > 1;
+        fx.send(proto::Close{r.tab->id, {}, keep});
+        toast(m, keep ? "closed tab " + what + " · its shell runs on, hidden · " + prefix_label(m.prefix) + " b shows it" : "closed tab " + what, fx);
     } else {
         const std::string what = r.window->name;
         if (r.window->id == m.window) close_panel(m, fx);
@@ -1132,6 +1141,21 @@ bool tab_is_busy(const proto::TabInfo& t) {
     static constexpr std::string_view shells[] = {"bash", "zsh", "fish", "sh", "dash", "nu", "elvish", "xonsh", "ksh", "tcsh"};
     const bool shell = t.program.empty() || std::ranges::find(shells, t.program) != std::end(shells);
     return t.running || t.alt_screen || !shell;
+}
+
+/// "⌃B", as the bar writes this terminal's prefix.
+std::string prefix_label(char prefix) { return std::string("⌃") + static_cast<char>(prefix - 32); }
+
+/// After a close that ended nothing: where its shell is still shown.
+std::string lives_where(const Model& m, const proto::TabInfo& tab) {
+    if (const auto* w = my_window(m))
+        for (std::size_t i = 0; i < w->tabs.size(); ++i) {
+            const auto& o = w->tabs[i];
+            if (o.id != tab.id && (o.shows == tab.id || o.focus_shell == tab.focus_shell))
+                return tab.label + " lives on in tab " + std::to_string(i + 1);
+        }
+    if (tab.lives_on > 0) return tab.label + " lives on in another tab";
+    return tab.label + " lives on, hidden · " + prefix_label(m.prefix) + " b";
 }
 
 /// Act on a clicked (or Enter-ed) target.
@@ -1185,7 +1209,8 @@ void activate(Model& m, ui::Target t, Fx& fx) {
             const auto* tab = tab_at(m, t.index);
             if (!tab) break;
             const auto policy = m.settings.confirm();
-            if (policy == "never" || (policy == "busy" && !tab_is_busy(*tab))) {
+            if (tab->ends == 0 || policy == "never" || (policy == "busy" && !tab->ends_busy && !(tab->panes <= 1 && tab_is_busy(*tab)))) {
+                if (tab->ends == 0) toast(m, "closed " + tab->label + " · " + lives_where(m, *tab), fx);
                 fx.send(proto::Close{tab->id, {}});
                 fx.send(proto::List{});
                 m.bar_hover = {};
@@ -1197,6 +1222,7 @@ void activate(Model& m, ui::Target t, Fx& fx) {
                 // made in the menu.
                 m.armed = false;
                 m.confirm_tab = tab->id;
+                m.confirm_frame = false;
                 m.bar_hover = {};
                 draw_bar(m, fx);
                 break;
@@ -1208,16 +1234,30 @@ void activate(Model& m, ui::Target t, Fx& fx) {
             break;
         }
         case Hit::bar_close_yes:
+        case Hit::bar_close_keep:
             if (const auto* tab = confirming(m)) {
-                fx.send(proto::Close{tab->id, {}});
+                const bool keep = t.hit == Hit::bar_close_keep;
+                if (m.confirm_frame) {
+                    fx.send(proto::CloseFrame{keep});
+                    if (keep) toast(m, "frame closed · its shell runs on, hidden · " + prefix_label(m.prefix) + " b shows it", fx);
+                } else {
+                    const auto* w = my_window(m);
+                    const bool can_keep = keep && w && w->tabs.size() > 1;
+                    fx.send(proto::Close{tab->id, {}, can_keep});
+                    if (can_keep)
+                        toast(m, "closed " + tab->label + " · " + (tab->ends > 1 ? std::to_string(tab->ends) + " shells run" : std::string("its shell runs")) +
+                                     " on, hidden · " + prefix_label(m.prefix) + " b shows it", fx);
+                }
                 fx.send(proto::List{});
             }
             m.confirm_tab = 0;
+            m.confirm_frame = false;
             m.bar_hover = {};
             draw_bar(m, fx);
             break;
         case Hit::bar_close_no:
             m.confirm_tab = 0;
+            m.confirm_frame = false;
             m.bar_hover = {};
             draw_bar(m, fx);
             break;
@@ -1227,9 +1267,10 @@ void activate(Model& m, ui::Target t, Fx& fx) {
             m.selected = t.index;
             draw(m, fx);
             break;
-        case Hit::confirm_yes: {
+        case Hit::confirm_yes:
+        case Hit::confirm_keep: {
             const int now_at = target_item(m);  // (rows may have moved since the ✕)
-            if (now_at >= 0) close_item(m, now_at, fx);
+            if (now_at >= 0) close_item(m, now_at, fx, t.hit == Hit::confirm_keep);
             else {
                 m.mode = PanelMode::list;
                 m.target = -1;
@@ -1380,7 +1421,7 @@ void refresh_found(Model& m) {
             for (int k = 0; k < static_cast<int>(w->tabs.size()); ++k) {
                 const auto& t = w->tabs[static_cast<std::size_t>(k)];
                 if (t.panes <= 1 && t.shows == 0)  // (the tab's entry is its one shell)
-                    bs.push_back({t.id, k, t.label, t.cwd, t.program, t.title, 1, t.running, t.active_ms});
+                    bs.push_back({t.id, k, t.label, t.cwd, t.program, t.title, std::max<std::uint8_t>(1, t.focus_views), t.running, t.active_ms});
             }
             for (const auto& b : w->buffers) {
                 int tab = -1;
@@ -1394,7 +1435,7 @@ void refresh_found(Model& m) {
             return here && here->panes <= 1 && b.id == (here->shows ? here->shows : here->id);
         };
         std::ranges::stable_sort(bs, [&](const B& a, const B& b) {
-            const auto key = [&](const B& x) { return std::tuple{in_here(x), -x.active_ms}; };
+            const auto key = [&](const B& x) { return std::tuple{in_here(x), x.shown != 0, -x.active_ms}; };
             return key(a) < key(b);
         });
         for (const B& b : bs) {
@@ -1410,8 +1451,10 @@ void refresh_found(Model& m) {
             if (in_here(b)) add("here");
             else if (b.shown == 0) add("hidden");
             else if (b.tab >= 0) add("tab " + std::to_string(b.tab + 1));
-            if (b.running) add("● running");
+            if (b.running) add("● " + (b.program.empty() ? std::string("running") : b.program));
+            if (b.shown >= 2) add(std::to_string(b.shown) + " views");
             add(home_short(b.cwd));
+            f.glyph = b.running ? "●" : b.shown == 0 ? "○" : "◫";
             f.detail = std::move(d);
             f.target = {Hit::buffer, static_cast<int>(b.id)};
             best_of(std::move(f), {b.program, b.cwd, b.title});
@@ -1697,6 +1740,7 @@ void panel_key(Model& m, const Key& k, Fx& fx) {
     }
     if (m.mode == PanelMode::confirm_close) {
         if (k.cp == U'y' || k.special == Special::enter) return activate(m, {Hit::confirm_yes, m.target}, fx);
+        if (k.cp == U'k' && !k.ctrl && !k.alt) return activate(m, {Hit::confirm_keep, m.target}, fx);
         return activate(m, {Hit::confirm_no, m.target}, fx);
     }
     if (m.zoom && m.mode == PanelMode::list && zoom_key(m, k, esc, fx)) return;
@@ -1988,7 +2032,31 @@ void run_action(Model& m, keys::Action a, Fx& fx) {
             fx.send(proto::PutAway{});
             break;
         case A::kill: {
-            if (m.split) {  // split: just this pane
+            if (m.split) {  // split: just this frame
+                const proto::TabInfo* tab = nullptr;
+                if (const auto* w = my_window(m))
+                    for (const auto& x : w->tabs)
+                        if (x.id == m.tab) tab = &x;
+                const auto policy = m.settings.confirm();
+                if (tab && tab->focus_views > 1) {
+                    std::string where = "in another tab";
+                    if (const auto* w = my_window(m))
+                        for (std::size_t i = 0; i < w->tabs.size(); ++i)
+                            if (w->tabs[i].id != tab->id && w->tabs[i].focus_shell == tab->focus_shell) where = "in tab " + std::to_string(i + 1);
+                    if (where == "in another tab" && tab->panes > 1) where = "in this tab";
+                    toast(m, "frame closed · its shell still shown " + where, fx);
+                    fx.send(proto::CloseFrame{});
+                    break;
+                }
+                const bool busy = tab && tab_is_busy(*tab);
+                if (tab && !m.open && (policy == "always" || (policy == "busy" && busy))) {
+                    m.armed = false;
+                    m.confirm_tab = tab->id;
+                    m.confirm_frame = true;
+                    m.bar_hover = {};
+                    draw_bar(m, fx);
+                    break;
+                }
                 fx.send(proto::CloseFrame{});
                 break;
             }
@@ -3277,7 +3345,10 @@ void live_input(Model& m, std::string_view input, Fx& fx) {
             const Key k = ks.front();
             const bool yes = (k.cp == U'y' || k.cp == U'Y' || k.special == Special::enter) && !k.ctrl && !k.alt;
             const bool no = k.special == Special::escape || ((k.cp == U'n' || k.cp == U'N') && !k.ctrl && !k.alt);
-            if (yes || no) {
+            const auto* cw = my_window(m);
+            const bool keep = !k.ctrl && !k.alt &&
+                              (m.confirm_frame ? (k.cp == U'h' || k.cp == U'H') : ((k.cp == U'k' || k.cp == U'K') && cw && cw->tabs.size() > 1));
+            if (yes || no || keep) {
                 std::size_t used = in.size() - i - rest.size();
                 for (std::size_t len = 1; len <= in.size() - i; ++len) {
                     std::string r2;
@@ -3288,7 +3359,7 @@ void live_input(Model& m, std::string_view input, Fx& fx) {
                 }
                 i += used;
                 keystroke();
-                activate(m, {yes ? Hit::bar_close_yes : Hit::bar_close_no, -1}, fx);
+                activate(m, {keep ? Hit::bar_close_keep : yes ? Hit::bar_close_yes : Hit::bar_close_no, -1}, fx);
                 continue;
             }
             m.confirm_tab = 0;  // something else: never mind, and it goes on as typed

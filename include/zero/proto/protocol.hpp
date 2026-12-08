@@ -81,7 +81,7 @@ struct NewTab    { std::string cwd; std::vector<std::string> command; };  // in 
 struct NewWindow { std::string name; std::string cwd; std::vector<std::string> command; };  // detached; empty name: auto
 struct Open      { std::string window; };               // show that window in this terminal instead
 struct Rename    { std::uint32_t tab = 0; std::string window; std::string to; };  // tab: that tab, else window (empty: mine)
-struct Close     { std::uint32_t tab = 0; std::string window; };  // tab: that tab, else the whole window (empty: mine)
+struct Close     { std::uint32_t tab = 0; std::string window; bool keep = false; };  // keep: shells that would end run on, hidden; tab: that tab, else the whole window (empty: mine)
 struct Cycle     { std::int8_t dir = 1; };              // tabs: +1 next, -1 previous, 0 last-used
 struct Detach  {};
 struct List    {};
@@ -94,7 +94,7 @@ struct SetMode  { bool fullscreen = false; };          // the Mode setting chang
 // Frames (fullscreen while a tab has more than one): in my tab, the focused frame.
 struct Split     { bool down = false; std::vector<std::string> command; std::uint32_t buffer = 0; };  // a new frame beside (or below) it: a new shell, or `buffer` shown
 struct FocusFrame { std::int8_t dir = 0; };              // 0 left, 1 right, 2 up, 3 down
-struct CloseFrame {};                                     // the frame goes; the buffer it shows with it, unless it's another tab's (then it's only no longer shown here)
+struct CloseFrame { bool keep = false; };  // keep: its shell runs on, hidden. Else the frame goes; the buffer it shows with it, unless it's another tab's (then it's only no longer shown here)
 struct ZoomFrame  {};                                     // the focused frame fills the tab (again: back)
 struct ResizeFrame { std::int8_t dir = 0; };             // the focused frame's border that way moves that way (0 ← 1 → 2 ↑ 3 ↓)
 /// Buffers: the focused frame shows `buffer` instead (any buffer: this tab's,
@@ -162,6 +162,11 @@ struct TabInfo {
     std::int64_t took_ms = 0;    // how long it ran -- so far, while running
     std::string program;         // the pty's foreground process ("vim", "cargo")
     ScreenShot screen;           // empty unless this terminal is watching
+    std::uint32_t focus_shell = 0;  // the focused frame's shell
+    std::uint8_t focus_views = 0;   // frames anywhere showing it
+    std::uint8_t ends = 0;          // shells closing this tab would end (shown only here)
+    bool ends_busy = false;         // ...and one of them is busy
+    std::uint8_t lives_on = 0;      // shells of this tab shown in another tab too
 };
 
 /// A buffer: a shell or a program, with its screen. Every one, shown or not

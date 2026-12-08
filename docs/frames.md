@@ -30,7 +30,7 @@ That's all of it. The rest of this page is keys.
 
 ![Three tabs: tests, a server and a shell. In tab 3, ⌃B b and ↵ show the tests in its frame; ⌃B \] steps to the next shell; ⌃B b and ⌃V show the server beside it](../site/demos/shells.gif)
 
-<kbd>⌃B</kbd> <kbd>b</kbd> lists the window's shells, the busiest first. Type to filter by name, folder or program. Then:
+<kbd>⌃B</kbd> <kbd>b</kbd> lists the window's shells: hidden ones first, then the busiest, the one here last. Beside the list, the selected shell plays live, so you see what you're about to show. Type to filter by name, folder or program. Then:
 
 ![A tab shows vim. ⌃B b lists the window's shells: tests, in tab 1, and server, hidden. With tests picked: ↵ shows it in this frame instead of vim, ⌃V in a new frame to the right, ⌃S in a new frame below.](diagrams/show-shell.svg)
 
@@ -40,7 +40,7 @@ That's all of it. The rest of this page is keys.
 
 Before you type anything, <kbd>|</kbd> and <kbd>-</kbd> do the same as <kbd>⌃V</kbd> and <kbd>⌃S</kbd>.
 
-Each row says where the shell is shown (`tab 2`, `here`) or that it's `hidden`, and whether something is running in it.
+Each row says where the shell is shown (`tab 2`, `here`, `2 views` when it's in several frames) or that it's `hidden` (○), and what's running in it (●).
 
 To flip through them in this frame without the list: <kbd>⌃B</kbd> <kbd>]</kbd> for the next shell, <kbd>⌃B</kbd> <kbd>[</kbd> for the one before.
 
@@ -53,17 +53,32 @@ A shell can be in several frames at once, even in one tab: the frame you type in
 
 ## Hide a shell
 
-<kbd>⌃B</kbd> <kbd>q</kbd> hides this frame's shell (the third case in the picture under [Close](#close)). It keeps running and no frame shows it. If the tab is split, the frame goes; if it has one frame, the frame shows another of the window's shells. <kbd>⌃B</kbd> <kbd>b</kbd> lists hidden shells as `hidden`, so you can show them again.
+<kbd>⌃B</kbd> <kbd>q</kbd> hides this frame's shell (the third case in the picture under [Close](#close)). It keeps running and no frame shows it. If the tab is split, the frame goes; if it has one frame, the frame shows another of the window's shells. While a window has hidden shells, the bar says so on the right, `◫ 2 hidden`; click it for the list. <kbd>⌃B</kbd> <kbd>b</kbd> lists them first, marked `hidden`, so you can show them again.
 
 ## Close
 
 ![Three cases. ⌃B x on a frame whose shell is shown only there: the frame closes and the shell ends. ⌃B x on a frame whose shell tab 1 also shows: the frame closes and the shell runs on in tab 1. ⌃B q: the shell keeps running, in no frame, and ⌃B b brings it back.](diagrams/close.svg)
 
-<kbd>⌃B</kbd> <kbd>x</kbd> closes this frame, and its shell ends with it. There's one exception: if another frame still shows the shell, it keeps running there. Closing a tab's last frame closes the tab.
+<kbd>⌃B</kbd> <kbd>x</kbd> closes this frame, and its shell ends with it. There's one exception: if another frame still shows the shell, it keeps running there, and the bar says where (`frame closed · its shell still shown in tab 2`). Closing a tab's last frame closes the tab.
 
 Closing a tab works the same way. Its shells end unless a frame in another tab shows them, or you hid them with <kbd>⌃B</kbd> <kbd>q</kbd>.
 
-So nothing ever ends while you can still see it, and nothing keeps running out of sight unless you hid it on purpose.
+![A busy tab is closed with ⌃B x: the bar asks Close, Keep running or Cancel; k keeps it running, hidden, and the bar counts ◫ 1 hidden; ⌃B b lists it first with its screen live underneath; ↵ brings it back, still counting](../site/demos/close.gif)
+
+zero only asks when something running would end (the `tabs.confirm_close` setting: `busy` by default, or `always`, or `never`). The question is on the bar, and the choice that keeps things is always in it:
+
+```
+✕ Close 2 build?  make is running      [ Close ]  [ Keep running ]  [ Cancel ]   ↵ k esc
+✕ Close this frame?  make is running   [ End it ]  [ Hide it ]  [ Cancel ]        ↵ h esc
+```
+
+- <kbd>↵</kbd> (or <kbd>y</kbd>): close, and the running shell ends.
+- <kbd>k</kbd> **Keep running** (a tab) or <kbd>h</kbd> **Hide it** (a frame): the tab or frame goes, the shell keeps running, hidden. <kbd>⌃B</kbd> <kbd>b</kbd> shows it again.
+- <kbd>esc</kbd> (or <kbd>n</kbd>): nothing closes.
+
+Keep running is offered when the window has another tab to keep the shell in. After closing, the bar says what happened to the shells.
+
+So nothing ever ends while you can still see it, and nothing keeps running out of sight unless you chose to keep it.
 
 ## Move, resize, zoom
 
