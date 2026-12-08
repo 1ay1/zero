@@ -160,7 +160,7 @@ struct Attached {
     std::string name;            // the window's
     std::uint32_t tab = 0;
     bool split = false;          // the tab is split into panes (they need the whole window)
-    bool resumed = false;        // a bare `zero` brought back an existing window (not a new one)
+    bool own = false;            // a bare `zero` brought back this terminal's own window: nothing to offer over it
 };
 /// Two terminals of different sizes show one window: the tab can have only
 /// one size, the one of the terminal in use. The others mirror it (cropped

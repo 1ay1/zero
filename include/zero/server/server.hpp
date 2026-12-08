@@ -126,6 +126,7 @@ struct Window {
     std::int64_t created_ms = 0;
     std::uint64_t used = 0;          // MRU clock
     std::vector<std::string> places; // terminals that last showed it (Hello::place), oldest first: `zero` there brings it back
+    std::int64_t left_ms = 0;        // when its last terminal left (wall clock; 0: never, or before a restart)
 };
 
 struct Client {
@@ -156,7 +157,12 @@ struct Client {
     std::string why;             // why it shows another tab now: said on the divider in its scrollback ("from 2 logs")
     std::string place;           // which terminal this is (Hello::place)
     std::int64_t input_ms = 0;   // when it was last used (typed, focused, attached): the busiest takes the size
-    bool resumed = false;        // its window was an existing one (Attached says so once)
+    bool own = false;            // a bare `zero` here brought back this terminal's own window (Attached says so once)
+    // Following another terminal's tab switches: they settle a moment before
+    // this one shows them, so a burst of them writes one divider, not many.
+    TabId follow{};
+    int follow_n = 0;
+    std::int64_t follow_at = 0;
     proto::Sizing told_sizing{}; // what it was last told about the tab's size
     std::string term, colorterm;
     std::shared_ptr<term::PassFilter> filter = std::make_shared<term::PassFilter>();
@@ -216,7 +222,7 @@ struct Server {
     static Sub subscribe(const Model&);
     static auto subs_key(const Model& m) {
         bool any = false;
-        for (const auto& [_, c] : m.clients) any = any || c.dirty;
+        for (const auto& [_, c] : m.clients) any = any || c.dirty || c.follow;
         return std::tuple{any, m.dirty, m.layout_dirty || m.screen_dirty, !m.tabs.empty()};
     }
 

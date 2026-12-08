@@ -2760,6 +2760,22 @@ int main() {
                            return false;
                        }),
                        "a switch made in another terminal wasn't followed, or its divider doesn't say so");
+                {  // a burst of switches over there: one divider here, where they ended
+                    const auto followed = [&] {
+                        int n = 0;
+                        for (std::int64_t a = 0; a < d.model_top() + d.rows(); ++a) n += d.line(a).find("in another terminal)") != std::string::npos;
+                        return n;
+                    };
+                    d.drain(300);
+                    const int before = followed();
+                    for (const char* k : {"n", "p", "n"}) {
+                        o.type(kPrefix);
+                        o.type(k);
+                    }
+                    EXPECT(d.until([&] { return followed() > before; }), "the burst of switches wasn't followed");
+                    d.drain(1500);
+                    EXPECT(followed() == before + 1, "3 switches in another terminal wrote %d dividers here, not 1", followed() - before);
+                }
                 o.type(kPrefix);
                 o.type("d");
                 EXPECT(o.until([&] { return o.exited(); }), "the second terminal didn't detach");
@@ -2870,7 +2886,23 @@ int main() {
             EXPECT(b.wait_text("$"), "no prompt in left-b");
             b.type("echo B-WAS-HERE\r");
             EXPECT(b.until([&] { return b.count_rows("B-WAS-HERE") >= 2; }), "left-b didn't run");
+            b.type("sleep 2; printf '\\a'\r");  // (rings once nobody's looking)
             EXPECT(leave(b), "left-b didn't detach");
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(2800));
+        {
+            Term e({zero_bin(), "attach"});
+            EXPECT(in(e, "left-b"), "a bare `zero` in the second terminal should bring back left-b: '%s'", e.bar().c_str());
+            std::string said;
+            e.until([&] {
+                for (int r = 0; r < e.rows(); ++r)
+                    if (const auto row = e.row(r); row.find("resumed left-b") != std::string::npos) said = row;
+                return said.find(" ! ") != std::string::npos;
+            });
+            EXPECT(said.find(" ! ") != std::string::npos, "coming back doesn't say what happened meanwhile (the bell): '%s'", said.c_str());
+            EXPECT(said.find("more windows") != std::string::npos && !e.screen_has("← Detach"),
+                   "your own window back: the others should be named, not a menu opened over it: '%s'", said.c_str());
+            EXPECT(leave(e), "didn't detach");
         }
         setenv_for_terms = {"WINDOWID=4242"};
         {

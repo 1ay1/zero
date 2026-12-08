@@ -3934,7 +3934,8 @@ void offer_waiting(Model& m, Fx& fx) {
     for (const auto& w : m.windows.list) waiting += w.id != m.window && w.clients == 0;
     if (waiting > 0 && !m.open) {
         open_panel(m, fx);
-        toast(m, std::to_string(waiting) + (waiting == 1 ? " more window waiting" : " more windows waiting"), fx);
+        const std::string more = std::to_string(waiting) + (waiting == 1 ? " more window waiting" : " more windows waiting");
+        toast(m, m.toast.starts_with("resumed ") ? m.toast + " · " + more : more, fx);  // (after what happened while you were away)
     }
 }
 
@@ -4000,8 +4001,8 @@ Cmd Client::update(Model& m, FromServer f) {
                     schedule_clock(m, fx);
                     fx.cmds.push_back(Cmd::after("config", std::chrono::milliseconds(1000), ConfigCheck{}));  // zero.vibe, watched
                 }
+                if (msg.own) m.welcome = false;  // your own window, back: nothing offered over it (the welcome line names the rest)
                 if (other_window) toast(m, "window " + msg.name, fx);
-                else if (msg.resumed) toast(m, "resumed " + msg.name + " · where you left off", fx);
                 else draw_bar(m, fx);
             } else if constexpr (std::is_same_v<T, proto::Windows>) {
                 {  // tabs with output nobody was watching, lately: their spinners turn

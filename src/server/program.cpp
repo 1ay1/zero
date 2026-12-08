@@ -668,7 +668,7 @@ void resync(Model& m, Client& c, Tab& t, bool clear, Fx& fx, bool switched = fal
 /// Tell terminal `c` which tab it shows now, and its shape.
 void attached(Client& c, const Tab& t, std::string window_name, Fx& fx) {
     c.told_split = is_split(t);
-    fx.send(c, proto::Attached{t.window.v, std::move(window_name), t.id.v, c.told_split, std::exchange(c.resumed, false)});
+    fx.send(c, proto::Attached{t.window.v, std::move(window_name), t.id.v, c.told_split, std::exchange(c.own, false)});
 }
 
 void make_active(Model& m, Client& c, Tab& t, Fx& fx);
@@ -745,9 +745,18 @@ void show(Model& m, Client& c, Tab& t, bool clear, Fx& fx) {
     if (switched && was) rehome(m, was, fx);  // (it may have had that tab's size)
 }
 
+/// How long a terminal that's following along waits for another terminal's
+/// tab switches to settle before it shows the last one (with one divider).
+constexpr std::int64_t kFollowMs = 700;
+
+std::int64_t wall_ms() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+}
+
 /// Window `w` now shows tab `t`: every terminal showing the window follows.
-/// `by`: the terminal that asked (the others say a switch came from elsewhere);
-/// `why`: the reason, for all of them (empty: where each came from).
+/// `by`: the terminal that asked -- the others are following along: inline,
+/// they wait for the switches to settle (kFollowMs) and show only where
+/// they ended, under one divider. `why`: the reason (empty: where each came from).
 void select_tab(Model& m, Window& w, Tab& t, Fx& fx, const Client* by = nullptr, std::string_view why = {}) {
     if (w.active != t.id) {
         w.previous = w.active;
@@ -760,12 +769,37 @@ void select_tab(Model& m, Window& w, Tab& t, Fx& fx, const Client* by = nullptr,
     std::ranges::stable_sort(order, [](const Client* a, const Client* b) { return a->input_ms > b->input_ms; });
     for (Client* cp : order) {
         Client& c = *cp;
+        if (by && by != &c && !c.mode_fullscreen) {
+            if (c.tab == t.id) {  // back where it is: nothing happened, here
+                c.follow = {};
+                c.follow_n = 0;
+            } else {
+                c.follow = t.id;
+                ++c.follow_n;
+                c.follow_at = wall_ms();
+            }
+            continue;
+        }
+        c.follow = {};
+        c.follow_n = 0;
         if (c.tab == t.id) continue;
         if (by && by != &c) c.why = why.empty() ? "switched in another terminal" : std::string(why) + " in another terminal";
         else c.why = why;
         show(m, c, t, true, fx);
     }
     m.dirty = m.layout_dirty = true;
+}
+
+/// Terminal `c` was following another's tab switches: show where they ended.
+void settle_follow(Model& m, Client& c, Fx& fx) {
+    const int n = std::exchange(c.follow_n, 0);
+    Tab* t = find_tab(m, std::exchange(c.follow, {}));
+    Window* w = c.window ? find_window(m, c.window) : nullptr;
+    if (!w) return;
+    if (!t || t->window != w->id) t = find_tab(m, w->active);  // (that tab went meanwhile: where the window is)
+    if (!t || t->id == c.tab) return;
+    c.why = n > 1 ? "switched " + std::to_string(n) + " times in another terminal" : "switched in another terminal";
+    show(m, c, *t, true, fx);
 }
 
 Tab& create_tab(Model& m, Window& w, proto::Size size, std::string cwd, std::vector<std::string> command,
@@ -1091,6 +1125,34 @@ std::string human_ms(std::int64_t ms) {
     return std::to_string(ms / 3'600'000) + "h" + std::to_string(ms / 60'000 % 60) + "m";
 }
 
+/// Coming back to window `w`: what happened while nobody looked, in a line.
+///   resumed work · away 2h 5m · 2 build ✓ · 3 tests ✗ · 4 logs !
+/// (Before it's shown: showing a tab clears its marks.)
+std::string welcome_back(const Model& m, const Window& w) {
+    std::string s = "resumed " + w.name;
+    if (w.left_ms > 0)
+        if (const auto away = wall_ms() - w.left_ms; away >= 60'000) {
+            const auto mins = away / 60'000, days = mins / 1440, hours = mins / 60 % 24;
+            s += " · away ";
+            if (days) s += std::to_string(days) + "d" + (hours ? " " + std::to_string(hours) + "h" : "");
+            else if (hours) s += std::to_string(hours) + "h" + (mins % 60 ? " " + std::to_string(mins % 60) + "m" : "");
+            else s += std::to_string(mins) + "m";
+        }
+    int quiet_output = 0;
+    for (const TabId id : w.tabs) {
+        const auto it = m.tabs.find(id);
+        if (it == m.tabs.end()) continue;
+        const Tab* t = &it->second;
+        if (t->done == 1) s += " · " + tab_ref(m, *t) + " ✓";
+        else if (t->done == 2) s += " · " + tab_ref(m, *t) + " ✗";
+        else if (t->bell) s += " · " + tab_ref(m, *t) + " !";
+        else if (t->unseen_ms > 0) ++quiet_output;
+    }
+    if (quiet_output == 1) s += " · 1 tab has new output";
+    else if (quiet_output > 1) s += " · " + std::to_string(quiet_output) + " tabs have new output";
+    return s;
+}
+
 /// Close a split tab's other panes (the tab itself is about to go).
 void drop_panes(Model& m, Tab& root, Fx& fx) {
     for (const TabId p : panes_of(root))
@@ -1136,7 +1198,16 @@ struct OnClient {
         c.attach_mode = true;
         c.input_ms = now;  // (just opened: the terminal in use)
         Window* w = h.window.empty() ? most_recent_free(m, h.place) : find_window(m, h.window);
-        c.resumed = w && h.window.empty();
+        const bool resumed = w && h.window.empty();
+        // its own window, named by the terminal itself (a tty name gets reused
+        // by strangers: the others are still offered then)
+        c.own = resumed && !h.place.empty() && !h.place.starts_with("tty:") && std::ranges::find(w->places, h.place) != w->places.end();
+        std::string welcome = resumed ? welcome_back(m, *w) : std::string{};
+        if (c.own) {
+            int others = 0;
+            for (const auto& [id, o] : m.windows) others += id != w->id && clients_of(m, id) == 0;
+            if (others) welcome += " · " + std::to_string(others) + (others == 1 ? " more window" : " more windows");
+        }
         if (!w) {
             if (!h.window.empty() && !h.create) {
                 fx.send(c, proto::Bye{"no window named '" + h.window + "'", false});
@@ -1155,6 +1226,7 @@ struct OnClient {
             }
         }
         open_window(*w);
+        if (resumed) fx.notice(c, proto::Level::info, w->name, welcome);
     }
 
     void operator()(const proto::WantDirect& w) {
@@ -1294,6 +1366,7 @@ struct OnClient {
 
     void operator()(const proto::Detach&) {
         const Window* w = window();
+        const WindowId wid = c.window;
         const TabId was = c.tab;
         fx.send(c, proto::Bye{w ? "detached; window " + w->name + " keeps running" : "detached", false});
         fx.cmds.emplace_back(DropClient{c.id});
@@ -1302,6 +1375,8 @@ struct OnClient {
         c.attach_mode = false;
         c.window = {};
         c.tab = {};
+        c.follow = {};
+        if (Window* left = find_window(m, wid); left && clients_of(m, wid) == 0) left->left_ms = wall_ms();
         rehome(m, was, fx);  // (the size it gave the tab goes to who's left)
     }
 
@@ -1596,6 +1671,7 @@ Cmd Server::update(Model& m, FromClient f) {
         std::holds_alternative<proto::FocusPane>(f.msg) || std::holds_alternative<proto::ClosePane>(f.msg) ||
         std::holds_alternative<proto::ZoomPane>(f.msg) || std::holds_alternative<proto::ResizePane>(f.msg)) {
         Client& c = it->second;
+        if (c.follow) settle_follow(m, c, fx);  // (it's used: it catches up with the window first)
         c.input_ms = std::max(f.now_ms, c.input_ms + 1);  // (strictly the latest, even within a millisecond)
         if (Window* w = c.window ? find_window(m, c.window) : nullptr; w && w->used != m.clock) {
             w->used = ++m.clock;  // you work here now: the window a bare `zero` brings back
@@ -1617,8 +1693,10 @@ Cmd Server::update(Model& m, FromClient f) {
 
 Cmd Server::update(Model& m, ClientGone g) {
     TabId was{};
-    if (const auto it = m.clients.find(g.id); it != m.clients.end() && it->second.attach_mode) was = it->second.tab;
+    WindowId wid{};
+    if (const auto it = m.clients.find(g.id); it != m.clients.end() && it->second.attach_mode) was = it->second.tab, wid = it->second.window;
     m.clients.erase(g.id);
+    if (Window* w = find_window(m, wid); w && clients_of(m, wid) == 0) w->left_ms = wall_ms();
     m.dirty = m.layout_dirty = true;
     Fx fx;
     rehome(m, was, fx);  // (it may have had the tab's size: the next terminal in use takes it)
@@ -1747,6 +1825,9 @@ Cmd Server::update(Model& m, Foreground f) {
 
 Cmd Server::update(Model& m, Tick) {
     Fx fx;
+    const std::int64_t now = wall_ms();
+    for (auto& [_, c] : m.clients)
+        if (c.follow && now - c.follow_at >= kFollowMs) settle_follow(m, c, fx);
     for (auto& [_, c] : m.clients) {
         if (!c.dirty) continue;
         c.dirty = false;
