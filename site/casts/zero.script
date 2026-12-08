@@ -1,0 +1,37 @@
+# zero in half a minute: under your prompt, tabs, a frame showing another
+# tab's shell live, leave -- and come back to everything still running.
+size 104 24
+sh git config --global user.name you && git config --global user.email you@example.com && git config --global init.defaultBranch main && git config --global color.ui always && printf 'syntax on\nset number\nset laststatus=0\n' > ~/.vimrc
+sh mkdir -p src/app/src && cd src/app && printf '#include "bar.hpp"\n\n// tabs, then the clock\nvoid Bar::draw(Canvas& c) {\n    int x = 0;\n    for (auto& t : tabs_)\n        x = c.text(x, 0, t.name) + 2;\n    c.text(c.width() - 5, 0, now());\n}\n' > src/bar.cpp && printf '#!/bin/sh\nfor i in $(seq 1 999); do printf "\\033[32m✓\\033[0m test %%d of 999\\n" $i; sleep 0.3; done\n' > tests && chmod +x tests && git init -q && git add -A && git commit -qm init
+dir src/app
+wait 400
+run git log --oneline
+wait 600
+# zero: a bar under your prompt; above it, your own scrollback
+run zero
+wait 900
+run ./tests
+wait 1700
+# a second tab, for the editor
+prefix c
+wait 400
+run vim src/bar.cpp
+wait 1200
+# the window's shells: the tests, live, in a frame beside the editor
+prefix b
+wait 900
+say tes
+wait 600
+key ^v
+wait 900
+# back to the editor: the tests keep going beside it
+prefix left
+wait 2600
+# leave: the terminal is yours again, and nothing stops
+prefix d
+wait 800
+run zero list
+wait 1700
+# back: both tabs, the frames, the tests further along
+run zero
+wait 3400

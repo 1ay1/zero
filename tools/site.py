@@ -221,13 +221,9 @@ def make_link(base, slugs):
         return href
     return link
 
-DEMOS = [  # (name, caption): the home page's one demo box, in this order
-    ("help", "^B ?: every key, under the logo, with light passing over it"),
-    ("tabs", "tabs under your prompt: ^B c opens one, ^B p / ^B n move between them; above the bar is your own scrollback"),
-    ("survive", "^B d leaves the test run going; zero list shows it waiting; zero comes back to it, further along"),
-    ("panes", "^B | and ^B - split a tab into vim, a build and a shell; ^B z zooms one and back"),
-    ("windows", "^B s: every window and tab on the machine, each previewed live as you move"),
-    ("themes", "^B o: settings, then 616 themes, each worn as the selection passes it"),
+DEMOS = [  # (name, caption): the home page's demo box -- one recording that shows it all
+    ("zero", "tests run in tab 1; vim opens in tab 2; ^B b shows the tests, live, in a frame beside it; "
+             "^B d leaves, and zero comes back to everything, the tests further along"),
 ]
 
 def demos(base):
@@ -236,9 +232,10 @@ def demos(base):
     have = [(n, c) for n, c in DEMOS if os.path.exists(os.path.join(SITE, "casts", n + ".cast"))]
     if not have: return ""
     data = html.escape(json.dumps([{"name": n, "src": f"{base}casts/{n}.cast.gz", "caption": c} for n, c in have]), quote=True)
-    picks = "".join(f'<button type="button">{n}</button>' for n, _ in have)
+    picks = "".join(f'<button type="button">{n}</button>' for n, _ in have) if len(have) > 1 else ""
+    pick_row = f'<div class="demo-pick" role="tablist" aria-label="Demos">{picks}</div>' if picks else ""
     return (f'<figure class="home-demo demo" data-casts="{data}">'
-            f'<div class="demo-pick" role="tablist" aria-label="Demos">{picks}</div>'
+            f'{pick_row}'
             f'<div class="replay"><div class="replay-screen"></div><kbd class="keycap"></kbd></div>'
             f'<div class="scrub" aria-hidden="true"><i></i></div>'
             f'<figcaption class="demo-caption">{html.escape(have[0][1])}</figcaption></figure>')

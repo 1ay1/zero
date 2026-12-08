@@ -1,9 +1,0 @@
-# ⌃B ?: the help screen. The website's logo, light passing over it, every key.
-size 100 30
-sh mkdir -p src/zero
-dir src/zero
-wait 500
-run zero
-wait 900
-prefix ?
-wait 5600

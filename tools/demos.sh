@@ -19,7 +19,8 @@ for n in $names; do  # side by side: each has its own everything
     (
         timeout 120 "$cast" "$zero" "site/casts/$n.script" > "site/casts/$n.cast.tmp"
         mv "site/casts/$n.cast.tmp" "site/casts/$n.cast"
-        timeout 300 python3 tools/cast_gif.py "site/casts/$n.cast" "site/demos/$n.gif" --title "zero · $n" --poster "site/demos/$n.png"
+        title="zero · $n"; [ "$n" = zero ] && title="zero"
+        timeout 300 python3 tools/cast_gif.py "site/casts/$n.cast" "site/demos/$n.gif" --title "$title" --poster "site/demos/$n.png"
     ) &
 done
 wait

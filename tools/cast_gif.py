@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Paint a zero_cast recording as an animated GIF (the README's demos).
 
-    tools/cast_gif.py site/casts/tabs.cast site/demos/tabs.gif [--scale 1]
+    tools/cast_gif.py site/casts/zero.cast site/demos/zero.gif [--scale 1]
 
 Cells are drawn, not screenshotted: a JetBrains Mono glyph per cell, box and
 block characters drawn as geometry so borders meet, inside a window frame,
