@@ -252,7 +252,7 @@ Canvas bar(const BarView& v, int width) {
             if (what.ends_with(" tab")) what.resize(what.size() - 4);
             if (what.ends_with(" the screen")) what.resize(what.size() - 11);
             if (what == "new") what = "new tab";
-            if (what == "redraw" || what == "previous buffer") continue;  // (rarely needed / ] has a twin: keep the strip short)
+            if (what == "redraw" || what == "previous shell") continue;  // (rarely needed / ] has a twin: keep the strip short)
             if (v.split_only_hidden && (what == "zoom")) continue;  // (only when split)
             while (!what.empty() && what.back() == ' ') what.pop_back();
             const Target t{Hit::action, action};
@@ -759,7 +759,7 @@ Element keys_view(const PanelView& v, int inner_w, int rows) {
         {"tabs", {pick("create", "new tab"), pick("next", "next"), pick("previous", "previous"), pick("last", "the last one"),
                   pick("rename", "rename"), pick("kill", "close"), K{"1-9", "go to tab n", {}}}},
         {"frames", {pick("split_right", "split right"), pick("split_down", "split below"), pick("zoom_frame", "zoom one"),
-                    pick("buffers", "any buffer here"), pick("next_buffer", "next buffer"), pick("put_away", "put away"),
+                    pick("buffers", "any tab's shell here"), pick("next_buffer", "next shell"), pick("put_away", "hide"),
                     pick("history", "search history")}},
         {"windows", {pick("switcher", "every window"), pick("find", "find anything"), pick("detach", "detach"),
                      pick("settings", "settings"), pick("help", "this screen"), K{pk, "send " + pk + " on", {}}}},
@@ -1508,7 +1508,7 @@ Canvas panel(const PanelView& v, int width, int height) {
             const int i = v.scroll + r;
             if (i >= nfound) {
                 if (i == 0 && nfound == 0)
-                    lrows.push_back(cell_box(list_w, c::base, {span(v.pick_buffers ? "   no buffer matches" : "   nothing matches — ↵ makes a window called that", ink(c::overlay0, c::base))}));
+                    lrows.push_back(cell_box(list_w, c::base, {span(v.pick_buffers ? "   no shell matches" : "   nothing matches — ↵ makes a window called that", ink(c::overlay0, c::base))}));
                 else
                     lrows.push_back(cell_box(list_w, c::base, {}));
                 continue;
@@ -1824,7 +1824,7 @@ Canvas panel(const PanelView& v, int width, int height) {
                 x = cv.text(x, 0, fit(v.input, field_w - 5), Style{c::text, fb, true}, st, fx0 + field_w - 1);
                 cv.text(x, 0, "▏", Style{acc, fb}, st);
             } else {
-                cv.text(x, 0, v.pick_buffers ? "buffers" : "find anything", Style{c::overlay0, fb}, st, fx0 + field_w - 3);
+                cv.text(x, 0, v.pick_buffers ? "shells" : "find anything", Style{c::overlay0, fb}, st, fx0 + field_w - 3);
                 cv.text(fx0 + field_w - 2, 0, "/", Style{c::overlay1, fb, true}, st);
             }
         }

@@ -119,10 +119,10 @@ Press the prefix (<kbd>⌃B</kbd> unless you changed it), then the key. The pref
 | <kbd>\|</kbd> <kbd>%</kbd> | split right: a new frame beside this one |
 | <kbd>-</kbd> <kbd>"</kbd> | split below: a new frame under this one |
 | <kbd>z</kbd> | zoom: this frame fills the tab (again: back) |
-| <kbd>b</kbd> | buffers: show any tab's shell or program in this frame (↵ here, ⌃V right, ⌃S below) |
-| <kbd>]</kbd> | next buffer: this frame shows the next one |
-| <kbd>[</kbd> | previous buffer: this frame shows the one before |
-| <kbd>q</kbd> | put away: this frame's buffer keeps running, out of sight (⌃B b brings it back) |
+| <kbd>b</kbd> | shells: show any tab's shell in this frame (↵ here, ⌃V right, ⌃S below) |
+| <kbd>]</kbd> | next shell: this frame shows the next tab's |
+| <kbd>[</kbd> | previous shell: this frame shows the tab before's |
+| <kbd>q</kbd> | hide: this frame's shell keeps running, out of sight (⌃B b shows it again) |
 | <kbd>h</kbd> | search this tab's history: every match lit, n/N |
 | <kbd>o</kbd> | settings: colours, prefix, bar, mouse, … |
 | <kbd>r</kbd> | redraw the screen |

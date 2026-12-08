@@ -1,17 +1,15 @@
 ---
-title: Frames and buffers
-description: Split a tab into frames, and show any tab's shell or program in any frame.
+title: Frames
+description: Split a tab into frames, and show any tab's shell in any of them.
 section: Guide
 order: 50
 ---
 
-# Frames and buffers
+# Frames
 
-A tab can be split into **frames**. Each frame shows a **buffer**: a shell or a program, with its screen and history. Usually a frame shows a shell of its own, but it can show any tab's buffer, from this window or another. Think of Emacs: the frame is the hole, the buffer is what you see through it.
+Split a tab and it has **frames**, side by side. Each frame shows a shell: a new one of its own, or any other tab's, from this window or another.
 
-- **windows** hold tabs
-- **tabs** hold frames (one, until you split)
-- **frames** show buffers, and a buffer keeps running whether a frame shows it or not
+That's the whole idea: windows hold tabs, a tab can be split into frames, and a frame shows a shell.
 
 ## Split
 
@@ -20,9 +18,9 @@ A tab can be split into **frames**. Each frame shows a **buffer**: a shell or a 
 
 Or find "split" with <kbd>⌃B</kbd> <kbd>/</kbd>. A tab with two or more frames is shown fullscreen until it's one frame again; see [the split rule](inline-and-fullscreen.md#the-split-rule).
 
-## Show another buffer
+## Show another tab's shell
 
-<kbd>⌃B</kbd> <kbd>b</kbd> lists every buffer: this window's first, the busiest on top. Type to filter by name, folder, program or window. Then:
+<kbd>⌃B</kbd> <kbd>b</kbd> lists every shell: this window's first, the busiest on top. Type to filter by name, folder, program or window. Then:
 
 - <kbd>↵</kbd>: show it in this frame
 - <kbd>⌃V</kbd>: show it in a new frame to the right
@@ -30,24 +28,24 @@ Or find "split" with <kbd>⌃B</kbd> <kbd>/</kbd>. A tab with two or more frames
 
 Before you type anything, <kbd>|</kbd> and <kbd>-</kbd> do the same as <kbd>⌃V</kbd> and <kbd>⌃S</kbd>.
 
-Each row says where the buffer lives (`in build`, the window's name if it's elsewhere), whether something is running in it, and whether it's `put away`.
+Each row says which tab the shell belongs to, whether something is running in it, and whether it's hidden.
 
-To flip through buffers without the list:
+To flip through without the list:
 
-- <kbd>⌃B</kbd> <kbd>]</kbd>: this frame shows the next buffer
-- <kbd>⌃B</kbd> <kbd>[</kbd>: the previous one
+- <kbd>⌃B</kbd> <kbd>]</kbd>: this frame shows the next tab's shell
+- <kbd>⌃B</kbd> <kbd>[</kbd>: the one before
 
-Some things to try:
+It's the same shell, live, not a copy: type in either place and both see it. Some things to try:
 
-- Keep your tests running in tab 2 and watch them from a frame next to your editor in tab 1: <kbd>⌃B</kbd> <kbd>b</kbd>, pick the tests, <kbd>⌃V</kbd>.
-- Two windows, one log: show the same buffer in a frame of each. Both see it live.
-- A tab with one frame can show another tab's buffer too. It stays inline, as if that buffer were its own.
+- Keep your tests running in tab 2 and watch them next to your editor in tab 1: <kbd>⌃B</kbd> <kbd>b</kbd>, pick the tests, <kbd>⌃V</kbd>.
+- Two windows, one log: show the same shell in a frame of each.
+- Without splitting: a tab can show another tab's shell in its one frame, and it stays inline.
 
-A buffer is shown at most once per tab. It can be in many tabs at once.
+A shell is shown at most once per tab. It can be in many tabs at once.
 
-## Put a buffer away
+## Hide a shell
 
-<kbd>⌃B</kbd> <kbd>q</kbd> takes this frame's buffer out of sight without stopping it. The frame shows the next buffer of this tab instead, or goes if there's no other. The buffer keeps running, and <kbd>⌃B</kbd> <kbd>b</kbd> lists it as `put away` until you show it again.
+<kbd>⌃B</kbd> <kbd>q</kbd> hides this frame's shell without stopping it. The frame shows another of this tab's shells instead, or goes if there's none. A hidden shell keeps running, and <kbd>⌃B</kbd> <kbd>b</kbd> lists it as `hidden` until you show it again.
 
 ## Move between frames
 
@@ -67,8 +65,8 @@ Click a frame, or <kbd>⌃B</kbd> then an arrow key.
 
 <kbd>⌃B</kbd> <kbd>x</kbd> closes this frame:
 
-- a frame showing this tab's own shell: the shell ends with it
-- a frame showing another tab's buffer: it's only no longer shown here, and keeps running in its own tab
+- showing a shell of this tab: the shell ends with it
+- showing another tab's shell: it's only no longer shown here, and keeps running in its own tab
 
 Closing the last frame closes the tab.
 
@@ -82,7 +80,7 @@ The wheel scrolls the frame under the pointer: its program if it uses the mouse,
 
 ## The bar
 
-A tab split into frames shows `⊞3` after its name. A tab whose one frame shows another tab's buffer is named after that buffer.
+A tab split into frames shows `⊞3` after its name. A tab whose one frame shows another tab's shell is named after that shell.
 
 ## After a reboot
 

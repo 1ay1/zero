@@ -1795,7 +1795,7 @@ struct OnClient {
         // what the new frame shows: an existing buffer (⌃B b, then | or -),
         // else a new shell, in the focused frame's folder
         Tab* shown = sp.buffer ? showable(*root, TabId{sp.buffer}) : nullptr;
-        if (sp.buffer && !shown) return fx.notice(c, proto::Level::info, "", "that buffer is in this tab already");
+        if (sp.buffer && !shown) return fx.notice(c, proto::Level::info, "", "that shell is in this tab already");
         if (!is_split(*root)) {
             each_viewer(m, root->id, [&](Client& o) { leaving_inline(m, o, *root); });  // (before it reflows into a frame)
             root->area = c.size;
@@ -1830,7 +1830,7 @@ struct OnClient {
         L[static_cast<std::size_t>(li)].buffer = b.id;
         root.focus = b.id;
         for (auto& [_, o] : m.clients)
-            if (o.tab == root.id) o.why = "buffer " + label_of(b);
+            if (o.tab == root.id) o.why = "showing " + label_of(b);
         frames_changed(root);
     }
 
@@ -1856,7 +1856,7 @@ struct OnClient {
                 const std::size_t i = sb.step > 0 ? (from + k) % n : (from + n - k) % n;
                 b = showable(*root, order[i]);
             }
-            if (!b) return fx.notice(c, proto::Level::info, "", "no other buffer to show (⌃B c: a new tab)");
+            if (!b) return fx.notice(c, proto::Level::info, "", "no other shell to show (⌃B c: a new tab)");
         } else {
             b = showable(*root, TabId{sb.buffer});
             if (!b) return;

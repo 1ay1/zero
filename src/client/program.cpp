@@ -1408,7 +1408,7 @@ void refresh_found(Model& m) {
                 d += std::move(s);
             };
             if (in_here(b)) add("here");
-            else if (b.shown == 0) add("put away");
+            else if (b.shown == 0) add("hidden");
             if (b.running) add("● running");
             if (b.w->id != m.window) add(b.w->name);
             if (!b.home.empty()) add("in " + b.home);
@@ -1505,9 +1505,9 @@ void refresh_found(Model& m) {
     act("Split right", "a new frame beside this one", key(A::split_right));
     act("Split down", "a new frame below this one", key(A::split_down));
     if (m.split) act("Zoom this frame", "fill the tab with it; again: back", key(A::zoom_frame));
-    act("Buffers", "show any tab's buffer in this frame", key(A::buffers));
-    act("Next buffer", "this frame shows the next one", key(A::next_buffer));
-    act("Put this buffer away", "it keeps running; Buffers brings it back", key(A::put_away));
+    act("Show a shell here", "any tab's, in this frame", key(A::buffers));
+    act("Next shell", "this frame shows the next tab's", key(A::next_buffer));
+    act("Hide this shell", "it keeps running; Show a shell brings it back", key(A::put_away));
     act("Detach", "leave; this window keeps running", {Hit::btn_detach, -1});
     act("Search this tab's history", "every match lit, n/N to jump", key(A::history));
     act("Keys & mouse", "what everything does", {Hit::btn_keys, -1});

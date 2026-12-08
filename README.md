@@ -49,7 +49,7 @@ zero ssh box    # the same, on another machine (zero installs itself there)
 <table>
 <tr>
 <td width="50%"><img src="site/demos/survive.gif" alt="detach with Ctrl+B d; the test run keeps going; zero brings it back"><br><b>It survives.</b> <kbd>⌃B</kbd> <kbd>d</kbd>, close the terminal or lose ssh: the program keeps running, and <code>zero</code> brings it back.</td>
-<td width="50%"><img src="site/demos/panes.gif" alt="a tab split into vim, a build and a shell, then one pane zoomed"><br><b>Frames, any buffer in any one.</b> <kbd>⌃B</kbd> <kbd>|</kbd> <kbd>⌃B</kbd> <kbd>-</kbd> split, <kbd>⌃B</kbd> <kbd>b</kbd> shows any tab's shell in this frame, <kbd>⌃B</kbd> <kbd>z</kbd> zooms.</td>
+<td width="50%"><img src="site/demos/panes.gif" alt="a tab split into vim, a build and a shell, then one pane zoomed"><br><b>Frames when you want them.</b> <kbd>⌃B</kbd> <kbd>|</kbd> <kbd>⌃B</kbd> <kbd>-</kbd> split, <kbd>⌃B</kbd> <kbd>b</kbd> shows any tab's shell in a frame, <kbd>⌃B</kbd> <kbd>z</kbd> zooms.</td>
 </tr>
 <tr>
 <td width="50%"><img src="site/demos/windows.gif" alt="Ctrl+B s: every window and tab, previewed live"><br><b>Every window, one key away.</b> <kbd>⌃B</kbd> <kbd>s</kbd>, previewed live as you move.</td>
@@ -62,7 +62,7 @@ zero ssh box    # the same, on another machine (zero installs itself there)
 - **Your scrollback stays yours.** Inline by default: output lands in your terminal's own scrollback. No copy mode, no second scrollbar. Switching tabs writes a line saying where you went, so your history reads like a log.
 - **It survives.** Close the terminal, lose the network: tabs keep running. The server crashes or the machine reboots: every window comes back in its folder, under its output. Upgrade zero: the same shells keep running.
 - **Mouse first, and every key too.** Click and drag tabs, middle-click to close, drag to select and copy (OSC 52, over ssh too), click links.
-- **Frames when you need them, any buffer in any frame.** Split a tab into frames; each shows a shell, or any other tab's (<kbd>⌃B</kbd> <kbd>b</kbd>), from any window, live. A split tab takes the whole window; back to one frame, it's inline again, and what it printed meanwhile is in your scrollback.
+- **Frames when you need them.** Split a tab into frames; each shows a shell of its own, or any other tab's (<kbd>⌃B</kbd> <kbd>b</kbd>), from any window, live. A split tab takes the whole window; back to one frame, it's inline again, and what it printed meanwhile is in your scrollback.
 - **Over ssh.** `zero ssh host` installs zero there over the same connection, reconnects by itself when the network drops, and lists the remote windows next to yours.
 - **Linux, macOS and Windows.** The same zero on all three, natively: ptys and termios on one side, ConPTY and the Windows console on the other, under one API ([maya](https://github.com/1ay1/maya) on [jaal](https://github.com/agentty-org/jaal)).
 - **No config to write.** Every setting is in a menu and applies at once. 616 themes, previewed as you browse. Save the plain-text file from your editor and every running zero applies it.
@@ -100,6 +100,6 @@ Tests: `ctest --preset release`. The end-to-end suite drives the real binary in 
 
 ## Docs
 
-[Quick start](https://1ay1.github.io/zero/docs/quick-start/) · [Windows and tabs](https://1ay1.github.io/zero/docs/windows-and-tabs/) · [Inline and fullscreen](https://1ay1.github.io/zero/docs/inline-and-fullscreen/) · [Frames and buffers](https://1ay1.github.io/zero/docs/frames/) · [Scrollback](https://1ay1.github.io/zero/docs/scrollback/) · [Mouse](https://1ay1.github.io/zero/docs/mouse/) · [ssh](https://1ay1.github.io/zero/docs/ssh/) · [What survives what](https://1ay1.github.io/zero/docs/survives/) · [Configuration](https://1ay1.github.io/zero/docs/configuration/) · [Reference](https://1ay1.github.io/zero/docs/reference/) · [FAQ](https://1ay1.github.io/zero/docs/faq/) · [Vision](VISION.md)
+[Quick start](https://1ay1.github.io/zero/docs/quick-start/) · [Windows and tabs](https://1ay1.github.io/zero/docs/windows-and-tabs/) · [Inline and fullscreen](https://1ay1.github.io/zero/docs/inline-and-fullscreen/) · [Frames](https://1ay1.github.io/zero/docs/frames/) · [Scrollback](https://1ay1.github.io/zero/docs/scrollback/) · [Mouse](https://1ay1.github.io/zero/docs/mouse/) · [ssh](https://1ay1.github.io/zero/docs/ssh/) · [What survives what](https://1ay1.github.io/zero/docs/survives/) · [Configuration](https://1ay1.github.io/zero/docs/configuration/) · [Reference](https://1ay1.github.io/zero/docs/reference/) · [FAQ](https://1ay1.github.io/zero/docs/faq/) · [Vision](VISION.md)
 
 MIT © Ayush Bhat

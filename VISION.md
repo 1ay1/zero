@@ -111,13 +111,12 @@ never a fallback, and nothing in inline mode may get worse to serve it.
 - Windows and tabs **outlive the terminal**. Closing the terminal is the
   same as detaching: nothing stops.
 
-There are no sessions, layouts, clients, servers or sockets in anything a
-user reads. (Frames exist -- split a tab when you want two shells side by
-side -- and a frame can show any tab's shell, a buffer, like Emacs. They live
-*inside* a tab, and never ask to be understood before they're wanted: a tab
-is one frame showing its own shell until you split it.) If a word isn't
-*window* or *tab* (or, once you've split, *frame* and *buffer*), a message
-must say what happened in those terms instead.
+There are no sessions, layouts, buffers, clients, servers or sockets in
+anything a user reads. (Frames exist -- split a tab when you want two shells
+side by side, and a frame can show any tab's shell -- but they live *inside*
+a tab and never ask to be understood before they're wanted.) If a word isn't
+*window*, *tab* or (once you've split) *frame*, a message must say what
+happened in those terms instead.
 
 ---
 
