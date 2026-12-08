@@ -100,6 +100,8 @@ void bigger_buffers(Stream& s) noexcept;
 /// hand-off (POSIX exec) it is handed over as a descriptor.
 [[nodiscard]] int server_lock_fd() noexcept;
 void adopt_server_lock(int fd) noexcept;
+/// Let it go: the server is ending, and the next one may start now.
+void release_server_lock() noexcept;
 /// Take the lock for `path` (false: someone else holds it).
 bool take_server_lock(const std::string& path);
 /// Start a server if none answers, and connect to it.

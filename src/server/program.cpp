@@ -32,6 +32,21 @@ using Cmd = Server::Cmd;
 using Model = Server::Model;
 
 constexpr int kScrollback = 10000;
+/// Every tab's history together, in lines: a full line is ~3 KB at 120
+/// columns, so this keeps zero near 600 MB however many busy tabs there
+/// are -- each tab keeps kScrollback while there are few, less as there are
+/// many, never under kMinScrollback (what a restart brings back is less).
+constexpr std::size_t kHistoryBudget = 200'000;
+constexpr std::size_t kMinScrollback = 1'000;
+/// Re-capping copies a tab's history: at most this many tabs a tick.
+constexpr int kRecapPerTick = 2;
+
+/// The history each tab keeps, with `n` tabs (rounded, so a tab more or
+/// less doesn't re-cap them all).
+std::size_t history_cap_for(std::size_t n) {
+    const std::size_t share = kHistoryBudget / std::max<std::size_t>(n, 1);
+    return std::clamp<std::size_t>(share / 500 * 500, kMinScrollback, kScrollback);
+}
 
 /// Effects for one step, in order.
 struct Fx {
@@ -823,11 +838,47 @@ void settle_follow(Model& m, Client& c, Fx& fx) {
 }
 
 Tab& create_tab(Model& m, Window& w, proto::Size size, std::string cwd, std::vector<std::string> command,
-                const Client& who, std::int64_t now, Fx& fx, bool listed = true, const Server::Adopted* live = nullptr) {
+                const Client& who, std::int64_t now, Fx& fx, bool listed = true, const Server::Adopted* live = nullptr);
+
+/// The tab count changed: the history each tab keeps follows (shrinking
+/// first; done a few tabs a tick, on Tick).
+void retarget_history(Model& m) {
+    const std::size_t cap = history_cap_for(m.tabs.size());
+    m.history_cap = cap;
+    m.history_for = m.tabs.size();
+    m.recap_pending = 0;
+    for (const auto& [_, t] : m.tabs) m.recap_pending += t.history_cap != cap;
+}
+
+/// A few tabs' history re-capped to the budget, the biggest change first.
+void recap_some(Model& m) {
+    if (m.recap_pending <= 0) return;
+    for (int k = 0; k < kRecapPerTick && m.recap_pending > 0; ++k) {
+        Tab* worst = nullptr;
+        std::size_t gap = 0;
+        for (auto& [_, t] : m.tabs) {
+            if (t.history_cap == m.history_cap) continue;
+            const std::size_t g = t.history_cap > m.history_cap ? (t.history_cap - m.history_cap) * 2 : m.history_cap - t.history_cap;  // (shrinks first)
+            if (g > gap) gap = g, worst = &t;
+        }
+        if (!worst) {
+            m.recap_pending = 0;
+            return;
+        }
+        worst->term->screen.set_max_history(m.history_cap);
+        worst->history_cap = m.history_cap;
+        ++worst->out_gen;
+        --m.recap_pending;
+    }
+}
+
+Tab& create_tab(Model& m, Window& w, proto::Size size, std::string cwd, std::vector<std::string> command,
+                const Client& who, std::int64_t now, Fx& fx, bool listed, const Server::Adopted* live) {
     const TabId id{m.next_tab++};
     if (size.cols < 2 || size.rows < 2) size = {80, 24};
     toe::term::Config cfg;
-    cfg.scrollback_lines = kScrollback;
+    m.history_cap = history_cap_for(m.tabs.size() + 1);
+    cfg.scrollback_lines = static_cast<int>(m.history_cap);
     // The tab's size is the attached terminal's; a program can't resize the
     // user's window from inside a multiplexer.
     cfg.allow_resize_requests = false;
@@ -866,7 +917,10 @@ Tab& create_tab(Model& m, Window& w, proto::Size size, std::string cwd, std::vec
         if (!w.active) w.active = id;
     }
     m.dirty = m.layout_dirty = true;
-    return m.tabs.emplace(id, std::move(t)).first->second;
+    Tab& made = m.tabs.emplace(id, std::move(t)).first->second;
+    made.history_cap = m.history_cap;
+    retarget_history(m);
+    return made;
 }
 
 Window& create_window(Model& m, std::string name, std::string_view cwd, std::int64_t now) {
@@ -1088,6 +1142,7 @@ void end_tab(Model& m, TabId tid, std::string_view why, Fx& fx) {
     const std::string label = where(m, it->second);
     const std::string ref = tab_ref(m, it->second);  // (before it's gone: its number)
     m.tabs.erase(it);
+    for (auto& [_, c] : m.clients) c.shown.erase(tid.v);  // (what each terminal remembered of it: gone with it)
     m.dirty = m.layout_dirty = true;
     if (Window* w = find_window(m, wid)) {
         auto pos = std::ranges::find(w->tabs, tid);
@@ -1113,7 +1168,7 @@ void end_tab(Model& m, TabId tid, std::string_view why, Fx& fx) {
     }
     if (m.tabs.empty() && !m.shutting_down) {
         std::fprintf(stderr, "zero: no tabs left; the server exits\n");
-        fx.cmds.emplace_back(Persist{Server::save(m, 0)});  // nothing left: nothing to bring back
+        fx.cmds.emplace_back(Persist{Server::save(m, 0), true});  // nothing left: nothing to bring back (and nobody answered after)
         fx.cmds.push_back(Cmd::quit(0));                      // and nothing to keep alive
     } else if (!m.shutting_down) {
         // a tab (or window) you closed is gone for good -- saved now, not in a
@@ -1676,7 +1731,7 @@ struct OnClient {
         }
         m.tabs.clear();
         m.windows.clear();
-        fx.cmds.emplace_back(Persist{Server::save(m, now)});  // `zero kill-server` closes them for good
+        fx.cmds.emplace_back(Persist{Server::save(m, now), true});  // `zero kill-server` closes them for good
         fx.cmds.push_back(Cmd::quit(0));
     }
 };
@@ -1756,6 +1811,7 @@ Cmd Server::update(Model& m, PtyData d) {
     Fx fx;
     fx.source = d.id;
     t->active_ms = d.now_ms;
+    ++t->out_gen;  // (its saved output is older now)
     toe::term::Model& tm = *t->term;
     const std::string title_before = tm.title;
 
@@ -1877,6 +1933,9 @@ Cmd Server::update(Model& m, Foreground f) {
 Cmd Server::update(Model& m, Tick) {
     Fx fx;
     const std::int64_t now = wall_ms();
+    // tabs came or went: each tab's share of the history budget follows, a few tabs a tick
+    if (m.history_for != m.tabs.size()) retarget_history(m);
+    recap_some(m);
     if (!m.restarting.empty() && !m.handed) {  // restarting: when everyone's ready, or it's time
         bool ready = true;
         for (const auto& [_, c] : m.clients) ready = ready && c.restart_ready;
@@ -1928,8 +1987,15 @@ Cmd Server::update(Model& m, Push) {
 // reboot, a crash, a `kill -9` -- it rebuilds every window: each tab gets a
 // fresh shell in the same folder, under the output it had.
 
-constexpr int kSavedLines = 2000;   // per tab
+constexpr int kSavedLines = 2000;   // per tab, while there are few
+constexpr int kSavedBudget = 120'000;  // ...every tab's together: many tabs save fewer lines each
 constexpr std::uint32_t kScreenEvery = 10;  // seconds between screen-only saves
+/// A save repaints tabs that changed for at most this long (the rest keep
+/// what they saved last, and catch up on the next saves): a save never
+/// stalls the server, however many busy tabs there are.
+constexpr std::int64_t kSavePaintUs = 4000;
+
+int saved_lines_for(std::size_t tabs) { return std::clamp(kSavedBudget / static_cast<int>(std::max<std::size_t>(tabs, 1)), 300, kSavedLines); }
 
 namespace {
 /// What runs in a shell's tab right now, to offer again after a restart: the
@@ -1947,9 +2013,29 @@ std::string running_in(const Tab& t) {
 /// they're saved (window by window), and `full` paints each tab whole
 /// (rebuild: modes, cursor, the alternate screen) instead of as lines.
 proto::Saved saved_state(const Server::Model& m, std::int64_t now_ms, std::vector<TabId>* order = nullptr, bool full = false,
-                         proto::SavedRecency* recent = nullptr) {
+                         proto::SavedRecency* recent = nullptr, std::vector<const std::string*>* screens = nullptr) {
     proto::Saved st;
     st.saved_ms = now_ms;
+    // each tab's recent output: painted again only where it changed, the
+    // stalest first, for at most kSavePaintUs (the rest: as saved last time)
+    const int lines = saved_lines_for(m.tabs.size());
+    if (!full) {
+        std::vector<const Tab*> stale;
+        for (const auto& [_, x] : m.tabs)
+            if (x.saved_gen != x.out_gen || (x.saved_lines != 0 && x.saved_lines != lines)) stale.push_back(&x);
+        std::ranges::sort(stale, [](const Tab* a, const Tab* b) {
+            // never saved first (a crash now would lose them), then the stalest
+            if (a->saved_screen.empty() != b->saved_screen.empty()) return a->saved_screen.empty();
+            return a->saved_gen < b->saved_gen;
+        });
+        const auto t0 = std::chrono::steady_clock::now();
+        for (const Tab* x : stale) {
+            if (std::chrono::steady_clock::now() - t0 > std::chrono::microseconds(kSavePaintUs)) break;
+            x->saved_screen = term::transcript(*x->term, lines);
+            x->saved_gen = x->out_gen;
+            x->saved_lines = lines;
+        }
+    }
     for (const auto& [wid, w] : m.windows) {
         proto::SavedWindow sw;
         std::vector<std::string> running;  // (per saved tab, as sw.tabs)
@@ -1970,7 +2056,9 @@ proto::Saved saved_state(const Server::Model& m, std::int64_t now_ms, std::vecto
                 if (stab.cwd.empty()) stab.cwd = tab_cwd(x);
                 stab.command = x.command;
                 stab.size = x.size;
-                stab.screen = full ? term::rebuild(*x.term) : term::transcript(*x.term, kSavedLines);
+                if (full) stab.screen = term::rebuild(*x.term);
+                else if (screens) screens->push_back(&x.saved_screen);  // (by reference: save() writes it in place)
+                else stab.screen = x.saved_screen;
                 if (order) order->push_back(x.id);
                 return stab;
             };
@@ -2175,11 +2263,41 @@ std::pair<Server::Model, Server::Cmd> Server::adopt(const handoff::State& h, std
 
 std::string Server::save(const Model& m, std::int64_t now_ms) {
     proto::SavedRecency rec;
-    const proto::Saved st = saved_state(m, now_ms, nullptr, false, &rec);
+    std::vector<const std::string*> screens;
+    const proto::Saved st = saved_state(m, now_ms, nullptr, false, &rec, &screens);
     std::string out(proto::kSavedMagic, sizeof proto::kSavedMagic);
     const auto fp = wire::to_le(proto::kSavedFingerprint);
     out.append(reinterpret_cast<const char*>(&fp), sizeof fp);
-    wire::append_frame(out, st);
+    // The Saved frame, field by field as wire::encode would write it, each
+    // tab's output written straight from its cache: the one copy a save
+    // makes of it (tests/scale_test.cpp checks it reads back as written).
+    std::size_t bytes = 64;
+    for (const std::string* s : screens) bytes += s->size() + 256;
+    out.reserve(out.size() + bytes);
+    const std::size_t at = out.size();
+    out.append(4, '\0');
+    wire::encode(out, st.saved_ms);
+    wire::encode(out, static_cast<std::uint32_t>(st.windows.size()));
+    std::size_t k = 0;
+    for (const auto& sw : st.windows) {
+        wire::encode(out, sw.name);
+        wire::encode(out, sw.active);
+        wire::encode(out, sw.term);
+        wire::encode(out, sw.colorterm);
+        wire::encode(out, static_cast<std::uint32_t>(sw.tabs.size()));
+        for (const auto& stab : sw.tabs) {
+            wire::encode(out, stab.pane_of);
+            wire::encode(out, stab.layout);
+            wire::encode(out, stab.name);
+            wire::encode(out, stab.cwd);
+            wire::encode(out, stab.command);
+            wire::encode(out, stab.size);
+            wire::encode(out, k < screens.size() ? *screens[k] : stab.screen);
+            ++k;
+        }
+    }
+    const auto len = wire::to_le(static_cast<std::uint32_t>(out.size() - at - 4));
+    std::memcpy(out.data() + at, &len, 4);
     // where you left off: a trailer older zeros never read (they stop after the frame)
     out.append(proto::kRecencyMagic, sizeof proto::kRecencyMagic);
     const auto rfp = wire::to_le(proto::kRecencyFingerprint);
@@ -2241,6 +2359,9 @@ std::pair<Server::Model, Server::Cmd> Server::from_saved(const proto::Saved& st,
             t.name = stab.name;
             if (pane) t.split_of = made[static_cast<std::size_t>(stab.pane_of)];
             (void)toe::term::feed_output(*t.term, stab.screen);
+            t.saved_screen = stab.screen;  // (what it saved is what it shows: nothing to paint again)
+            t.saved_gen = t.out_gen;
+            t.saved_lines = 0;  // (any count: it's what was saved)
             // a new shell: its old output, then a quiet line saying what
             // happened, its prompt under it. Handed over: the same shell, as it was.
             // What ran in it waits at the new prompt, typed but not run: ↵ runs
@@ -2378,11 +2499,17 @@ Cmd Server::update(Model& m, HandoffFailed) {
 
 Cmd Server::update(Model& m, SaveTick) {
     ++m.save_ticks;
-    if (!m.layout_dirty && !(m.screen_dirty && m.save_ticks >= kScreenEvery)) return Cmd::none();
+    // (behind: a save every other second paints the next tabs that changed)
+    const bool catch_up = m.saves_behind > 0 && m.save_ticks >= 2;
+    if (!m.layout_dirty && !(m.screen_dirty && m.save_ticks >= kScreenEvery) && !catch_up) return Cmd::none();
     m.layout_dirty = m.screen_dirty = false;
     m.save_ticks = 0;
     const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
-    return Persist{save(m, now)};
+    Persist p{save(m, now)};
+    const int lines = saved_lines_for(m.tabs.size());
+    m.saves_behind = 0;
+    for (const auto& [_, t] : m.tabs) m.saves_behind += t.saved_gen != t.out_gen || (t.saved_lines != 0 && t.saved_lines != lines);
+    return p;
 }
 
 /// What a tab runs is noticed when it prints; a quiet command (sleep, cat,

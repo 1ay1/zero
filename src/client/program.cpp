@@ -4071,6 +4071,14 @@ Cmd Client::update(Model& m, FromServer f) {
                         fx.cmds.push_back(Cmd::after("bar-live", std::chrono::milliseconds(ui::kLiveMs + 60), Pulse{0, false, true}));
                 }
                 m.windows = std::move(msg);
+                // tabs that are gone: what this terminal remembered of them, too
+                {
+                    std::vector<std::uint32_t> alive;
+                    for (const auto& w : m.windows.list)
+                        for (const auto& t : w.tabs) alive.push_back(t.id);
+                    std::ranges::sort(alive);
+                    std::erase_if(m.seen, [&](const auto& kv) { return !std::ranges::binary_search(alive, kv.first); });
+                }
                 if (const auto* w = my_window(m))
                     for (const auto& t : w->tabs)
                         if (t.id == m.tab) m.seen[t.id] = t.active_ms;

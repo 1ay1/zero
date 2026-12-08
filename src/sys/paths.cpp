@@ -63,6 +63,13 @@ void bigger_buffers(Stream& s) noexcept { s.set_buffers(1 << 20); }
 
 int server_lock_fd() noexcept { return g_lock_fd; }
 void adopt_server_lock(int fd) noexcept { g_lock_fd = fd; }
+void release_server_lock() noexcept {
+    server_lock().reset();
+    if (g_lock_fd >= 0) {
+        (void)mp::owned_handle{native_of(g_lock_fd)};  // (closed: the lock goes with it)
+        g_lock_fd = -1;
+    }
+}
 
 bool take_server_lock(const std::string& path) {
     if (g_lock_fd >= 0 || server_lock()) return true;

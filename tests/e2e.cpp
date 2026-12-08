@@ -20,7 +20,9 @@
 #include <string>
 #include <thread>
 #include <sys/ioctl.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/un.h>
 #include <fcntl.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -517,15 +519,48 @@ std::vector<Proc> processes() {
 
 bool kill_server_hard(bool everything = false) {
     const std::string want = "ZERO_SOCKET=" + sock_dir + "/sock";
-    bool killed = false;
+    std::vector<pid_t> killed;
     for (const auto& p : processes()) {
         if (p.pid == ::getpid()) continue;
         if (!everything && (p.cmd.find("server") == std::string::npos || p.cmd.find("zero") == std::string::npos)) continue;
         if (p.env.find(want + '\0') == std::string::npos) continue;
         ::kill(p.pid, SIGKILL);
-        killed = true;
+        killed.push_back(p.pid);
+        if (std::getenv("ZERO_E2E_DEBUG")) {
+            std::string c = p.cmd;
+            std::ranges::replace(c, '\0', ' ');
+            std::fprintf(stderr, "    (killed %d: %s)\n", p.pid, c.c_str());
+        }
     }
-    return killed;
+    const bool found = !killed.empty();
+    // gone for good before it returns (a dead pid's /proc entry lingers until
+    // reaped: its cmdline empties) -- so the caller never kills the NEXT
+    // server, started by the first `zero` after this
+    for (int i = 0; i < 300 && !killed.empty(); ++i) {
+        std::erase_if(killed, [](pid_t p) {
+            if (::kill(p, 0) != 0) return true;
+            std::FILE* f = std::fopen(("/proc/" + std::to_string(p) + "/cmdline").c_str(), "r");
+            if (!f) return true;
+            const int c = std::fgetc(f);
+            std::fclose(f);
+            return c == EOF;  // (a zombie: nothing left of it but its entry)
+        });
+        if (!killed.empty()) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    // ...and the socket answers nobody (a killed server's connections, queued
+    // in the kernel, are refused only once it's really gone)
+    for (int i = 0; found && i < 300; ++i) {
+        const int s = ::socket(AF_UNIX, SOCK_STREAM, 0);
+        sockaddr_un a{};
+        a.sun_family = AF_UNIX;
+        const std::string path = sock_dir + "/sock";
+        std::memcpy(a.sun_path, path.c_str(), std::min(path.size() + 1, sizeof a.sun_path));
+        const bool answers = ::connect(s, reinterpret_cast<sockaddr*>(&a), sizeof a) == 0;
+        ::close(s);
+        if (!answers) break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    return found;
 }
 
 int run_zero(std::vector<std::string> args, std::string* out = nullptr) {
@@ -629,6 +664,15 @@ int main() {
     std::signal(SIGPIPE, SIG_IGN);
     start_watchdog();
     const auto t_start = steady_clock::now();
+    // ZERO_E2E_FROM=<text>: start at the first section whose name has it
+    // (debugging one part without the half hour before it)
+    const char* from = std::getenv("ZERO_E2E_FROM");
+    const auto skip = [&](const char* name) {
+        if (!from || !*from) return false;
+        if (std::string_view(name).find(from) == std::string_view::npos) return true;
+        from = nullptr;
+        return false;
+    };
 
     {
         section("inline: what the terminal showed before zero stays -- on screen, then in its own scrollback; nothing is ever wiped");
@@ -3022,6 +3066,70 @@ int main() {
         run_zero({"close", "sizes"});
     }
 
+    if (!skip("many tabs, much output")) {
+        section("the last tab closes and `zero` comes right after: a fresh server answers, never the one going");
+        for (int k = 0; k < 20; ++k) {
+            run_zero({"new", "-d", "brief", "--", "sh", "-c", "exec sleep 30"});
+            run_zero({"close", "brief"});
+            std::string out;
+            run_zero({"new", "-d", "next", "--", "sh", "-c", "exec sleep 30"}, &out);
+            EXPECT(out.find("closed the connection") == std::string::npos && out.find("opened window next") != std::string::npos,
+                   "round %d: a `zero` right after the last tab closed was dropped:\n%s", k, out.c_str());
+            run_zero({"close", "next"});
+        }
+    }
+
+    if (!skip("many tabs, much output")) {
+        section("many tabs, much output: a keystroke's echo is as fast as with one tab");
+        Term a({zero_bin(), "open", "scale"}, 120, 40);
+        EXPECT(a.wait_text("$"), "no prompt");
+        a.drain(300);
+        const auto p50 = [&](int n) {
+            std::vector<double> lat;
+            for (int i = 0; i < n; ++i) {
+                const auto t0 = steady_clock::now();
+                a.type(std::string(1, static_cast<char>('a' + i % 26)));
+                a.pump(1000);
+                lat.push_back(duration<double, std::micro>(steady_clock::now() - t0).count());
+            }
+            a.type("\x15");
+            a.drain(150);
+            std::ranges::sort(lat);
+            return lat[lat.size() / 2];
+        };
+        const double one = p50(40);
+        // 150 more tabs, each with 3000 lines of history (made in the background)
+        for (int k = 0; k < 150; ++k)
+            run_zero({"new", "-d", "bulk" + std::to_string(k), "--", "sh", "-c", "seq -f 'line %g of a long build log' 3000; exec sleep 600"});
+        a.type("for i in $(seq 1 3000); do echo output-$i; done\r");
+        EXPECT(a.until([&] { return a.screen_has("output-3000"); }, 20000), "the loop didn't finish");
+        a.drain(2000);  // (saves, list pushes settle)
+        const double many = p50(40);
+        std::printf("    echo p50: %.0f µs with 1 tab, %.0f µs with 151 busy tabs\n", one, many);
+        EXPECT(many < std::max(one * 2.5, one + 400.0), "151 busy tabs slowed a keystroke's echo from %.0f to %.0f µs", one, many);
+        a.type(kPrefix);
+        a.type("d");
+        EXPECT(a.until([&] { return a.exited(); }), "detach should end it");
+        run_zero({"close", "scale"});
+        for (int k = 0; k < 150; ++k) run_zero({"close", "bulk" + std::to_string(k)});
+        // (gone for good before what follows: a server still closing 150 windows is a busy one)
+        std::string ls = "bulk";
+        for (int i = 0; i < 100 && ls.find("bulk") != std::string::npos; ++i) run_zero({"ls"}, &ls);
+        EXPECT(ls.find("bulk") == std::string::npos, "the bulk windows didn't close:\n%s", ls.c_str());
+        // ...and saved so (a crash now mustn't bring them back)
+        const auto state_has_bulk = [&] {
+            std::string st;
+            if (FILE* f = std::fopen((sock_dir + "/sock.state").c_str(), "rb")) {
+                char buf[65536];
+                for (std::size_t n; (n = std::fread(buf, 1, sizeof buf, f)) > 0;) st.append(buf, n);
+                std::fclose(f);
+            }
+            return st.find("bulk") != std::string::npos;
+        };
+        for (int i = 0; i < 100 && state_has_bulk(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        EXPECT(!state_has_bulk(), "closed windows are still in the saved state");
+    }
+
     {
         section("the server dies (kill -9): `zero` brings every window back, output and folder");
         {
@@ -3050,8 +3158,7 @@ int main() {
             w.type(kPrefix);
             w.type("d");
             w.until([&] { return w.exited(); });
-            EXPECT(kill_server_hard(), "couldn't find the server to kill");
-            for (int i = 0; i < 100 && kill_server_hard(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));  // until it's gone
+            EXPECT(kill_server_hard(), "couldn't find the server to kill");  // (and it's gone when this returns)
             const std::size_t before_restart = saved().size();
 
             Term r({zero_bin(), "open", "keep"});

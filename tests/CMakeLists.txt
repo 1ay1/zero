@@ -31,6 +31,16 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_link_options(zero_bench_path PRIVATE -fuse-ld=bfd)
 endif()
 
+# zero doesn't slow down: every server operation timed with 1 tab and with
+# 200 full ones, fresh and after a long run (the real Server, headless)
+add_executable(zero_scale scale_test.cpp)
+target_link_libraries(zero_scale PRIVATE zero_server zero_ui)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_link_options(zero_scale PRIVATE -fuse-ld=bfd)
+endif()
+add_test(NAME zero_scale COMMAND zero_scale)
+set_tests_properties(zero_scale PROPERTIES TIMEOUT 120)
+
 # the end-to-end suite: the real zero in ptys (it finds its test servers in
 # /proc on Linux, through libproc on macOS)
 if(TARGET zero AND CMAKE_SYSTEM_NAME MATCHES "Linux|Darwin")

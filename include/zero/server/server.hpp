@@ -66,7 +66,7 @@ struct Adopt      { TabId id; int fd = -1; sys::Pid pid = -1; std::string pendin
 /// otherwise nothing, and it goes on through the server.
 struct GiveInput  { ClientId client; TabId tab; std::string frame; };
 struct Handoff    { std::string exe; handoff::State state; };  // exec `exe` with these windows (the host adds each tab's terminal)  // a shell handed over (zero/server/handoff.hpp): watch its terminal
-struct Persist    { std::string bytes; };  // write the saved state (atomically)
+struct Persist    { std::string bytes; bool closing = false; };  // write the saved state (atomically); closing: it's the last -- stop listening right after
 struct HoldPtys   { bool on = true; };     // stop reading the shells' output (a restart is under way), or go on
 struct SampleFg   {};  // the host: each terminal's foreground job, emitting Foreground where it changed
 
@@ -117,6 +117,12 @@ struct Tab {
     std::string cwd;                 // its working directory (from /proc; OSC 7 wins when present)
     std::uint64_t seen_command = 0;  // last OSC-133 command we reported
     std::string retype;              // after a restart: what ran here, typed at the new shell's first prompt (not run)
+    // Saving costs what changed, not what exists: the tab's saved output,
+    // painted when it last changed (out_gen counts its output and resizes).
+    mutable std::uint64_t out_gen = 1, saved_gen = 0;
+    mutable std::string saved_screen;
+    mutable int saved_lines = 0;     // ...how many lines it was painted with
+    std::size_t history_cap = 0;     // the history it keeps now (lines)
     std::vector<std::string> command;  // what it was started with (to start it again after a restart)
     std::string term_name, colorterm;  // $TERM / $COLORTERM it was started with
 };
@@ -199,6 +205,13 @@ struct Server {
         // `resume_deadline`.
         int resuming = 0;
         std::int64_t resume_deadline = 0;
+        // Every tab's history shares one budget (lines): many busy tabs never
+        // push the machine into swap. Each tab's cap follows the count, a few
+        // tabs a tick (a re-cap copies the tab's history: never all at once).
+        std::size_t history_cap = 0;
+        std::size_t history_for = 0;  // the tab count it was set for (another count: set again)
+        int recap_pending = 0;  // how many tabs wait for theirs
+        int saves_behind = 0;   // tabs whose saved output is older than the tab (a save paints a few)
     };
 
     using Msg = std::variant<Accepted, FromClient, ClientGone, PtyData, PtyClosed, Spawned, SpawnFailed,
@@ -244,7 +257,9 @@ struct Server {
         bool any = false;
         for (const auto& [_, c] : m.clients) any = any || c.dirty || c.follow;
         any = any || !m.restarting.empty() || m.resuming > 0;
-        return std::tuple{any, m.dirty, m.layout_dirty || m.screen_dirty, !m.tabs.empty()};
+        // (tabs whose history cap lags the budget: re-capped a few a tick)
+        return std::tuple{any || m.recap_pending > 0 || m.history_for != m.tabs.size(), m.dirty, m.layout_dirty || m.screen_dirty || m.saves_behind > 0,
+                          !m.tabs.empty()};
     }
 
     // Host events become messages one-to-one; signals are left to jaal's

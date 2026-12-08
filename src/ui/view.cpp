@@ -393,31 +393,34 @@ Canvas bar(const BarView& v, int width) {
         const int ex = text_width(t.extra);
         return 1 + text_width(t.num) + (t.nw > 0 ? 1 + t.nw + text_width(t.panes) + ex : ex > 0 ? ex - 1 : 0) + 1;
     };
-    const auto total = [&] {
-        int s = 0;
-        for (const auto& t : tabs) s += width_of(t) + 1;
-        return s;
+    // (a running total of the tabs' widths: each change adjusts it, so the
+    // fitting below is linear in the tabs, never quadratic)
+    int sum = 0;
+    for (const auto& t : tabs) sum += width_of(t) + 1;
+    const auto total = [&] { return sum; };
+    const auto set_nw = [&](Tab& t, int nw) {
+        sum -= width_of(t);
+        t.nw = nw;
+        sum += width_of(t);
     };
     const auto floor_of = [&](int j) { return j == cpos ? 8 : 3; };
     if (n > 0) {
-        while (total() > room) {  // 2
-            int k = -1;
-            for (int j = 0; j < n; ++j) {
-                const auto& t = tabs[static_cast<std::size_t>(j)];
-                if (t.nw > floor_of(j) && (k < 0 || t.nw > tabs[static_cast<std::size_t>(k)].nw)) k = j;
+        // 2: the longest loses a column, again and again (ties: the first
+        // one first) -- level by level, in index order, which is the same
+        for (int top = 24; top > 0 && total() > room; --top)
+            for (int j = 0; j < n && total() > room; ++j) {
+                auto& t = tabs[static_cast<std::size_t>(j)];
+                if (t.nw >= top && t.nw > floor_of(j)) set_nw(t, t.nw - 1);
             }
-            if (k < 0) break;
-            --tabs[static_cast<std::size_t>(k)].nw;
-        }
         for (int d = n; d > 1 && total() > room; --d)  // 3: not yours, nor its neighbours, while there's a choice
             for (const int j : {cpos - d, cpos + d})
-                if (j >= 0 && j < n && total() > room) tabs[static_cast<std::size_t>(j)].nw = 0;
+                if (j >= 0 && j < n && total() > room) set_nw(tabs[static_cast<std::size_t>(j)], 0);
         for (const int j : {cpos + 1, cpos - 1})
-            if (j >= 0 && j < n && total() > room) tabs[static_cast<std::size_t>(j)].nw = 0;
+            if (j >= 0 && j < n && total() > room) set_nw(tabs[static_cast<std::size_t>(j)], 0);
         auto& me = tabs[static_cast<std::size_t>(cpos)];  // 4
-        while (total() > room && me.nw > 3) --me.nw;
+        while (total() > room && me.nw > 3) set_nw(me, me.nw - 1);
         // 5 is coming: yours must fit between the markers ("‹9 ", "9› ") alone
-        while (width_of(me) + 1 + 6 > room && me.nw > 0) me.nw = me.nw > 3 ? me.nw - 1 : 0;
+        while (width_of(me) + 1 + 6 > room && me.nw > 0) set_nw(me, me.nw > 3 ? me.nw - 1 : 0);
         // what dropping whole names left over goes back, nearest yours first:
         // a lost name returns at 3, then names grow toward whole
         if (total() <= room) {
@@ -429,10 +432,13 @@ Canvas bar(const BarView& v, int width) {
             for (bool grew = true; grew;) {
                 grew = false;
                 for (const int j : order) {
+                    if (total() >= room) break;  // (no column to spare: nothing can grow)
                     auto& t = tabs[static_cast<std::size_t>(j)];
                     const int was = t.nw;
-                    t.nw = t.nw == 0 ? std::min(3, want(j)) : t.nw + 1;
-                    if (t.nw > want(j) || total() > room) t.nw = was;
+                    const int to = t.nw == 0 ? std::min(3, want(j)) : t.nw + 1;
+                    if (to == was || to > want(j)) continue;
+                    set_nw(t, to);
+                    if (total() > room) set_nw(t, was);
                     else grew = true;
                 }
             }

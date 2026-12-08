@@ -174,6 +174,18 @@ public:
 
     void handle(Persist p) {
         if (const std::string sp = state_path(); !sp.empty()) (void)sys::write_private(sp, p.bytes);
+        if (p.closing) {
+            // The server is ending (no tabs left, or `zero kill-server`): from
+            // now on it answers nobody. A `zero` arriving this moment finds no
+            // server and starts the next one -- never one that's going (it
+            // would be dropped), and nothing of this one lands after it.
+            listen_reg_.reset();
+            listen_.close();
+            if (!handed_off_)
+                if (auto path = sys::socket_path()) mp::remove_socket_path(*path);
+            handed_off_ = true;  // (the path is the next server's: release() leaves it be)
+            sys::release_server_lock();
+        }
     }
 
     // Every so often, every terminal: a command that prints nothing is
