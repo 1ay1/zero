@@ -395,8 +395,12 @@ public:
         farewell_ = std::move(f.text);
         if (!f.restore.empty()) restore_ = std::move(f.restore);
         exec_ = std::move(f.exec);
+        keep_ = f.keep && !exec_.empty();
         done_ = true;
     }
+    /// An upgrade in place: the terminal goes to the next zero exactly as it
+    /// is (maya's release() then gives nothing back, says nothing).
+    [[nodiscard]] bool keeps_terminal() const noexcept { return keep_; }
 
     /// What zero says last, before maya gives the terminal back (every mode
     /// reset, reports swallowed, cooked mode): drop zero's scroll region,
@@ -447,7 +451,8 @@ private:
     std::function<std::optional<Registration>(mp::native_handle, maya::platform::interest, std::uint64_t)> watch_any_;  // the loop's, once attached
     std::function<std::optional<Registration>(mp::native_handle, std::uint64_t)> watch_;  // the loop's, once attached
     std::function<void(RemoteList)> emit_;
-    std::vector<std::string> exec_;  // run this in the terminal next (going to another machine)
+    std::vector<std::string> exec_;  // run this in the terminal next (going to another machine; an upgrade)
+    bool keep_ = false;              // ...in this terminal as it is (an upgrade in place)
 
 public:
     [[nodiscard]] const std::vector<std::string>& exec() const noexcept { return exec_; }
@@ -505,12 +510,38 @@ int attach(const AttachOptions& opt) {
     // (Children start with every signal at its default: jaal's spawn.)
     mp::log_crashes("zero");
     maya::SharedTty tty;
-    if (!tty.open()) {
+    // An upgrade in place: the zero before handed this terminal over as it
+    // was (ZERO_TTY), and said where things stand (ZERO_RESUME).
+    std::string passed;
+    if (const char* t = std::getenv("ZERO_TTY"); t && *t) passed = t;
+    maya::platform::set_env("ZERO_TTY", "");
+    if (!(passed.empty() ? tty.open() : tty.open(0, 1, passed))) {
         std::fprintf(stderr, "zero: couldn't put the terminal in raw mode\n");
         return 1;
     }
 
     Client::Model model;
+    model.version = opt.version;
+    if (const char* r = std::getenv("ZERO_RESUME"); r && *r && !opt.window.empty()) {
+        // "<keep rows> <in use> <version before> <typed, hex>"
+        std::string_view s = r;
+        const auto field = [&] {
+            const auto sp = s.find(' ');
+            std::string_view f = s.substr(0, sp);
+            s = sp == std::string_view::npos ? std::string_view{} : s.substr(sp + 1);
+            return f;
+        };
+        const auto keep = field(), in_use = field(), before = field(), typed = field();
+        model.resume = true;
+        std::from_chars(keep.data(), keep.data() + keep.size(), model.resume_keep);
+        model.resume_in_use = in_use != "0";
+        model.resumed_from = before == "-" ? std::string{} : std::string(before);
+        for (std::size_t i = 0; i + 1 < typed.size(); i += 2) {
+            const auto nib = [](char c) { return c >= 'a' ? c - 'a' + 10 : c - '0'; };
+            model.typed_hold += static_cast<char>(nib(typed[i]) << 4 | nib(typed[i + 1]));
+        }
+    }
+    maya::platform::set_env("ZERO_RESUME", "");
     model.settings = Settings::load();
     model.theme_shown = model.settings.theme();  // zero wears its theme from the first frame
     ui::use_palette(ui::palette_of(model.theme_shown));
@@ -593,7 +624,13 @@ int attach(const AttachOptions& opt) {
     d.resume = std::move(model);
     d.resume_cmd = Client::Cmd::after("probe-end", std::chrono::milliseconds(400), ProbeEnd{});  // a terminal that doesn't answer
     const int rc = maya::run_on<Client>(host, std::move(ro), std::move(d));
-    if (!host.exec().empty()) {  // on to another machine, in this same terminal
+    if (!host.exec().empty()) {  // on to another machine, or the new zero, in this same terminal
+        if (host.keeps_terminal()) {
+            // an upgrade in place: the terminal as it is (raw, its modes, its
+            // screen, keys typed meanwhile still unread) goes to the new zero
+            const std::string token = tty.pass_on();
+            if (!token.empty()) maya::platform::set_env("ZERO_TTY", token);
+        }
         auto r = mp::exec_replace(host.exec());
         std::fprintf(stderr, "zero: %s\n", sys::describe("exec " + host.exec().front(), r.error()).c_str());
         return 1;

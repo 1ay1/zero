@@ -612,6 +612,26 @@ std::string divider(const Model& m, const Client& c, const Tab& t) {
 }
 
 void resync(Model& m, Client& c, Tab& t, bool clear, Fx& fx, bool switched = false) {
+    if (c.resume_exact && !is_split(t)) {
+        // Back after an upgrade: the terminal shows the tab already, byte for
+        // byte, its scrollback too. Paint its rows where they are (nothing
+        // streamed, no divider, no second copy of anything) and carry on.
+        c.resume_exact = false;
+        c.filter->reset();
+        c.filter->set_title_prefix(title_prefix(m, t));
+        c.fresh_tab = {};
+        term::SnapshotOptions o{.title_prefix = title_prefix(m, t)};
+        o.repaint = true;
+        o.repaint_from = c.mode_fullscreen ? 0 : c.keep_rows;
+        if (c.mode_fullscreen) o.clear_scrollback = false;
+        fx.output(c, term::render_full(*t.term, o));
+        c.synced = true;
+        c.dirty = false;
+        c.primary_valid = true;
+        c.why.clear();
+        return;
+    }
+    c.resume_exact = false;
     if (is_split(t)) {
         c.filter->reset();
         fx.output(c, composed(m, t, c));
@@ -835,7 +855,7 @@ Tab& create_tab(Model& m, Window& w, proto::Size size, std::string cwd, std::vec
     if (!who.colorterm.empty()) spec.env.push_back("COLORTERM=" + who.colorterm);
     if (live) {  // handed over: its shell is running already, on this terminal
         t.pid = live->pid;
-        fx.cmds.emplace_back(Adopt{id, live->fd, live->pid});
+        fx.cmds.emplace_back(Adopt{id, live->fd, live->pid, live->pending});
     } else {
         fx.cmds.emplace_back(Spawn{id, std::move(spec)});
     }
@@ -1197,6 +1217,19 @@ struct OnClient {
         if (h.mode != proto::HelloMode::attach) return;
         c.attach_mode = true;
         c.input_ms = now;  // (just opened: the terminal in use)
+        if (h.resume && !h.window.empty()) {
+            // Back after an upgrade, in the same terminal: no welcome, no menu,
+            // no divider -- it carries on as if nothing happened. The terminal
+            // that wasn't in use stays a mirror.
+            if (Window* w = find_window(m, h.window)) {
+                c.resume_exact = true;
+                c.keep_rows = std::max(0, h.keep_rows);
+                if (!h.in_use) c.input_ms = 0;
+                open_window(*w);
+                if (m.resuming > 0 && --m.resuming == 0) fx.cmds.emplace_back(HoldPtys{false});  // everyone's back: the shells go on
+                return;
+            }
+        }
         Window* w = h.window.empty() ? most_recent_free(m, h.place) : find_window(m, h.window);
         const bool resumed = w && h.window.empty();
         // its own window, named by the terminal itself (a tty name gets reused
@@ -1245,6 +1278,8 @@ struct OnClient {
     }
 
     void operator()(const proto::Look& l) { c.look = l; }
+
+    void operator()(const proto::RestartReady&) { c.restart_ready = true; }
 
     void operator()(const proto::Typed&) {
         if (Tab* t = current()) make_active(m, c, *t, fx);
@@ -1646,6 +1681,17 @@ struct OnClient {
     }
 };
 
+/// Restarting: everyone's ready (or it's time): the hand-off. The terminals
+/// are told nothing more -- their connections close with the exec, and
+/// each comes back by itself (Restarting told it how).
+Cmd finish_restart(Model& m, Fx& fx) {
+    m.handed = true;
+    handoff::State h = Server::handoff(m);
+    for (const auto& [_, c] : m.clients) h.resuming += c.attach_mode && c.hello && c.restart_ready;
+    fx.cmds.emplace_back(Handoff{m.restarting, std::move(h)});
+    return fx.done();
+}
+
 }  // namespace
 
 // ── update ────────────────────────────────────────────────────────────────
@@ -1831,6 +1877,15 @@ Cmd Server::update(Model& m, Foreground f) {
 Cmd Server::update(Model& m, Tick) {
     Fx fx;
     const std::int64_t now = wall_ms();
+    if (!m.restarting.empty() && !m.handed) {  // restarting: when everyone's ready, or it's time
+        bool ready = true;
+        for (const auto& [_, c] : m.clients) ready = ready && c.restart_ready;
+        if (ready || now >= m.restart_deadline) return finish_restart(m, fx);
+    }
+    if (m.resuming > 0 && now >= m.resume_deadline) {  // (a terminal that didn't come back: the shells go on without it)
+        m.resuming = 0;
+        fx.cmds.emplace_back(HoldPtys{false});
+    }
     for (auto& [_, c] : m.clients)
         if (c.follow && now - c.follow_at >= kFollowMs) settle_follow(m, c, fx);
     for (auto& [_, c] : m.clients) {
@@ -1972,12 +2027,49 @@ handoff::State Server::handoff(const Model& m) {
         w.colorterm = sw.colorterm;
         w.active = sw.active;
         w.recent = rec.windows[k];
+        const std::size_t first = nth;
         for (const auto& stab : sw.tabs) {
             handoff::Tab& t = w.tabs.emplace_back();
             t.saved = stab;
             const TabId id = order[nth++];
             t.id = id.v;
-            if (const auto it = m.tabs.find(id); it != m.tabs.end()) t.pid = it->second.pid;
+            const auto it = m.tabs.find(id);
+            if (it == m.tabs.end()) continue;
+            const Tab& x = it->second;
+            t.pid = x.pid;
+            // everything else the tab knows, so nothing is lost in an upgrade
+            for (const auto& b : x.term->commands.blocks()) {
+                t.blocks += std::to_string(b.id) + ' ' + std::to_string(b.prompt_row) + ' ' + std::to_string(b.input_row) + ' ' +
+                            std::to_string(b.output_row) + ' ' + std::to_string(b.end_row) + ' ' + std::to_string(b.input_col) + ' ' +
+                            std::to_string(b.exit_code ? *b.exit_code : -999) + ' ' + std::to_string(b.start_ms) + ' ' +
+                            std::to_string(b.end_ms) + '|';
+                for (const char ch : b.cwd) t.blocks += ch == '\n' ? ' ' : ch;
+                t.blocks += '\n';
+            }
+            t.zone = static_cast<std::uint8_t>(x.term->commands.zone());
+            t.osc7 = x.term->working_dir;
+            t.program = x.program;
+            t.created_ms = x.created_ms;
+            t.active_ms = x.active_ms;
+            t.unseen_ms = x.unseen_ms;
+            t.left_ms = x.left_ms;
+            t.bell = x.bell;
+            t.done = x.done;
+            t.zoom = x.zoom;
+            t.seen_command = x.seen_command;
+            t.area = x.area;
+            if (x.split_of) {
+                if (const Tab* root = find_tab(const_cast<Model&>(m), x.split_of); root && root->focus == x.id) t.focused = 1;
+            } else if (is_split(x) && x.focus == x.id) {
+                t.focused = 1;
+            }
+        }
+        if (const auto wit = m.windows.find(sw.tabs.empty() ? WindowId{} : m.tabs.at(order[first]).window); wit != m.windows.end()) {
+            const Window& win = wit->second;
+            w.created_ms = win.created_ms;
+            w.left_ms = win.left_ms;
+            for (std::size_t j = first; j < nth; ++j)
+                if (order[j] == win.previous) w.previous = static_cast<std::int32_t>(j - first);
         }
     }
     return h;
@@ -1987,6 +2079,7 @@ std::pair<Server::Model, Server::Cmd> Server::adopt(const handoff::State& h, std
     proto::Saved st;
     proto::SavedRecency rec;
     std::vector<Adopted> live;
+    std::vector<const handoff::Tab*> carried;  // (in the order from_saved makes them)
     for (const auto& w : h.windows) {
         proto::SavedWindow& sw = st.windows.emplace_back();
         sw.name = w.name;
@@ -1996,10 +2089,88 @@ std::pair<Server::Model, Server::Cmd> Server::adopt(const handoff::State& h, std
         rec.windows.push_back(w.recent);
         for (const auto& t : w.tabs) {
             sw.tabs.push_back(t.saved);
-            live.push_back({t.fd, t.pid});
+            live.push_back({t.fd, t.pid, t.pending});
+            carried.push_back(&t);
         }
     }
-    return from_saved(st, live, now_ms, &rec);
+    std::vector<TabId> made;
+    auto [m, cmd] = from_saved(st, live, now_ms, &rec, &made);
+    if (h.resuming > 0) {  // terminals coming back in place: the shells' output waits for them
+        m.resuming = h.resuming;
+        m.resume_deadline = wall_ms() + 3000;
+        cmd = Cmd::batch(std::move(cmd), Cmd{HoldPtys{true}});
+    }
+    // what the saved state doesn't hold, put back: each tab as it was
+    for (std::size_t k = 0; k < made.size() && k < carried.size(); ++k) {
+        Tab* t = find_tab(m, made[k]);
+        if (!t) continue;
+        const handoff::Tab& c = *carried[k];
+        if (!c.blocks.empty()) {
+            std::deque<toe::term::CommandBlock> blocks;
+            std::string_view rest = c.blocks;
+            while (!rest.empty()) {
+                const auto nl = rest.find('\n');
+                const std::string_view line = rest.substr(0, nl);
+                rest = nl == std::string_view::npos ? std::string_view{} : rest.substr(nl + 1);
+                const auto bar = line.find('|');
+                if (bar == std::string_view::npos) continue;
+                toe::term::CommandBlock b;
+                long long v[9] = {};
+                std::size_t at = 0;
+                bool ok = true;
+                for (long long& x : v) {
+                    while (at < bar && line[at] == ' ') ++at;
+                    const auto r = std::from_chars(line.data() + at, line.data() + bar, x);
+                    if (r.ec != std::errc{}) { ok = false; break; }
+                    at = static_cast<std::size_t>(r.ptr - line.data());
+                }
+                if (!ok) continue;
+                b.id = static_cast<std::uint64_t>(v[0]);
+                b.prompt_row = v[1], b.input_row = v[2], b.output_row = v[3], b.end_row = v[4];
+                b.input_col = static_cast<std::int32_t>(v[5]);
+                if (v[6] != -999) b.exit_code = static_cast<int>(v[6]);
+                b.start_ms = v[7], b.end_ms = v[8];
+                b.cwd = std::string(line.substr(bar + 1));
+                blocks.push_back(std::move(b));
+            }
+            t->term->commands.restore(std::move(blocks), static_cast<toe::term::ShellZone>(std::min<int>(c.zone, 3)));
+        }
+        if (!c.osc7.empty()) t->term->working_dir = c.osc7;
+        if (!c.program.empty()) t->program = c.program;
+        if (c.created_ms) t->created_ms = c.created_ms;
+        if (c.active_ms) t->active_ms = c.active_ms;
+        t->unseen_ms = c.unseen_ms;
+        t->left_ms = c.left_ms;
+        t->bell = c.bell;
+        t->done = c.done;
+        t->seen_command = c.seen_command;
+        if (is_split(*t)) {
+            t->zoom = c.zoom;
+            if (c.area.cols >= 2 && c.area.rows >= 2) t->area = c.area;
+        }
+        if (c.focused) {
+            if (t->split_of) {
+                if (Tab* root = find_tab(m, t->split_of)) root->focus = t->id;
+            } else if (is_split(*t)) {
+                t->focus = t->id;
+            }
+        }
+    }
+    // each window: when it was made and left, and its last tab (⌃B l)
+    std::size_t k = 0;
+    for (const auto& w : h.windows) {
+        if (k >= made.size()) break;
+        Tab* first = find_tab(m, made[k]);
+        if (Window* win = first ? find_window(m, first->window) : nullptr) {
+            if (w.created_ms) win->created_ms = w.created_ms;
+            win->left_ms = w.left_ms;
+            if (w.previous >= 0 && static_cast<std::size_t>(w.previous) < w.tabs.size() && k + static_cast<std::size_t>(w.previous) < made.size())
+                if (const Tab* p = find_tab(m, made[k + static_cast<std::size_t>(w.previous)]); p && !p->split_of && p->id != win->active)
+                    win->previous = p->id;
+        }
+        k += w.tabs.size();
+    }
+    return {std::move(m), std::move(cmd)};
 }
 
 std::string Server::save(const Model& m, std::int64_t now_ms) {
@@ -2045,7 +2216,7 @@ std::pair<Server::Model, Server::Cmd> Server::restore(std::string_view bytes, st
 }
 
 std::pair<Server::Model, Server::Cmd> Server::from_saved(const proto::Saved& st, const std::vector<Adopted>& adopted, std::int64_t now_ms,
-                                                         const proto::SavedRecency* recent) {
+                                                         const proto::SavedRecency* recent, std::vector<TabId>* made_out) {
     Model m;
     Fx fx;
     std::size_t nth = 0;  // which saved tab, counting across windows (adopted[nth])
@@ -2085,6 +2256,7 @@ std::pair<Server::Model, Server::Cmd> Server::from_saved(const proto::Saved& st,
                 t.retype = std::move(was);
             }
             made.push_back(t.id);
+            if (made_out) made_out->push_back(t.id);
             if (!pane) {
                 if (k <= sw.active) active_at = static_cast<std::uint32_t>(order.size());
                 order.push_back(t.id);
@@ -2167,8 +2339,41 @@ std::pair<Server::Model, Server::Cmd> Server::from_saved(const proto::Saved& st,
 }
 
 Cmd Server::update(Model& m, HandoffAsked h) {
+    if (!m.restarting.empty() || m.handed) return Cmd::none();  // (one at a time)
+    // Two steps, so nothing is lost on the way. First every terminal is told
+    // (and sends what it still had: keys, a resize), and the shells' output
+    // is held in their terminals -- not read, so not half-shown. Then, once
+    // each terminal said it's ready, or after a moment, the hand-off.
     std::fprintf(stderr, "zero: handing %zu window(s) over to %s\n", m.windows.size(), h.exe.c_str());
-    return Handoff{std::move(h.exe), handoff(m)};
+    m.restarting = std::move(h.exe);
+    m.restart_deadline = wall_ms() + 1500;
+    Fx fx;
+    fx.cmds.emplace_back(HoldPtys{true});
+    bool any = false;
+    for (auto& [_, c] : m.clients) {
+        c.restart_ready = !(c.attach_mode && c.hello);
+        if (c.restart_ready) continue;
+        any = true;
+        const Client* u = c.window ? in_use(m, c.window) : nullptr;
+        fx.send(c, proto::Restarting{m.restarting, !u || u == &c});
+    }
+    if (!any) return finish_restart(m, fx);
+    return fx.done();
+}
+
+Cmd Server::update(Model& m, HandoffFailed) {
+    // the exec didn't happen: never mind -- everyone carries on with this zero
+    std::fprintf(stderr, "zero: the hand-off didn't happen; carrying on\n");
+    m.restarting.clear();
+    m.handed = false;
+    Fx fx;
+    fx.cmds.emplace_back(HoldPtys{false});
+    for (auto& [_, c] : m.clients)
+        if (c.attach_mode && c.hello) {
+            fx.send(c, proto::Restarting{});
+            fx.notice(c, proto::Level::error, "", "zero couldn't restart as the new version; nothing changed");
+        }
+    return fx.done();
 }
 
 Cmd Server::update(Model& m, SaveTick) {

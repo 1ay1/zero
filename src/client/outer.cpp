@@ -74,7 +74,7 @@ void Outer::claim_foreign(std::string_view bytes) {
     }
 }
 
-std::string Outer::attach(proto::Size full, int cursor_row, bool fullscreen) {
+std::string Outer::attach(proto::Size full, int cursor_row, bool fullscreen, bool already) {
     full_ = full;
     fullscreen_ = fullscreen;
     toe::term::Config cfg;
@@ -86,7 +86,8 @@ std::string Outer::attach(proto::Size full, int cursor_row, bool fullscreen) {
     std::string out;
     if (fullscreen) {  // the whole window, on the alternate screen
         const std::string setup = R::region(0, program_size().rows - 1) + "\x1b[H";
-        out = std::string(R::enter_alt_screen()) + setup;
+        // (already: the zero before this one is there now -- entering it again would clear it)
+        out = (already ? std::string{} : std::string(R::enter_alt_screen())) + setup;
         feed(setup);
         bar_ver_ = ~0ull;
         return out;

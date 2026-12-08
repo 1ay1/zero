@@ -3542,15 +3542,18 @@ void attach_settle(Model& m, Fx& fx) {
     }
     const proto::Size full = a.full;
     const bool fs = m.settings.fullscreen();
-    const int cursor = row > 0 ? std::clamp(row - 1, 0, full.rows - 1) : full.rows - 1;
-    std::string setup = m.outer.attach(full, cursor, fs);
+    int cursor = row > 0 ? std::clamp(row - 1, 0, full.rows - 1) : full.rows - 1;
+    // Back after an upgrade: the screen is as it was -- nothing may scroll it
+    // (the cursor is on the program's rows, above the bar, as zero left it).
+    if (m.resume) cursor = std::min(cursor, full.rows - 2);
+    std::string setup = m.outer.attach(full, cursor, fs, m.resume);
     // The mouse, as this terminal can do it best (docs/inline-mouse.md)
     const char* term_env = std::getenv("TERM");
     const bool console = term_env && (std::string_view(term_env) == "linux" || std::string_view(term_env).starts_with("linux-"));
     m.outer.set_mouse_protocol(passive != 0 && !std::getenv("ZERO_NO_PASSIVE_MOUSE"), console || sgr == 0);
     // inline: the rows above the cursor are the terminal's (your prompt, what
     // ran before). zero leaves them be; output pushes them up.
-    if (!fs) m.outer.set_foreign(m.outer.screen().cursor().row.get());
+    if (!fs) m.outer.set_foreign(m.resume ? std::min(m.resume_keep, full.rows - 1) : m.outer.screen().cursor().row.get());
     // Which terminal: what the environment says (it names the terminal around
     // us -- over ssh, TERM and LC_TERMINAL travel), else what it said (XTVERSION).
     m.term_name = version.substr(0, version.find_first_of(" ("));
@@ -3582,10 +3585,15 @@ void attach_settle(Model& m, Fx& fx) {
     // zero isn't typing either)
     strip_replies(m, g, fx);
     m.reply_hold.clear();
-    m.key_rest = std::move(g);  // typed while we connected: it goes first, once the window is there (Attached)
+    m.key_rest = std::exchange(m.typed_hold, {}) + std::move(g);  // typed while we connected (or while the zero before restarted): it goes first, once the window is there (Attached)
     // the window, sized for what's left above the bar
     a.hello.size = m.outer.program_size();
     a.hello.cursor_row = fs ? -1 : m.outer.screen().cursor().row.get();
+    if (m.resume) {
+        a.hello.resume = true;
+        a.hello.keep_rows = m.resume_keep;
+        a.hello.in_use = m.resume_in_use;
+    }
     fx.send(std::move(a.hello));
     fx.send(look(m));
     fx.send(proto::List{});
@@ -3671,6 +3679,10 @@ Cmd Client::update(Model& m, Stdin s) {
     sys::lat("c.key");
     m.now_ms = s.now_ms;
     Fx fx;
+    if (!m.restarting.empty()) {  // the server's restarting: the new zero here takes these
+        m.typed_hold += s.bytes;
+        return fx.done(m);
+    }
     if (m.asking.on) {  // attaching: the terminal's answers (and anything typed meanwhile)
         m.asking.got += s.bytes;
         if (attach_answered(m)) attach_settle(m, fx);
@@ -3970,6 +3982,24 @@ Cmd Client::update(Model& m, FromServer f) {
                 if (msg.tab == m.tab && was_here && !msg.here)
                     toast(m, "another terminal is in use: the tab has its size · type here to take it back", fx);
                 else if (!m.open) draw_bar(m, fx);
+            } else if constexpr (std::is_same_v<T, proto::Restarting>) {
+                if (msg.exe.empty()) {  // it couldn't: carry on, and what was typed meanwhile goes on
+                    m.restarting.clear();
+                    if (!m.typed_hold.empty()) live_input(m, std::exchange(m.typed_hold, {}), fx);
+                    return;
+                }
+                // The server restarts as a new zero: put the screen as the
+                // program has it (no menu, no history view over it), send what's
+                // left, and hold the keys -- the zero that comes up here takes them.
+                m.restarting = msg.exe;
+                m.restart_in_use = msg.in_use;
+                if (m.open) close_panel(m, fx);
+                end_scroll(m, fx);
+                settle_input(m, fx);
+                fx.out += clear_selection(m);
+                if (!m.key_rest.empty()) m.typed_hold += std::exchange(m.key_rest, {});
+                toast(m, "↻ restarting zero · nothing is lost", fx);
+                fx.send(proto::RestartReady{});
             } else if constexpr (std::is_same_v<T, proto::TabShape>) {
                 // the tab shown was split, or joined back into one pane: panes
                 // take the whole window, one pane is inline again (its repaint follows)
@@ -4015,7 +4045,12 @@ Cmd Client::update(Model& m, FromServer f) {
                     fx.cmds.push_back(Cmd::after("config", std::chrono::milliseconds(1000), ConfigCheck{}));  // zero.vibe, watched
                 }
                 if (msg.own) m.welcome = false;  // your own window, back: nothing offered over it (the welcome line names the rest)
-                if (other_window) toast(m, "window " + msg.name, fx);
+                if (m.resume) {  // back after an upgrade, in place: say so, once
+                    m.resume = false;
+                    m.welcome = false;
+                    const bool upgraded = !m.resumed_from.empty() && !m.version.empty() && m.resumed_from != m.version;
+                    toast(m, upgraded ? "zero " + m.resumed_from + " → " + m.version + " · restarted, nothing lost" : "zero restarted · nothing lost", fx);
+                } else if (other_window) toast(m, "window " + msg.name, fx);
                 else draw_bar(m, fx);
             } else if constexpr (std::is_same_v<T, proto::Windows>) {
                 {  // tabs with output nobody was watching, lately: their spinners turn
@@ -4165,8 +4200,26 @@ Cmd Client::update(Model& m, Winch w) {
 /// The server went away without saying goodbye (a crash, a kill -9): start
 /// it again -- it brings every window back from what it saved -- and reopen
 /// this window, right here. A few tries, then give up and say why.
+/// Or it restarted as a new zero (Restarting said so): become that zero, in
+/// this very terminal, as it is -- not a byte written, nothing given back.
 Cmd Client::update(Model& m, ServerLost l) {
     Fx fx;
+    if (!m.restarting.empty() && !m.window_name.empty()) {
+        std::vector<std::string> argv = {m.restarting, "open", m.window_name};
+        if (m.prefix_forced) argv.insert(argv.end(), {"--prefix", std::string(1, m.prefix)});
+        if (!m.handle_path.empty()) argv.insert(argv.end(), {"--handle", m.handle_path.substr(paths::last_sep(m.handle_path) + 1)});
+        // where things stand, for the zero that comes up here
+        static constexpr char hex[] = "0123456789abcdef";
+        std::string typed;
+        for (const unsigned char ch : m.typed_hold) typed += {hex[ch >> 4], hex[ch & 15]};
+        maya::platform::set_env("ZERO_RESUME", std::to_string(m.outer.fullscreen() ? 0 : m.outer.foreign()) + " " +
+                                                   (m.restart_in_use ? "1" : "0") + " " + (m.version.empty() ? "-" : m.version) + " " +
+                                                   (typed.empty() ? "-" : typed));
+        maya::platform::set_env("ZERO_RECONNECTS", "");
+        fx.cmds.emplace_back(Farewell{{}, {}, std::move(argv), true});
+        fx.cmds.push_back(Cmd::quit(0));
+        return fx.done(m);
+    }
     if (m.open) close_panel(m, fx);
     std::string bye = fx.out.empty() ? std::string{} : m.outer.frame(std::exchange(fx.out, {}));
     int tries = 0;

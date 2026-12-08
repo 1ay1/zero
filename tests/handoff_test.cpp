@@ -54,6 +54,42 @@ TEST("handoff: what encode writes, decode reads back") {
     CHECK(back->windows[0].tabs[0].saved.command == t.saved.command && back->windows[0].tabs[0].pid == 99);
 }
 
+TEST("handoff: nothing a tab or window holds is lost (keys typed, commands, marks, times)") {
+    handoff::State st;
+    st.resuming = 2;
+    auto& w = st.windows.emplace_back();
+    w.name = "w";
+    w.previous = 1;
+    w.created_ms = 1700000000000;
+    w.left_ms = 1700000100000;
+    auto& t = w.tabs.emplace_back();
+    t.fd = 5;
+    t.blocks = "3 10 10 11 20 2 0 1700000000001 1700000000999|/home/a\n4 20 20 21 -1 2 -999 1700000001000 0|/home/a b\n";
+    t.zone = 3;
+    t.osc7 = "file:///home/a";
+    t.program = "cargo";
+    t.pending = std::string("ls -la\r\x1b[A\0", 12);  // (keys, raw: newlines, escapes, a NUL)
+    t.created_ms = 1, t.active_ms = 2, t.unseen_ms = 3, t.left_ms = 4;
+    t.bell = 1, t.done = 2, t.focused = 1, t.zoom = 1;
+    t.seen_command = 7;
+    t.area = {120, 40};
+    const auto b = handoff::decode(handoff::encode(st));
+    CHECK(b.has_value() && b->resuming == 2);
+    const auto& bw = b->windows[0];
+    CHECK(bw.previous == 1 && bw.created_ms == w.created_ms && bw.left_ms == w.left_ms);
+    const auto& bt = bw.tabs[0];
+    CHECK(bt.blocks == t.blocks && bt.zone == 3 && bt.osc7 == t.osc7 && bt.program == "cargo");
+    CHECK(bt.pending == t.pending);  // every byte of a key typed but not yet taken
+    CHECK(bt.created_ms == 1 && bt.active_ms == 2 && bt.unseen_ms == 3 && bt.left_ms == 4);
+    CHECK(bt.bell == 1 && bt.done == 2 && bt.focused == 1 && bt.zoom == 1 && bt.seen_command == 7);
+    CHECK(bt.area.cols == 120 && bt.area.rows == 40);
+    // a hand-off from a zero before these fields: read as it was, the rest default
+    const std::string v1 = std::string("zero-handoff 1\n") + rec("listen", "7") + rec("window", "old") + rec("active", "0") + rec("tab", "") +
+                           rec("fd", "9") + rec("screen", "hi") + rec("end", "");
+    const auto o = handoff::decode(v1);
+    CHECK(o.has_value() && o->resuming == 0 && o->windows[0].previous == -1 && o->windows[0].tabs[0].pending.empty());
+}
+
 TEST("handoff: a newer zero's fields are skipped; a file cut short is refused") {
     const std::string newer = std::string("zero-handoff 1\n") + rec("listen", "7") + rec("someday", "a field from the future") +
                               rec("window", "w") + rec("tab", "") + rec("fd", "9") + rec("tab_color", "mauve") + rec("end", "");

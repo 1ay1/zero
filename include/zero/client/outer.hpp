@@ -54,8 +54,9 @@ public:
     /// Fresh mirror for a terminal of `full` size. Returns the bytes that
     /// take over the terminal: make room for the bar below `cursor_row`
     /// (0-based row the shell left the cursor on), set the region, put the
-    /// cursor back.
-    [[nodiscard]] std::string attach(proto::Size full, int cursor_row, bool fullscreen = false);
+    /// cursor back. `already`: an upgrade in place -- the zero before this
+    /// one set the terminal up, and it shows what it should.
+    [[nodiscard]] std::string attach(proto::Size full, int cursor_row, bool fullscreen = false, bool already = false);
     /// Fullscreen mode: zero takes the window (the terminal's alternate
     /// screen, so leaving puts back exactly what was there), the bar on the
     /// last row; the program's own alternate-screen switches become repaints

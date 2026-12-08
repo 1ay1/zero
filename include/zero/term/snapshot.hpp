@@ -41,6 +41,9 @@ struct SnapshotOptions {
     /// Repaint the screen where it is (no lines streamed, scrollback untouched):
     /// the terminal shows this tab already, its rows need painting again.
     bool repaint = false;
+    /// ...from this screen row down: the rows above are the terminal's own
+    /// (what was there before zero, not scrolled away yet) -- never painted.
+    int repaint_from = 0;
     /// Back inline after fullscreen (a split joined, the Mode setting): the
     /// terminal's screen still shows the tab as it was, from row `from_abs`.
     /// Paint from the top of the screen over it, in place, and carry on: what

@@ -67,7 +67,7 @@ std::string handshake_bytes() { return proto::greeting(); }
 
 class Host {
 public:
-    using event_type = std::variant<Accepted, FromClient, ClientGone, PtyData, PtyClosed, Foreground, HandoffAsked>;
+    using event_type = std::variant<Accepted, FromClient, ClientGone, PtyData, PtyClosed, Foreground, HandoffAsked, HandoffFailed>;
     using Cx = maya::host_context<Host>;
 
     explicit Host(sys::Listener listen) : listen_{std::move(listen)} {}
@@ -79,7 +79,7 @@ public:
         listen_reg_.emplace(std::move(*reg));
         // shells started before the loop ran (windows brought back at start)
         for (auto& [id, p] : ptys_)
-            if (!p.reg) watch_pty(id, p);
+            if (!p.reg && !p.paused) watch_pty(id, p);
     }
 
     void on_ready(Cx& cx, const readiness& r) {
@@ -211,7 +211,20 @@ public:
         }
         Pty& p = ptys_[a.id];
         p.term.emplace(std::move(*t));
+        p.out = std::move(a.pending);  // keys the zero before had yet to give it: first
         watch_pty(a.id, p);
+        if (!p.out.empty()) flush_pty(p);
+    }
+
+    /// A restart is under way: the shells' output waits in their terminals
+    /// (read by the zero that comes up, whole) -- nothing half-shown.
+    void handle(HoldPtys h) {
+        holding_ = h.on;
+        for (auto& [id, p] : ptys_) set_paused(id, h.on);
+        if (!h.on) {
+            holding_ = false;
+            maybe_resume({});
+        }
     }
 
     /// Hand everything over to `h.exe`.
@@ -230,15 +243,22 @@ public:
     /// that comes up.
     void handle(Handoff h) {
         if (!sys::can_hand_over()) return restart_as(std::move(h));
+        // Every client gets what it's owed first (its last output, Restarting):
+        // briefly blocking, at the very end of this process's life.
+        for (auto& [_, c] : conns_)
+            if (c.pending() > 0) (void)c.s.write_all(c.out.data() + c.out_off, c.pending());
         for (auto& w : h.state.windows)
             for (auto& t : w.tabs)
-                if (const auto it = ptys_.find(TabId{t.id}); it != ptys_.end() && it->second.term)
+                if (const auto it = ptys_.find(TabId{t.id}); it != ptys_.end() && it->second.term) {
                     t.fd = sys::handle_number(it->second.term->output());
+                    t.pending = it->second.out;  // keys the shell hasn't taken yet: the next zero gives them
+                }
         h.state.listen_fd = sys::handle_number(listen_.handle());
         h.state.lock_fd = sys::server_lock_fd();
         auto mem = mp::anonymous_file(handoff::encode(h.state));
         if (!mem) {
             std::fprintf(stderr, "zero: couldn't hand over: %s\n", sys::describe("hand-off file", mem.error()).c_str());
+            if (cx_) cx_->emit(HandoffFailed{});
             return;
         }
         std::vector<mp::native_handle> keep{mem->get()};
@@ -251,6 +271,7 @@ public:
         auto r = mp::exec_keeping({h.exe, "server", "--handoff", std::to_string(sys::handle_number(mem->borrow()))}, keep);
         // still here: the binary didn't run -- carry on as we were
         std::fprintf(stderr, "zero: couldn't hand over to %s: %s\n", h.exe.c_str(), sys::describe("exec", r.error()).c_str());
+        if (cx_) cx_->emit(HandoffFailed{});
     }
 
     /// No exec (Windows): write the windows down, start `h.exe` on them, and
@@ -474,6 +495,7 @@ private:
     }
 
     void maybe_resume(TabId) {
+        if (holding_) return;  // (a restart holds them all)
         // every paused pty whose lagging clients have all caught up (or left)
         for (auto& [id, p] : ptys_) {
             if (!p.paused) continue;
@@ -554,6 +576,7 @@ private:
     std::map<TabId, Pty> ptys_;
     std::uint32_t next_client_ = 1;
     bool handed_off_ = false;
+    bool holding_ = false;  // a restart is under way: the shells' output waits (HoldPtys)
 };
 
 int run_server(bool foreground, int handoff_fd) {

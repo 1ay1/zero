@@ -40,6 +40,7 @@ struct Accepted   { ClientId id; std::int64_t now_ms = 0; };
 struct FromClient { ClientId id; proto::ClientMsg msg; std::int64_t now_ms = 0; };
 struct ClientGone { ClientId id; };
 struct HandoffAsked { std::string exe; };  // a client asks: hand everything over to that zero binary
+struct HandoffFailed {};  // the exec didn't happen: carry on as we were
 struct PtyData    { TabId id; std::string bytes; std::int64_t now_ms = 0; };
 struct PtyClosed  { TabId id; };
 struct Spawned    { TabId id; sys::Pid pid = -1; };
@@ -59,13 +60,14 @@ struct ToPty      { TabId id; std::string bytes; };
 struct SizePty    { TabId id; proto::Size size; };
 struct Spawn      { TabId id; sys::SpawnSpec spec; };
 struct Hangup     { TabId id; };
-struct Adopt      { TabId id; int fd = -1; sys::Pid pid = -1; };
+struct Adopt      { TabId id; int fd = -1; sys::Pid pid = -1; std::string pending; };  // pending: keys the shell hadn't taken yet
 /// Hand client `client` tab `tab`'s terminal with `frame` (DirectInput) -- if
 /// nothing is still queued for that shell or that client (or it'd reorder):
 /// otherwise nothing, and it goes on through the server.
 struct GiveInput  { ClientId client; TabId tab; std::string frame; };
 struct Handoff    { std::string exe; handoff::State state; };  // exec `exe` with these windows (the host adds each tab's terminal)  // a shell handed over (zero/server/handoff.hpp): watch its terminal
 struct Persist    { std::string bytes; };  // write the saved state (atomically)
+struct HoldPtys   { bool on = true; };     // stop reading the shells' output (a restart is under way), or go on
 struct SampleFg   {};  // the host: each terminal's foreground job, emitting Foreground where it changed
 
 using adopt_pty   = maya::pure_fx<Adopt, "adopt_pty">;
@@ -78,6 +80,7 @@ using size_pty    = maya::pure_fx<SizePty, "size_pty">;
 using spawn       = maya::pure_fx<Spawn, "spawn">;
 using hangup      = maya::pure_fx<Hangup, "hangup">;
 using persist     = maya::pure_fx<Persist, "persist">;
+using hold_ptys   = maya::pure_fx<HoldPtys, "hold_ptys">;
 using sample_fg   = maya::pure_fx<SampleFg, "sample_fg">;
 
 /// A split tab's layout: a tree of splits (stored flat, root at 0) whose
@@ -157,6 +160,10 @@ struct Client {
     std::map<std::uint32_t, std::uint64_t> shown;  // tab -> its pushed_rows when this terminal left it
     std::string why;             // why it shows another tab now: said on the divider in its scrollback ("from 2 logs")
     std::string place;           // which terminal this is (Hello::place)
+    bool restart_ready = false;  // the server is restarting: this terminal sent all it had (RestartReady)
+    bool resume_exact = false;   // came back after a restart: its terminal shows the tab already, byte for byte
+    bool resume_in_use = true;   // ...and it was the terminal in use then (else it mirrors, as it did)
+    int keep_rows = 0;           // ...the top rows that are the terminal's own (never painted)
     std::int64_t input_ms = 0;   // when it was last used (typed, focused, attached): the busiest takes the size
     bool own = false;            // a bare `zero` here brought back this terminal's own window (Attached says so once)
     // Following another terminal's tab switches: they settle a moment before
@@ -181,12 +188,23 @@ struct Server {
         // saving: the layout soon after it changes, screens now and then
         bool layout_dirty = false, screen_dirty = false;
         std::uint32_t save_ticks = 0;
+        // Restarting as another zero (an upgrade): every terminal told, the
+        // shells' output held; the hand-off goes once each terminal said it
+        // sent all it had (RestartReady), or at `restart_deadline`.
+        std::string restarting;
+        std::int64_t restart_deadline = 0;
+        bool handed = false;  // the hand-off is out: the exec is the host's now
+        // Taken over: the terminals that were attached come back in place;
+        // the shells' output waits for them (none scrolls past one), until
+        // `resume_deadline`.
+        int resuming = 0;
+        std::int64_t resume_deadline = 0;
     };
 
     using Msg = std::variant<Accepted, FromClient, ClientGone, PtyData, PtyClosed, Spawned, SpawnFailed,
-                             Foreground, Tick, Push, SaveTick, FgTick, HandoffAsked>;
+                             Foreground, Tick, Push, SaveTick, FgTick, HandoffAsked, HandoffFailed>;
     // jaal wants the effect row sorted by name (one canonical type per set).
-    using Cmd = maya::Cmd<Msg, adopt_pty, drop_client, give_input, hand_off, hangup, persist, sample_fg, size_pty, spawn, to_client, to_pty>;
+    using Cmd = maya::Cmd<Msg, adopt_pty, drop_client, give_input, hand_off, hangup, hold_ptys, persist, sample_fg, size_pty, spawn, to_client, to_pty>;
     using Sub = maya::Sub<Msg>;
 
     static Cmd update(Model&, Accepted);
@@ -202,6 +220,7 @@ struct Server {
     static Cmd update(Model&, SaveTick);
     static Cmd update(Model&, FgTick);
     static Cmd update(Model&, HandoffAsked);
+    static Cmd update(Model&, HandoffFailed);
 
     /// The saved state of `m` (its windows, tabs, folders and recent output).
     [[nodiscard]] static std::string save(const Model& m, std::int64_t now_ms);
@@ -209,7 +228,7 @@ struct Server {
     [[nodiscard]] static std::pair<Model, Cmd> restore(std::string_view saved, std::int64_t now_ms);
 
     /// A shell handed over: its terminal's master side, its pid.
-    struct Adopted { int fd = -1; sys::Pid pid = -1; };
+    struct Adopted { int fd = -1; sys::Pid pid = -1; std::string pending = {}; };
     /// The model as a hand-off, each tab painted whole (its terminal's fd is
     /// the host's to fill in: handoff::Tab::id says which tab).
     [[nodiscard]] static handoff::State handoff(const Model& m);
@@ -218,12 +237,13 @@ struct Server {
     /// Saved state into a model; tab k (counting across windows) adopts
     /// `adopted[k]` when it holds a terminal, else starts a new shell.
     [[nodiscard]] static std::pair<Model, Cmd> from_saved(const proto::Saved& st, const std::vector<Adopted>& adopted, std::int64_t now_ms,
-                                                          const proto::SavedRecency* recent = nullptr);
+                                                          const proto::SavedRecency* recent = nullptr, std::vector<TabId>* made = nullptr);
 
     static Sub subscribe(const Model&);
     static auto subs_key(const Model& m) {
         bool any = false;
         for (const auto& [_, c] : m.clients) any = any || c.dirty || c.follow;
+        any = any || !m.restarting.empty() || m.resuming > 0;
         return std::tuple{any, m.dirty, m.layout_dirty || m.screen_dirty, !m.tabs.empty()};
     }
 

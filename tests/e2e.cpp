@@ -2838,21 +2838,57 @@ int main() {
         w.drain(300);
 
         std::string out;
+        const std::int64_t hist_before = w.model_top();
         run_zero({"restart-server"}, &out);
         EXPECT(out.find("server restarted") != std::string::npos, "restart-server said: %s", out.c_str());
         // the terminal reattaches by itself, to the same window and tab
         EXPECT(w.until([&] { return w.bar().find("⚡ live") != std::string::npos && w.screen_has("PID-"); }, 8000),
                "the window didn't come back: '%s'", w.bar().c_str());
         w.drain(500);
+        // ...in place: nothing said on the way, not a line of the tab again in the
+        // terminal's scrollback, and a word on the bar that it happened
+        EXPECT(!w.screen_has("[zero]") && !w.history_has("[zero]") && !w.history_has("server stopped"),
+               "the restart printed something into the terminal");
+        EXPECT(w.model_top() - hist_before <= 1, "the restart pushed %lld lines into the scrollback (the tab again?)",
+               static_cast<long long>(w.model_top() - hist_before));
+        EXPECT(w.until([&] { return w.bar().find("nothing lost") != std::string::npos; }), "the bar doesn't say it restarted: '%s'", w.bar().c_str());
         w.type("echo VAR=$KEEP_ME DIR=$(basename $PWD) PID-$$\r");
         EXPECT(w.until([&] { return w.screen_has("VAR=still-here DIR=kept " + pid_line); }),
                "not the same shell after the restart (wanted 'VAR=still-here DIR=kept %s')", pid_line.c_str());
-        EXPECT(!w.screen_has("zero restarted"), "it started new shells (the crash path), not kept the running ones");
+        EXPECT(!w.screen_has("a new shell, same folder"), "it started new shells (the crash path), not kept the running ones");
         EXPECT(w.bar().find("2 ") != std::string::npos, "the second tab is gone: '%s'", w.bar().c_str());
         w.type(kPrefix);
         w.type("n");
         EXPECT(w.until([&] { return w.on_alt() && w.bar().find("⊞2") != std::string::npos; }), "the split tab didn't keep its panes");
         if (std::getenv("ZERO_E2E_DEBUG")) w.dump();
+        w.type(kPrefix);
+        w.type("p");
+        EXPECT(w.until([&] { return !w.on_alt() && w.screen_has("PID-"); }), "back on the first tab");
+        w.drain(300);
+
+        // keys typed while it restarts aren't lost: they arrive, in order, after
+        {
+            Term r({zero_bin(), "restart-server"});
+            for (const char* k : {"ec", "ho TY", "PED-", "DURING\r"}) {
+                w.type(k);
+                std::this_thread::sleep_for(std::chrono::milliseconds(15));
+            }
+            r.until([&] { return r.exited(); }, 8000);
+        }
+        EXPECT(w.until([&] { return w.count_rows("TYPED-DURING") >= 2; }, 8000), "keys typed during a restart got lost");
+        if (w.count_rows("TYPED-DURING") < 2) w.dump();
+
+        // a full-screen program running through a restart: the shell's screen
+        // under it comes back too (nothing of what it showed is lost)
+        w.type("echo UNDER-THE-PAGER; less /etc/passwd\r");
+        EXPECT(w.until([&] { return w.on_alt(); }), "less didn't start");
+        w.drain(300);
+        run_zero({"restart-server"}, &out);
+        EXPECT(w.until([&] { return w.on_alt() && w.bar().find("⚡ live") != std::string::npos; }, 8000), "the pager didn't come back");
+        w.drain(400);
+        w.type("q");
+        EXPECT(w.until([&] { return !w.on_alt() && (w.screen_has("UNDER-THE-PAGER") || w.history_has("UNDER-THE-PAGER")); }),
+               "after a restart under a full-screen program, the screen under it was lost");
         w.type(kPrefix);
         w.type("d");
         EXPECT(w.until([&] { return w.exited(); }), "detach should end it");

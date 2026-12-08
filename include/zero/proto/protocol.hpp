@@ -51,6 +51,13 @@ struct Hello {
     // as its emulator names it (a kitty window, a WezTerm pane, a Windows
     // Terminal tab...; else its tty): the window it showed comes back here.
     std::string place;
+    // An upgrade in place: this terminal showed the window a moment ago, in
+    // a zero that restarted -- every byte of it is on screen already. The
+    // tab's rows are repainted where they are (to know them again), nothing
+    // streamed, no divider.
+    bool resume = false;
+    std::int32_t keep_rows = 0;  // resume: the top rows that are the terminal's own (from before zero)
+    bool in_use = true;          // resume: this terminal was the one in use (it sized the tab)
 };
 struct Input   { std::string bytes; };
 /// This terminal's look, for what the server draws into it (the divider a
@@ -65,6 +72,9 @@ struct WantDirect { std::uint32_t tab = 0; };
 /// "fit" chip was clicked: this terminal is the one in use, in charge of the
 /// tab's size (what an Input says too). At most a couple a second.
 struct Typed   {};
+/// The server is restarting (Restarting): this terminal sent all it had and
+/// stopped; it's ready to go.
+struct RestartReady {};
 struct Resize  { Size size{}; };
 struct SelectTab { std::uint32_t tab = 0; };            // a tab of my window
 struct NewTab    { std::string cwd; std::vector<std::string> command; };  // in my window; empty cwd: the current tab's
@@ -96,7 +106,7 @@ struct Scroll  { std::int32_t offset = 0; std::uint16_t rows = 0; std::string fi
 
 using ClientMsg = std::variant<Hello, Input, Resize, SelectTab, NewTab, NewWindow, Open, Rename, Close, Cycle,
                                Detach, List, Redraw, Shutdown, Watch, MoveTab, SetMode, Scroll, Split, FocusPane,
-                               ClosePane, ZoomPane, PaneMouse, ResizePane, WantDirect, Typed, Look>;
+                               ClosePane, ZoomPane, PaneMouse, ResizePane, WantDirect, Typed, Look, RestartReady>;
 
 // ── server → client ───────────────────────────────────────────────────────
 
@@ -205,7 +215,14 @@ struct Wheel { std::int32_t delta = 0; };
 /// shift): select there, within the pane's rectangle (0-based, in the tab's area).
 struct PaneSelect { std::int32_t x = 0, y = 0, w = 0, h = 0; std::uint32_t seq = 0; };
 
-using ServerMsg = std::variant<Attached, Output, Windows, Notice, Bye, HistoryView, Wheel, PaneSelect, TabShape, DirectInput, Sizing>;
+/// The server is about to restart as `exe` (an upgrade) and keep everything:
+/// it stops here, after every byte this terminal is owed. Send what's left,
+/// say RestartReady, then hold the keys -- when the connection closes,
+/// become `exe` in this same terminal and come back with Hello::resume.
+/// An empty `exe`: never mind (it couldn't), carry on.
+struct Restarting { std::string exe; bool in_use = true; };  // in_use: this terminal sizes its tab (it comes back so)
+
+using ServerMsg = std::variant<Attached, Output, Windows, Notice, Bye, HistoryView, Wheel, PaneSelect, TabShape, DirectInput, Sizing, Restarting>;
 
 // ── saved state ───────────────────────────────────────────────────────────
 // What survives the server: written as it changes, read when it starts, so

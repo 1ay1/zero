@@ -53,7 +53,19 @@ std::string render_full(const toe::term::Model& m, const SnapshotOptions& opt) {
         // paint the rows where they are. Neither streams a line, so the
         // terminal's scrollback never gets a second copy.
         out += "\x1b[?2026h\x1b[0m";
-        if (opt.repaint) toe::term::paint_rows(out, s, 0, rows - 1);
+        if (opt.repaint) toe::term::paint_rows(out, s, std::clamp(opt.repaint_from, 0, rows), rows - 1);
+        settle(out, m, opt.title_prefix);
+        out += "\x1b[?2026l";
+        return out;
+    }
+    if (opt.repaint && s.on_alt_screen()) {
+        // A full-screen program the terminal shows already (on its alternate
+        // screen): its rows where they are; the terminal's own screen and
+        // scrollback, under it, untouched.
+        out += "\x1b[?2026h\x1b[0m\x1b[?1049h";
+        toe::term::paint_rows(out, s, 0, rows - 1);
+        const auto st = s.cursor_state();
+        if (st.top != 0 || st.bottom != rows - 1) out += "\x1b[" + std::to_string(st.top + 1) + ";" + std::to_string(st.bottom + 1) + "r";
         settle(out, m, opt.title_prefix);
         out += "\x1b[?2026l";
         return out;
@@ -148,8 +160,12 @@ std::string rebuild(const toe::term::Model& m) {
         // history as they did into this one's
         toe::term::paint_lines(out, s, 0, s.viewport_to_abs(0) + rows);
     } else {
-        // a full-screen program: its screen (the main screen it covers, and
-        // that screen's history, stay parked in this model -- not carried)
+        // A full-screen program: first the screen it covers, with that
+        // screen's history (as it'll be when the program leaves: a copy,
+        // stepped off the alternate screen), then the program's own over it.
+        toe::term::Model under = m;
+        (void)toe::term::feed_output(under, "\x1b[?1049l");
+        if (!under.screen.on_alt_screen()) out = rebuild(under);
         out += "\x1b[?1049h";
         toe::term::paint_rows(out, s, 0, rows - 1);
     }

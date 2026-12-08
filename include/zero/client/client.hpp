@@ -53,8 +53,9 @@ struct ReplyFlush { std::uint64_t gen = 0; };  // what looked like the start of 
 // maya::Relay, in order -- the program's output and zero's own drawing alike.
 using WriteTty = maya::Relay;
 struct Send     { proto::ClientMsg msg; };
-// restore: bytes that give the tty back; exec: what to run in this terminal next (zero ssh host)
-struct Farewell { std::string text; std::string restore = {}; std::vector<std::string> exec = {}; };
+// restore: bytes that give the tty back; exec: what to run in this terminal next (zero ssh host);
+// keep: an upgrade in place -- the terminal goes to `exec` as it is (no restore, no reset, no word)
+struct Farewell { std::string text; std::string restore = {}; std::vector<std::string> exec = {}; bool keep = false; };
 struct Remember { std::string path; std::string text; };          // write a small file (the resume token's window)
 struct Probe    { std::string host; bool stop = false; };         // ask a machine for its windows, in the background (stop: give up)
 struct OpenUrl  { std::string url; };                             // open a link with the desktop's handler, detached
@@ -226,6 +227,19 @@ struct Client {
         bool keys_direct = false;        // the help screen was opened by itself (⌃B ?, the tour): esc closes it, not back to the list
         std::string tour_path;           // the first zero ever: the help screen once, then this file says so ("": not this time)
         bool painted = false;            // the window's first repaint has arrived            // bare `zero`: offer the other windows on the first listing
+        // The server is restarting (an upgrade): what's typed waits here, and
+        // this terminal becomes `restarting` (the new zero) when it goes.
+        std::string restarting;
+        bool restart_in_use = true;
+        std::string typed_hold;
+        // Became the new zero in place: the screen is as it was (the server
+        // repaints the tab's rows over it); these many top rows are the
+        // terminal's own; say so once the window's back.
+        bool resume = false;
+        int resume_keep = 0;
+        bool resume_in_use = true;
+        std::string resumed_from;        // the version before ("": the same)
+        std::string version;             // this zero's
     };
 
     using Msg = std::variant<Stdin, FromServer, Winch, ServerLost, EscTimeout, Tick, Recapture, Pulse, RemoteList, Frame, ClickEnd, ConfigCheck, ThemeStep, ProbeEnd, ReplyFlush, Shine, BarShine, ProbeLate, FocusStayed>;
@@ -271,6 +285,7 @@ struct AttachOptions {
     std::uint32_t history = 0;
     std::vector<std::string> command;
     std::string handle;  // resume token (zero ssh)
+    std::string version; // this zero's (said after an upgrade in place)
 };
 
 /// Where a resume token's window is noted.

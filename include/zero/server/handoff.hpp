@@ -30,17 +30,31 @@ struct Tab {
     std::int64_t pid = -1;          // the shell (a child of this process)
     int fd = -1;             // its terminal's master side; -1: start a new shell
     std::uint32_t id = 0;    // (the writer's own tab id, for the writer; not in the file)
+    // Added later (older zeros skip these keys; a missing one is its default).
+    // (`screen` carries a full-screen program's screen over the one under it.)
+    std::string blocks;      // `blocks`: the shell's commands (OSC 133): "id prompt input output end col exit start end_ms|cwd\n" each
+    std::uint8_t zone = 0;   // `zone`: where the shell is (toe::term::ShellZone)
+    std::string osc7;        // `osc7`: the folder the shell last reported
+    std::string program;     // `program`: what runs in front
+    std::string pending;     // `pending`: keys typed, not yet taken by the shell
+    std::int64_t created_ms = 0, active_ms = 0, unseen_ms = 0, left_ms = 0;  // `created` `active` `unseen` `left`
+    std::uint8_t bell = 0, done = 0, focused = 0, zoom = 0;  // `bell` `done` `focused` (this pane has the keys) `zoom`
+    std::uint64_t seen_command = 0;  // `seen`
+    proto::Size area{};      // `area_cols` `area_rows`: a split tab's space
 };
 struct Window {
     std::string name, term, colorterm;
     std::uint32_t active = 0;  // index into tabs
     std::vector<Tab> tabs;
-    proto::SavedRecent recent;  // keys `used`, `place` (added later: older zeros skip them)
+    proto::SavedRecent recent;  // keys `used`, `place`, `running` (added later: older zeros skip them)
+    std::int32_t previous = -1; // `previous`: index of the last tab (⌃B l)
+    std::int64_t created_ms = 0, left_ms = 0;  // `created` `left`
 };
 struct State {
     int listen_fd = -1;  // the listening socket
     int lock_fd = -1;    // the one-server-per-socket lock (flock'd)
     std::vector<Window> windows;
+    int resuming = 0;    // `resuming`: terminals coming back in place (the shells' output waits for them)
 };
 
 [[nodiscard]] std::string encode(const State& s);

@@ -30,6 +30,7 @@ std::string encode(const State& s) {
     std::string o(kHeader);
     put(o, "listen", s.listen_fd);
     put(o, "lock", s.lock_fd);
+    if (s.resuming > 0) put(o, "resuming", s.resuming);
     for (const Window& w : s.windows) {
         put(o, "window", w.name);
         put(o, "term", w.term);
@@ -37,6 +38,9 @@ std::string encode(const State& s) {
         put(o, "active", w.active);
         if (w.recent.used) put(o, "used", static_cast<long long>(w.recent.used));
         for (const auto& p : w.recent.places) put(o, "place", p);
+        if (w.previous >= 0) put(o, "previous", w.previous);
+        if (w.created_ms) put(o, "created", static_cast<long long>(w.created_ms));
+        if (w.left_ms) put(o, "left", static_cast<long long>(w.left_ms));
         for (const Tab& t : w.tabs) {
             put(o, "tab", "");
             put(o, "pane_of", t.saved.pane_of);
@@ -49,6 +53,24 @@ std::string encode(const State& s) {
             put(o, "pid", t.pid);
             put(o, "fd", t.fd);
             put(o, "screen", t.saved.screen);
+            const auto opt = [&](std::string_view k, long long v) { if (v) put(o, k, v); };
+            const auto opt_s = [&](std::string_view k, const std::string& v) { if (!v.empty()) put(o, k, v); };
+            opt_s("blocks", t.blocks);
+            opt("zone", t.zone);
+            opt_s("osc7", t.osc7);
+            opt_s("program", t.program);
+            opt_s("pending", t.pending);
+            opt("created", t.created_ms);
+            opt("active", t.active_ms);
+            opt("unseen", t.unseen_ms);
+            opt("left", t.left_ms);
+            opt("bell", t.bell);
+            opt("done", t.done);
+            opt("focused", t.focused);
+            opt("zoom", t.zoom);
+            opt("seen", static_cast<long long>(t.seen_command));
+            opt("area_cols", t.area.cols);
+            opt("area_rows", t.area.rows);
         }
     }
     put(o, "end", "");
@@ -75,6 +97,7 @@ std::optional<State> decode(std::string_view in) {
         if (key == "end") return s;
         if (key == "listen") num(v, s.listen_fd);
         else if (key == "lock") num(v, s.lock_fd);
+        else if (key == "resuming") num(v, s.resuming);
         else if (key == "window") {
             w = &s.windows.emplace_back();
             w->name = v;
@@ -88,6 +111,9 @@ std::optional<State> decode(std::string_view in) {
             else if (key == "active") num(v, w->active);
             else if (key == "used") num(v, w->recent.used);
             else if (key == "place") w->recent.places.emplace_back(v);
+            else if (key == "previous") num(v, w->previous);
+            else if (key == "created") num(v, w->created_ms);
+            else if (key == "left") num(v, w->left_ms);
         } else if (t) {
             auto& sv = t->saved;
             if (key == "pane_of") num(v, sv.pane_of);
@@ -100,6 +126,22 @@ std::optional<State> decode(std::string_view in) {
             else if (key == "pid") num(v, t->pid);
             else if (key == "fd") num(v, t->fd);
             else if (key == "screen") sv.screen = v;
+            else if (key == "blocks") t->blocks = v;
+            else if (key == "zone") num(v, t->zone);
+            else if (key == "osc7") t->osc7 = v;
+            else if (key == "program") t->program = v;
+            else if (key == "pending") t->pending = v;
+            else if (key == "created") num(v, t->created_ms);
+            else if (key == "active") num(v, t->active_ms);
+            else if (key == "unseen") num(v, t->unseen_ms);
+            else if (key == "left") num(v, t->left_ms);
+            else if (key == "bell") num(v, t->bell);
+            else if (key == "done") num(v, t->done);
+            else if (key == "focused") num(v, t->focused);
+            else if (key == "zoom") num(v, t->zoom);
+            else if (key == "seen") num(v, t->seen_command);
+            else if (key == "area_cols") num(v, t->area.cols);
+            else if (key == "area_rows") num(v, t->area.rows);
         }
         // (anything else: a newer zero's; skipped)
     }

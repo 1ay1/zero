@@ -45,11 +45,12 @@ struct Run {
                                .prefix = prefix_from(a.prefix),
                                .history = a.history,
                                .command = {},
-                               .handle = a.handle});
+                               .handle = a.handle,
+                               .version = ZERO_VERSION});
     }
     int operator()(const cmd::new_& n) const {
         if (n.detached) return oneshot::create_detached(n.name, n.command, cwd());
-        return client::attach({.window = n.name, .create = true, .prefix = prefix_from(n.prefix), .history = 0, .command = n.command, .handle = {}});
+        return client::attach({.window = n.name, .create = true, .prefix = prefix_from(n.prefix), .history = 0, .command = n.command, .handle = {}, .version = ZERO_VERSION});
     }
     int operator()(const cmd::list& l) const { return oneshot::list(l.tsv); }
     int operator()(const cmd::close& k) const { return oneshot::kill(k.name); }
