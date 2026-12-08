@@ -2385,8 +2385,10 @@ void sync_mouse(Model& m, Fx& fx) {
     const bool ui = m.open || m.armed || m.history || m.selecting || m.program_drag || m.tab_drag >= 0;
     const bool want = ui || (holds_mouse(m) && !m.lent);
     // zero wants the wheel itself while its own views are up (the menu's list,
-    // the history, a zoom): no passive hold then
-    m.outer.set_need_wheel(m.open || m.history || m.settings.wheel_zero() || m.split);
+    // the history, a zoom): no passive hold then. Nor while a tab is dragged:
+    // the drag is zero's, and a passive terminal would select under it (one
+    // that sees the hold change mid-press hands the gesture over)
+    m.outer.set_need_wheel(m.open || m.history || m.settings.wheel_zero() || m.split || m.tab_drag >= 0);
     if (!want) {
         if (m.outer.captured()) fx.out += unlink(m) + reset_pointer(m);
         fx.out += m.outer.set_capture(false);
