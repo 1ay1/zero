@@ -1740,6 +1740,11 @@ Cmd Server::update(Model& m, PtyData d) {
                 if (c.attach_mode) fx.notice(c, proto::Level::warning, where(m, *t), "🔔 bell in " + where(m, *t));
         }
     }
+    // A shell started again after a restart: once its prompt is up (it ends
+    // a write without a newline, the cursor past column 0), what ran before
+    // is typed there -- not run. ↵ is yours.
+    if (!t->retype.empty() && !d.bytes.empty() && d.bytes.back() != '\n' && tm.screen.cursor().col.v > 0 && !tm.screen.on_alt_screen())
+        fx.cmds.emplace_back(ToPty{t->id, std::exchange(t->retype, {})});
     // Background activity and title changes show on the tab bar; an open
     // panel shows every screen live.
     bool previews = false;
@@ -1872,6 +1877,17 @@ constexpr int kSavedLines = 2000;   // per tab
 constexpr std::uint32_t kScreenEvery = 10;  // seconds between screen-only saves
 
 namespace {
+/// What runs in a shell's tab right now, to offer again after a restart: the
+/// command line the shell marked (OSC 133), else the program in front; ""
+/// at a prompt, or for a tab that runs a program of its own (it starts again).
+std::string running_in(const Tab& t) {
+    if (is_shell(t.program) || (!t.command.empty() && !is_shell(base_name(t.command.front())))) return {};
+    const auto& log = t.term->commands;
+    if (const auto* b = log.in_progress(); b && b->input_row >= 0 && b->output_row > b->input_row)
+        if (std::string line = first_line(t.term->screen.text_between_abs(b->input_row, b->output_row, b->input_col), 400); !line.empty()) return line;
+    return t.program;
+}
+
 /// The model as saved state; `order` gets each saved tab's id, in the order
 /// they're saved (window by window), and `full` paints each tab whole
 /// (rebuild: modes, cursor, the alternate screen) instead of as lines.
@@ -1881,6 +1897,7 @@ proto::Saved saved_state(const Server::Model& m, std::int64_t now_ms, std::vecto
     st.saved_ms = now_ms;
     for (const auto& [wid, w] : m.windows) {
         proto::SavedWindow sw;
+        std::vector<std::string> running;  // (per saved tab, as sw.tabs)
         sw.name = w.name;
         for (std::size_t i = 0; i < w.tabs.size(); ++i) {
             const auto it = m.tabs.find(w.tabs[i]);
@@ -1904,6 +1921,7 @@ proto::Saved saved_state(const Server::Model& m, std::int64_t now_ms, std::vecto
             };
             const std::int32_t at = static_cast<std::int32_t>(sw.tabs.size());
             sw.tabs.push_back(saved(t, -1));
+            if (recent) running.push_back(running_in(t));
             if (is_split(t)) {
                 // its panes follow it; the layout names them by their place in the list
                 std::map<TabId, int> index{{t.id, at}};
@@ -1912,6 +1930,7 @@ proto::Saved saved_state(const Server::Model& m, std::int64_t now_ms, std::vecto
                         if (const auto pit = m.tabs.find(p); pit != m.tabs.end()) {
                             index[p] = static_cast<int>(sw.tabs.size());
                             sw.tabs.push_back(saved(pit->second, at));
+                            if (recent) running.push_back(running_in(pit->second));
                         }
                 std::string lay;
                 const auto enc = [&](auto&& self, int n) -> void {
@@ -1932,7 +1951,7 @@ proto::Saved saved_state(const Server::Model& m, std::int64_t now_ms, std::vecto
         }
         if (!sw.tabs.empty()) {
             st.windows.push_back(std::move(sw));
-            if (recent) recent->windows.push_back({w.used, w.places});
+            if (recent) recent->windows.push_back({w.used, w.places, std::move(running)});
         }
     }
     return st;
@@ -2053,7 +2072,18 @@ std::pair<Server::Model, Server::Cmd> Server::from_saved(const proto::Saved& st,
             (void)toe::term::feed_output(*t.term, stab.screen);
             // a new shell: its old output, then a quiet line saying what
             // happened, its prompt under it. Handed over: the same shell, as it was.
-            if (!live) (void)toe::term::feed_output(*t.term, "\x1b[2m── zero restarted · a new shell, same folder ──\x1b[0m\r\n");
+            // What ran in it waits at the new prompt, typed but not run: ↵ runs
+            // it again, ⌃U drops it (only text: nothing that could press ↵ itself).
+            std::string was;
+            if (const proto::SavedRecent* r = recent && wk < recent->windows.size() ? &recent->windows[wk] : nullptr; r && k < r->running.size())
+                for (const char ch : r->running[k])
+                    if (static_cast<unsigned char>(ch) >= 0x20 && ch != 0x7f) was += ch;
+            if (!live) {
+                (void)toe::term::feed_output(*t.term, was.empty() ? "\x1b[2m── zero restarted · a new shell, same folder ──\x1b[0m\r\n"
+                                                                : "\x1b[2m── zero restarted · a new shell, same folder · it was running " + was +
+                                                                      ": ↵ runs it again, ⌃U drops it ──\x1b[0m\r\n");
+                t.retype = std::move(was);
+            }
             made.push_back(t.id);
             if (!pane) {
                 if (k <= sw.active) active_at = static_cast<std::uint32_t>(order.size());

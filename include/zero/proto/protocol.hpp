@@ -241,6 +241,7 @@ inline constexpr std::uint64_t kSavedFingerprint = wire::fingerprint<Saved>();
 struct SavedRecent {
     std::uint64_t used = 0;            // the MRU clock: higher, more recent
     std::vector<std::string> places;   // terminals it was last shown in, oldest first
+    std::vector<std::string> running;  // per saved tab (Saved order): what ran in it ("": a shell at its prompt)
 };
 struct SavedRecency {
     std::vector<SavedRecent> windows;  // one per Saved::windows, in order

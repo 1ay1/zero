@@ -113,6 +113,7 @@ struct Tab {
     std::string program;             // foreground process name
     std::string cwd;                 // its working directory (from /proc; OSC 7 wins when present)
     std::uint64_t seen_command = 0;  // last OSC-133 command we reported
+    std::string retype;              // after a restart: what ran here, typed at the new shell's first prompt (not run)
     std::vector<std::string> command;  // what it was started with (to start it again after a restart)
     std::string term_name, colorterm;  // $TERM / $COLORTERM it was started with
 };

@@ -3064,15 +3064,17 @@ int main() {
             EXPECT(w.until([&] { return w.bar().find("2 ") != std::string::npos; }), "no second tab");
             w.type("echo SECOND-TAB-OUTPUT\r");
             EXPECT(w.until([&] { return w.count_rows("SECOND-TAB-OUTPUT") >= 2; }), "the second tab didn't run");
+            w.type("sleep 300\r");  // still running when the power goes
             bool on_disk = false;
-            for (int i = 0; i < 100 && !on_disk; ++i) {
+            for (int i = 0; i < 200 && !on_disk; ++i) {
                 std::string st;
                 if (FILE* f = std::fopen((sock_dir + "/sock.state").c_str(), "rb")) {
                     char buf[65536];
                     for (std::size_t n; (n = std::fread(buf, 1, sizeof buf, f)) > 0;) st.append(buf, n);
                     std::fclose(f);
                 }
-                on_disk = st.find("SECOND-TAB-OUTPUT") != std::string::npos && st.find("deep/er") != std::string::npos;
+                on_disk = st.find("SECOND-TAB-OUTPUT") != std::string::npos && st.find("deep/er") != std::string::npos &&
+                          st.find(std::string("\x05\0\0\0sleep", 9)) != std::string::npos;  // (what it runs: the program in front)
                 if (!on_disk) w.pump(50);
             }
             EXPECT(on_disk, "the state was never saved");
@@ -3086,6 +3088,19 @@ int main() {
                                         r.screen_has("SECOND-TAB-OUTPUT") || r.history_has("SECOND-TAB-OUTPUT"); }, 8000),
                    "after the reboot, the window came back without its output");
             EXPECT(r.until([&] { return r.bar().find("2 ") != std::string::npos; }), "after the reboot, a tab is missing: '%s'", r.bar().c_str());
+            // what tab 2 ran waits at its new prompt, typed, not running
+            r.type(kPrefix);
+            r.type("2");
+            EXPECT(r.until([&] {
+                       if (!r.screen_has("it was running sleep")) return false;
+                       for (int y = 0; y < r.rows(); ++y)
+                           if (auto row = r.row(y); row.substr(0, row.find_last_not_of(' ') + 1) == "$ sleep") return true;
+                       return false;
+                   }, 6000),
+                   "after the reboot, tab 2 doesn't offer what it ran (sleep) at its prompt");
+            r.type("\x15" "echo NOT-RUN-$?\r");  // ⌃U drops it; the shell answers at once: nothing was running
+            EXPECT(r.until([&] { return r.screen_has("NOT-RUN-0"); }), "the offered command ran by itself, or ⌃U didn't drop it");
+            if (!r.screen_has("NOT-RUN-0")) r.dump();
             r.type(kPrefix);
             r.type("1");
             r.drain(300);
