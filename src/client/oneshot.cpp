@@ -118,7 +118,7 @@ int list(bool tsv) {
         // W  name  tabs  terminals-showing-it  last-active-ms
         // T  label program cwd  last-lines (its screen's last few lines, \n as "\n"; older readers ignore it)
         if (!c) return c.error() == "no server running" ? 0 : fail(c.error());
-        c->send(proto::Watch{true});  // (the listing then carries each tab's screen)
+        c->send(proto::Watch{true, proto::kWatchAll});  // (the listing then carries each tab's screen)
         auto s = c->sync();
         if (!s) return fail(s.error());
         const auto tail = [](const proto::ScreenShot& sh) {

@@ -13,6 +13,7 @@
 // the live screen, then the modes the program had set.
 
 #include <cstdint>
+#include <deque>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -101,6 +102,21 @@ struct SnapshotOptions {
 /// blank lines dropped. Feeding it to a fresh terminal shows the same text,
 /// ready for a new prompt under it -- how a tab comes back after a restart.
 [[nodiscard]] std::string transcript(const toe::term::Model& m, int max_lines);
+
+/// A tab's transcript kept up to date in pieces: lines that scrolled into
+/// its history never change again (toe says when they're rewritten: a
+/// resize, a clear), so each is painted once. update() paints what came
+/// since, newest first, at most `budget` lines a call -- never a whole
+/// history at once -- and the result is transcript()'s, byte for byte.
+struct TranscriptCache {
+    std::deque<std::string> lines;   // painted history lines, ending at the newest
+    std::uint64_t pushed = 0, rewrites = 0;
+    int cols = -1;
+    /// Bring it up to `m`: true when it holds every history line wanted.
+    bool update(const toe::term::Model& m, int max_lines, int budget);
+    /// The transcript (call when update() said true).
+    [[nodiscard]] std::string text(const toe::term::Model& m, int max_lines) const;
+};
 
 // ── split panes: a pane's screen painted into a rectangle of the terminal ──
 

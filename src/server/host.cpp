@@ -173,7 +173,7 @@ public:
     }
 
     void handle(Persist p) {
-        if (const std::string sp = state_path(); !sp.empty()) (void)sys::write_private(sp, p.bytes);
+        if (const std::string sp = state_path(); !sp.empty() && p.write) (void)sys::write_private(sp, p.bytes);
         if (p.closing) {
             // The server is ending (no tabs left, or `zero kill-server`): from
             // now on it answers nobody. A `zero` arriving this moment finds no
@@ -644,12 +644,13 @@ int run_server(bool foreground, int handoff_fd) {
     std::string saved;
     if (const std::string sp = state_path(); !sp.empty()) saved = read_file(sp);
     auto [model, start] = taken ? Server::adopt(*taken, now_ms()) : Server::restore(saved, now_ms());
+    model.state_path = state_path();  // (saving is the model's, in the background)
     const auto ended = [](int rc) {
         std::fprintf(stderr, "zero: server %lld ended (%d)\n", static_cast<long long>(sys::current_pid()), rc);
         return rc;
     };
-    if (model.windows.empty()) return ended(maya::run_on<Server>(host, std::move(opt)));
-    std::fprintf(stderr, taken ? "zero: took over %zu window(s)\n" : "zero: brought back %zu window(s)\n", model.windows.size());
+    if (!model.windows.empty())
+        std::fprintf(stderr, taken ? "zero: took over %zu window(s)\n" : "zero: brought back %zu window(s)\n", model.windows.size());
     maya::durable<Server> d;
     d.resume = std::move(model);
     d.resume_cmd = std::move(start);

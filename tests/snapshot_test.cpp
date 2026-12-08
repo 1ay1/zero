@@ -184,3 +184,43 @@ TEST("perf: filter + snapshot throughput") {
                 static_cast<std::size_t>(a.screen.history_rows()), ms(t3 - t2), snap.size() / 1024);
     CHECK(out == blob);
 }
+
+TEST("saved output kept in pieces is the transcript, byte for byte, whatever happens") {
+    Model a = make(60, 12);
+    term::TranscriptCache c;
+    std::string pending;
+    int step = 0;
+    const auto settle = [&](int max_lines, int budget) {
+        int rounds = 0;
+        while (!c.update(a, max_lines, budget) && rounds < 10000) ++rounds;
+        return c.text(a, max_lines) == term::transcript(a, max_lines);
+    };
+    const auto chunks = [&](const std::string& s) {  // fed in uneven pieces, the cache kept up between
+        for (std::size_t i = 0; i < s.size();) {
+            const std::size_t n = std::min<std::size_t>(s.size() - i, 1 + (step++ * 37) % 300);
+            feed(a, std::string_view(s).substr(i, n));
+            i += n;
+            (void)c.update(a, 400, 7);
+        }
+    };
+    std::string lines;
+    for (int i = 0; i < 900; ++i)
+        lines += (i % 5 ? "" : "\x1b[3" + std::to_string(i % 7 + 1) + "m") + "line " + std::to_string(i) + (i % 11 ? " text" : std::string(140, 'w')) +
+                 "\x1b[0m\r\n";
+    chunks(lines);
+    CHECK(settle(400, 7));
+    CHECK(settle(150, 3));  // (fewer lines wanted: it drops the oldest)
+    CHECK(settle(2000, 50));
+    toe::term::resize(a, toe::Extent{80, 14});  // a resize rewrites history: painted anew
+    CHECK(settle(400, 9));
+    chunks("after the resize\r\nmore\r\n");
+    CHECK(settle(400, 9));
+    feed(a, "\x1b[2J\x1b[3J\x1b[H");  // `clear`
+    CHECK(settle(400, 9));
+    chunks(lines);
+    CHECK(settle(400, 5));
+    feed(a, "\x1b[?1049hfull screen\r\n");  // a full-screen program
+    CHECK(settle(400, 5));
+    feed(a, "\x1b[?1049l");
+    CHECK(settle(400, 5));
+}

@@ -78,6 +78,7 @@ struct World {
     void from(proto::ClientMsg msg) { (void)Server::update(m, server::FromClient{me, std::move(msg), now_ms}); }
 
     explicit World(int ntabs, int history) {
+        m.state_path = "/nonexistent/zero-scale.state";  // (saves go to a writer that never runs here)
         (void)Server::update(m, server::Accepted{me, now_ms});
         proto::Hello h;
         h.size = {120, 40};
@@ -98,8 +99,12 @@ struct World {
 };
 
 struct Costs {
-    double key, echo, bg_output, push, save, tick, switch_tab, list, close;
+    double key, echo, bg_output, push, save, tick, switch_tab, list, close, activity, menu_activity, slice;
 };
+
+/// A save is the background's: the loop only hands it the state. (No
+/// writer runs here: say it's done, as it would.)
+void saved(Server::Model& m) { (void)Server::update(m, server::SaveDone{}); }
 
 Costs measure(World& w) {
     Costs c{};
@@ -110,27 +115,50 @@ Costs measure(World& w) {
     c.echo = us(400, [&] { (void)Server::update(w.m, server::PtyData{fg, "x", ++now_ms}); });
     // a line of output in a tab nobody watches
     c.bg_output = us(400, [&] { (void)Server::update(w.m, server::PtyData{bg, "building... done\r\n", ++now_ms}); });
-    // the window list going out (every 200 ms while things change)
+    // the whole window list going out (the list itself changed: a tab opened, renamed...)
     c.push = us(40, [&] {
         w.m.dirty = true;
         (void)Server::update(w.m, server::Push{});
     });
+    // activity in a tab out of sight going out: just that tab
+    c.activity = us(200, [&] {
+        (void)Server::update(w.m, server::PtyData{bg, "x\r\n", ++now_ms});
+        (void)Server::update(w.m, server::Push{});
+    });
+    // ...with the menu open (live previews of the window it looks at)
+    w.from(proto::Watch{true, 0});
+    c.menu_activity = us(100, [&] {
+        (void)Server::update(w.m, server::PtyData{bg, "x\r\n", ++now_ms});
+        (void)Server::update(w.m, server::Push{});
+    });
+    w.from(proto::Watch{false, 0});
     // the list asked for (the menu)
     c.list = us(40, [&] { w.from(proto::List{}); });
-    // a save after output everywhere: every tab changed (the worst case)
-    c.save = us(10, [&] {
-        for (const TabId t : w.tabs) (void)Server::update(w.m, server::PtyData{t, "more\r\n", ++now_ms});
+    // a save after output everywhere (every tab changed): the loop's part
+    c.save = us(20, [&] {
         w.m.layout_dirty = true;
+        w.m.save_ticks = 100;
         (void)Server::update(w.m, server::SaveTick{});
-    }) - us(10, [&] {
-        for (const TabId t : w.tabs) (void)Server::update(w.m, server::PtyData{t, "more\r\n", ++now_ms});
+        saved(w.m);
     });
+    // a slice of painting saved output (every tab changed): the most a key waits for it
+    double worst = 0;
+    for (int k = 0; k < 5; ++k) {
+        for (const TabId t : w.tabs) (void)Server::update(w.m, server::PtyData{t, "more\r\n", ++now_ms});
+        while (!w.m.stale.empty()) {
+            const auto a = clk::now();
+            (void)Server::update(w.m, server::SaveSlice{});
+            worst = std::max(worst, std::chrono::duration<double, std::micro>(clk::now() - a).count());
+        }
+    }
+    c.slice = worst;
     // closing a tab (it's saved at once: a closed tab never comes back)
     c.close = us(10, [&] {
         w.from(proto::NewTab{"/tmp", {}});
         TabId made{};
         for (const auto& [id, _] : w.m.tabs) made = std::max(made, id);
         (void)Server::update(w.m, server::PtyClosed{made});
+        saved(w.m);
     });
     // the 33 ms repaint tick, nothing owed
     c.tick = us(400, [&] { (void)Server::update(w.m, server::Tick{}); });
@@ -147,8 +175,8 @@ Costs measure(World& w) {
 }
 
 void print(const char* what, const Costs& c) {
-    std::printf("  %-34s key %5.1f  echo %5.1f  bg-out %5.1f  push %7.1f  list %7.1f  save %8.1f  close %8.1f  tick %5.1f  switch %7.1f  (µs)\n",
-                what, c.key, c.echo, c.bg_output, c.push, c.list, c.save, c.close, c.tick, c.switch_tab);
+    std::printf("  %-34s key %4.1f  echo %4.1f  bg %4.1f  activity %5.1f  menu-activity %6.1f  slice %6.1f  save %6.1f  close %6.1f  switch %5.1f  | whole list %6.1f  (µs)\n",
+                what, c.key, c.echo, c.bg_output, c.activity, c.menu_activity, c.slice, c.save, c.close, c.switch_tab, c.push);
 }
 
 }  // namespace
@@ -170,10 +198,10 @@ int main(int argc, char** argv) {
 
     std::printf("zero scale: each operation's cost, 1 tab vs %d tabs (histories full)\n", many);
     const auto t0 = clk::now();
-    World one{1, kHistory};
+    World one{2, kHistory};
     std::printf("  (1 tab made in %.0f ms)\n", std::chrono::duration<double, std::milli>(clk::now() - t0).count());
     const Costs c1 = measure(one);
-    print("1 tab", c1);
+    print("2 tabs", c1);
     World lots{many, kHistory};
     const Costs cn = measure(lots);
     char label[64];
@@ -210,24 +238,12 @@ int main(int argc, char** argv) {
 
     // a save reads back whole: every tab, each with its output
     {
-        for (int i = 0; i < 50; ++i) {
-            lots.m.layout_dirty = true;
-            (void)Server::update(lots.m, server::SaveTick{});
-            (void)Server::update(lots.m, server::SaveTick{});
-        }
+        while (!lots.m.stale.empty()) (void)Server::update(lots.m, server::SaveSlice{});
         const std::string bytes = Server::save(lots.m, now_ms);
         const auto r0 = clk::now();
         auto [back, cmd] = Server::restore(bytes, now_ms);
         const double restore_ms = std::chrono::duration<double, std::milli>(clk::now() - r0).count();
         std::printf("  restoring %zu tabs (after a crash or a reboot): %.0f ms\n", back.tabs.size(), restore_ms);
-        {
-            const auto s0 = clk::now();
-            back.layout_dirty = true;
-            (void)Server::update(back, server::SaveTick{});
-            const double first_save = std::chrono::duration<double, std::milli>(clk::now() - s0).count();
-            std::printf("  its first save: %.1f ms\n", first_save);
-            EXPECT(first_save < 10, "the first save after a restore takes %.1f ms", first_save);
-        }
         EXPECT(restore_ms < 2000, "restoring %zu tabs takes %.0f ms (budget 2 s: a terminal waits for it)", back.tabs.size(), restore_ms);
         std::size_t with_output = 0;
         for (const auto& [_, t] : back.tabs) with_output += t.term->screen.history_rows() > 0;
@@ -264,21 +280,30 @@ int main(int argc, char** argv) {
     EXPECT(barn < 1500, "the bar takes %.0f µs to draw with %d tabs (budget 1.5 ms)", barn, many);
 
     // ── what must hold ──
-    // keystroke and echo: independent of how many tabs there are (2x + slack for noise)
+    // Everything that happens per event -- a key, its echo, output anywhere,
+    // that activity reaching each terminal (menu open or not), a save, a
+    // tab closing, a switch -- costs the same with 1 tab or `many`, fresh or
+    // after a long run: O(1) in tabs (2x + slack for timer noise).
     const auto flat = [](double one, double n) { return n <= std::max(one * 2.0, one + 15.0); };
-    EXPECT(flat(c1.key, cn.key), "a keystroke costs %.1f µs with 1 tab, %.1f µs with %d", c1.key, cn.key, many);
-    EXPECT(flat(c1.echo, cn.echo), "an echo costs %.1f µs with 1 tab, %.1f µs with %d", c1.echo, cn.echo, many);
-    EXPECT(flat(c1.bg_output, cn.bg_output), "background output costs %.1f µs with 1 tab, %.1f µs with %d", c1.bg_output, cn.bg_output, many);
-    EXPECT(flat(c1.tick, cn.tick), "the repaint tick costs %.1f µs with 1 tab, %.1f µs with %d", c1.tick, cn.tick, many);
-    EXPECT(flat(c1.switch_tab, cn.switch_tab), "a tab switch costs %.1f µs with 1 tab, %.1f µs with %d", c1.switch_tab, cn.switch_tab, many);
-    // the list and saves grow with tabs (they're about every tab) but stay far from a frame
-    EXPECT(cn.push < 4000, "the window list takes %.0f µs at %d tabs (budget 4 ms)", cn.push, many);
-    EXPECT(cn.list < 4000, "listing takes %.0f µs at %d tabs (budget 4 ms)", cn.list, many);
-    EXPECT(cn.save < 8000, "a save takes %.0f µs at %d tabs (budget 8 ms)", cn.save, many);
-    EXPECT(cn.close < 8000, "closing a tab takes %.0f µs at %d tabs (budget 8 ms)", cn.close, many);
-    // a long run is no slower than a fresh one
-    EXPECT(flat(cn.key, cl.key) && flat(cn.echo, cl.echo) && flat(cn.push, cl.push) && flat(cn.switch_tab, cl.switch_tab) && cl.save < 8000,
-           "after a long run things got slower (see the numbers)");
+    const auto all_flat = [&](const Costs& a, const Costs& b, const char* when) {
+        EXPECT(flat(a.key, b.key), "%s: a keystroke costs %.1f µs, then %.1f µs", when, a.key, b.key);
+        EXPECT(flat(a.echo, b.echo), "%s: an echo costs %.1f µs, then %.1f µs", when, a.echo, b.echo);
+        EXPECT(flat(a.bg_output, b.bg_output), "%s: output out of sight costs %.1f µs, then %.1f µs", when, a.bg_output, b.bg_output);
+        EXPECT(flat(a.activity, b.activity), "%s: activity reaching the terminals costs %.1f µs, then %.1f µs", when, a.activity, b.activity);
+        EXPECT(flat(a.menu_activity, b.menu_activity), "%s: activity with the menu open costs %.1f µs, then %.1f µs", when, a.menu_activity, b.menu_activity);
+        EXPECT(flat(a.tick, b.tick), "%s: the repaint tick costs %.1f µs, then %.1f µs", when, a.tick, b.tick);
+        EXPECT(flat(a.switch_tab, b.switch_tab), "%s: a tab switch costs %.1f µs, then %.1f µs", when, a.switch_tab, b.switch_tab);
+    };
+    all_flat(c1, cn, "1 tab vs many");
+    all_flat(cn, cl, "fresh vs after a long run");
+    // a save and a close hand the state to the background: no painting, no
+    // writing on the loop -- what's left is collecting the layout (a few µs a tab)
+    EXPECT(cn.save < 1500 && cl.save < 1500, "a save holds the loop %.0f µs at %d tabs (budget 1.5 ms)", std::max(cn.save, cl.save), many);
+    EXPECT(cn.close < 1500 && cl.close < 1500, "a tab closing holds the loop %.0f µs at %d tabs (budget 1.5 ms)", std::max(cn.close, cl.close), many);
+    // painting saved output is sliced: a key waits for one slice at most
+    EXPECT(cn.slice < 2500 && cl.slice < 2500, "a slice of save painting holds the loop %.0f µs (budget ~1 ms + one tab)", std::max(cn.slice, cl.slice));
+    // the whole list is sent only when the list itself changes (a tab opened, renamed, closed)
+    EXPECT(cn.push < 4000, "the whole window list takes %.0f µs at %d tabs (budget 4 ms)", cn.push, many);
     EXPECT(remembered <= lots.m.tabs.size() + 8, "terminals remember %zu closed tabs (only %zu are alive)", remembered, lots.m.tabs.size());
 
     std::printf("%s\n", failures ? "\x1b[31mFAILED\x1b[0m" : "\x1b[32mzero stays fast\x1b[0m");

@@ -87,7 +87,8 @@ struct Detach  {};
 struct List    {};
 struct Redraw  {};                                      // repaint my screen in place
 struct Shutdown {};
-struct Watch   { bool on = false; };                    // the panel is open: send live previews
+struct Watch   { bool on = false; std::uint32_t window = 0; };  // the panel is open: live previews of that window's tabs (0: mine; kWatchAll: every window's)
+inline constexpr std::uint32_t kWatchAll = 0xffffffffu;
 struct MoveTab { std::uint32_t tab = 0; std::uint32_t to = 0; };  // reorder: tab to position `to` in its window
 struct SetMode  { bool fullscreen = false; };          // the Mode setting changed (see shows_fullscreen)
 // Split panes (fullscreen): in my tab, the focused pane.
@@ -222,7 +223,13 @@ struct PaneSelect { std::int32_t x = 0, y = 0, w = 0, h = 0; std::uint32_t seq =
 /// An empty `exe`: never mind (it couldn't), carry on.
 struct Restarting { std::string exe; bool in_use = true; };  // in_use: this terminal sizes its tab (it comes back so)
 
-using ServerMsg = std::variant<Attached, Output, Windows, Notice, Bye, HistoryView, Wheel, PaneSelect, TabShape, DirectInput, Sizing, Restarting>;
+/// Some tabs printed, rang, finished a command or changed their title --
+/// nothing else changed: just those tabs (Windows comes when the list
+/// itself changes). What it carries replaces what the terminal has for each
+/// tab except its place, name and label. Costs what changed, not what exists.
+struct TabsChanged { std::vector<TabInfo> tabs; };
+
+using ServerMsg = std::variant<Attached, Output, Windows, Notice, Bye, HistoryView, Wheel, PaneSelect, TabShape, DirectInput, Sizing, Restarting, TabsChanged>;
 
 // ── saved state ───────────────────────────────────────────────────────────
 // What survives the server: written as it changes, read when it starts, so

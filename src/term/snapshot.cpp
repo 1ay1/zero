@@ -151,6 +151,80 @@ std::string transcript(const toe::term::Model& m, int max_lines) {
     return out;
 }
 
+namespace {
+/// One history line as transcript() writes it (it always has a next row).
+std::string history_line(const Screen& s, std::int64_t abs) {
+    std::string line;
+    Painter p{line, s};
+    const bool wrapped = s.wrapped_abs(abs);
+    const int printed = p.row(s.abs_row_cells(abs), s.size().cols, wrapped ? Painter::Trim::none : Painter::Trim::trailing);
+    p.plain();
+    if (!(wrapped && printed == s.size().cols)) line += "\r\n";
+    return line;
+}
+}  // namespace
+
+bool TranscriptCache::update(const toe::term::Model& m, int max_lines, int budget) {
+    const Screen& s = m.screen;
+    if (s.on_alt_screen()) return true;  // (the alternate screen's rows only: painted whole, they're few)
+    const auto hist = static_cast<std::int64_t>(s.viewport_to_abs(0));
+    const auto want = static_cast<std::size_t>(std::min<std::int64_t>(hist, std::max(max_lines, 0)));
+    if (s.history_rewrites() != rewrites || s.size().cols != cols) {  // rewritten (a resize, a clear): from scratch
+        lines.clear();
+        rewrites = s.history_rewrites();
+        cols = s.size().cols;
+        pushed = s.pushed_rows();
+    }
+    // what scrolled in since: the newest lines, at the back
+    const auto delta = static_cast<std::int64_t>(s.pushed_rows() - pushed);
+    pushed = s.pushed_rows();
+    if (delta > 0) {
+        if (delta >= static_cast<std::int64_t>(budget) || delta >= hist) {
+            lines.clear();  // (more than a call paints: start again from the newest, the rest fills in after)
+        } else {
+            for (std::int64_t abs = hist - delta; abs < hist; ++abs) lines.push_back(history_line(s, abs));
+            budget -= static_cast<int>(delta);
+        }
+    }
+    while (lines.size() > want) lines.pop_front();
+    // the run must end at the newest line: (re)start it there when empty
+    while (lines.size() < want && budget-- > 0) {
+        const std::int64_t abs = hist - 1 - static_cast<std::int64_t>(lines.size());
+        if (abs < 0) break;
+        lines.push_front(history_line(s, abs));
+    }
+    return lines.size() >= want;
+}
+
+std::string TranscriptCache::text(const toe::term::Model& m, int max_lines) const {
+    const Screen& s = m.screen;
+    if (s.on_alt_screen()) return transcript(m, max_lines);
+    const int cols = s.size().cols;
+    // the screen's rows (trailing blank ones dropped), then as much history as fits
+    const auto blank = [](std::span<const Cell> row) { return std::ranges::all_of(row, [](const Cell& c) { return c.blank(); }); };
+    const std::int64_t top = s.viewport_to_abs(0);
+    std::int64_t last = top + s.size().rows - 1;
+    while (last >= top && blank(s.abs_row_cells(last))) --last;
+    if (last < top) return transcript(m, max_lines);  // (a blank screen: the plain way, it's rare)
+    const std::int64_t screen_lines = last - top + 1;
+    const auto from_hist = static_cast<std::size_t>(std::clamp<std::int64_t>(max_lines - screen_lines, 0, static_cast<std::int64_t>(lines.size())));
+    std::string out;
+    std::size_t bytes = 16;
+    for (std::size_t k = lines.size() - from_hist; k < lines.size(); ++k) bytes += lines[k].size();
+    out.reserve(bytes + static_cast<std::size_t>(screen_lines) * static_cast<std::size_t>(cols) * 2);
+    for (std::size_t k = lines.size() - from_hist; k < lines.size(); ++k) out += lines[k];
+    Painter p{out, s};
+    for (std::int64_t abs = std::max(top, last + 1 - max_lines); abs <= last; ++abs) {
+        const bool wrapped = abs < last && s.wrapped_abs(abs);
+        const int printed = p.row(s.abs_row_cells(abs), cols, wrapped ? Painter::Trim::none : Painter::Trim::trailing);
+        p.plain();
+        if (!(wrapped && printed == cols)) out += "\r\n";
+    }
+    p.plain();
+    out += "\x1b[0m";
+    return out;
+}
+
 std::string rebuild(const toe::term::Model& m) {
     const Screen& s = m.screen;
     const int rows = s.size().rows;

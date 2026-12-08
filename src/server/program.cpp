@@ -71,6 +71,9 @@ struct Fx {
     }
 };
 
+/// Save the state now, in the background (defined with the saving, below).
+void request_save(Model& m, Fx& fx);
+
 // ── lookups ───────────────────────────────────────────────────────────────
 
 Tab* find_tab(Model& m, TabId id) {
@@ -837,6 +840,15 @@ void settle_follow(Model& m, Client& c, Fx& fx) {
     show(m, c, *t, true, fx);
 }
 
+/// Tab `t` printed (or changed shape): its saved output is older than it --
+/// queued, painted again a slice at a time (SaveSlice).
+void mark_stale(Model& m, Tab& t) {
+    ++t.out_gen;
+    if (t.save_queued) return;
+    t.save_queued = true;
+    m.stale.push_back(t.id);
+}
+
 Tab& create_tab(Model& m, Window& w, proto::Size size, std::string cwd, std::vector<std::string> command,
                 const Client& who, std::int64_t now, Fx& fx, bool listed = true, const Server::Adopted* live = nullptr);
 
@@ -867,7 +879,7 @@ void recap_some(Model& m) {
         }
         worst->term->screen.set_max_history(m.history_cap);
         worst->history_cap = m.history_cap;
-        ++worst->out_gen;
+        mark_stale(m, *worst);
         --m.recap_pending;
     }
 }
@@ -919,6 +931,7 @@ Tab& create_tab(Model& m, Window& w, proto::Size size, std::string cwd, std::vec
     m.dirty = m.layout_dirty = true;
     Tab& made = m.tabs.emplace(id, std::move(t)).first->second;
     made.history_cap = m.history_cap;
+    mark_stale(m, made);  // (never saved yet)
     retarget_history(m);
     return made;
 }
@@ -985,7 +998,70 @@ void disambiguate(std::vector<proto::TabInfo>& tabs, const std::vector<bool>& fr
     }
 }
 
-proto::Windows listing(const Model& m, bool previews) {
+/// A tab's live preview for the menu: painted again only when it printed
+/// (or was resized) since the last one -- an idle tab costs a copy.
+const proto::ScreenShot& preview_of(const Model& m, const Tab& t, const Tab& lead) {
+    std::uint64_t gen = t.out_gen;
+    if (is_split(t)) {
+        for (const TabId p : panes_of(t))
+            if (const auto it = m.tabs.find(p); it != m.tabs.end()) gen += it->second.out_gen << 1;
+        gen += static_cast<std::uint64_t>(t.area.cols) << 40 | static_cast<std::uint64_t>(t.area.rows) << 52;
+    } else {
+        gen = lead.out_gen;
+    }
+    if (t.shot_gen != gen || gen == 0) {
+        t.shot = is_split(t) ? split_shot(m, t) : term::screen_shot(*lead.term, 200, 400);
+        t.shot_gen = gen;
+    }
+    return t.shot;
+}
+
+/// What the bar and the menu show of one tab (a split tab: its focused
+/// pane speaks for it). `preview`: with its live screen.
+proto::TabInfo tab_info(const Model& m, const Tab& t, bool preview) {
+    const Tab* lead = &t;
+    if (is_split(t))
+        if (const auto f = m.tabs.find(t.focus); f != m.tabs.end()) lead = &f->second;
+    proto::TabInfo i;
+    i.id = t.id.v;
+    i.name = t.name;
+    i.label = t.name.empty() ? label_of(*lead) : t.name;
+    i.title = lead->term->title;
+    i.cwd = tab_cwd(*lead);
+    i.size = is_split(t) ? t.area : t.size;
+    i.panes = static_cast<std::uint8_t>(std::min<std::size_t>(panes_of(t).size(), 255));
+    i.zoomed = t.zoom;
+    i.created_ms = t.created_ms;
+    i.active_ms = t.active_ms;
+    const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+    if (t.unseen_ms > 0) i.quiet_ms = std::max<std::int64_t>(0, now - t.unseen_ms);
+    i.bell = t.bell;
+    i.done = t.done;
+    i.nested = t.nested;
+    i.alt_screen = lead->term->screen.on_alt_screen();
+    i.running = lead->term->commands.in_progress() != nullptr;
+    {
+        const auto& log = lead->term->commands;
+        const auto* b = log.in_progress() ? log.in_progress() : log.last_completed();
+        const auto& scr = lead->term->screen;
+        if (b && b->input_row >= 0 && b->output_row > b->input_row) {
+            i.command = first_line(scr.text_between_abs(b->input_row, b->output_row, b->input_col), 160);
+            if (b->finished()) {
+                i.exit = static_cast<std::int16_t>(std::clamp(*b->exit_code, 0, 255));
+                i.took_ms = b->duration_ms();
+            } else if (b->start_ms > 0) {
+                i.took_ms = std::max<std::int64_t>(0, now - b->start_ms);
+            }
+        }
+    }
+    i.program = lead->program;
+    if (preview) i.screen = preview_of(m, t, *lead);
+    return i;
+}
+
+/// The window/tab list; live previews only for `watch`'s tabs (the window
+/// the menu is looking at: the rest aren't on screen, so aren't sent).
+proto::Windows listing(const Model& m, bool previews, WindowId watch = {}) {
     proto::Windows out;
     std::vector<bool> from_folder;  // per tab of the window being listed: named after its folder
     for (const auto& [wid, w] : m.windows) {
@@ -999,50 +1075,9 @@ proto::Windows listing(const Model& m, bool previews) {
             const auto it = m.tabs.find(tid);
             if (it == m.tabs.end()) continue;
             const Tab& t = it->second;
-            const Tab* lead = &t;  // a split tab: its focused pane speaks for it
-            if (is_split(t))
-                if (const auto f = m.tabs.find(t.focus); f != m.tabs.end()) lead = &f->second;
-            proto::TabInfo i;
-            i.id = tid.v;
-            i.name = t.name;
-            i.label = t.name.empty() ? label_of(*lead) : t.name;
-            i.title = lead->term->title;
-            i.cwd = tab_cwd(*lead);
-            i.size = is_split(t) ? t.area : t.size;
-            i.panes = static_cast<std::uint8_t>(std::min<std::size_t>(panes_of(t).size(), 255));
-            i.zoomed = t.zoom;
-            i.created_ms = t.created_ms;
-            i.active_ms = t.active_ms;
-            if (t.unseen_ms > 0) {
-                const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(
-                                     std::chrono::system_clock::now().time_since_epoch()).count();
-                i.quiet_ms = std::max<std::int64_t>(0, now - t.unseen_ms);
-            }
-            i.bell = t.bell;
-            i.done = t.done;
-            i.nested = t.nested;
-            i.alt_screen = lead->term->screen.on_alt_screen();
-            i.running = lead->term->commands.in_progress() != nullptr;
-            {
-                const auto& log = lead->term->commands;
-                const auto* b = log.in_progress() ? log.in_progress() : log.last_completed();
-                const auto& scr = lead->term->screen;
-                if (b && b->input_row >= 0 && b->output_row > b->input_row) {
-                    i.command = first_line(scr.text_between_abs(b->input_row, b->output_row, b->input_col), 160);
-                    if (b->finished()) {
-                        i.exit = static_cast<std::int16_t>(std::clamp(*b->exit_code, 0, 255));
-                        i.took_ms = b->duration_ms();
-                    } else if (b->start_ms > 0) {
-                        const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(
-                                             std::chrono::system_clock::now().time_since_epoch()).count();
-                        i.took_ms = std::max<std::int64_t>(0, now - b->start_ms);
-                    }
-                }
-            }
-            i.program = lead->program;
-            if (previews) i.screen = is_split(t) ? split_shot(m, t) : term::screen_shot(*lead->term, 200, 400);
+            proto::TabInfo i = tab_info(m, t, previews && (wid == watch || watch.v == proto::kWatchAll));
             wi.active_ms = std::max(wi.active_ms, t.active_ms);
-            from_folder.push_back(t.name.empty() && is_shell(lead->program));
+            from_folder.push_back(t.name.empty() && is_shell(i.program));
             wi.tabs.push_back(std::move(i));
         }
         disambiguate(wi.tabs, from_folder);
@@ -1050,6 +1085,28 @@ proto::Windows listing(const Model& m, bool previews) {
         out.list.push_back(std::move(wi));
     }
     return out;
+}
+
+/// The window whose previews terminal `c` wants (its menu's).
+WindowId watched_window(const Client& c) { return c.watch_window ? WindowId{c.watch_window} : c.window; }
+
+/// Only some tabs' activity changed: just those, as their bar entries.
+proto::TabsChanged changed_tabs(const Model& m, const Client& c) {
+    proto::TabsChanged out;
+    const WindowId watch = watched_window(c);
+    for (const TabId id : m.changed)
+        if (const auto it = m.tabs.find(id); it != m.tabs.end())
+            out.tabs.push_back(tab_info(m, it->second, c.watching && (it->second.window == watch || watch.v == proto::kWatchAll)));
+    return out;
+}
+
+/// Tab `t`'s activity changed (output out of sight, its title, a bell, a
+/// command done): it goes out with the next Push -- just it.
+void touched(Model& m, Tab& t) {
+    Tab& root = t.split_of ? (find_tab(m, t.split_of) ? *find_tab(m, t.split_of) : t) : t;
+    if (root.queued) return;
+    root.queued = true;
+    m.changed.push_back(root.id);
 }
 
 /// A tab is gone (its shell exited, or it was closed). Its window shows a
@@ -1168,13 +1225,20 @@ void end_tab(Model& m, TabId tid, std::string_view why, Fx& fx) {
     }
     if (m.tabs.empty() && !m.shutting_down) {
         std::fprintf(stderr, "zero: no tabs left; the server exits\n");
-        fx.cmds.emplace_back(Persist{Server::save(m, 0), true});  // nothing left: nothing to bring back (and nobody answered after)
-        fx.cmds.push_back(Cmd::quit(0));                      // and nothing to keep alive
+        if (m.saving) {
+            // a write is under way: answer nobody now, write "nothing left"
+            // after it (never before: it would bring the tabs back), then end
+            fx.cmds.emplace_back(Persist{{}, true, false});
+            m.save_again = true;
+            m.quit_after = true;
+        } else {
+            fx.cmds.emplace_back(Persist{Server::save(m, 0), true});  // nothing left: nothing to bring back (and nobody answered after)
+            fx.cmds.push_back(Cmd::quit(0));                      // and nothing to keep alive
+        }
     } else if (!m.shutting_down) {
         // a tab (or window) you closed is gone for good -- saved now, not in a
-        // second: a crash in between mustn't bring it back
-        const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
-        fx.cmds.emplace_back(Persist{Server::save(m, now)});
+        // second (a crash in between mustn't bring it back), in the background
+        request_save(m, fx);
         m.layout_dirty = false;
     }
     (void)label;
@@ -1470,9 +1534,14 @@ struct OnClient {
         rehome(m, was, fx);  // (the size it gave the tab goes to who's left)
     }
 
-    void operator()(const proto::List&) { fx.send(c, listing(m, c.watching)); }
+    void operator()(const proto::List&) { fx.send(c, listing(m, c.watching, watched_window(c))); }
 
-    void operator()(const proto::Watch& w) { c.watching = w.on; }
+    void operator()(const proto::Watch& w) {
+        const bool news = w.on && (!c.watching || c.watch_window != w.window);
+        c.watching = w.on;
+        c.watch_window = w.window;
+        if (news && c.attach_mode) fx.send(c, listing(m, true, watched_window(c)));  // (that window's previews, at once)
+    }
 
     void operator()(const proto::SetMode& sm) {
         Tab* t = current();
@@ -1731,6 +1800,12 @@ struct OnClient {
         }
         m.tabs.clear();
         m.windows.clear();
+        if (m.saving) {  // (after the write under way: never before it)
+            fx.cmds.emplace_back(Persist{{}, true, false});
+            m.save_again = true;
+            m.quit_after = true;
+            return;
+        }
         fx.cmds.emplace_back(Persist{Server::save(m, now), true});  // `zero kill-server` closes them for good
         fx.cmds.push_back(Cmd::quit(0));
     }
@@ -1811,7 +1886,7 @@ Cmd Server::update(Model& m, PtyData d) {
     Fx fx;
     fx.source = d.id;
     t->active_ms = d.now_ms;
-    ++t->out_gen;  // (its saved output is older now)
+    mark_stale(m, *t);  // (its saved output is older now: repainted a slice at a time)
     toe::term::Model& tm = *t->term;
     const std::string title_before = tm.title;
 
@@ -1837,7 +1912,8 @@ Cmd Server::update(Model& m, PtyData d) {
             fx.cmds.emplace_back(ToPty{t->id, std::move(w->bytes)});
         } else if (std::holds_alternative<toe::RingBell>(cmd) && !watched && !root->bell) {
             root->bell = true;
-            m.dirty = m.layout_dirty = true;
+            touched(m, *root);
+            m.layout_dirty = true;
             for (auto& [_, c] : m.clients)
                 if (c.attach_mode) fx.notice(c, proto::Level::warning, where(m, *t), "🔔 bell in " + where(m, *t));
         }
@@ -1848,10 +1924,10 @@ Cmd Server::update(Model& m, PtyData d) {
     if (!t->retype.empty() && !d.bytes.empty() && d.bytes.back() != '\n' && tm.screen.cursor().col.v > 0 && !tm.screen.on_alt_screen())
         fx.cmds.emplace_back(ToPty{t->id, std::exchange(t->retype, {})});
     // Background activity and title changes show on the tab bar; an open
-    // panel shows every screen live.
+    // panel shows the screens it looks at live. Just this tab goes out.
     bool previews = false;
     for (const auto& [_, c] : m.clients) previews = previews || (c.attach_mode && c.watching);
-    if (!watched || tm.title != title_before || previews) m.dirty = true;
+    if (!watched || tm.title != title_before || previews) touched(m, *root);
     m.screen_dirty = true;
 
     // A command finished while nobody was watching: say so, wherever they are.
@@ -1859,7 +1935,7 @@ Cmd Server::update(Model& m, PtyData d) {
         t->seen_command = b->id;
         if (!watched) {  // the tab's ✓ / ✗ on the bar
             root->done = b->succeeded() ? 1 : 2;
-            m.dirty = true;
+            touched(m, *root);
         }
         if (!watched && b->duration_ms() >= 3000) {
             const std::string cmd = first_line(tm.screen.text_between_abs(b->input_row, b->output_row, b->input_col), 48);
@@ -1966,16 +2042,35 @@ Cmd Server::update(Model& m, Tick) {
 }
 
 Cmd Server::update(Model& m, Push) {
-    if (!m.dirty) return Cmd::none();
-    m.dirty = false;
+    if (!m.dirty && m.changed.empty()) return Cmd::none();
     Fx fx;
-    std::optional<proto::Windows> plain, live;  // built only if someone needs them
-    for (auto& [_, c] : m.clients) {
-        if (!c.attach_mode || !c.hello) continue;
-        auto& l = c.watching ? live : plain;
-        if (!l) l = listing(m, c.watching);
-        fx.send(c, *l);
+    if (m.dirty) {  // the list itself changed: all of it, once per kind of terminal
+        std::optional<proto::Windows> plain;
+        for (auto& [_, c] : m.clients) {
+            if (!c.attach_mode || !c.hello) continue;
+            if (c.watching) {
+                fx.send(c, listing(m, true, watched_window(c)));  // (previews: just the window it's looking at)
+                continue;
+            }
+            if (!plain) plain = listing(m, false);
+            fx.send(c, *plain);
+        }
+    } else {  // a few tabs' activity: just them -- O(what changed), however many tabs there are
+        std::optional<proto::TabsChanged> plain;
+        for (auto& [_, c] : m.clients) {
+            if (!c.attach_mode || !c.hello) continue;
+            if (c.watching) {
+                fx.send(c, changed_tabs(m, c));
+                continue;
+            }
+            if (!plain) plain = changed_tabs(m, c);
+            fx.send(c, *plain);
+        }
     }
+    m.dirty = false;
+    for (const TabId id : m.changed)
+        if (Tab* t = find_tab(m, id)) t->queued = false;
+    m.changed.clear();
     return fx.done();
 }
 
@@ -1993,7 +2088,7 @@ constexpr std::uint32_t kScreenEvery = 10;  // seconds between screen-only saves
 /// A save repaints tabs that changed for at most this long (the rest keep
 /// what they saved last, and catch up on the next saves): a save never
 /// stalls the server, however many busy tabs there are.
-constexpr std::int64_t kSavePaintUs = 4000;
+constexpr std::int64_t kSavePaintUs = 1000;
 
 int saved_lines_for(std::size_t tabs) { return std::clamp(kSavedBudget / static_cast<int>(std::max<std::size_t>(tabs, 1)), 300, kSavedLines); }
 
@@ -2012,30 +2107,13 @@ std::string running_in(const Tab& t) {
 /// The model as saved state; `order` gets each saved tab's id, in the order
 /// they're saved (window by window), and `full` paints each tab whole
 /// (rebuild: modes, cursor, the alternate screen) instead of as lines.
+/// Not full: each tab's output as SaveSlice last painted it, handed over in
+/// `screens` (shared, never copied) -- the screens in `st` stay empty.
 proto::Saved saved_state(const Server::Model& m, std::int64_t now_ms, std::vector<TabId>* order = nullptr, bool full = false,
-                         proto::SavedRecency* recent = nullptr, std::vector<const std::string*>* screens = nullptr) {
+                         proto::SavedRecency* recent = nullptr, std::vector<maya::shared<std::string>>* screens = nullptr) {
     proto::Saved st;
     st.saved_ms = now_ms;
-    // each tab's recent output: painted again only where it changed, the
-    // stalest first, for at most kSavePaintUs (the rest: as saved last time)
-    const int lines = saved_lines_for(m.tabs.size());
-    if (!full) {
-        std::vector<const Tab*> stale;
-        for (const auto& [_, x] : m.tabs)
-            if (x.saved_gen != x.out_gen || (x.saved_lines != 0 && x.saved_lines != lines)) stale.push_back(&x);
-        std::ranges::sort(stale, [](const Tab* a, const Tab* b) {
-            // never saved first (a crash now would lose them), then the stalest
-            if (a->saved_screen.empty() != b->saved_screen.empty()) return a->saved_screen.empty();
-            return a->saved_gen < b->saved_gen;
-        });
-        const auto t0 = std::chrono::steady_clock::now();
-        for (const Tab* x : stale) {
-            if (std::chrono::steady_clock::now() - t0 > std::chrono::microseconds(kSavePaintUs)) break;
-            x->saved_screen = term::transcript(*x->term, lines);
-            x->saved_gen = x->out_gen;
-            x->saved_lines = lines;
-        }
-    }
+    static const maya::shared<std::string> none = maya::shared<std::string>::make();
     for (const auto& [wid, w] : m.windows) {
         proto::SavedWindow sw;
         std::vector<std::string> running;  // (per saved tab, as sw.tabs)
@@ -2057,8 +2135,8 @@ proto::Saved saved_state(const Server::Model& m, std::int64_t now_ms, std::vecto
                 stab.command = x.command;
                 stab.size = x.size;
                 if (full) stab.screen = term::rebuild(*x.term);
-                else if (screens) screens->push_back(&x.saved_screen);  // (by reference: save() writes it in place)
-                else stab.screen = x.saved_screen;
+                else if (screens) screens->push_back(x.saved_screen ? *x.saved_screen : none);  // (shared: not a byte copied)
+                else if (x.saved_screen) stab.screen = **x.saved_screen;
                 if (order) order->push_back(x.id);
                 return stab;
             };
@@ -2261,18 +2339,17 @@ std::pair<Server::Model, Server::Cmd> Server::adopt(const handoff::State& h, std
     return {std::move(m), std::move(cmd)};
 }
 
-std::string Server::save(const Model& m, std::int64_t now_ms) {
-    proto::SavedRecency rec;
-    std::vector<const std::string*> screens;
-    const proto::Saved st = saved_state(m, now_ms, nullptr, false, &rec, &screens);
+namespace {
+/// The saved-state file's bytes: the layout (`st`, its screens empty) and
+/// each tab's output (`screens`, in the same order), written out as
+/// wire::encode would write the Saved frame -- each screen copied once,
+/// straight into the file's bytes. Pure: the background writer runs it.
+std::string encode_state(const proto::Saved& st, const std::vector<maya::shared<std::string>>& screens, const proto::SavedRecency& rec) {
     std::string out(proto::kSavedMagic, sizeof proto::kSavedMagic);
     const auto fp = wire::to_le(proto::kSavedFingerprint);
     out.append(reinterpret_cast<const char*>(&fp), sizeof fp);
-    // The Saved frame, field by field as wire::encode would write it, each
-    // tab's output written straight from its cache: the one copy a save
-    // makes of it (tests/scale_test.cpp checks it reads back as written).
     std::size_t bytes = 64;
-    for (const std::string* s : screens) bytes += s->size() + 256;
+    for (const auto& s : screens) bytes += s->size() + 256;
     out.reserve(out.size() + bytes);
     const std::size_t at = out.size();
     out.append(4, '\0');
@@ -2304,6 +2381,39 @@ std::string Server::save(const Model& m, std::int64_t now_ms) {
     out.append(reinterpret_cast<const char*>(&rfp), sizeof rfp);
     wire::append_frame(out, rec);
     return out;
+}
+
+/// The background writer (a jaal task, off the loop): the file's bytes,
+/// written atomically; the loop hears when it's down.
+void write_state(maya::Sink<Server::Msg> done, std::string path, proto::Saved st, std::vector<maya::shared<std::string>> screens,
+                 proto::SavedRecency rec) {
+    (void)sys::write_private(path, encode_state(st, screens, rec));
+    done.send(SaveDone{});
+}
+
+/// Save the state now -- in the background: what the loop does is collect
+/// the layout and hand over each tab's saved output (shared, not copied).
+/// One write at a time; if one is under way, the next follows it.
+void request_save(Server::Model& m, Fx& fx) {
+    if (m.state_path.empty()) return;
+    if (m.saving) {
+        m.save_again = true;
+        return;
+    }
+    m.saving = true;
+    const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+    proto::SavedRecency rec;
+    std::vector<maya::shared<std::string>> screens;
+    proto::Saved st = saved_state(m, now, nullptr, false, &rec, &screens);
+    fx.cmds.push_back(Cmd::task(&write_state, m.state_path, std::move(st), std::move(screens), std::move(rec)));
+}
+}  // namespace
+
+std::string Server::save(const Model& m, std::int64_t now_ms) {
+    proto::SavedRecency rec;
+    std::vector<maya::shared<std::string>> screens;
+    const proto::Saved st = saved_state(m, now_ms, nullptr, false, &rec, &screens);
+    return encode_state(st, screens, rec);
 }
 
 std::pair<Server::Model, Server::Cmd> Server::restore(std::string_view bytes, std::int64_t now_ms) {
@@ -2359,9 +2469,8 @@ std::pair<Server::Model, Server::Cmd> Server::from_saved(const proto::Saved& st,
             t.name = stab.name;
             if (pane) t.split_of = made[static_cast<std::size_t>(stab.pane_of)];
             (void)toe::term::feed_output(*t.term, stab.screen);
-            t.saved_screen = stab.screen;  // (what it saved is what it shows: nothing to paint again)
+            t.saved_screen = maya::shared<std::string>::make(stab.screen);  // (what it saved is what it shows: nothing to paint again)
             t.saved_gen = t.out_gen;
-            t.saved_lines = 0;  // (any count: it's what was saved)
             // a new shell: its old output, then a quiet line saying what
             // happened, its prompt under it. Handed over: the same shell, as it was.
             // What ran in it waits at the new prompt, typed but not run: ↵ runs
@@ -2499,17 +2608,47 @@ Cmd Server::update(Model& m, HandoffFailed) {
 
 Cmd Server::update(Model& m, SaveTick) {
     ++m.save_ticks;
-    // (behind: a save every other second paints the next tabs that changed)
-    const bool catch_up = m.saves_behind > 0 && m.save_ticks >= 2;
-    if (!m.layout_dirty && !(m.screen_dirty && m.save_ticks >= kScreenEvery) && !catch_up) return Cmd::none();
+    if (!m.layout_dirty && !(m.screen_dirty && m.save_ticks >= kScreenEvery)) return Cmd::none();
     m.layout_dirty = m.screen_dirty = false;
     m.save_ticks = 0;
-    const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
-    Persist p{save(m, now)};
+    Fx fx;
+    request_save(m, fx);
+    return fx.done();
+}
+
+/// A slice of painting tabs' saved output: a few lines at a time (each
+/// history line is painted once, as it scrolls in), tab after tab, for
+/// about kSavePaintUs -- then the loop is free again. A key waits for a
+/// slice at most, never for a tab's history, let alone every tab's.
+Cmd Server::update(Model& m, SaveSlice) {
     const int lines = saved_lines_for(m.tabs.size());
-    m.saves_behind = 0;
-    for (const auto& [_, t] : m.tabs) m.saves_behind += t.saved_gen != t.out_gen || (t.saved_lines != 0 && t.saved_lines != lines);
-    return p;
+    const auto t0 = std::chrono::steady_clock::now();
+    for (std::size_t n = m.stale.size(); n > 0 && !m.stale.empty(); --n) {
+        Tab* t = find_tab(m, m.stale.front());
+        m.stale.pop_front();
+        if (!t) continue;
+        if (!t->transcript.update(*t->term, lines, 48)) {
+            m.stale.push_back(t->id);  // (more to paint: its turn comes round again)
+        } else {
+            t->save_queued = false;
+            t->saved_screen = maya::shared<std::string>::make(t->transcript.text(*t->term, lines));
+            t->saved_gen = t->out_gen;
+        }
+        if (std::chrono::steady_clock::now() - t0 > std::chrono::microseconds(kSavePaintUs)) break;
+    }
+    return Cmd::none();
+}
+
+Cmd Server::update(Model& m, SaveDone) {
+    m.saving = false;
+    if (m.save_again) {  // it changed while that one was written: the newest goes down too
+        m.save_again = false;
+        Fx fx;
+        request_save(m, fx);
+        return fx.done();
+    }
+    if (m.quit_after) return Cmd::quit(0);  // (the last save is down: the end)
+    return Cmd::none();
 }
 
 /// What a tab runs is noticed when it prints; a quiet command (sleep, cat,
@@ -2519,9 +2658,10 @@ Cmd Server::update(Model&, FgTick) { return SampleFg{}; }
 
 Server::Sub Server::subscribe(const Model& m) {
     using namespace std::chrono_literals;
-    const auto [repaint, push, unsaved, tabs] = subs_key(m);
+    const auto [repaint, push, unsaved, tabs, stale] = subs_key(m);
     std::vector<Sub> subs;
     if (unsaved) subs.push_back(Sub::every(1000ms, SaveTick{}));
+    if (stale) subs.push_back(Sub::every(20ms, SaveSlice{}));
     if (repaint) subs.push_back(Sub::every(33ms, Tick{}));
     if (push) subs.push_back(Sub::every(200ms, Push{}));
     if (tabs) subs.push_back(Sub::every(600ms, FgTick{}));

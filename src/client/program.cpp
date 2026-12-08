@@ -247,7 +247,7 @@ std::string unlink(Model& m);
 std::string goodbye(Model& m);
 std::string reset_pointer(Model& m);
 int sel_last_row(const Model& m);
-void draw_bar(Model& m, Fx& fx);
+void draw_bar(Model& m, Fx& fx, bool relayout = true);
 void toast(Model& m, std::string text, Fx& fx);
 void close_panel(Model& m, Fx& fx);
 void end_scroll(Model& m, Fx& fx);
@@ -475,7 +475,7 @@ float chip_shine(Model& m, Fx& fx) {
     return f * f * (3.f - 2.f * f);
 }
 
-void draw_bar(Model& m, Fx& fx) {
+void draw_bar(Model& m, Fx& fx, bool relayout) {
     repin(m);  // wherever it belongs now (history shown, menu staged, ...)
     sync_mouse(m, fx);
     ui::BarView v;
@@ -520,7 +520,16 @@ void draw_bar(Model& m, Fx& fx) {
         fx.cmds.push_back(Cmd::after("menu-word", std::chrono::milliseconds(kMenuWordMs + 20), Pulse{0, false, true}));
     }
     v.menu_word = steady_ms() < m.word_until;
-    m.bar_cv = ui::bar(v, m.outer.full().cols);
+    // Output only moved the bar, or wrote over it (relayout false): what it
+    // says is what it said -- its last layout, painted where it goes now:
+    // the cost of a row, however many tabs there are. (Spinners of tabs out
+    // of sight turn with the listings that say they're busy.)
+    const bool same = !relayout && m.bar_cv.width() == m.outer.full().cols && m.bar_cv.height() == 1 && v.shine < 0.f && !v.armed &&
+                      !v.confirm && !m.open && v.toast == m.bar_toast;
+    if (!same) {
+        m.bar_cv = ui::bar(v, m.outer.full().cols);
+        m.bar_toast = std::string(v.toast);
+    }
     fx.out += m.outer.ui_begin();
     if (!m.open) fx.out += m.outer.place_bar();  // (the panel hangs off it: it stays put while open)
     fx.out += m.bar_cv.render(m.outer.bar_row());
@@ -617,6 +626,17 @@ float shine_now(Model& m, Fx& fx) {
 }
 
 void draw_panel(Model& m, Fx& fx) {
+    // Live previews come for one window: the one the menu is looking at (the
+    // zoomed window, else the selected row's) -- asked for when it changes.
+    {
+        std::uint32_t want = m.window;
+        if (m.zoom_win >= 0 && m.zoom_win < static_cast<int>(m.windows.list.size())) want = m.windows.list[static_cast<std::size_t>(m.zoom_win)].id;
+        else if (const auto r = resolve(m, m.selected); r.window) want = r.window->id;
+        if (want != m.watch_sent) {
+            m.watch_sent = want;
+            fx.send(proto::Watch{true, want});
+        }
+    }
     // Like a menu off the bar: drop down below it while the bar floats
     // under short content, open above it once the bar is pinned at the bottom.
     const int pr = m.outer.program_size().rows;
@@ -795,6 +815,7 @@ void open_panel(Model& m, Fx& fx, PanelMode mode) {
             fx.cmds.push_back(Cmd::after("probe:" + k.host, std::chrono::seconds(10), ProbeLate{k.host}));
         }
         fx.send(proto::Watch{true});  // live screen previews while the panel is open
+        m.watch_sent = 0;  // (draw_panel names the window it looks at)
         fx.send(proto::List{});
         start_fade(m, fx);
     }
@@ -3651,7 +3672,7 @@ void program_output(Model& m, std::string_view bytes, Fx& fx) {
     } else {
         m.outer.program_into(fx.out, bytes);
     }
-    if (m.outer.bar_damaged()) draw_bar(m, fx);
+    if (m.outer.bar_damaged()) draw_bar(m, fx, false);  // (moved or written over: what it says is the same)
 }
 
 }  // namespace
@@ -4086,6 +4107,32 @@ Cmd Client::update(Model& m, FromServer f) {
                 schedule_menu_tick(m, fx);  // (keyed: one timer, however often the list comes)
                 if (m.welcome && m.window && m.painted) offer_waiting(m, fx);
                 draw(m, fx);
+            } else if constexpr (std::is_same_v<T, proto::TabsChanged>) {
+                // A few tabs' activity: just them, in place (O(what changed)).
+                // Their place, name and label stay as the last full list said.
+                const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+                bool live = false, mine = false;
+                for (auto& c : msg.tabs) {
+                    for (auto& w : m.windows.list) {
+                        const auto it = std::ranges::find(w.tabs, c.id, &proto::TabInfo::id);
+                        if (it == w.tabs.end()) continue;
+                        if (c.running && !c.command.empty() && c.took_ms > 0) c.started_ms = now - c.took_ms;
+                        if (c.quiet_ms >= 0 && c.id != m.tab) {
+                            m.heard[c.id] = now - c.quiet_ms;
+                            live = live || c.quiet_ms < ui::kLiveMs;
+                        }
+                        c.label = std::move(it->label);  // (disambiguated with the window's others: kept)
+                        if (c.screen.rows.empty() && !m.open) c.screen = {};
+                        else if (c.screen.rows.empty()) c.screen = std::move(it->screen);
+                        w.active_ms = std::max(w.active_ms, c.active_ms);
+                        mine = mine || w.id == m.window;
+                        *it = std::move(c);
+                        break;
+                    }
+                }
+                if (live) fx.cmds.push_back(Cmd::after("bar-live", std::chrono::milliseconds(ui::kLiveMs + 60), Pulse{0, false, true}));
+                if (m.open) draw(m, fx);
+                else if (mine) draw_bar(m, fx);
             } else if constexpr (std::is_same_v<T, proto::Notice>) {
                 if (msg.level != proto::Level::info && m.settings.notify())
                     fx.out += osc_notify(m, msg.where.empty() ? "zero" : "zero · " + msg.where, msg.text);

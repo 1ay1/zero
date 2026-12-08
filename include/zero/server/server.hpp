@@ -14,6 +14,7 @@
 // under jaal's headless host in tests, with no fds at all.
 
 #include <cstdint>
+#include <deque>
 #include <map>
 #include <memory>
 #include <optional>
@@ -50,6 +51,8 @@ struct Tick       {};  // throttled repaint of mirror clients
 struct Push       {};  // throttled window/tab list update to attached clients
 struct SaveTick   {};  // a second went by: save the state if it changed
 struct FgTick     {};  // look at what each tab runs (a quiet command prints nothing to notice it by)
+struct SaveSlice  {};  // tabs' saved output is behind: paint a few (≤ 1 ms), then let the loop breathe
+struct SaveDone   {};  // the background writer finished a save
 
 // ── program → host ────────────────────────────────────────────────────────
 // already framed; `from`: the pty whose output this is (a pane of the tab),
@@ -66,7 +69,7 @@ struct Adopt      { TabId id; int fd = -1; sys::Pid pid = -1; std::string pendin
 /// otherwise nothing, and it goes on through the server.
 struct GiveInput  { ClientId client; TabId tab; std::string frame; };
 struct Handoff    { std::string exe; handoff::State state; };  // exec `exe` with these windows (the host adds each tab's terminal)  // a shell handed over (zero/server/handoff.hpp): watch its terminal
-struct Persist    { std::string bytes; bool closing = false; };  // write the saved state (atomically); closing: it's the last -- stop listening right after
+struct Persist    { std::string bytes; bool closing = false; bool write = true; };  // write the saved state (atomically); closing: it's the last -- stop listening right after; write: false, just stop listening
 struct HoldPtys   { bool on = true; };     // stop reading the shells' output (a restart is under way), or go on
 struct SampleFg   {};  // the host: each terminal's foreground job, emitting Foreground where it changed
 
@@ -118,10 +121,17 @@ struct Tab {
     std::uint64_t seen_command = 0;  // last OSC-133 command we reported
     std::string retype;              // after a restart: what ran here, typed at the new shell's first prompt (not run)
     // Saving costs what changed, not what exists: the tab's saved output,
-    // painted when it last changed (out_gen counts its output and resizes).
+    // painted when it last changed (out_gen counts its output and resizes),
+    // immutable and shared (maya::shared) -- a save hands it to the writer
+    // in the background without copying a byte.
     mutable std::uint64_t out_gen = 1, saved_gen = 0;
-    mutable std::string saved_screen;
-    mutable int saved_lines = 0;     // ...how many lines it was painted with
+    mutable std::optional<maya::shared<std::string>> saved_screen;
+    term::TranscriptCache transcript;  // its history, painted line by line as it scrolls in (each line once)
+    bool save_queued = false;        // in Model::stale (its saved output is older than it)
+    // The menu's live preview of it, painted when it last changed (shot_gen).
+    mutable std::uint64_t shot_gen = 0;
+    mutable proto::ScreenShot shot;
+    bool queued = false;             // in Model::changed (its activity goes out with the next Push)
     std::size_t history_cap = 0;     // the history it keeps now (lines)
     std::vector<std::string> command;  // what it was started with (to start it again after a restart)
     std::string term_name, colorterm;  // $TERM / $COLORTERM it was started with
@@ -149,7 +159,8 @@ struct Client {
     bool synced = false;         // outer terminal mirrors the tab: pass bytes through
     bool primary_valid = false;  // its primary screen holds the tab's (not true if attached on alt)
     bool dirty = false;          // a mirror client owes a repaint
-    bool watching = false;       // its panel is open: listings carry live screen previews
+    bool watching = false;       // its panel is open: listings carry live screen previews...
+    std::uint32_t watch_window = 0;  // ...of this window's tabs (0: its own)
     std::map<TabId, std::vector<std::uint64_t>> pane_rows;  // split tab: pane rows already on its terminal
     int drag_node = -1;          // dragging a pane border (a layout node)
     std::int64_t press_ms = 0;   // the last press on a split tab: when and where (double clicks)
@@ -190,7 +201,8 @@ struct Server {
         std::uint32_t next_tab = 1, next_window = 1;
         std::uint64_t clock = 0;
         bool shutting_down = false;
-        bool dirty = false;  // the window/tab list changed: tell attached clients
+        bool dirty = false;  // the window/tab list changed: tell attached clients (the whole list)
+        std::vector<TabId> changed;  // only these tabs' activity changed: just them (TabsChanged)
         // saving: the layout soon after it changes, screens now and then
         bool layout_dirty = false, screen_dirty = false;
         std::uint32_t save_ticks = 0;
@@ -211,11 +223,18 @@ struct Server {
         std::size_t history_cap = 0;
         std::size_t history_for = 0;  // the tab count it was set for (another count: set again)
         int recap_pending = 0;  // how many tabs wait for theirs
-        int saves_behind = 0;   // tabs whose saved output is older than the tab (a save paints a few)
+        std::deque<TabId> stale;  // tabs whose saved output is older than they are: painted a slice at a time, oldest first
+        // Saving is the background's (a jaal task): the loop hands it the
+        // layout and each tab's saved output (shared, not copied); one
+        // write at a time, the newest state last.
+        std::string state_path;  // where (empty: don't save)
+        bool saving = false;     // a write is under way
+        bool save_again = false; // ...and the state changed since it began
+        bool quit_after = false; // the server ends once the last save is down
     };
 
     using Msg = std::variant<Accepted, FromClient, ClientGone, PtyData, PtyClosed, Spawned, SpawnFailed,
-                             Foreground, Tick, Push, SaveTick, FgTick, HandoffAsked, HandoffFailed>;
+                             Foreground, Tick, Push, SaveTick, FgTick, HandoffAsked, HandoffFailed, SaveSlice, SaveDone>;
     // jaal wants the effect row sorted by name (one canonical type per set).
     using Cmd = maya::Cmd<Msg, adopt_pty, drop_client, give_input, hand_off, hangup, hold_ptys, persist, sample_fg, size_pty, spawn, to_client, to_pty>;
     using Sub = maya::Sub<Msg>;
@@ -234,6 +253,8 @@ struct Server {
     static Cmd update(Model&, FgTick);
     static Cmd update(Model&, HandoffAsked);
     static Cmd update(Model&, HandoffFailed);
+    static Cmd update(Model&, SaveSlice);
+    static Cmd update(Model&, SaveDone);
 
     /// The saved state of `m` (its windows, tabs, folders and recent output).
     [[nodiscard]] static std::string save(const Model& m, std::int64_t now_ms);
@@ -258,8 +279,8 @@ struct Server {
         for (const auto& [_, c] : m.clients) any = any || c.dirty || c.follow;
         any = any || !m.restarting.empty() || m.resuming > 0;
         // (tabs whose history cap lags the budget: re-capped a few a tick)
-        return std::tuple{any || m.recap_pending > 0 || m.history_for != m.tabs.size(), m.dirty, m.layout_dirty || m.screen_dirty || m.saves_behind > 0,
-                          !m.tabs.empty()};
+        return std::tuple{any || m.recap_pending > 0 || m.history_for != m.tabs.size(), m.dirty || !m.changed.empty(),
+                          m.layout_dirty || m.screen_dirty, !m.tabs.empty(), !m.stale.empty()};
     }
 
     // Host events become messages one-to-one; signals are left to jaal's
