@@ -457,6 +457,27 @@ private:
 };
 
 namespace {
+/// Which terminal this is, as steadily as the terminal says: the window or
+/// pane id its emulator exports (each survives a shell restarting in it, and
+/// several come back across an emulator's session restore), else the tty.
+/// Over ssh, the client side's address and port name the connection.
+std::string terminal_place() {
+    const auto env = [](const char* k) -> std::string {
+        const char* v = std::getenv(k);
+        return v && *v ? std::string(v) : std::string{};
+    };
+    std::string p;
+    if (const auto v = env("KITTY_WINDOW_ID"); !v.empty()) p = "kitty:" + env("KITTY_PID") + ":" + v;
+    else if (const auto v = env("WEZTERM_PANE"); !v.empty()) p = "wezterm:" + v;
+    else if (const auto v = env("WT_SESSION"); !v.empty()) p = "wt:" + v;
+    else if (const auto v = env("ITERM_SESSION_ID"); !v.empty()) p = "iterm:" + v;
+    else if (const auto v = env("TERM_SESSION_ID"); !v.empty()) p = "apple:" + v;
+    else if (const auto v = env("ALACRITTY_WINDOW_ID"); !v.empty()) p = "alacritty:" + v;
+    else if (const auto v = env("WINDOWID"); !v.empty()) p = "x11:" + v;
+    else if (const auto v = sys::tty_name(0); !v.empty()) p = "tty:" + v;
+    if (const auto ssh = env("SSH_CONNECTION"); !ssh.empty()) p = "ssh:" + ssh.substr(0, ssh.find(' ')) + "|" + p;
+    return p;
+}
 }  // namespace
 
 int attach(const AttachOptions& opt) {
@@ -538,6 +559,7 @@ int attach(const AttachOptions& opt) {
     hello.fullscreen = model.settings.fullscreen();
     hello.command = opt.command.empty() ? model.settings.shell_command() : opt.command;
     hello.cwd = sys::current_dir();
+    hello.place = terminal_place();
     if (const char* t = std::getenv("TERM")) hello.term = t;
     // Windows has no TERM: what's on the other side is a VT terminal
     // (Windows Terminal, conhost with VT on, mintty, WezTerm...). Say what

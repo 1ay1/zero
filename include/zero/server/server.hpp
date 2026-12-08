@@ -125,6 +125,7 @@ struct Window {
     TabId previous{};                // for "last tab"
     std::int64_t created_ms = 0;
     std::uint64_t used = 0;          // MRU clock
+    std::vector<std::string> places; // terminals that last showed it (Hello::place), oldest first: `zero` there brings it back
 };
 
 struct Client {
@@ -152,6 +153,11 @@ struct Client {
     TabId left_inline{};
     std::uint64_t left_inline_pushed = 0;
     std::map<std::uint32_t, std::uint64_t> shown;  // tab -> its pushed_rows when this terminal left it
+    std::string why;             // why it shows another tab now: said on the divider in its scrollback ("from 2 logs")
+    std::string place;           // which terminal this is (Hello::place)
+    std::int64_t input_ms = 0;   // when it was last used (typed, focused, attached): the busiest takes the size
+    bool resumed = false;        // its window was an existing one (Attached says so once)
+    proto::Sizing told_sizing{}; // what it was last told about the tab's size
     std::string term, colorterm;
     std::shared_ptr<term::PassFilter> filter = std::make_shared<term::PassFilter>();
 };
@@ -204,7 +210,8 @@ struct Server {
     [[nodiscard]] static std::pair<Model, Cmd> adopt(const handoff::State& h, std::int64_t now_ms);
     /// Saved state into a model; tab k (counting across windows) adopts
     /// `adopted[k]` when it holds a terminal, else starts a new shell.
-    [[nodiscard]] static std::pair<Model, Cmd> from_saved(const proto::Saved& st, const std::vector<Adopted>& adopted, std::int64_t now_ms);
+    [[nodiscard]] static std::pair<Model, Cmd> from_saved(const proto::Saved& st, const std::vector<Adopted>& adopted, std::int64_t now_ms,
+                                                          const proto::SavedRecency* recent = nullptr);
 
     static Sub subscribe(const Model&);
     static auto subs_key(const Model& m) {

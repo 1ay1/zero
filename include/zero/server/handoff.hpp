@@ -35,6 +35,7 @@ struct Window {
     std::string name, term, colorterm;
     std::uint32_t active = 0;  // index into tabs
     std::vector<Tab> tabs;
+    proto::SavedRecent recent;  // keys `used`, `place` (added later: older zeros skip them)
 };
 struct State {
     int listen_fd = -1;  // the listening socket

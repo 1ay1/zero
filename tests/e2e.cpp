@@ -2741,11 +2741,32 @@ int main() {
             std::string line;
             EXPECT(d.until([&] {
                        for (std::int64_t a = d.model_top() + d.rows() - 1; a >= 0; --a)
-                           if (const auto l = d.line(a); l.starts_with("── ⚡ direct › 1 ")) return !(line = l).empty();
+                           if (const auto l = d.line(a); l.starts_with("── ⚡ direct › 1 ") && l.find("(from 2 ") != std::string::npos) return !(line = l).empty();
                        return false;
                    }),
-                   "no divider naming the window and tab 1 after switching back");
+                   "no divider naming the window and tab 1, and why (from tab 2), after switching back");
             EXPECT(line.find(':') != std::string::npos && line.find("── ", 20) != std::string::npos, "the divider: '%s'", line.c_str());
+            {  // a second terminal on the window switches: this one follows, and its divider says so
+                Term o({zero_bin(), "open", "direct"});  // (the same size: both stream, inline)
+                EXPECT(o.wait_text("$"), "no prompt in the second terminal");
+                o.drain(200);
+                o.type(kPrefix);
+                o.type("n");
+                std::string moved;
+                EXPECT(d.until([&] {
+                           for (std::int64_t a = d.model_top() + d.rows() - 1; a >= 0; --a)
+                               if (const auto l = d.line(a); l.starts_with("── ⚡ direct › 2 ") && l.find("(switched in another terminal)") != std::string::npos)
+                                   return !(moved = l).empty();
+                           return false;
+                       }),
+                       "a switch made in another terminal wasn't followed, or its divider doesn't say so");
+                o.type(kPrefix);
+                o.type("d");
+                EXPECT(o.until([&] { return o.exited(); }), "the second terminal didn't detach");
+                d.type(kPrefix);
+                d.type("p");
+                d.drain(300);
+            }
             d.type(kPrefix);
             d.type("n");
             EXPECT(d.until([&] { return d.screen_has("IN-TWO"); }), "back to tab 2");
@@ -2820,6 +2841,112 @@ int main() {
         w.type("d");
         EXPECT(w.until([&] { return w.exited(); }), "detach should end it");
         run_zero({"close", "live"});
+    }
+
+    {
+        section("where you left off: a bare `zero` brings back the window this terminal had, after a detach and after the server dies");
+        const auto in = [](Term& t, std::string_view win) {
+            return t.until([&] { return t.bar().find(std::string("⚡ ") + std::string(win)) != std::string::npos; }, 6000);
+        };
+        const auto leave = [](Term& t) {
+            t.drain(300);
+            if (t.screen_has("← Detach")) {  // (a bare `zero` offers the other windows waiting: never mind)
+                t.type("\x1b");
+                t.until([&] { return !t.screen_has("← Detach"); }, 2000);
+            }
+            t.type(kPrefix);
+            t.type("d");
+            return t.until([&] { return t.exited(); });
+        };
+        setenv_for_terms = {"WINDOWID=4242"};  // (one terminal window, as X11 terminals name it)
+        {
+            Term a({zero_bin(), "open", "left-a"});
+            EXPECT(a.wait_text("$"), "no prompt in left-a");
+            EXPECT(leave(a), "left-a didn't detach");
+        }
+        setenv_for_terms = {"WINDOWID=5151"};  // another terminal window, used after: the most recent
+        {
+            Term b({zero_bin(), "open", "left-b"});
+            EXPECT(b.wait_text("$"), "no prompt in left-b");
+            b.type("echo B-WAS-HERE\r");
+            EXPECT(b.until([&] { return b.count_rows("B-WAS-HERE") >= 2; }), "left-b didn't run");
+            EXPECT(leave(b), "left-b didn't detach");
+        }
+        setenv_for_terms = {"WINDOWID=4242"};
+        {
+            Term c({zero_bin(), "attach"});
+            EXPECT(in(c, "left-a"), "a bare `zero` in the first terminal should bring back left-a (its own), not the most recent: '%s'", c.bar().c_str());
+            if (!in(c, "left-a")) c.dump();
+            EXPECT(leave(c), "didn't detach");
+        }
+        // the server dies: where each terminal left off comes back with the windows
+        bool saved = false;
+        for (int i = 0; i < 100 && !saved; ++i) {
+            std::string st;
+            if (FILE* f = std::fopen((sock_dir + "/sock.state").c_str(), "rb")) {
+                char buf[65536];
+                for (std::size_t n; (n = std::fread(buf, 1, sizeof buf, f)) > 0;) st.append(buf, n);
+                std::fclose(f);
+            }
+            saved = st.find("x11:5151") != std::string::npos && st.find("x11:4242") != std::string::npos;
+            if (!saved) std::this_thread::sleep_for(std::chrono::milliseconds(30));
+        }
+        EXPECT(saved, "where each terminal left off was never saved");
+        EXPECT(kill_server_hard(), "couldn't find the server to kill");
+        for (int i = 0; i < 100 && kill_server_hard(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        setenv_for_terms = {"WINDOWID=5151"};
+        {
+            Term d({zero_bin(), "attach"});
+            EXPECT(in(d, "left-b"), "after the server died, a bare `zero` in the second terminal should bring back left-b: '%s'", d.bar().c_str());
+            EXPECT(d.until([&] { return d.screen_has("B-WAS-HERE") || d.history_has("B-WAS-HERE"); }), "left-b came back without its output");
+            EXPECT(leave(d), "didn't detach");
+        }
+        setenv_for_terms.clear();
+        run_zero({"close", "left-a"});
+        run_zero({"close", "left-b"});
+    }
+
+    {
+        section("two terminals of different sizes on one window: the one in use sizes the tab, the other mirrors it and says so");
+        Term big({zero_bin(), "open", "sizes"}, 100, 30);
+        EXPECT(big.wait_text("$"), "no prompt");
+        big.drain(200);
+        Term small({zero_bin(), "open", "sizes"}, 70, 16);
+        EXPECT(small.wait_text("$"), "no prompt in the second terminal");
+        small.drain(200);
+        // the newest terminal is the one in use: the tab has its size; the big one says so
+        small.type("stty size\r");
+        EXPECT(small.until([&] { return small.screen_has("15 70"); }), "the tab should have the terminal in use's size (15 70)");
+        EXPECT(big.until([&] { return big.bar().find("↕ 70×15") != std::string::npos; }),
+               "the other terminal's bar doesn't say the tab has another size: '%s'", big.bar().c_str());
+        // typing in the big one: it's in use now, the tab takes its size
+        big.type("stty size\r");
+        EXPECT(big.until([&] { return big.screen_has("29 100"); }), "typing didn't give the tab this terminal's size (29 100)");
+        EXPECT(small.until([&] { return small.bar().find("↕ 100×29") != std::string::npos; }),
+               "the small terminal's bar doesn't say the tab has the big one's size: '%s'", small.bar().c_str());
+        // the small one mirrors the part with the cursor (the prompt), not the top
+        big.type("seq 1 40; echo MIRROR-END\r");
+        EXPECT(small.until([&] { return small.screen_has("MIRROR-END"); }), "the smaller terminal doesn't show where the cursor is");
+        // coming back to the small one (focus) takes the size back
+        small.type("\x1b[I");
+        EXPECT(small.until([&] { return small.bar().find("↕ ") == std::string::npos; }), "focus didn't take the size back: '%s'", small.bar().c_str());
+        small.type("clear; stty size\r");
+        EXPECT(small.until([&] { return small.screen_has("15 70"); }), "focus didn't give the tab this terminal's size");
+        // a click on the big one's chip: "fit here"
+        EXPECT(big.until([&] { return big.bar().find("↕ 70×15") != std::string::npos; }), "no size chip on the big terminal: '%s'", big.bar().c_str());
+        if (const int col = big.column_of(big.bar_row(), "↕"); col > 0) big.click(col + 1, big.bar_row() + 1);
+        EXPECT(big.until([&] { return big.bar().find("↕ ") == std::string::npos; }), "clicking the chip didn't fit the tab here: '%s'", big.bar().c_str());
+        // the terminal in use leaves: the other one takes the size
+        big.type(kPrefix);
+        big.type("d");
+        EXPECT(big.until([&] { return big.exited(); }), "didn't detach");
+        EXPECT(small.until([&] { return small.bar().find("↕ ") == std::string::npos; }), "the size didn't come to the terminal that's left: '%s'", small.bar().c_str());
+        small.type("clear; stty size\r");
+        EXPECT(small.until([&] { return small.screen_has("15 70"); }), "the tab didn't take the remaining terminal's size");
+        small.type(kPrefix);
+        small.type("d");
+        EXPECT(small.until([&] { return small.exited(); }), "didn't detach");
+        run_zero({"close", "sizes"});
     }
 
     {

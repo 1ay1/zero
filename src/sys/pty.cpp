@@ -4,6 +4,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 
 #include "zero/sys/sys.hpp"
 
@@ -49,6 +50,14 @@ std::string foreground_cwd(const Pty& pty) { return mp::process_cwd(pty.foregrou
 std::string process_cwd(Pid pid) { return pid > 0 ? mp::process_cwd(static_cast<std::uint64_t>(pid)) : std::string{}; }
 
 bool is_terminal(int which) noexcept { return mp::std_is_terminal(which); }
+
+std::string tty_name(int which) {
+    std::error_code ec;
+    const auto p = std::filesystem::read_symlink("/proc/self/fd/" + std::to_string(which), ec);
+    if (ec) return {};
+    const std::string s = p.string();
+    return s.starts_with("/dev/") ? s : std::string{};
+}
 
 proto::Size tty_size(int which) noexcept {
     const auto c = mp::std_terminal_size(which);

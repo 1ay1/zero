@@ -35,6 +35,8 @@ std::string encode(const State& s) {
         put(o, "term", w.term);
         put(o, "colorterm", w.colorterm);
         put(o, "active", w.active);
+        if (w.recent.used) put(o, "used", static_cast<long long>(w.recent.used));
+        for (const auto& p : w.recent.places) put(o, "place", p);
         for (const Tab& t : w.tabs) {
             put(o, "tab", "");
             put(o, "pane_of", t.saved.pane_of);
@@ -84,6 +86,8 @@ std::optional<State> decode(std::string_view in) {
             if (key == "term") w->term = v;
             else if (key == "colorterm") w->colorterm = v;
             else if (key == "active") num(v, w->active);
+            else if (key == "used") num(v, w->recent.used);
+            else if (key == "place") w->recent.places.emplace_back(v);
         } else if (t) {
             auto& sv = t->saved;
             if (key == "pane_of") num(v, sv.pane_of);

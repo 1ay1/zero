@@ -125,6 +125,9 @@ bool take_server_lock(const std::string& path);
 
 /// Is standard stream `which` (0, 1, 2) a terminal?
 [[nodiscard]] bool is_terminal(int which) noexcept;
+/// The terminal device on standard stream `which` ("/dev/pts/3"), where the
+/// system says so (/proc); else "".
+[[nodiscard]] std::string tty_name(int which);
 [[nodiscard]] proto::Size tty_size(int which) noexcept;
 
 /// Latency probe: with ZERO_LAT_LOG=<dir> set, records `tag` and the

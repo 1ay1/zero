@@ -86,13 +86,36 @@ std::uint32_t viewers_of(const Model& m, TabId tid) {
     return n;
 }
 
-/// The window a bare `zero` should bring back: the most recent one no
-/// terminal is showing (a second terminal gets its own window, like a
-/// browser's "new window", instead of mirroring the first).
-Window* most_recent_free(Model& m) {
+/// The window a bare `zero` should bring back: the one this very terminal
+/// showed last (`place`), else the most recent one no terminal is showing
+/// (a second terminal gets its own window, like a browser's "new window",
+/// instead of mirroring the first).
+Window* most_recent_free(Model& m, std::string_view place = {}) {
     Window* best = nullptr;
+    if (!place.empty())
+        for (auto& [id, w] : m.windows)
+            if (clients_of(m, id) == 0 && std::ranges::find(w.places, place) != w.places.end() && (!best || w.used > best->used)) best = &w;
+    if (best) return best;
     for (auto& [id, w] : m.windows)
         if (clients_of(m, id) == 0 && (!best || w.used > best->used)) best = &w;
+    return best;
+}
+
+/// Terminal `place` shows window `w` now: a bare `zero` there brings it back.
+void note_place(Model& m, Window& w, const std::string& place) {
+    if (place.empty() || (!w.places.empty() && w.places.back() == place)) return;
+    for (auto& [_, o] : m.windows) std::erase(o.places, place);  // (a terminal shows one window)
+    w.places.push_back(place);
+    if (w.places.size() > 16) w.places.erase(w.places.begin());
+    m.layout_dirty = true;
+}
+
+/// The terminal in use on window `wid`: of those showing it, the one used
+/// last (a key, focus, a click). The tab takes its size; the others mirror.
+Client* in_use(Model& m, WindowId wid) {
+    Client* best = nullptr;
+    for (auto& [_, c] : m.clients)
+        if (c.attach_mode && c.window == wid && (!best || c.input_ms > best->input_ms)) best = &c;
     return best;
 }
 
@@ -484,9 +507,19 @@ void leaving_inline(Client& c, const Tab& t) {
     c.shown[t.id.v] = c.left_inline_pushed;  // (what its scrollback has of the tab, for a later switch back)
 }
 
+/// A tab as the bar names it: its place in its window, then its label ("2 build").
+std::string tab_ref(const Model& m, const Tab& t) {
+    std::string num;
+    if (const auto it = m.windows.find(t.window); it != m.windows.end())
+        if (const auto p = std::ranges::find(it->second.tabs, t.id); p != it->second.tabs.end())
+            num = std::to_string(p - it->second.tabs.begin() + 1) + " ";
+    return num + label_of(t);
+}
+
 /// The line a tab switch writes into an inline terminal, above the tab it
-/// switched to -- it stays in your scrollback, so it says where you were:
-///   ── ⚡ work › 2 build ─ ~/src/zero ──────────────────────── 21:04 ──
+/// switched to -- it stays in your scrollback, so it says where you were,
+/// and why the switch happened (c.why, in brackets):
+///   ── ⚡ work › 2 build ─ ~/src/zero (from 1 api) ─────────── 21:04 ──
 /// in the client's zero theme (Look), or the terminal's own colours.
 std::string divider(const Model& m, const Client& c, const Tab& t) {
     const auto width = [](std::string_view s) {
@@ -526,8 +559,14 @@ std::string divider(const Model& m, const Client& c, const Tab& t) {
     std::strftime(clock, sizeof clock, "%H:%M", &tmv);
     const int cols = std::max<int>(c.size.cols, 40) - 1;  // (not the last column: the erase after it would take it)
     int left = cols - 2 - width(title);               // "──" chip
-    if (!folder.empty() && width(folder) + 4 > left - 12) folder.clear();  // (no room: the folder goes first)
-    const std::string mid = folder.empty() ? "" : " " + folder + " ";
+    // the folder and the reason; no room for both: the reason stays (it's
+    // what a divider in the middle of your scrollback has to explain)
+    const std::string why = c.why.empty() ? "" : "(" + c.why + ")";
+    const auto fits = [&](const std::string& s) { return width(s) + 14 <= left; };
+    std::string mid;
+    if (!folder.empty() && !why.empty() && fits(" " + folder + " " + why + " ")) mid = " " + folder + " " + why + " ";
+    else if (!why.empty() && fits(" " + why + " ")) mid = " " + why + " ";
+    else if (!folder.empty() && fits(" " + folder + " ")) mid = " " + folder + " ";
     left -= width(mid) + 1 + static_cast<int>(std::strlen(clock)) + 4;  // "─" mid ... " 21:04 ──"
     // With a theme: the chip in the accent's sheen (accent -> accent2, a cell
     // at a time) and the rule after it glowing out of it, fading into the
@@ -616,6 +655,7 @@ void resync(Model& m, Client& c, Tab& t, bool clear, Fx& fx, bool switched = fal
         o.repaint = true;
     }
     c.fresh_tab = {};
+    c.why.clear();  // (said, or not needed: this one is spent)
     if (!c.mode_fullscreen) c.left_inline = {};  // the inline screen shows this tab, as it is now
     fx.output(c, term::render_full(*t.term, o));
     c.synced = true;
@@ -628,11 +668,52 @@ void resync(Model& m, Client& c, Tab& t, bool clear, Fx& fx, bool switched = fal
 /// Tell terminal `c` which tab it shows now, and its shape.
 void attached(Client& c, const Tab& t, std::string window_name, Fx& fx) {
     c.told_split = is_split(t);
-    fx.send(c, proto::Attached{t.window.v, std::move(window_name), t.id.v, c.told_split});
+    fx.send(c, proto::Attached{t.window.v, std::move(window_name), t.id.v, c.told_split, std::exchange(c.resumed, false)});
+}
+
+void make_active(Model& m, Client& c, Tab& t, Fx& fx);
+
+/// Nobody showing tab `tid` has its size any more (the terminal that had it
+/// left, or moved on): the one used last takes it, and streams again.
+void rehome(Model& m, TabId tid, Fx& fx) {
+    Tab* t = find_tab(m, tid);
+    if (!t) return;
+    const proto::Size size = is_split(*t) ? t->area : t->size;
+    Client* best = nullptr;
+    for (auto& [_, c] : m.clients) {
+        if (!c.attach_mode || c.tab != tid) continue;
+        if (c.synced && c.size == size) return;  // someone has it: it stays
+        if (!best || c.input_ms > best->input_ms) best = &c;
+    }
+    if (best) make_active(m, *best, *t, fx);
+}
+
+/// Tell each terminal whether the tab it shows has its size (Sizing), when
+/// that changed: the bar says so, and offers to fit it.
+void tell_sizing(Model& m, Fx& fx) {
+    for (auto& [_, c] : m.clients) {
+        if (!c.attach_mode || !c.hello) continue;
+        const Tab* t = find_tab(m, c.tab);
+        if (!t) continue;
+        proto::Sizing s;
+        s.tab = t->id.v;
+        s.size = is_split(*t) ? t->area : t->size;
+        s.here = s.size == c.size;
+        s.others = static_cast<std::uint8_t>(std::min<std::uint32_t>(clients_of(m, c.window) - 1, 255));
+        if (s == c.told_sizing) continue;
+        c.told_sizing = s;
+        fx.send(c, s);
+    }
 }
 
 void show(Model& m, Client& c, Tab& t, bool clear, Fx& fx) {
     const bool switched = c.tab != t.id;
+    if (switched && c.why.empty()) {  // (no reason given: where it came from says it)
+        const Tab* old = find_tab(m, c.tab);
+        if (!old) c.why = "resumed";
+        else if (old->window != t.window) c.why = "from window " + (find_window(m, old->window) ? find_window(m, old->window)->name : std::string{"?"});
+        else c.why = "from " + tab_ref(m, *old);
+    }
     if (switched)
         if (Tab* old = find_tab(m, c.tab)) {  // its last words (a prompt) aren't news: see PtyData
             old->left_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -640,28 +721,50 @@ void show(Model& m, Client& c, Tab& t, bool clear, Fx& fx) {
             c.shown[old->id.v] = old->term->screen.pushed_rows();  // what this terminal has of it, in its scrollback
             leaving_inline(c, *old);  // (an inline tab: the screen shows it until another tab is painted inline)
         }
+    const TabId was = c.tab;
     c.window = t.window;
     c.tab = t.id;
     t.unseen_ms = 0;
     t.used = ++m.clock;
     t.bell = false;
     t.done = 0;
-    resize_tab(m, t, c.size, fx);  // the terminal that looks is the one in charge
-    const Window* w = find_window(m, t.window);
+    Window* w = find_window(m, t.window);
+    if (w) note_place(m, *w, c.place);
+    // The terminal in use is in charge of the size; another one looking
+    // along mirrors the tab as it is (and takes it the moment it's used).
+    const Client* u = in_use(m, t.window);
+    const bool sizes = !u || u == &c || c.input_ms >= u->input_ms || (is_split(t) && t.area.cols < 2);
+    if (sizes) resize_tab(m, t, c.size, fx);
     attached(c, t, w ? w->name : std::string{}, fx);
-    resync(m, c, t, clear, fx, switched);
+    if (sizes || c.size == (is_split(t) ? t.area : t.size)) {
+        resync(m, c, t, clear, fx, switched);
+    } else {
+        c.synced = false;
+        c.dirty = true;
+    }
+    if (switched && was) rehome(m, was, fx);  // (it may have had that tab's size)
 }
 
 /// Window `w` now shows tab `t`: every terminal showing the window follows.
-void select_tab(Model& m, Window& w, Tab& t, Fx& fx) {
+/// `by`: the terminal that asked (the others say a switch came from elsewhere);
+/// `why`: the reason, for all of them (empty: where each came from).
+void select_tab(Model& m, Window& w, Tab& t, Fx& fx, const Client* by = nullptr, std::string_view why = {}) {
     if (w.active != t.id) {
         w.previous = w.active;
         w.active = t.id;
     }
     w.used = ++m.clock;
-    each_client_of(m, w.id, [&](Client& c) {
-        if (c.tab != t.id) show(m, c, t, true, fx);
-    });
+    // the terminal in use first: it sizes the tab, the others follow at that size
+    std::vector<Client*> order;
+    each_client_of(m, w.id, [&](Client& c) { order.push_back(&c); });
+    std::ranges::stable_sort(order, [](const Client* a, const Client* b) { return a->input_ms > b->input_ms; });
+    for (Client* cp : order) {
+        Client& c = *cp;
+        if (c.tab == t.id) continue;
+        if (by && by != &c) c.why = why.empty() ? "switched in another terminal" : std::string(why) + " in another terminal";
+        else c.why = why;
+        show(m, c, t, true, fx);
+    }
     m.dirty = m.layout_dirty = true;
 }
 
@@ -929,6 +1032,7 @@ void end_tab(Model& m, TabId tid, std::string_view why, Fx& fx) {
     }
     const WindowId wid = it->second.window;
     const std::string label = where(m, it->second);
+    const std::string ref = tab_ref(m, it->second);  // (before it's gone: its number)
     m.tabs.erase(it);
     m.dirty = m.layout_dirty = true;
     if (Window* w = find_window(m, wid)) {
@@ -950,8 +1054,7 @@ void end_tab(Model& m, TabId tid, std::string_view why, Fx& fx) {
             // the last-used tab if there is one, else the one that slid into place
             TabId next = w->previous && find_tab(m, w->previous) ? w->previous : w->tabs[std::min(idx, w->tabs.size() - 1)];
             w->active = {};
-            if (Tab* t = find_tab(m, next)) select_tab(m, *w, *t, fx);
-            (void)why;
+            if (Tab* t = find_tab(m, next)) select_tab(m, *w, *t, fx, nullptr, ref + " " + std::string(why));
         }
     }
     if (m.tabs.empty() && !m.shutting_down) {
@@ -1028,9 +1131,12 @@ struct OnClient {
         c.colorterm = h.colorterm;
         c.history = h.history;
         c.mode_fullscreen = h.fullscreen;
+        c.place = h.place;
         if (h.mode != proto::HelloMode::attach) return;
         c.attach_mode = true;
-        Window* w = h.window.empty() ? most_recent_free(m) : find_window(m, h.window);
+        c.input_ms = now;  // (just opened: the terminal in use)
+        Window* w = h.window.empty() ? most_recent_free(m, h.place) : find_window(m, h.window);
+        c.resumed = w && h.window.empty();
         if (!w) {
             if (!h.window.empty() && !h.create) {
                 fx.send(c, proto::Bye{"no window named '" + h.window + "'", false});
@@ -1062,7 +1168,7 @@ struct OnClient {
             fx.cmds.emplace_back(ToClient{c.id, c.tab, std::move(f), {}});  // refused
             return;
         }
-        make_active(m, c, *t, fx);
+        if (in_use(m, t->window) == &c) make_active(m, c, *t, fx);  // (asking isn't using: a mirror stays a mirror until typed in)
         fx.cmds.emplace_back(GiveInput{c.id, t->id, std::move(f)});
     }
 
@@ -1080,15 +1186,15 @@ struct OnClient {
     }
 
     void operator()(const proto::Resize& r) {
-        const bool was_active = c.synced;
         c.size = r.size;
         Tab* t = current();
         if (!t) return;
-        if (was_active) {
+        if (c.synced && in_use(m, t->window) == &c) {  // it has the size: the tab follows it
             resize_tab(m, *t, r.size, fx);
-        } else if (r.size == t->size) {
+        } else if (r.size == (is_split(*t) ? t->area : t->size)) {
             resync(m, c, *t, true, fx);
         } else {
+            c.synced = false;  // (another terminal sizes it: this one mirrors)
             c.dirty = true;
         }
     }
@@ -1097,7 +1203,7 @@ struct OnClient {
         Window* w = window();
         Tab* t = find_tab(m, TabId{st.tab});
         if (!w || !t || t->window != w->id) return;
-        select_tab(m, *w, *t, fx);
+        select_tab(m, *w, *t, fx, &c);
     }
 
     void operator()(const proto::NewTab& nt) {
@@ -1107,7 +1213,7 @@ struct OnClient {
         if (cwd.empty())
             if (Tab* cur = current()) cwd = tab_cwd(*cur);
         Tab& t = create_tab(m, *w, c.size, cwd, nt.command, c, now, fx);
-        select_tab(m, *w, t, fx);
+        select_tab(m, *w, t, fx, &c, "new tab");
     }
 
     void operator()(const proto::NewWindow& nw) {
@@ -1183,11 +1289,12 @@ struct OnClient {
             i = cy.dir > 0 ? (i + 1) % n : (i + n - 1) % n;
             target = w->tabs[i];
         }
-        if (Tab* t = find_tab(m, target); t && t->id != c.tab) select_tab(m, *w, *t, fx);
+        if (Tab* t = find_tab(m, target); t && t->id != c.tab) select_tab(m, *w, *t, fx, &c);
     }
 
     void operator()(const proto::Detach&) {
         const Window* w = window();
+        const TabId was = c.tab;
         fx.send(c, proto::Bye{w ? "detached; window " + w->name + " keeps running" : "detached", false});
         fx.cmds.emplace_back(DropClient{c.id});
         // The window is nobody's now (its terminal is leaving): a bare `zero`
@@ -1195,6 +1302,7 @@ struct OnClient {
         c.attach_mode = false;
         c.window = {};
         c.tab = {};
+        rehome(m, was, fx);  // (the size it gave the tab goes to who's left)
     }
 
     void operator()(const proto::List&) { fx.send(c, listing(m, c.watching)); }
@@ -1479,6 +1587,21 @@ Cmd Server::update(Model& m, FromClient f) {
     if (it == m.clients.end()) return Cmd::none();
     Fx fx;
     if (!it->second.hello && !std::holds_alternative<proto::Hello>(f.msg)) return Cmd::none();
+    // Using a terminal makes it the one in use (its window is the one you
+    // worked in last, and it sizes the tab). Not: resizes, queries, repaints.
+    if (std::holds_alternative<proto::Input>(f.msg) || std::holds_alternative<proto::Typed>(f.msg) ||
+        std::holds_alternative<proto::SelectTab>(f.msg) || std::holds_alternative<proto::NewTab>(f.msg) ||
+        std::holds_alternative<proto::NewWindow>(f.msg) || std::holds_alternative<proto::Open>(f.msg) ||
+        std::holds_alternative<proto::Cycle>(f.msg) || std::holds_alternative<proto::Split>(f.msg) ||
+        std::holds_alternative<proto::FocusPane>(f.msg) || std::holds_alternative<proto::ClosePane>(f.msg) ||
+        std::holds_alternative<proto::ZoomPane>(f.msg) || std::holds_alternative<proto::ResizePane>(f.msg)) {
+        Client& c = it->second;
+        c.input_ms = std::max(f.now_ms, c.input_ms + 1);  // (strictly the latest, even within a millisecond)
+        if (Window* w = c.window ? find_window(m, c.window) : nullptr; w && w->used != m.clock) {
+            w->used = ++m.clock;  // you work here now: the window a bare `zero` brings back
+            m.layout_dirty = true;
+        }
+    }
     std::visit(OnClient{m, it->second, fx, f.now_ms}, f.msg);
     // Anything but typing, resizing and queries can change what the tab bar shows.
     if (!std::holds_alternative<proto::Input>(f.msg) && !std::holds_alternative<proto::Resize>(f.msg) &&
@@ -1488,13 +1611,19 @@ Cmd Server::update(Model& m, FromClient f) {
         !std::holds_alternative<proto::ResizePane>(f.msg) && !std::holds_alternative<proto::WantDirect>(f.msg) &&
         !std::holds_alternative<proto::Typed>(f.msg) && !std::holds_alternative<proto::Look>(f.msg))
         m.dirty = m.layout_dirty = true;
+    tell_sizing(m, fx);
     return fx.done();
 }
 
 Cmd Server::update(Model& m, ClientGone g) {
+    TabId was{};
+    if (const auto it = m.clients.find(g.id); it != m.clients.end() && it->second.attach_mode) was = it->second.tab;
     m.clients.erase(g.id);
     m.dirty = m.layout_dirty = true;
-    return Cmd::none();
+    Fx fx;
+    rehome(m, was, fx);  // (it may have had the tab's size: the next terminal in use takes it)
+    tell_sizing(m, fx);
+    return fx.done();
 }
 
 Cmd Server::update(Model& m, PtyData d) {
@@ -1587,6 +1716,7 @@ Cmd Server::update(Model& m, PtyClosed p) {
     m.dirty = m.layout_dirty = true;
     if (m.tabs.size() == 1 && find_tab(m, p.id)) std::fprintf(stderr, "zero: the last tab's shell exited\n");
     end_tab(m, p.id, "exited", fx);
+    tell_sizing(m, fx);
     return fx.done();
 }
 
@@ -1622,13 +1752,16 @@ Cmd Server::update(Model& m, Tick) {
         c.dirty = false;
         if (Tab* t = find_tab(m, c.tab)) {
             if (is_split(*t)) {
-                resize_tab(m, *t, c.size, fx);
+                // (only the terminal in use lays the panes out: two sizes
+                // taking turns would resize them back and forth forever)
+                if (in_use(m, t->window) == &c) resize_tab(m, *t, c.size, fx);
                 fx.output(c, composed(m, *t, c));
             } else {
                 fx.output(c, term::render_viewport(*t->term, c.size));
             }
         }
     }
+    tell_sizing(m, fx);
     return fx.done();
 }
 
@@ -1661,7 +1794,8 @@ namespace {
 /// The model as saved state; `order` gets each saved tab's id, in the order
 /// they're saved (window by window), and `full` paints each tab whole
 /// (rebuild: modes, cursor, the alternate screen) instead of as lines.
-proto::Saved saved_state(const Server::Model& m, std::int64_t now_ms, std::vector<TabId>* order = nullptr, bool full = false) {
+proto::Saved saved_state(const Server::Model& m, std::int64_t now_ms, std::vector<TabId>* order = nullptr, bool full = false,
+                         proto::SavedRecency* recent = nullptr) {
     proto::Saved st;
     st.saved_ms = now_ms;
     for (const auto& [wid, w] : m.windows) {
@@ -1715,7 +1849,10 @@ proto::Saved saved_state(const Server::Model& m, std::int64_t now_ms, std::vecto
                 sw.tabs[static_cast<std::size_t>(at)].layout = lay;
             }
         }
-        if (!sw.tabs.empty()) st.windows.push_back(std::move(sw));
+        if (!sw.tabs.empty()) {
+            st.windows.push_back(std::move(sw));
+            if (recent) recent->windows.push_back({w.used, w.places});
+        }
     }
     return st;
 }
@@ -1723,15 +1860,18 @@ proto::Saved saved_state(const Server::Model& m, std::int64_t now_ms, std::vecto
 
 handoff::State Server::handoff(const Model& m) {
     std::vector<TabId> order;
-    const proto::Saved st = saved_state(m, 0, &order, true);
+    proto::SavedRecency rec;
+    const proto::Saved st = saved_state(m, 0, &order, true, &rec);
     handoff::State h;
     std::size_t nth = 0;
-    for (const auto& sw : st.windows) {
+    for (std::size_t k = 0; k < st.windows.size(); ++k) {
+        const auto& sw = st.windows[k];
         handoff::Window& w = h.windows.emplace_back();
         w.name = sw.name;
         w.term = sw.term;
         w.colorterm = sw.colorterm;
         w.active = sw.active;
+        w.recent = rec.windows[k];
         for (const auto& stab : sw.tabs) {
             handoff::Tab& t = w.tabs.emplace_back();
             t.saved = stab;
@@ -1745,6 +1885,7 @@ handoff::State Server::handoff(const Model& m) {
 
 std::pair<Server::Model, Server::Cmd> Server::adopt(const handoff::State& h, std::int64_t now_ms) {
     proto::Saved st;
+    proto::SavedRecency rec;
     std::vector<Adopted> live;
     for (const auto& w : h.windows) {
         proto::SavedWindow& sw = st.windows.emplace_back();
@@ -1752,26 +1893,33 @@ std::pair<Server::Model, Server::Cmd> Server::adopt(const handoff::State& h, std
         sw.term = w.term;
         sw.colorterm = w.colorterm;
         sw.active = w.active;
+        rec.windows.push_back(w.recent);
         for (const auto& t : w.tabs) {
             sw.tabs.push_back(t.saved);
             live.push_back({t.fd, t.pid});
         }
     }
-    return from_saved(st, live, now_ms);
+    return from_saved(st, live, now_ms, &rec);
 }
 
 std::string Server::save(const Model& m, std::int64_t now_ms) {
-    const proto::Saved st = saved_state(m, now_ms);
+    proto::SavedRecency rec;
+    const proto::Saved st = saved_state(m, now_ms, nullptr, false, &rec);
     std::string out(proto::kSavedMagic, sizeof proto::kSavedMagic);
     const auto fp = wire::to_le(proto::kSavedFingerprint);
     out.append(reinterpret_cast<const char*>(&fp), sizeof fp);
     wire::append_frame(out, st);
+    // where you left off: a trailer older zeros never read (they stop after the frame)
+    out.append(proto::kRecencyMagic, sizeof proto::kRecencyMagic);
+    const auto rfp = wire::to_le(proto::kRecencyFingerprint);
+    out.append(reinterpret_cast<const char*>(&rfp), sizeof rfp);
+    wire::append_frame(out, rec);
     return out;
 }
 
 std::pair<Server::Model, Server::Cmd> Server::restore(std::string_view bytes, std::int64_t now_ms) {
     Model m;
-    if (bytes.size() < 16 || bytes.substr(0, 8) != std::string_view(proto::kSavedMagic, 8)) return {std::move(m), Cmd::none()};
+    if (bytes.size() < 20 || bytes.substr(0, 8) != std::string_view(proto::kSavedMagic, 8)) return {std::move(m), Cmd::none()};
     std::uint64_t fp = 0;
     std::memcpy(&fp, bytes.data() + 8, 8);
     if (wire::to_le(fp) != proto::kSavedFingerprint) return {std::move(m), Cmd::none()};  // another zero's format
@@ -1779,16 +1927,34 @@ std::pair<Server::Model, Server::Cmd> Server::restore(std::string_view bytes, st
     fr.feed(bytes.substr(16));
     auto got = fr.next();
     if (!got || !*got) return {std::move(m), Cmd::none()};
-    return from_saved(**got, {}, now_ms);
+    // the trailer, if there is one of this shape: after the frame
+    std::optional<proto::SavedRecency> rec;
+    std::uint32_t len = 0;
+    std::memcpy(&len, bytes.data() + 16, 4);
+    const std::size_t end = 16 + 4 + static_cast<std::size_t>(wire::to_le(len));
+    if (bytes.size() >= end + 16 && bytes.substr(end, 8) == std::string_view(proto::kRecencyMagic, 8)) {
+        std::uint64_t rfp = 0;
+        std::memcpy(&rfp, bytes.data() + end + 8, 8);
+        if (wire::to_le(rfp) == proto::kRecencyFingerprint) {
+            wire::FrameReader<proto::SavedRecency> rr;
+            rr.feed(bytes.substr(end + 16));
+            if (auto r = rr.next(); r && *r && (*r)->windows.size() == (*got)->windows.size()) rec = std::move(**r);
+        }
+    }
+    return from_saved(**got, {}, now_ms, rec ? &*rec : nullptr);
 }
 
-std::pair<Server::Model, Server::Cmd> Server::from_saved(const proto::Saved& st, const std::vector<Adopted>& adopted, std::int64_t now_ms) {
+std::pair<Server::Model, Server::Cmd> Server::from_saved(const proto::Saved& st, const std::vector<Adopted>& adopted, std::int64_t now_ms,
+                                                         const proto::SavedRecency* recent) {
     Model m;
     Fx fx;
     std::size_t nth = 0;  // which saved tab, counting across windows (adopted[nth])
-    for (const auto& sw : st.windows) {
+    std::vector<std::pair<WindowId, const proto::SavedRecent*>> recency;
+    for (std::size_t wk = 0; wk < st.windows.size(); ++wk) {
+        const auto& sw = st.windows[wk];
         if (sw.tabs.empty()) continue;
         Window& w = create_window(m, sw.name, sw.tabs.front().cwd, now_ms);
+        if (recent && wk < recent->windows.size()) recency.emplace_back(w.id, &recent->windows[wk]);
         Client who;  // the terminal they were started for
         who.term = sw.term;
         who.colorterm = sw.colorterm;
@@ -1877,6 +2043,13 @@ std::pair<Server::Model, Server::Cmd> Server::from_saved(const proto::Saved& st,
         w.active = order[std::min<std::size_t>(active_at, order.size() - 1)];
         w.previous = {};
     }
+    // where you left off: which window was used last, and in which terminals
+    for (const auto& [wid, r] : recency)
+        if (Window* w = find_window(m, wid)) {
+            w->used = r->used;
+            w->places = r->places;
+        }
+    for (const auto& [_, w] : m.windows) m.clock = std::max(m.clock, w.used);
     m.dirty = false;
     m.layout_dirty = false;
     return {std::move(m), fx.done()};

@@ -297,6 +297,17 @@ Canvas bar(const BarView& v, int width) {
         add_right(" ⇅ scrollback ", ink(c::blue, c::mantle, true));
         add_right(" ", ink(c::text, c::mantle));
     }
+    // Two terminals of different sizes on this window: the tab has the
+    // other one's size (it's in use there). Say so; a click makes it this one's.
+    if (v.other_sized && !v.active) {
+        const Target fit{Hit::fit, -1};
+        const bool h = v.hover == fit;
+        const std::string sz = std::to_string(v.other_size.cols) + "×" + std::to_string(v.other_size.rows);
+        add_right(h ? " ↕ fit here " : tight ? " ↕ " + sz + " " : " ↕ " + sz + " · other terminal ", ink(h ? c::crust : c::peach, h ? c::peach : c::mantle, true), fit);
+        add_right(" ", ink(c::text, c::mantle));
+    } else if (v.others > 0 && !v.active && !tight) {
+        add_right(v.others == 1 ? "◫ also open in another terminal " : "◫ also open in " + std::to_string(v.others) + " other terminals ", ink(c::overlay1, c::mantle));
+    }
     const Target menu{Hit::logo, -1};
     if (v.active) {
         add_right("esc", ink(c::subtext1, c::mantle, true));

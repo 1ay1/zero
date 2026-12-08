@@ -167,8 +167,12 @@ std::string render_viewport(const toe::term::Model& m, proto::Size size) {
     std::string out;
     out.reserve(static_cast<std::size_t>(size.cols) * size.rows * 2 + 256);
     out += "\x1b[?2026h\x1b[?25l\x1b[0m";
-    toe::term::paint_rows(out, m.screen, 0, size.rows - 1, 0, 0, size.cols);
-    toe::term::place_cursor(out, m.screen);
+    // A terminal shorter than the tab shows the part with the cursor in it
+    // (the prompt, what's being typed), not the top: the rest is a scroll away.
+    const int tab_rows = m.screen.size().rows;
+    const int off = std::clamp(m.screen.cursor().row.v - (size.rows - 1), 0, std::max(0, tab_rows - size.rows));
+    toe::term::paint_rows(out, m.screen, off, off + size.rows - 1, -off, 0, size.cols);
+    toe::term::place_cursor(out, m.screen, -off);
     if (m.screen.cursor_shown()) out += "\x1b[?25h";
     out += "\x1b[?2026l";
     return out;

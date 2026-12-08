@@ -506,6 +506,11 @@ void draw_bar(Model& m, Fx& fx) {
     v.drag_from = m.tab_drag;
     v.drag_to = m.tab_drop;
     v.shine = chip_shine(m, fx);
+    if (!m.sizing.here && m.sizing.tab == m.tab && m.tab != 0) {
+        v.other_sized = true;
+        v.other_size = m.sizing.size;
+    }
+    v.others = m.sizing.tab == m.tab ? m.sizing.others : 0;
     if (m.window != 0 && m.window != m.word_win) {  // arrived: spell it out for a few seconds
         m.word_win = m.window;
         m.word_until = steady_ms() + kMenuWordMs;
@@ -1119,6 +1124,9 @@ void activate(Model& m, ui::Target t, Fx& fx) {
             m.armed = false;
             if (m.open) close_panel(m, fx);
             else open_panel(m, fx);
+            break;
+        case Hit::fit:  // the tab takes this terminal's size
+            fx.send(proto::Typed{});
             break;
         case Hit::tab: select_tab(m, t.index, fx); break;
         case Hit::row: open_item(m, t.index, fx); break;
@@ -3354,6 +3362,9 @@ void live_input(Model& m, std::string_view input, Fx& fx) {
                 take_mouse(m, fx);
                 m.lend_back_ms = steady_ms();
             }
+            // coming back to this terminal: it's the one in use (another
+            // terminal on the window gave the tab its size; now this one does)
+            if (rest[2] == 'I' && !m.sizing.here && m.sizing.tab == m.tab) fx.send(proto::Typed{});
             if (!m.outer.screen().report_focus(rest[2] == 'I').empty()) out.append(rest.substr(0, 3));
             i += 3;
             continue;
@@ -3556,6 +3567,9 @@ void attach_settle(Model& m, Fx& fx) {
     setup += "\x1b]7777;zero;on\x1b\\";  // a zero outside us (we're in one of its tabs, over ssh): steps aside
     m.outer.set_pinned(m.settings.pinned());
     if (m.settings.mouse()) setup += m.outer.set_capture(true);  // the bar is clickable from the start
+    // focus reports, always: coming back to this terminal makes it the one in
+    // use (another on the same window may have the tab's size). zero filters them.
+    setup += "\x1b[?1004h";
     fx.out += setup;
     // (what came with the answers: a late reply from whoever ran here before
     // zero isn't typing either)
@@ -3936,6 +3950,12 @@ Cmd Client::update(Model& m, FromServer f) {
                     m.painted = true;  // the window is on screen: now it can be offered over
                     if ((m.welcome && !m.windows.list.empty()) || !m.tour_path.empty()) offer_waiting(m, fx);
                 }
+            } else if constexpr (std::is_same_v<T, proto::Sizing>) {
+                const bool was_here = m.sizing.here || m.sizing.tab != msg.tab;
+                m.sizing = msg;
+                if (msg.tab == m.tab && was_here && !msg.here)
+                    toast(m, "another terminal is in use: the tab has its size · type here to take it back", fx);
+                else if (!m.open) draw_bar(m, fx);
             } else if constexpr (std::is_same_v<T, proto::TabShape>) {
                 // the tab shown was split, or joined back into one pane: panes
                 // take the whole window, one pane is inline again (its repaint follows)
@@ -3981,6 +4001,7 @@ Cmd Client::update(Model& m, FromServer f) {
                     fx.cmds.push_back(Cmd::after("config", std::chrono::milliseconds(1000), ConfigCheck{}));  // zero.vibe, watched
                 }
                 if (other_window) toast(m, "window " + msg.name, fx);
+                else if (msg.resumed) toast(m, "resumed " + msg.name + " · where you left off", fx);
                 else draw_bar(m, fx);
             } else if constexpr (std::is_same_v<T, proto::Windows>) {
                 {  // tabs with output nobody was watching, lately: their spinners turn

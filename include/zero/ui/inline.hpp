@@ -51,6 +51,7 @@ enum class Hit : std::uint8_t {
     btn_edit_config,  // settings: open zero.vibe in your editor, in a new tab
     bar_close_yes,    // the bar asking to close a tab: Close
     bar_close_no,     //   ...and Keep
+    fit,              // "↕ 80×24": the tab has another terminal's size; click: this one's
 };
 struct Target {
     Hit hit = Hit::none;
@@ -174,6 +175,9 @@ struct BarView {
     bool nested = false;           // a zero runs in the current tab: the prefix is its
     bool split_only_hidden = true; // the current tab isn't split: hide pane-only keys
     float shine = -1.f;            // a light crossing the window chip, 0..1 (< 0: none)
+    bool other_sized = false;      // the tab has another terminal's size...
+    proto::Size other_size{};      // ...this one
+    int others = 0;                // other terminals showing this window
     std::uint32_t accent = 0xcba6f7, accent2 = 0xf5c2e7;
 };
 [[nodiscard]] Canvas bar(const BarView& v, int width);

@@ -47,6 +47,10 @@ struct Hello {
     bool fullscreen = false;    // the Mode setting (see shows_fullscreen)
     std::int32_t cursor_row = -1;  // inline: the row the terminal's cursor is on (a new tab starts there); -1 unknown
     std::vector<std::string> command;  // for a created window's first tab; empty = login shell
+    // A bare `zero` brings back where you left off. Which terminal this is,
+    // as its emulator names it (a kitty window, a WezTerm pane, a Windows
+    // Terminal tab...; else its tty): the window it showed comes back here.
+    std::string place;
 };
 struct Input   { std::string bytes; };
 /// This terminal's look, for what the server draws into it (the divider a
@@ -57,7 +61,8 @@ struct Look    { std::uint32_t accent = 0, accent2 = 0, on_accent = 0, rule = 0,
 /// terminal (SCM_RIGHTS), once every Input this client sent before has reached
 /// the shell -- so nothing is ever reordered. One less hop per keystroke.
 struct WantDirect { std::uint32_t tab = 0; };
-/// Keys went straight to the shell: this terminal is the one in charge of the
+/// Keys went straight to the shell, or the terminal came into focus, or its
+/// "fit" chip was clicked: this terminal is the one in use, in charge of the
 /// tab's size (what an Input says too). At most a couple a second.
 struct Typed   {};
 struct Resize  { Size size{}; };
@@ -155,6 +160,18 @@ struct Attached {
     std::string name;            // the window's
     std::uint32_t tab = 0;
     bool split = false;          // the tab is split into panes (they need the whole window)
+    bool resumed = false;        // a bare `zero` brought back an existing window (not a new one)
+};
+/// Two terminals of different sizes show one window: the tab can have only
+/// one size, the one of the terminal in use. The others mirror it (cropped
+/// to the cursor, or with room to spare) until they're used: a key, focus,
+/// a click on the bar's chip. Sent when any of it changes.
+struct Sizing {
+    std::uint32_t tab = 0;
+    bool here = true;            // the tab has this terminal's size
+    Size size{};                 // the tab's size
+    std::uint8_t others = 0;     // other terminals showing this window
+    constexpr bool operator==(const Sizing&) const = default;
 };
 /// The tab this terminal shows was split into panes, or joined back into one:
 /// panes take the whole window (fullscreen), one pane is inline again.
@@ -188,7 +205,7 @@ struct Wheel { std::int32_t delta = 0; };
 /// shift): select there, within the pane's rectangle (0-based, in the tab's area).
 struct PaneSelect { std::int32_t x = 0, y = 0, w = 0, h = 0; std::uint32_t seq = 0; };
 
-using ServerMsg = std::variant<Attached, Output, Windows, Notice, Bye, HistoryView, Wheel, PaneSelect, TabShape, DirectInput>;
+using ServerMsg = std::variant<Attached, Output, Windows, Notice, Bye, HistoryView, Wheel, PaneSelect, TabShape, DirectInput, Sizing>;
 
 // ── saved state ───────────────────────────────────────────────────────────
 // What survives the server: written as it changes, read when it starts, so
@@ -216,6 +233,20 @@ struct Saved {
 };
 inline constexpr char kSavedMagic[8] = {'z', 'e', 'r', 'o', 's', 't', '0', '1'};
 inline constexpr std::uint64_t kSavedFingerprint = wire::fingerprint<Saved>();
+
+/// After the Saved frame, optionally: where you left off -- how recently each
+/// window was used, and which terminals last showed it (Hello::place). A
+/// trailer of its own (magic, fingerprint, frame), so a file without it, or
+/// with one a newer zero wrote, still restores every window.
+struct SavedRecent {
+    std::uint64_t used = 0;            // the MRU clock: higher, more recent
+    std::vector<std::string> places;   // terminals it was last shown in, oldest first
+};
+struct SavedRecency {
+    std::vector<SavedRecent> windows;  // one per Saved::windows, in order
+};
+inline constexpr char kRecencyMagic[8] = {'z', 'e', 'r', 'o', 'r', 'c', '0', '1'};
+inline constexpr std::uint64_t kRecencyFingerprint = wire::fingerprint<SavedRecency>();
 
 // ── handshake ─────────────────────────────────────────────────────────────
 // Before any frame, each side writes 16 raw bytes: the magic, then the

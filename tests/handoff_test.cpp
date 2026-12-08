@@ -46,8 +46,11 @@ TEST("handoff: what encode writes, decode reads back") {
     t.fd = 5;
     t.saved.screen = std::string("\0\n binary \xff", 12);
     t.saved.command = {"a b", ""};
+    w.recent.used = 42;
+    w.recent.places = {"x11:4242", "ssh:10.0.0.2|tty:/dev/pts/3"};
     const auto back = handoff::decode(handoff::encode(st));
     CHECK(back.has_value() && back->windows[0].tabs[0].saved.screen == t.saved.screen);
+    CHECK(back->windows[0].recent.used == 42 && back->windows[0].recent.places == w.recent.places);  // where you left off survives an upgrade
     CHECK(back->windows[0].tabs[0].saved.command == t.saved.command && back->windows[0].tabs[0].pid == 99);
 }
 
