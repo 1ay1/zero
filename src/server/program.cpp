@@ -230,10 +230,13 @@ T* shown_of(M& m, T& t) {
     return &t;
 }
 
+int leaf_index(const std::vector<FrameNode>& L, std::uint32_t frame);
+
 /// The buffer keys go to: the focused frame's.
 Tab* focused(Model& m, Tab& root) {
     if (root.layout.size() <= 1) return shown_of(m, root);
-    Tab* f = find_tab(m, root.focus);
+    const int li = leaf_index(root.layout, root.focus_frame);
+    Tab* f = li < 0 ? nullptr : find_tab(m, root.layout[static_cast<std::size_t>(li)].buffer);
     return f ? f : &root;
 }
 
@@ -286,10 +289,44 @@ std::vector<TabId> frames_of(const Tab& root) {
     return out;
 }
 
-int leaf_index(const std::vector<FrameNode>& L, TabId id) {
+/// The layout's frame ids, in layout order.
+void leaf_ids(const std::vector<FrameNode>& L, int n, std::vector<std::uint32_t>& out) {
+    if (n < 0 || n >= static_cast<int>(L.size())) return;
+    if (L[static_cast<std::size_t>(n)].buffer) return out.push_back(L[static_cast<std::size_t>(n)].frame);
+    leaf_ids(L, L[static_cast<std::size_t>(n)].a, out);
+    leaf_ids(L, L[static_cast<std::size_t>(n)].b, out);
+}
+
+/// The node of frame `frame` (-1: none).
+int leaf_index(const std::vector<FrameNode>& L, std::uint32_t frame) {
+    if (!frame) return -1;
     for (int i = 0; i < static_cast<int>(L.size()); ++i)
-        if (L[static_cast<std::size_t>(i)].buffer == id) return i;
+        if (L[static_cast<std::size_t>(i)].buffer && L[static_cast<std::size_t>(i)].frame == frame) return i;
     return -1;
+}
+
+/// Every leaf has a frame id (a leaf made by a restore, a hand-off: one now).
+void ensure_frame_ids(Tab& t) {
+    for (auto& n : t.layout)
+        if (n.buffer && !n.frame) n.frame = t.next_frame++;
+}
+
+/// The leaf showing buffer `b` that sizes it: the focused frame when it
+/// shows `b`, else the first in layout order (0: none).
+std::uint32_t sizing_frame(const Tab& root, TabId b) {
+    if (const int li = leaf_index(root.layout, root.focus_frame); li >= 0 && root.layout[static_cast<std::size_t>(li)].buffer == b)
+        return root.focus_frame;
+    std::vector<std::uint32_t> ids;
+    leaf_ids(root.layout, 0, ids);
+    for (const std::uint32_t f : ids)
+        if (root.layout[static_cast<std::size_t>(leaf_index(root.layout, f))].buffer == b) return f;
+    return 0;
+}
+
+/// How many of tab `t`'s frames show buffer `b`.
+int frames_showing(const Tab& t, TabId b) {
+    if (t.layout.empty()) return t.id == b ? 1 : 0;
+    return static_cast<int>(std::ranges::count_if(t.layout, [&](const FrameNode& n) { return n.buffer && n.buffer == b; }));
 }
 
 /// The tree again, without the nodes nothing points at.
@@ -311,8 +348,8 @@ void compact(std::vector<FrameNode>& L) {
     L = std::move(out);
 }
 
-void remove_leaf(std::vector<FrameNode>& L, TabId id) {
-    const int li = leaf_index(L, id);
+void remove_leaf(std::vector<FrameNode>& L, std::uint32_t frame) {
+    const int li = leaf_index(L, frame);
     if (li < 0) return;
     if (li == 0) return L.clear();
     for (auto& n : L)
@@ -325,6 +362,7 @@ void remove_leaf(std::vector<FrameNode>& L, TabId id) {
 }
 
 struct FrameRect {
+    std::uint32_t frame;
     TabId buffer;
     int x, y, w, h;
 };
@@ -342,7 +380,7 @@ struct Laid {
 void lay_node(const std::vector<FrameNode>& L, int n, int x, int y, int w, int h, Laid& out) {
     out.area[static_cast<std::size_t>(n)] = {x, y, w, h};
     const FrameNode& nd = L[static_cast<std::size_t>(n)];
-    if (nd.buffer) return out.frames.push_back({nd.buffer, x, y, std::max(w, 1), std::max(h, 1)});
+    if (nd.buffer) return out.frames.push_back({nd.frame, nd.buffer, x, y, std::max(w, 1), std::max(h, 1)});
     if (nd.across) {
         const int first = w < 3 ? std::max(w - 1, 1) : std::clamp((w - 1) * nd.pct / 100, 1, w - 2);
         out.borders.push_back({x + first, y, h, true, n});
@@ -360,7 +398,8 @@ Laid lay(const Tab& root) {
     Laid out;
     const int w = std::max<int>(root.area.cols, 1), h = std::max<int>(root.area.rows, 1);
     if (root.zoom) {  // the focused frame alone
-        out.frames.push_back({root.focus, 0, 0, w, h});
+        if (const int li = leaf_index(root.layout, root.focus_frame); li >= 0)
+            out.frames.push_back({root.focus_frame, root.layout[static_cast<std::size_t>(li)].buffer, 0, 0, w, h});
         return out;
     }
     out.area.resize(root.layout.size());
@@ -368,10 +407,18 @@ Laid lay(const Tab& root) {
     return out;
 }
 
-const FrameRect* rect_of(const Laid& l, TabId id) {
+const FrameRect* rect_of(const Laid& l, std::uint32_t frame) {
     for (const auto& r : l.frames)
-        if (r.buffer == id) return &r;
+        if (r.frame == frame) return &r;
     return nullptr;
+}
+
+/// The first row of buffer `b`'s screen a frame `h` rows tall shows: all of
+/// it when it fits; else the bottom, or as far up as keeps its cursor in.
+int crop_top(const Tab& b, int h) {
+    const int rows = b.term->screen.size().rows;
+    if (rows <= h) return 0;
+    return std::max(0, std::min(rows - h, static_cast<int>(b.term->screen.cursor().row.v)));
 }
 
 /// Tab `t`'s frames changed: which buffers it shows that live in other tabs
@@ -395,11 +442,13 @@ void sync_hosts(Model& m, Tab& t) {
 void normalize(Model& m, Tab& t) {
     if (t.layout.size() == 1 && t.layout.front().buffer == t.id) t.layout.clear();
     if (t.layout.size() <= 1) t.zoom = false;
-    if (!t.layout.empty() && leaf_index(t.layout, t.focus) < 0) {
-        const auto f = frames_of(t);
-        t.focus = f.empty() ? t.id : f.front();
+    ensure_frame_ids(t);
+    if (!t.layout.empty() && leaf_index(t.layout, t.focus_frame) < 0) {
+        std::vector<std::uint32_t> f;
+        leaf_ids(t.layout, 0, f);
+        t.focus_frame = f.empty() ? 0 : f.front();
     }
-    if (t.layout.empty()) t.focus = {};
+    if (t.layout.empty()) t.focus_frame = 0;
     sync_hosts(m, t);
 }
 
@@ -423,10 +472,12 @@ void buffer_resized(Model& m, Tab& b, proto::Size size, Fx& fx) {
     });
 }
 
-/// Each frame's buffer takes the size of its rectangle (its program is told).
+/// Each frame's buffer takes the size of its rectangle (its program is told)
+/// -- a buffer in several frames, its sizing frame's only.
 void apply_layout(Model& m, Tab& root, Fx& fx) {
     if (root.area.cols < 2 || root.area.rows < 2) return;  // no terminal has shown it yet: sizes come then
     for (const auto& r : lay(root).frames) {
+        if (!root.zoom && r.frame != sizing_frame(root, r.buffer)) continue;
         Tab* p = find_tab(m, r.buffer);
         const proto::Size size{static_cast<std::uint16_t>(r.w), static_cast<std::uint16_t>(r.h)};
         if (!p || p->size == size) continue;
@@ -447,7 +498,7 @@ std::string borders(const Tab& root, const Laid& l) {
             const int x = b.vertical ? b.x : b.x + k, y = b.vertical ? b.y + k : b.y;
             if (x >= 0 && x < W && y >= 0 && y < H) cell(x, y) |= b.vertical ? 1 : 2;
         }
-    const FrameRect* f = rect_of(l, root.focus);
+    const FrameRect* f = rect_of(l, root.focus_frame);
     std::string out;
     int pen = -1;
     for (int y = 0; y < H; ++y)
@@ -533,8 +584,8 @@ proto::ScreenShot split_shot(const Model& m, const Tab& root) {
     }
     while (!out.rows.empty() && out.rows.back().empty()) out.rows.pop_back();
     // the focused pane's cursor: the preview centres on where you're working
-    if (const FrameRect* fr = rect_of(l, root.focus))
-        if (const auto it = m.tabs.find(root.focus); it != m.tabs.end()) {
+    if (const FrameRect* fr = rect_of(l, root.focus_frame))
+        if (const auto it = m.tabs.find(fr->buffer); it != m.tabs.end()) {
             const auto cur = it->second.term->screen.cursor();
             out.cursor = it->second.term->screen.cursor_shown();
             out.cursor_row = static_cast<std::uint16_t>(fr->y + std::min<int>(cur.row.v, fr->h - 1));
@@ -550,9 +601,9 @@ std::string composed(Model& m, Tab& root, Client& c) {
     c.frame_rows.clear();
     out += borders(root, l);
     for (const auto& r : l.frames)
-        if (Tab* p = find_tab(m, r.buffer)) out += term::paint_region(*p->term, r.x, r.y, r.w, r.h, &c.frame_rows[r.buffer]);
+        if (Tab* p = find_tab(m, r.buffer)) out += term::paint_region(*p->term, r.x, r.y, r.w, r.h, &c.frame_rows[r.frame], crop_top(*p, r.h));
     Tab* f = focused(m, root);
-    if (const FrameRect* fr = rect_of(l, f->id)) out += term::frame_focus(*f->term, fr->x, fr->y, title_prefix(m, root));
+    if (const FrameRect* fr = rect_of(l, root.focus_frame)) out += term::frame_focus(*f->term, fr->x, fr->y - crop_top(*f, fr->h), title_prefix(m, root));
     out += "\x1b[?2026l";
     return out;
 }
@@ -561,14 +612,19 @@ std::string composed(Model& m, Tab& root, Client& c) {
 /// back where the focused pane has it.
 std::string frame_update(Model& m, Tab& root, Tab& pane, Client& c) {
     const Laid l = lay(root);
-    const FrameRect* r = rect_of(l, pane.id);
-    if (!r) return {};  // hidden (another pane is zoomed)
-    std::string body = term::paint_region(*pane.term, r->x, r->y, r->w, r->h, &c.frame_rows[pane.id]);
+    std::string body;
+    bool any = false;
+    for (const auto& r : l.frames)  // (every frame showing it: one shell may be in several)
+        if (r.buffer == pane.id) {
+            any = true;
+            body += term::paint_region(*pane.term, r.x, r.y, r.w, r.h, &c.frame_rows[r.frame], crop_top(pane, r.h));
+        }
+    if (!any) return {};  // hidden (another pane is zoomed)
     Tab* f = focused(m, root);
-    const FrameRect* fr = rect_of(l, f->id);
+    const FrameRect* fr = rect_of(l, root.focus_frame);
     if (body.empty() && f != &pane) return {};
     std::string out = "\x1b[?2026h\x1b[?25l" + body;
-    if (fr) out += term::frame_focus(*f->term, fr->x, fr->y, title_prefix(m, root));
+    if (fr) out += term::frame_focus(*f->term, fr->x, fr->y - crop_top(*f, fr->h), title_prefix(m, root));
     out += "\x1b[?2026l";
     return out;
 }
@@ -1115,7 +1171,8 @@ const proto::ScreenShot& preview_of(const Model& m, const Tab& t, const Tab& lea
 proto::TabInfo tab_info(const Model& m, const Tab& t, bool preview) {
     const Tab* lead = shown_of(m, t);
     if (is_split(t))
-        if (const auto f = m.tabs.find(t.focus); f != m.tabs.end()) lead = &f->second;
+        if (const int li = leaf_index(t.layout, t.focus_frame); li >= 0)
+            if (const auto f = m.tabs.find(t.layout[static_cast<std::size_t>(li)].buffer); f != m.tabs.end()) lead = &f->second;
     proto::TabInfo i;
     i.id = t.id.v;
     i.name = t.name;
@@ -1260,25 +1317,29 @@ void repaint(Model& m, Tab& root, Fx& fx) {
 void unsplit(Model& m, Tab& root, Fx& fx) {
     if (root.layout.size() != 1) root.layout.clear();
     if (root.layout.size() == 1 && root.layout.front().buffer == root.id) root.layout.clear();
-    root.focus = {};
+    root.focus_frame = 0;
     root.zoom = false;
     Tab& b = *shown_of(m, root);
     if (root.area.cols >= 2 && root.area.rows >= 2 && b.size != root.area) buffer_resized(m, b, root.area, fx);
 }
 
-/// Tab `t`'s frame showing buffer `b` goes: its neighbours take the space;
+/// Tab `t`'s frame `frame` goes: its neighbours take the space;
 /// a tab left with one frame of its own buffer is a plain tab again (inline).
 /// The buffer isn't touched -- it runs on wherever it lives.
-void drop_frame(Model& m, Tab& t, TabId b, Fx& fx) {
-    if (leaf_index(t.layout, b) < 0) return;
+void drop_frame(Model& m, Tab& t, std::uint32_t frame, Fx& fx) {
+    if (leaf_index(t.layout, frame) < 0) return;
     for (auto& [_, c] : m.clients)
-        if (c.tab == t.id) c.frame_rows.erase(b);
+        if (c.tab == t.id) c.frame_rows.erase(frame);
     if (t.layout.size() == 1) {
         t.area = tab_size(m, t);  // (the size it had: its own shell takes it)
         t.layout.clear();  // its one frame showed another buffer: back to its own
     } else {
-        remove_leaf(t.layout, b);
-        if (t.focus == b) t.focus = frames_of(t).front();
+        remove_leaf(t.layout, frame);
+        if (t.focus_frame == frame) {
+            std::vector<std::uint32_t> ids;
+            leaf_ids(t.layout, 0, ids);
+            t.focus_frame = ids.empty() ? 0 : ids.front();
+        }
     }
     const bool one = t.layout.size() <= 1;
     if (t.layout.size() == 1 && t.layout.front().buffer == t.id) t.layout.clear();
@@ -1289,21 +1350,36 @@ void drop_frame(Model& m, Tab& t, TabId b, Fx& fx) {
     m.dirty = m.layout_dirty = true;
 }
 
+/// Every frame of tab `t` showing buffer `b` goes (a tab may show it twice).
+void drop_frames_of(Model& m, Tab& t, TabId b, Fx& fx) {
+    for (;;) {
+        std::uint32_t f = 0;
+        for (const auto& n : t.layout)
+            if (n.buffer && n.buffer == b) f = n.frame;
+        if (!f) return;
+        drop_frame(m, t, f, fx);
+    }
+}
+
 /// Buffer `b` is ending (its program exited, or it was closed): every frame
 /// showing it, in every tab, goes first.
 void unshow_everywhere(Model& m, Tab& b, Fx& fx) {
     const std::vector<TabId> hosts = b.hosts;  // (drop_frame changes them)
     for (const TabId h : hosts)
-        if (Tab* t = find_tab(m, h)) drop_frame(m, *t, b.id, fx);
+        if (Tab* t = find_tab(m, h)) drop_frames_of(m, *t, b.id, fx);
 }
 
 void end_tab(Model& m, TabId tid, std::string_view why, Fx& fx);
 void left_window(Model& m, WindowId wid, TabId tid, const std::string& ref, std::string_view why, Fx& fx);
 
-/// How many tabs show shell `b` in a frame (its home, and every other).
+/// How many frames show shell `b` (its home's, and every other tab's;
+/// several in one tab count each).
 int views_of(const Model& m, const Tab& b) {
-    int n = static_cast<int>(b.hosts.size());
-    if (const auto h = m.tabs.find(b.split_of ? b.split_of : b.id); h != m.tabs.end() && shows_buffer(h->second, b.id)) ++n;
+    int n = 0;
+    for (const TabId h : b.hosts)
+        if (const auto it = m.tabs.find(h); it != m.tabs.end()) n += frames_showing(it->second, b.id);
+    if (const auto h = m.tabs.find(b.split_of ? b.split_of : b.id); h != m.tabs.end() && std::ranges::find(b.hosts, h->first) == b.hosts.end())
+        n += frames_showing(h->second, b.id);
     return n;
 }
 
@@ -1331,7 +1407,7 @@ void close_tab(Model& m, Tab& r, std::string_view why, Fx& fx) {
         if (Tab* gb = find_tab(m, g)) drop_host(*gb, r);
     r.guests.clear();
     r.layout.clear();
-    r.focus = {};
+    r.focus_frame = 0;
     r.zoom = false;
     // where a survivor goes: a tab showing it, else another tab of the window
     const auto home_for = [&](const Tab& s) -> Tab* {
@@ -1372,7 +1448,8 @@ void close_tab(Model& m, Tab& r, std::string_view why, Fx& fx) {
     Tab& home = *home_for(*rp);
     const std::string ref = tab_ref(m, *rp);
     rp->name.clear();
-    for (auto& [_, c] : m.clients) c.frame_rows.erase(rid);
+    for (auto& [_, c] : m.clients)
+        if (c.tab == rid) c.frame_rows.clear();
     adopt(m, *rp, home);
     left_window(m, wid, rid, ref, why, fx);
     m.dirty = m.layout_dirty = true;
@@ -1397,13 +1474,13 @@ void end_tab(Model& m, TabId tid, std::string_view why, Fx& fx) {
     if (it->second.split_of) {  // a buffer of a tab ended: out of its frames, out of its home
         Tab* root = find_tab(m, it->second.split_of);
         if (root) std::erase(root->owned, tid);
-        if (root && leaf_index(root->layout, tid) >= 0) {
-            drop_frame(m, *root, tid, fx);
+        if (root && frames_showing(*root, tid) > 0 && !root->layout.empty()) {
+            drop_frames_of(m, *root, tid, fx);
             it = m.tabs.find(tid);
         }
         if (it != m.tabs.end()) m.tabs.erase(it);
         m.dirty = m.layout_dirty = true;
-        for (auto& [_, c] : m.clients) c.frame_rows.erase(tid), c.shown.erase(tid.v);
+        for (auto& [_, c] : m.clients) c.shown.erase(tid.v);
         return;
     }
     if (!it->second.owned.empty()) {
@@ -1416,9 +1493,23 @@ void end_tab(Model& m, TabId tid, std::string_view why, Fx& fx) {
         if (!heir) heir = t.owned.front();
         if (Tab* h = heir ? find_tab(m, heir) : nullptr) {
             h->layout = t.layout;
-            if (leaf_index(h->layout, tid) >= 0) remove_leaf(h->layout, tid);
-            if (h->layout.empty() && !t.layout.empty() && leaf_index(t.layout, heir) < 0) h->layout = {FrameNode{heir}};
-            h->focus = t.focus == tid ? heir : t.focus;
+            h->next_frame = t.next_frame;
+            std::uint32_t focus = t.focus_frame;
+            for (;;) {  // (every frame that showed the ended shell)
+                std::uint32_t f = 0;
+                for (const auto& n : h->layout)
+                    if (n.buffer == tid) f = n.frame;
+                if (!f) break;
+                remove_leaf(h->layout, f);
+            }
+            if (h->layout.empty() && !t.layout.empty() && frames_showing(t, heir) == 0) h->layout = {FrameNode{heir}};
+            ensure_frame_ids(*h);
+            if (leaf_index(h->layout, focus) < 0) {
+                focus = 0;
+                for (const auto& n : h->layout)
+                    if (n.buffer == heir && !focus) focus = n.frame;
+            }
+            h->focus_frame = focus;
             h->area = t.area;
             h->zoom = t.zoom;
             h->split_of = {};
@@ -1567,7 +1658,7 @@ void drop_frames(Model& m, Tab& root, Fx& fx) {
             for (const TabId g : b->guests)
                 if (Tab* gb = find_tab(m, g)) drop_host(*gb, *b);
             m.tabs.erase(p);
-            for (auto& [_, c] : m.clients) c.frame_rows.erase(p), c.shown.erase(p.v);
+            for (auto& [_, c] : m.clients) c.shown.erase(p.v);
         }
     for (auto& [_, c] : m.clients)
         if (c.tab == root.id) c.drag_node = -1;
@@ -1856,7 +1947,12 @@ struct OnClient {
     /// leaf: the buffer it shows), ready to be split.
     std::vector<FrameNode>& frames(Tab& root) {
         if (root.layout.empty()) root.layout = {FrameNode{root.id}};
-        if (!root.focus || leaf_index(root.layout, root.focus) < 0) root.focus = frames_of(root).front();
+        ensure_frame_ids(root);
+        if (leaf_index(root.layout, root.focus_frame) < 0) {
+            std::vector<std::uint32_t> ids;
+            leaf_ids(root.layout, 0, ids);
+            root.focus_frame = ids.front();
+        }
         return root.layout;
     }
 
@@ -1870,11 +1966,11 @@ struct OnClient {
         m.dirty = m.layout_dirty = true;
     }
 
-    /// A shell that may be shown in `root`: alive, one of its window's, and
-    /// not in it already (a shell appears at most once in a tab).
+    /// A shell that may be shown in `root`: alive, one of its window's (it
+    /// may be in this tab already: one shell can be in several frames).
     Tab* showable(Tab& root, TabId b) {
         Tab* t = find_tab(m, b);
-        if (!t || t->window != root.window || shows_buffer(root, b)) return nullptr;
+        if (!t || t->window != root.window) return nullptr;
         return t;
     }
 
@@ -1899,13 +1995,13 @@ struct OnClient {
         // what the new frame shows: an existing buffer (⌃B b, then | or -),
         // else a new shell, in the focused frame's folder
         Tab* shown = sp.buffer ? showable(*root, TabId{sp.buffer}) : nullptr;
-        if (sp.buffer && !shown) return fx.notice(c, proto::Level::info, "", "that shell is in this tab already");
+        if (sp.buffer && !shown) return fx.notice(c, proto::Level::info, "", "that shell isn't one of this window's");
         if (!is_split(*root)) {
             each_viewer(m, root->id, [&](Client& o) { leaving_inline(m, o, *root); });  // (before it reflows into a frame)
             root->area = c.size;
         }
         auto& L = frames(*root);
-        const int li = leaf_index(L, f->id);
+        const int li = leaf_index(L, root->focus_frame);
         if (li < 0) return;
         if (!shown) {
             Tab& p = create_tab(m, *w, f->size, tab_cwd(*f), sp.command, c, now, fx, false);
@@ -1915,9 +2011,11 @@ struct OnClient {
         }
         const FrameNode old = L[static_cast<std::size_t>(li)];
         L.push_back(old);
-        L.push_back(FrameNode{shown->id});
+        FrameNode leaf{shown->id};
+        leaf.frame = root->next_frame++;
+        L.push_back(leaf);
         L[static_cast<std::size_t>(li)] = FrameNode{{}, !sp.down, 50, static_cast<int>(L.size()) - 2, static_cast<int>(L.size()) - 1};
-        root->focus = shown->id;
+        root->focus_frame = leaf.frame;
         root->zoom = false;
         frames_changed(*root);
     }
@@ -1934,10 +2032,9 @@ struct OnClient {
             root.area = u && u->tab == root.id ? u->size : tab_size(m, root);
         }
         auto& L = frames(root);
-        const int li = leaf_index(L, root.focus);
+        const int li = leaf_index(L, root.focus_frame);
         if (li < 0) return;
         L[static_cast<std::size_t>(li)].buffer = b.id;
-        root.focus = b.id;
         for (auto& [_, o] : m.clients)
             if (o.tab == root.id) o.why = "showing " + label_of(b);
         frames_changed(root);
@@ -1957,7 +2054,7 @@ struct OnClient {
             const std::size_t n = order.size(), from = at == order.end() ? 0 : static_cast<std::size_t>(at - order.begin());
             for (std::size_t k = 1; k < n && !b; ++k) {
                 const std::size_t i = sb.step > 0 ? (from + k) % n : (from + n - k) % n;
-                b = showable(*root, order[i]);
+                if (order[i] != here) b = showable(*root, order[i]);
             }
             if (!b) return fx.notice(c, proto::Level::info, "", "no other shell to show (⌃B c: a new tab)");
         } else {
@@ -1974,11 +2071,11 @@ struct OnClient {
         Tab* root = current();
         if (!root) return;
         Tab* b = focused(m, *root);
-        if (is_split(*root)) return drop_frame(m, *root, b->id, fx);
+        if (is_split(*root)) return drop_frame(m, *root, root->focus_frame, fx);
         Tab* next = nullptr;
         for (const TabId id : window_shells(*root)) {
             Tab* s = showable(*root, id);
-            if (!s || s == b) continue;
+            if (!s || s == b || shows_buffer(*root, id)) continue;
             if (views_of(m, *s) == 0) { next = s; break; }  // hidden: the one you'd want back
             if (!next) next = s;
         }
@@ -1991,12 +2088,12 @@ struct OnClient {
         if (!root || !is_split(*root)) return;
         root->zoom = false;
         const Laid l = lay(*root);
-        const FrameRect* f = rect_of(l, root->focus);
+        const FrameRect* f = rect_of(l, root->focus_frame);
         if (!f) return;
         const FrameRect* best = nullptr;
         int best_d = 1 << 30;
         for (const auto& r : l.frames) {
-            if (r.buffer == f->buffer) continue;
+            if (r.frame == f->frame) continue;
             const bool rows_meet = r.y < f->y + f->h && f->y < r.y + r.h, cols_meet = r.x < f->x + f->w && f->x < r.x + r.w;
             int d = -1;
             if (fp.dir == 0 && rows_meet && r.x + r.w <= f->x) d = f->x - (r.x + r.w);
@@ -2005,7 +2102,7 @@ struct OnClient {
             if (fp.dir == 3 && cols_meet && r.y >= f->y + f->h) d = r.y - (f->y + f->h);
             if (d >= 0 && d < best_d) best_d = d, best = &r;
         }
-        if (best) root->focus = best->buffer;
+        if (best) root->focus_frame = best->frame;
         apply_layout(m, *root, fx);
         repaint(m, *root, fx);
         m.dirty = true;
@@ -2018,7 +2115,7 @@ struct OnClient {
         if (!root) return;
         if (!is_split(*root)) return close_tab(m, *root, "was closed", fx);
         Tab* b = focused(m, *root);
-        if (views_of(m, *b) > 1) return drop_frame(m, *root, b->id, fx);  // shown elsewhere: it runs on there
+        if (views_of(m, *b) > 1) return drop_frame(m, *root, root->focus_frame, fx);  // shown elsewhere: it runs on there
         fx.cmds.emplace_back(Hangup{b->id});
         end_tab(m, b->id, "was closed", fx);
     }
@@ -2036,7 +2133,7 @@ struct OnClient {
                 parent[static_cast<std::size_t>(L[static_cast<std::size_t>(i)].b)] = i;
             }
         const bool across = rp.dir <= 1;
-        for (int n = leaf_index(L, root->focus); n >= 0;) {
+        for (int n = leaf_index(L, root->focus_frame); n >= 0;) {
             const int up = parent[static_cast<std::size_t>(n)];
             if (up < 0) return;
             FrameNode& nd = L[static_cast<std::size_t>(up)];
@@ -2118,8 +2215,9 @@ struct OnClient {
         // client selects there, inside this pane (it gets the keys too)
         const bool left_press = press && (pm.b & 3) == 0;
         const bool selects = left_press && (p->term->screen.mouse_mode() == toe::term::Screen::MouseMode::off || (pm.b & 4));
-        if (press && r->buffer != root->focus) {  // a click on another pane: it gets the keys
-            root->focus = r->buffer;
+        if (press && r->frame != root->focus_frame) {  // a click on another pane: it gets the keys (and sizes its shell)
+            root->focus_frame = r->frame;
+            apply_layout(m, *root, fx);
             repaint(m, *root, fx);
             m.dirty = true;
             if (selects) fx.send(c, proto::FrameSelect{r->x, r->y, r->w, r->h, pm.seq});
@@ -2129,17 +2227,21 @@ struct OnClient {
             fx.send(c, proto::FrameSelect{r->x, r->y, r->w, r->h, pm.seq});
             return;
         }
-        toe::MouseBuf mb;
-        const auto enc = toe::encode_mouse({pm.b, x0 - r->x + 1, y0 - r->y + 1, pm.release}, p->term->screen.mouse_context(), mb);
-        std::string bytes(enc.data(), enc.size());
-        if (bytes.empty() && wheel && p->term->screen.on_alt_screen()) bytes = term::wheel_keys(*p->term, pm.b & 1);  // less, man
+        std::string bytes;
+        if (root->zoom || r->frame == sizing_frame(*root, r->buffer)) {  // (a cropped view of it: the program isn't told)
+            toe::MouseBuf mb;
+            const auto enc = toe::encode_mouse({pm.b, x0 - r->x + 1, y0 - r->y + 1, pm.release}, p->term->screen.mouse_context(), mb);
+            bytes.assign(enc.data(), enc.size());
+            if (bytes.empty() && wheel && p->term->screen.on_alt_screen()) bytes = term::wheel_keys(*p->term, pm.b & 1);  // less, man
+        }
         if (!bytes.empty()) {
             fx.cmds.emplace_back(ToPty{p->id, std::move(bytes)});
             return;
         }
         if (wheel) {  // a shell: scroll this pane's history (it takes the focus)
-            if (root->focus != r->buffer) {
-                root->focus = r->buffer;
+            if (root->focus_frame != r->frame) {
+                root->focus_frame = r->frame;
+                apply_layout(m, *root, fx);
                 repaint(m, *root, fx);
             }
             fx.send(c, proto::Wheel{(pm.b & 1) ? -3 : 3});
@@ -2272,7 +2374,7 @@ Cmd Server::update(Model& m, PtyData d) {
     root->active_ms = d.now_ms;
     // watched: some terminal shows it -- through its home, or a frame elsewhere
     bool watched = false;
-    each_host(m, *t, [&](Tab& h) { watched = watched || (viewers_of(m, h.id) > 0 && (is_split(h) ? leaf_index(h.layout, t->id) >= 0 : shown_of(m, h) == t)); });
+    each_host(m, *t, [&](Tab& h) { watched = watched || (viewers_of(m, h.id) > 0 && (is_split(h) ? shows_buffer(h, t->id) : shown_of(m, h) == t)); });
     if (!watched && d.now_ms - root->left_ms > 1000) root->unseen_ms = d.now_ms;
     // a zero inside this tab (over ssh, say) says hello and goodbye
     if (d.bytes.find("\x1b]7777;zero;") != std::string::npos) {
@@ -2334,7 +2436,7 @@ Cmd Server::update(Model& m, PtyData d) {
     // themselves, straight through, as if it were that tab's own.
     each_host(m, *t, [&](Tab& h) {
         if (is_split(h)) {
-            if (leaf_index(h.layout, t->id) < 0) return;  // (its home doesn't show it now: put away)
+            if (!shows_buffer(h, t->id)) return;  // (its home doesn't show it now: put away)
             each_viewer(m, h.id, [&](Client& c) {
                 if (!c.synced) c.dirty = true;
                 else fx.output(c, frame_update(m, h, *t, c));
@@ -2644,12 +2746,17 @@ handoff::State Server::handoff(const Model& m) {
             t.area = x.area;
             // the focused frame: its place among the tab's frames (it may show any buffer)
             if (!x.split_of && !x.layout.empty()) {
-                const auto f = frames_of(x);
-                if (const auto at = std::ranges::find(f, x.focus); at != f.end()) t.focus_leaf = static_cast<std::int32_t>(at - f.begin());
+                std::vector<std::uint32_t> f;
+                leaf_ids(x.layout, 0, f);
+                if (const auto at = std::ranges::find(f, x.focus_frame); at != f.end()) t.focus_leaf = static_cast<std::int32_t>(at - f.begin());
             }
+            const auto focus_shows = [&](const Tab& root, TabId b) {
+                const int li = leaf_index(root.layout, root.focus_frame);
+                return li >= 0 && root.layout[static_cast<std::size_t>(li)].buffer == b;
+            };
             if (x.split_of) {
-                if (const Tab* root = find_tab(const_cast<Model&>(m), x.split_of); root && root->focus == x.id) t.focused = 1;
-            } else if (is_split(x) && x.focus == x.id) {
+                if (const Tab* root = find_tab(const_cast<Model&>(m), x.split_of); root && focus_shows(*root, x.id)) t.focused = 1;
+            } else if (is_split(x) && focus_shows(x, x.id)) {
                 t.focused = 1;
             }
         }
@@ -2737,13 +2844,21 @@ std::pair<Server::Model, Server::Cmd> Server::adopt(const handoff::State& h, std
             t->zoom = c.zoom && is_split(*t);
             if (c.area.cols >= 2 && c.area.rows >= 2) t->area = c.area;
         }
+        const auto focus_on = [](Tab& root, TabId b) {
+            ensure_frame_ids(root);
+            for (const auto& n : root.layout)
+                if (n.buffer == b) return void(root.focus_frame = n.frame);
+        };
         if (c.focus_leaf >= 0 && !t->split_of && !t->layout.empty()) {
-            if (const auto f = frames_of(*t); static_cast<std::size_t>(c.focus_leaf) < f.size()) t->focus = f[static_cast<std::size_t>(c.focus_leaf)];
+            ensure_frame_ids(*t);
+            std::vector<std::uint32_t> f;
+            leaf_ids(t->layout, 0, f);
+            if (static_cast<std::size_t>(c.focus_leaf) < f.size()) t->focus_frame = f[static_cast<std::size_t>(c.focus_leaf)];
         } else if (c.focused) {
             if (t->split_of) {
-                if (Tab* root = find_tab(m, t->split_of)) root->focus = t->id;
+                if (Tab* root = find_tab(m, t->split_of)) focus_on(*root, t->id);
             } else if (is_split(*t)) {
-                t->focus = t->id;
+                focus_on(*t, t->id);
             }
         }
     }
@@ -2928,7 +3043,7 @@ std::pair<Server::Model, Server::Cmd> Server::from_saved(const proto::Saved& st,
     }
     // Each tab's frames, every window there now: "#k" a buffer of its window,
     // "@w.k" one of window w's. A layout that names something it can't
-    // show (a damaged file, a buffer twice) is dropped: the tab shows its own.
+    // show (a damaged file) is dropped: the tab shows its own.
     for (std::size_t wk = 0, wi = 0; wk < st.windows.size(); ++wk) {
         const auto& sw = st.windows[wk];
         if (sw.tabs.empty()) continue;
@@ -2972,14 +3087,14 @@ std::pair<Server::Model, Server::Cmd> Server::from_saved(const proto::Saved& st,
             };
             parse(parse);
             std::vector<TabId> leaves = ok ? frames_of(*root) : std::vector<TabId>{};
-            std::ranges::sort(leaves);
-            ok = ok && !leaves.empty() && std::ranges::adjacent_find(leaves) == leaves.end();
+            ok = ok && !leaves.empty();  // (a shell may be in several frames)
             for (const TabId p : leaves) ok = ok && find_tab(m, p);
             if (!ok) {
                 root->layout.clear();
                 continue;
             }
-            root->focus = frames_of(*root).front();
+            ensure_frame_ids(*root);
+            root->focus_frame = 0;  // (normalize: the first)
             root->area = {};  // laid out when a terminal shows it
             normalize(m, *root);
         }

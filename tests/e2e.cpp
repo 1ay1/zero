@@ -2401,6 +2401,40 @@ int main() {
     }
 
     {
+        section("one shell, two frames: ⌃B b then ⌃V on the shell that's here shows it twice, live in both; ⌃B x closes one view, the shell runs on");
+        Term p({zero_bin(), "open", "twice"}, 100, 30);
+        EXPECT(p.wait_text("$"), "no prompt");
+        p.type("echo MARK-$((30+1))\r");
+        EXPECT(p.until([&] { return p.screen_has("MARK-31"); }), "the shell doesn't type");
+        p.drain(300);
+        p.type(kPrefix);
+        p.type("b");
+        EXPECT(p.until([&] { return p.screen_has("◫"); }), "⌃B b didn't open the picker");
+        p.drain(200);
+        p.type("\x1b[A");  // up: wraps to the last row -- the shell that's here
+        p.drain(200);
+        p.type("\x16");  // ⌃V: below, the same shell
+        EXPECT(p.until([&] { return p.on_alt() && p.bar().find("⊞2") != std::string::npos; }), "⌃V on the shell that's here didn't show it twice: '%s'", p.bar().c_str());
+        p.drain(300);
+        p.type("echo SAME-$((6*7))\r");
+        const auto times = [&](std::string_view s) {
+            const std::string all = p.screen_text();
+            int n = 0;
+            for (std::size_t at = all.find(s); at != std::string::npos; at = all.find(s, at + 1)) ++n;
+            return n;
+        };
+        EXPECT(p.until([&] { return times("SAME-42") >= 2; }), "one shell in two frames: its output isn't in both");  // (side by side: both on one row)
+        p.drain(300);
+        p.type(kPrefix);
+        p.type("x");  // one view goes; the shell is still in the other
+        EXPECT(p.until([&] { return !p.on_alt() && p.bar().find("⊞") == std::string::npos; }), "⌃B x didn't go back inline");
+        p.drain(300);
+        p.type("echo AFTER-$((6*8))\r");
+        EXPECT(p.until([&] { return p.screen_has("AFTER-48"); }), "closing one view ended the shell");
+        run_zero({"close", "twice"});
+    }
+
+    {
         section("zero inside zero (over ssh): the prefix goes to the inner one, twice is the outer's");
         Term o({zero_bin(), "open", "outer"});
         EXPECT(o.wait_text("$"), "no prompt");

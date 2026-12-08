@@ -99,20 +99,24 @@ using sample_fg   = maya::pure_fx<SampleFg, "sample_fg">;
 /// layout. A tab of one frame shows its own buffer (no layout), or -- a
 /// layout of one leaf -- another. Any frame may show any buffer: its tab's
 /// own, one of its tab's that's put away, or another tab's (any window's),
-/// shown live in both places at once. A buffer appears at most once in a
-/// tab. The layout is a tree of splits, stored flat, root at 0.
+/// shown live in both places at once -- even in several frames of one tab
+/// (the focused one sizes it; the others show it cropped). Each frame has
+/// its own id (`frame`, unique in its tab while the tab lives). The layout
+/// is a tree of splits, stored flat, root at 0.
 struct FrameNode {
     TabId buffer{};      // a leaf (a frame): the buffer it shows
     bool across = false; // a split: side by side (else one above the other)
     int pct = 50;        // the first child's share
     int a = -1, b = -1;  // children
+    std::uint32_t frame = 0;  // a leaf: its id in the tab (runtime only: never saved)
 };
 
 struct Tab {
     TabId id;
     TabId split_of{};                // a buffer owned by that tab (not listed in the window); shown in its frames or put away
     std::vector<FrameNode> layout;   // its frames (empty: one frame, showing its own buffer)
-    TabId focus{};                   // the frame keys go to (by the buffer it shows)
+    std::uint32_t focus_frame = 0;   // the frame keys go to (its FrameNode::frame)
+    std::uint32_t next_frame = 1;    // the next frame id
     bool zoom = false;               // the focused frame fills the tab
     proto::Size area{};              // its frames' space (when it has a layout)
     std::vector<TabId> owned;        // a home tab: the buffers it owns besides its own (split_of == this)
@@ -176,7 +180,7 @@ struct Client {
     bool dirty = false;          // a mirror client owes a repaint
     bool watching = false;       // its panel is open: listings carry live screen previews...
     std::uint32_t watch_window = 0;  // ...of this window's tabs (0: its own)
-    std::map<TabId, std::vector<std::uint64_t>> frame_rows;  // split tab: pane rows already on its terminal
+    std::map<std::uint32_t, std::vector<std::uint64_t>> frame_rows;  // split tab: each frame's rows already on its terminal (by frame id)
     int drag_node = -1;          // dragging a pane border (a layout node)
     std::int64_t press_ms = 0;   // the last press on a split tab: when and where (double clicks)
     int press_x = -1, press_y = -1;

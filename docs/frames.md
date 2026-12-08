@@ -49,7 +49,7 @@ For example:
 - **Watch your tests from your editor's tab.** The tests run in tab 2. In tab 1, press <kbd>⌃B</kbd> <kbd>b</kbd>, pick the tests and press <kbd>⌃V</kbd>. They're live beside your editor, and still in tab 2.
 - **Glance at a shell without splitting.** <kbd>⌃B</kbd> <kbd>b</kbd> and then <kbd>↵</kbd> swaps what this frame shows. You stay inline, and <kbd>⌃B</kbd> <kbd>[</kbd> takes you back.
 
-A shell is shown at most once per tab. Frames show only their own window's shells; another window's shells stay there.
+A shell can be in several frames at once, even in one tab: the frame you type in sizes it, the others show it cropped. Frames show only their own window's shells; another window's shells stay there.
 
 ## Hide a shell
 

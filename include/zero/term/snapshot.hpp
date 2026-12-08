@@ -123,9 +123,10 @@ struct TranscriptCache {
 /// Paint the model's screen into the rectangle at (x, y), w x h cells
 /// (0-based), clipped to it, never touching a cell outside (ECH, not EL).
 /// `seen`: per-row versions already on the terminal; rows that haven't
-/// changed are skipped, and it's updated (null: paint every row).
+/// changed are skipped, and it's updated (null: paint every row). `top`:
+/// the first screen row shown (a frame shorter than the screen: cropped).
 [[nodiscard]] std::string paint_region(const toe::term::Model& m, int x, int y, int w, int h,
-                                       std::vector<std::uint64_t>* seen = nullptr);
+                                       std::vector<std::uint64_t>* seen = nullptr, int top = 0);
 /// The model's modes (keys, paste, mouse, cursor shape, title) and its
 /// cursor, placed at (x, y) + its position: what the focused pane needs.
 [[nodiscard]] std::string frame_focus(const toe::term::Model& m, int x, int y, std::string_view title_prefix);

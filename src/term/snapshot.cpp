@@ -268,23 +268,26 @@ std::string render_viewport(const toe::term::Model& m, proto::Size size) {
     return out;
 }
 
-std::string paint_region(const toe::term::Model& m, int x, int y, int w, int h, std::vector<std::uint64_t>* seen) {
+std::string paint_region(const toe::term::Model& m, int x, int y, int w, int h, std::vector<std::uint64_t>* seen, int top) {
     const Screen& s = m.screen;
     std::string out;
     if (w <= 0 || h <= 0) return out;
+    top = std::max(top, 0);
     if (!seen) {
-        toe::term::paint_rows(out, s, 0, h - 1, y, x, w);
+        toe::term::paint_rows(out, s, top, top + h - 1, y - top, x, w);
         return out;
     }
-    // only the rows the terminal doesn't have yet
-    seen->resize(static_cast<std::size_t>(h), 0);
-    for (int r = 0; r < h; ++r) {
+    // only the rows the terminal doesn't have yet (a new offset: all of them)
+    if (seen->size() != static_cast<std::size_t>(h) + 1 || seen->back() != static_cast<std::uint64_t>(top)) seen->assign(static_cast<std::size_t>(h) + 1, 0);
+    seen->back() = static_cast<std::uint64_t>(top);
+    for (int i = 0; i < h; ++i) {
+        const int r = top + i;
         if (r < s.size().rows) {
             const std::uint64_t v = s.row_version(r);
-            if (v != 0 && (*seen)[static_cast<std::size_t>(r)] == v) continue;  // already there
-            (*seen)[static_cast<std::size_t>(r)] = v;
+            if (v != 0 && (*seen)[static_cast<std::size_t>(i)] == v) continue;  // already there
+            (*seen)[static_cast<std::size_t>(i)] = v;
         }
-        toe::term::paint_rows(out, s, r, r, y, x, w);
+        toe::term::paint_rows(out, s, r, r, y - top, x, w);
     }
     return out;
 }
