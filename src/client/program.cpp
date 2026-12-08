@@ -456,6 +456,9 @@ void change_setting(Model& m, Opt o, int i, Fx& fx) {
 /// attach, or switch to another -- so you see where you landed.
 constexpr std::int64_t kChipShineMs = 650;
 constexpr std::int64_t kMenuWordMs = 8000;  // how long the bar says "⌃B menu" after a window opens
+/// Focus takes a shared tab's size only once it stays this long (alt-tabbing
+/// past a terminal doesn't reflow the tab in every one); a key takes it at once.
+constexpr std::int64_t kFocusStaysMs = 600;
 constexpr auto kChipFrame = std::chrono::milliseconds(33);
 std::int64_t steady_ms();
 
@@ -3364,7 +3367,11 @@ void live_input(Model& m, std::string_view input, Fx& fx) {
             }
             // coming back to this terminal: it's the one in use (another
             // terminal on the window gave the tab its size; now this one does)
-            if (rest[2] == 'I' && !m.sizing.here && m.sizing.tab == m.tab) fx.send(proto::Typed{});
+            // -- once it stays: alt-tabbing past it shouldn't resize the tab
+            if (rest[2] == 'I' && !m.sizing.here && m.sizing.tab == m.tab)
+                fx.cmds.push_back(Cmd::after("focus-stays", std::chrono::milliseconds(kFocusStaysMs), FocusStayed{}));
+            else if (rest[2] == 'O')
+                fx.cmds.push_back(Cmd::cancel("focus-stays"));
             if (!m.outer.screen().report_focus(rest[2] == 'I').empty()) out.append(rest.substr(0, 3));
             i += 3;
             continue;
@@ -3754,6 +3761,12 @@ Cmd Client::update(Model& m, Tick) {
         draw_bar(m, fx);
         if (m.open) fx.out += "\x1b[?25l";
     }
+    return fx.done(m);
+}
+
+Cmd Client::update(Model& m, FocusStayed) {
+    Fx fx;
+    if (!m.sizing.here && m.sizing.tab == m.tab) fx.send(proto::Typed{});
     return fx.done(m);
 }
 

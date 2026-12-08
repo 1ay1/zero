@@ -2959,7 +2959,12 @@ int main() {
         // the small one mirrors the part with the cursor (the prompt), not the top
         big.type("seq 1 40; echo MIRROR-END\r");
         EXPECT(small.until([&] { return small.screen_has("MIRROR-END"); }), "the smaller terminal doesn't show where the cursor is");
-        // coming back to the small one (focus) takes the size back
+        // coming back to the small one (focus) takes the size back -- once it stays:
+        // alt-tabbing past it (focus in, out at once) leaves the tab alone
+        small.type("\x1b[I");
+        small.type("\x1b[O");
+        small.drain(900);
+        EXPECT(small.bar().find("↕ 100×29") != std::string::npos, "a passing focus took the size: '%s'", small.bar().c_str());
         small.type("\x1b[I");
         EXPECT(small.until([&] { return small.bar().find("↕ ") == std::string::npos; }), "focus didn't take the size back: '%s'", small.bar().c_str());
         small.type("clear; stty size\r");
