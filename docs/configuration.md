@@ -74,6 +74,8 @@ A file that doesn't parse at all keeps the last good settings and says which lin
 
 ## Themes
 
+![⌃B o opens settings; the theme opens a gallery, and zero wears each theme as the selection passes it; tokyo filters, ↵ keeps one](../site/demos/themes.gif)
+
 zero's own theme is Catppuccin Mocha. There are 615 more: Gruvbox, Nord, Dracula, Tokyo Night, Rosé Pine, Solarized, every Catppuccin, light ones too.
 
 Settings → Theme, <kbd>↵</kbd> opens the gallery. Type to filter. As you move through it, zero wears each theme, and a specimen shows a shell session in that scheme's colours. <kbd>↵</kbd> keeps it, <kbd>esc</kbd> puts yours back.

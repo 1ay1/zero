@@ -81,6 +81,9 @@ def split_row(line):
     return cells
 
 LIST_RE = re.compile(r"^(\s*)([-*]|\d+\.)\s+(.*)$")
+# a line that is only a recording's GIF: ![caption](../site/demos/name.gif)
+CAST_LINE = re.compile(r"^!\[(.*)\]\((?:\.\./)?site/demos/([\w-]+)\.gif\)$")
+SITE_BASE = ["/"]  # (set by main: where the site lives)
 
 def render(md, link):
     """Markdown -> (html, headings[(level, id, text)])."""
@@ -91,6 +94,12 @@ def render(md, link):
     buf = []
     while i < len(lines):
         line = lines[i]
+        cast = CAST_LINE.match(line.strip())
+        if cast and os.path.exists(os.path.join(SITE, "casts", cast.group(2) + ".cast")):
+            # a recording: the GIF on GitHub, the live player here
+            para(buf); buf = []
+            out.append(cast_figure(SITE_BASE[0], [(cast.group(2), cast.group(1).replace("\\]", "]"))]))
+            i += 1; continue
         if line.startswith("```"):
             para(buf); buf = []
             lang = line[3:].strip()
@@ -231,10 +240,14 @@ def demos(base):
     tools/zero_cast, laid out as text by assets/player.js. A picker above it."""
     have = [(n, c) for n, c in DEMOS if os.path.exists(os.path.join(SITE, "casts", n + ".cast"))]
     if not have: return ""
+    return cast_figure(base, have, "home-demo ")
+
+def cast_figure(base, have, cls=""):
+    """The player for recordings [(name, caption)]: a picker when there are several."""
     data = html.escape(json.dumps([{"name": n, "src": f"{base}casts/{n}.cast.gz", "caption": c} for n, c in have]), quote=True)
     picks = "".join(f'<button type="button">{n}</button>' for n, _ in have) if len(have) > 1 else ""
     pick_row = f'<div class="demo-pick" role="tablist" aria-label="Demos">{picks}</div>' if picks else ""
-    return (f'<figure class="home-demo demo" data-casts="{data}">'
+    return (f'<figure class="{cls}demo" data-casts="{data}">'
             f'{pick_row}'
             f'<div class="replay"><div class="replay-screen"></div><kbd class="keycap"></kbd></div>'
             f'<div class="scrub" aria-hidden="true"><i></i></div>'
@@ -290,6 +303,8 @@ def doc_page(base, page, pages, link):
     body = (f'<div class="docs"><aside class="sidebar"><button class="menu-toggle" aria-label="Pages">☰ pages</button><nav>{nav}</nav></aside>'
             f'<article class="prose">{content}{pn}{edit}</article>'
             f'<aside class="toc">{"<h4>On this page</h4>" + toc if toc else ""}</aside></div>')
+    if 'class="demo"' in content:  # a recording on the page: the player
+        body += f'\n<script src="{base}assets/player.js?v={asset_hash("player.js")}" defer></script>'
     return layout(base, page["title"] + " · zero", page["description"], body, "docs")
 
 def search_index(pages, base):
@@ -341,6 +356,7 @@ def main():
     ap.add_argument("--base", default="/zero/")
     a = ap.parse_args()
     base = a.base if a.base.endswith("/") else a.base + "/"
+    SITE_BASE[0] = base
     shutil.rmtree(a.out, ignore_errors=True)
     os.makedirs(a.out)
     shutil.copytree(os.path.join(SITE, "assets"), os.path.join(a.out, "assets"))

@@ -1,0 +1,35 @@
+# ⌃B /: find anything -- a window, a tab, an action or a setting.
+sh mkdir -p ~/.local/bin && cd ~/.local/bin && printf '#!/bin/sh\nfor i in $(seq 1 999); do printf "\\033[32m✓\\033[0m test %%d of 999\\n" $i; sleep 0.3; done\n' > tests && printf '#!/bin/sh\nfor i in $(seq 1 999); do echo "$(date +%%T) GET /api 200"; sleep 0.6; done\n' > serve && printf '#!/bin/sh\nfor i in $(seq 1 ${1:-9}); do if [ $((i %% 17)) = 0 ]; then printf "\\033[33mwarning:\\033[0m unused variable x%%d\\n" $i; else echo "[$i/${1:-9}] compiling mod$i.cpp"; fi; sleep ${2:-0.3}; done\n' > build && chmod +x tests serve build
+size 100 20
+sh mkdir -p src/app src/api
+sh cd src/api && zero new -d api -- bash -lc 'PATH=$HOME/.local/bin:$PATH serve'
+dir src/app
+wait 400
+run zero open work
+wait 700
+prefix c
+wait 400
+run cd ~/src/api && echo the api folder
+wait 600
+prefix /
+wait 900
+say api
+wait 1400
+key bs
+key bs
+key bs
+wait 300
+say split
+wait 1300
+key bs
+key bs
+key bs
+key bs
+key bs
+wait 300
+say theme
+wait 1600
+key esc
+wait 300
+key esc
+wait 700

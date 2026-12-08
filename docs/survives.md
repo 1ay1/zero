@@ -23,6 +23,8 @@ order: 85
 
 ## Detach and closing the terminal
 
+![⌃B d leaves the tests running; zero list shows the window waiting; zero comes back to it, further along](../site/demos/survive.gif)
+
 The server owns your shells, not the terminal. Detach or close the terminal and everything keeps running. `zero` brings you back.
 
 ## Crash, kill -9, reboot

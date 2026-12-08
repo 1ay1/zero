@@ -21,10 +21,14 @@ That's all of it. The rest of this page is keys.
 
 ## Split
 
+![⌃B | and ⌃B - split a tab into frames and it takes the window; ⌃B z zooms one; ⌃B x closes frames until one is left, inline again](../site/demos/split.gif)
+
 - <kbd>⌃B</kbd> <kbd>|</kbd> (or <kbd>%</kbd>): a new frame to the right, with a new shell in this folder
 - <kbd>⌃B</kbd> <kbd>-</kbd> (or <kbd>"</kbd>): a new frame below
 
 ## Show another shell
+
+![Three tabs: tests, a server and a shell. In tab 3, ⌃B b and ↵ show the tests in its frame; ⌃B \] steps to the next shell; ⌃B b and ⌃V show the server beside it](../site/demos/shells.gif)
 
 <kbd>⌃B</kbd> <kbd>b</kbd> lists the window's shells, the busiest first. Type to filter by name, folder or program. Then:
 

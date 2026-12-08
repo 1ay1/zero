@@ -2307,6 +2307,7 @@ int main() {
         EXPECT(p.until([&] { return p.screen_has("ONE-42"); }), "⌃B ] didn't show tab 1's buffer");
         p.drain(300);
         EXPECT(!p.on_alt(), "one frame showing another buffer should stay inline");
+        EXPECT(!p.screen_has("another terminal"), "⌃B ]: one terminal, yet the bar says another one has the tab's size");
         EXPECT(p.count_rows("│") == 0, "a frame border on the inline screen");
         p.type("for i in $(seq 1 60); do echo SHOWN-$i; done\r");  // typed into tab 1's shell, through tab 2
         EXPECT(p.until([&] { return p.screen_has("SHOWN-60"); }), "typing didn't reach the buffer shown");

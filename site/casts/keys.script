@@ -1,0 +1,17 @@
+# The prefix: ⌃B alone turns the bar into the keys, as chips; ⌃B ? shows
+# every key at once.
+sh mkdir -p ~/.local/bin && cd ~/.local/bin && printf '#!/bin/sh\nfor i in $(seq 1 999); do printf "\\033[32m✓\\033[0m test %%d of 999\\n" $i; sleep 0.3; done\n' > tests && printf '#!/bin/sh\nfor i in $(seq 1 999); do echo "$(date +%%T) GET /api 200"; sleep 0.6; done\n' > serve && printf '#!/bin/sh\nfor i in $(seq 1 ${1:-9}); do if [ $((i %% 17)) = 0 ]; then printf "\\033[33mwarning:\\033[0m unused variable x%%d\\n" $i; else echo "[$i/${1:-9}] compiling mod$i.cpp"; fi; sleep ${2:-0.3}; done\n' > build && chmod +x tests serve build
+size 100 26
+sh mkdir -p src/app
+dir src/app
+wait 400
+run zero
+wait 800
+key ^b
+wait 2400
+key esc
+wait 500
+prefix ?
+wait 4600
+key esc
+wait 800

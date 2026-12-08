@@ -1274,6 +1274,7 @@ void drop_frame(Model& m, Tab& t, TabId b, Fx& fx) {
     for (auto& [_, c] : m.clients)
         if (c.tab == t.id) c.frame_rows.erase(b);
     if (t.layout.size() == 1) {
+        t.area = tab_size(m, t);  // (the size it had: its own shell takes it)
         t.layout.clear();  // its one frame showed another buffer: back to its own
     } else {
         remove_leaf(t.layout, b);
@@ -1925,8 +1926,13 @@ struct OnClient {
     /// on: its tab's own buffer put away in the tab (⌃B b, ⌃B [ ] bring it
     /// back), another tab's back in its home.
     void show_in_focused(Tab& root, Tab& b) {
-        if (!is_split(root))
+        if (!is_split(root)) {
             each_viewer(m, root.id, [&](Client& o) { leaving_inline(m, o, root); });  // (the inline screen moves on to another buffer)
+            // the space the shell now shown gets: the tab's, as it is now (the
+            // terminal in use's) -- `area` is only kept while split
+            const Client* u = in_use(m, root.window);
+            root.area = u && u->tab == root.id ? u->size : tab_size(m, root);
+        }
         auto& L = frames(root);
         const int li = leaf_index(L, root.focus);
         if (li < 0) return;

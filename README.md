@@ -58,6 +58,29 @@ zero ssh box    # the same, on another machine (zero installs itself there)
 
 A window has shells (what runs) and tabs (what you see). A tab holds one or more frames, and each frame shows one of the window's shells: one frame and it's inline, several and they're side by side. [Frames](https://1ay1.github.io/zero/docs/frames/) has the keys.
 
+## See each part
+
+Every one of these is a recording of the real zero; in the [docs](https://1ay1.github.io/zero/docs/) they play live, next to what they explain.
+
+<table>
+<tr>
+<td width="50%"><img src="site/demos/tabs.gif" alt="Ctrl+B c opens a tab under the prompt; Ctrl+B p and n move between them"><br><b>Tabs</b> under your prompt: <kbd>⌃B</kbd> <kbd>c</kbd>, <kbd>⌃B</kbd> <kbd>p</kbd> / <kbd>n</kbd>.</td>
+<td width="50%"><img src="site/demos/survive.gif" alt="Ctrl+B d leaves the tests running; zero comes back to them further along"><br><b>It survives.</b> <kbd>⌃B</kbd> <kbd>d</kbd>, then <code>zero</code>: further along.</td>
+</tr>
+<tr>
+<td width="50%"><img src="site/demos/split.gif" alt="Ctrl+B | and - split a tab into frames; Ctrl+B z zooms; Ctrl+B x closes frames back to inline"><br><b>Frames.</b> <kbd>⌃B</kbd> <kbd>|</kbd> <kbd>-</kbd> split, <kbd>z</kbd> zooms, <kbd>x</kbd> closes.</td>
+<td width="50%"><img src="site/demos/shells.gif" alt="Ctrl+B b shows another tab's shell in this frame, Ctrl+B ] steps through shells, Ctrl+V shows one beside"><br><b>Any shell, any frame.</b> <kbd>⌃B</kbd> <kbd>b</kbd>, <kbd>⌃B</kbd> <kbd>]</kbd>.</td>
+</tr>
+<tr>
+<td width="50%"><img src="site/demos/windows.gif" alt="Ctrl+B s: every window and tab, previewed live"><br><b>Every window</b>, previewed live: <kbd>⌃B</kbd> <kbd>s</kbd>.</td>
+<td width="50%"><img src="site/demos/find.gif" alt="Ctrl+B /: find a window, tab, action or setting by typing"><br><b>Find anything:</b> <kbd>⌃B</kbd> <kbd>/</kbd>.</td>
+</tr>
+<tr>
+<td width="50%"><img src="site/demos/history.gif" alt="Ctrl+B h searches the tab's history; n and N jump between matches"><br><b>Search history:</b> <kbd>⌃B</kbd> <kbd>h</kbd>, then <kbd>n</kbd> / <kbd>N</kbd>.</td>
+<td width="50%"><img src="site/demos/themes.gif" alt="Settings, then the theme gallery: each theme worn as the selection passes it"><br><b>616 themes</b>, worn as you browse: <kbd>⌃B</kbd> <kbd>o</kbd>.</td>
+</tr>
+</table>
+
 ## Fast
 
 Medians of interleaved runs on an idle machine ([method](https://1ay1.github.io/zero/docs/performance/); `python3 tools/bench.py 64 --runs=5` runs it on yours):

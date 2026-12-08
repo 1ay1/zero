@@ -60,9 +60,13 @@ Your own tab keeps its name the longest.
 
 ## Every key on one screen
 
+![⌃B alone turns the bar into the keys, as chips; ⌃B ? shows every key at once](../site/demos/keys.gif)
+
 <kbd>⌃B</kbd> <kbd>?</kbd> shows every key, grouped into tabs, frames and windows, and what the mouse does. Click any key on it to do that.
 
 ## The windows menu
+
+![⌃B s: every window and tab, each previewed live as you move; ↵ opens one](../site/demos/windows.gif)
 
 <kbd>⌃B</kbd> <kbd>s</kbd>, or click the ⚡ window name.
 
@@ -81,6 +85,8 @@ In the menu:
 - Machines you've `zero ssh`'d to are listed with their windows. See [ssh](ssh.md#remote-windows-in-the-menu).
 
 ## Find anything
+
+![⌃B /: type and it finds windows, tabs, actions and settings](../site/demos/find.gif)
 
 <kbd>⌃B</kbd> <kbd>/</kbd>, or <kbd>/</kbd> in the menu. Type to match windows, tabs (by name, program, folder or title), actions like "new tab" and every setting choice like "accent pink". <kbd>↵</kbd> does it. If nothing matches, <kbd>↵</kbd> opens a new window by that name.
 

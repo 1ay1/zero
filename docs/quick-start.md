@@ -19,11 +19,15 @@ The very first time, zero also opens its help screen: every key, and what the mo
 
 ## The prefix key
 
+![⌃B alone turns the bar into the keys you can press next, as chips; ⌃B ? shows every key at once](../site/demos/keys.gif)
+
 Press <kbd>⌃B</kbd> on its own. The bar turns into the keys you can press next, as chips you can click. Press a key or click a chip. Press <kbd>⌃B</kbd> twice to send it to the program.
 
 You never need to learn the keys: everything is on the bar and in the menu.
 
 ## Tabs
+
+![⌃B c opens a tab under your prompt; ⌃B p and ⌃B n move between them, each switch a dim line in your scrollback](../site/demos/tabs.gif)
 
 - <kbd>⌃B</kbd> <kbd>c</kbd>, or click **＋** on the bar: a new tab
 - <kbd>⌃B</kbd> <kbd>n</kbd> / <kbd>p</kbd>, or click a tab: switch
@@ -31,6 +35,8 @@ You never need to learn the keys: everything is on the bar and in the menu.
 - <kbd>⌃B</kbd> <kbd>x</kbd>, or hover a tab and click ✕: close it
 
 ## Leave and come back
+
+![⌃B d leaves the tests running; zero list shows the window waiting; zero comes back to it, further along](../site/demos/survive.gif)
 
 <kbd>⌃B</kbd> <kbd>d</kbd> detaches. So does closing the terminal. The window keeps running.
 
@@ -48,6 +54,8 @@ zero work     # in both terminals
 ```
 
 ## Split a tab
+
+![⌃B | and ⌃B - split a tab into frames and it takes the window; ⌃B z zooms one; ⌃B x closes frames until one is left, inline again](../site/demos/split.gif)
 
 - <kbd>⌃B</kbd> <kbd>|</kbd>: a frame to the right
 - <kbd>⌃B</kbd> <kbd>-</kbd>: a frame below
