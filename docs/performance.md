@@ -44,7 +44,7 @@ For big bursts of output, the limit is the server keeping its own copy of every 
 ## Why it's fast
 
 - **Output goes through as it is.** zero doesn't repaint your programs into a screen of its own. It passes their output on and draws its bar in between, so your terminal does the drawing, exactly as it would without zero.
-- **Keys skip the server.** For a tab with one pane, your keys go straight to the shell.
+- **Keys skip the server.** For a tab with one frame, your keys go straight to the shell.
 - **Scrolling copies nothing.** A line that scrolls into history isn't moved; zero just moves its marker of where the screen starts.
 - **A slow terminal can't flood zero.** When your terminal falls behind, zero stops reading that tab's output until it catches up, as a terminal itself would, so memory stays flat.
 

@@ -104,7 +104,7 @@ makes anyway: XTVERSION (`CSI > 0 q`), DECRQM 2029 and DECRQM 1006. Then:
 | **no SGR** (Linux console, old xterm) | full, classic encoding (zero decodes `CSI M`) | as above | as above |
 
 Passive is used only while zero has nothing of its own that needs the
-wheel: the menu, zoom, zero's history view, panes, fullscreen mode, and
+wheel: the menu, zoom, zero's history view, frames, fullscreen mode, and
 any program that asked for the mouse (vim, htop -- they want their wheel)
 switch to a full hold, and back to passive the moment they're gone.
 

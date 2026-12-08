@@ -111,10 +111,12 @@ never a fallback, and nothing in inline mode may get worse to serve it.
 - Windows and tabs **outlive the terminal**. Closing the terminal is the
   same as detaching: nothing stops.
 
-There are no sessions, panes-as-a-concept-you-must-learn, layouts, buffers,
-clients, servers or sockets in anything a user reads. (Panes exist — split a
-tab when you want two shells side by side — but they live *inside* a tab and
-never ask to be understood.) If a word isn't *window* or *tab*, a message
+There are no sessions, layouts, clients, servers or sockets in anything a
+user reads. (Frames exist -- split a tab when you want two shells side by
+side -- and a frame can show any tab's shell, a buffer, like Emacs. They live
+*inside* a tab, and never ask to be understood before they're wanted: a tab
+is one frame showing its own shell until you split it.) If a word isn't
+*window* or *tab* (or, once you've split, *frame* and *buffer*), a message
 must say what happened in those terms instead.
 
 ---
@@ -165,7 +167,7 @@ Inline passes the invisible test (§2). Program output goes straight to your
 terminal; its scrollback, search, selection, links, images, ligatures and
 reflow stay native. zero draws one line — the tab bar — never puts it in
 the scrollback, never clears anything, and only takes the whole window when
-you ask (zooming a preview, fullscreen mode, panes), giving it back exactly
+you ask (zooming a preview, fullscreen mode, frames side by side), giving it back exactly
 as it was.
 
 Out of the box, with no configuration, on every terminal: the bar is
@@ -247,7 +249,7 @@ back, each tab a fresh shell in its folder under its old output.
 
 - A screen inside your screen. Inline, zero never repaints your programs
   into a box of its own.
-- A tiling window manager. Panes exist; layouts as a hobby don't.
+- A tiling window manager. Frames exist; layouts as a hobby don't.
 - A scripting platform. Plain commands (`zero ls`, `zero new -d`, `zero
   close`) cover automation; there is no plugin API to learn.
 - A terminal emulator. zero runs in yours and leaves it in charge.

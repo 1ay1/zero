@@ -248,11 +248,12 @@ Canvas bar(const BarView& v, int width) {
             if (const auto p = what.find(" ("); p != what.npos) what.resize(p);
             if (what.ends_with(" you were in")) what.resize(what.size() - 12);
             if (what.ends_with(" this tab")) what.resize(what.size() - 9);
+            if (what.ends_with(" this frame")) what.resize(what.size() - 11);
             if (what.ends_with(" tab")) what.resize(what.size() - 4);
             if (what.ends_with(" the screen")) what.resize(what.size() - 11);
             if (what == "new") what = "new tab";
-            if (what == "redraw") continue;  // (rarely needed: keep the strip short)
-            if (v.split_only_hidden && (what == "zoom pane")) continue;  // (only when split)
+            if (what == "redraw" || what == "previous buffer") continue;  // (rarely needed / ] has a twin: keep the strip short)
+            if (v.split_only_hidden && (what == "zoom")) continue;  // (only when split)
             while (!what.empty() && what.back() == ' ') what.pop_back();
             const Target t{Hit::action, action};
             const int w = 3 + text_width(what) + 3;
@@ -815,7 +816,7 @@ Element keys_view(const PanelView& v, int inner_w, int rows) {
         {"a tab", "drag to reorder · middle-click to close · double-click to rename"},
         {"wheel", "your terminal's own scrollback · over the bar: switch tabs"},
         {"select", "drag, 2× a word, 3× a line: copied · shift+drag: your terminal's"},
-        {"panes", "click to type in one · 2× to zoom · drag a border to resize"},
+        {"frames", "click to type in one · 2× to zoom · drag a border to resize"},
         {"space", "in this menu: a tab at its real size, or a window's tabs as cards"},
     };
     if (const int room = rows - used - 2; room >= 1) {

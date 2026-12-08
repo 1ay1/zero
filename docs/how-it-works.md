@@ -40,7 +40,7 @@ Long lines stay one line, so your terminal can still reflow them when you resize
 
 ## Keys take one hop
 
-For a tab with one pane, the server hands the client the shell's terminal. Your keys go straight to the shell, not through the server, so typing in zero is as fast as typing without it.
+For a tab with one frame, the server hands the client the shell's terminal. Your keys go straight to the shell, not through the server, so typing in zero is as fast as typing without it.
 
 Order is guaranteed: this is only used when nothing is waiting to be sent, it stops before a tab switch or a split, and anything else goes through the server as usual. `ZERO_NO_DIRECT=1` turns it off.
 

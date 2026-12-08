@@ -115,10 +115,14 @@ Press the prefix (<kbd>⌃B</kbd> unless you changed it), then the key. The pref
 | <kbd>p</kbd> <kbd>(</kbd> | previous tab |
 | <kbd>l</kbd> | last tab you were in |
 | <kbd>,</kbd> | rename this tab |
-| <kbd>x</kbd> | close this tab (split: this pane) |
-| <kbd>\|</kbd> <kbd>%</kbd> | pane right: split this tab side by side |
-| <kbd>-</kbd> <kbd>"</kbd> | pane below: split this tab top and bottom |
-| <kbd>z</kbd> | zoom pane: fill the tab with it (again: back) |
+| <kbd>x</kbd> | close this frame (the last one: the tab) |
+| <kbd>\|</kbd> <kbd>%</kbd> | split right: a new frame beside this one |
+| <kbd>-</kbd> <kbd>"</kbd> | split below: a new frame under this one |
+| <kbd>z</kbd> | zoom: this frame fills the tab (again: back) |
+| <kbd>b</kbd> | buffers: show any tab's shell or program in this frame (↵ here, ⌃V right, ⌃S below) |
+| <kbd>]</kbd> | next buffer: this frame shows the next one |
+| <kbd>[</kbd> | previous buffer: this frame shows the one before |
+| <kbd>q</kbd> | put away: this frame's buffer keeps running, out of sight (⌃B b brings it back) |
 | <kbd>h</kbd> | search this tab's history: every match lit, n/N |
 | <kbd>o</kbd> | settings: colours, prefix, bar, mouse, … |
 | <kbd>r</kbd> | redraw the screen |

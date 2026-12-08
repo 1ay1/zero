@@ -59,5 +59,5 @@ The measured numbers against a plain shell, tmux and zellij, and how to run them
 
 - One client `update` for a key: **0.1 µs**; for its echo: **0.34 µs**.
 - Keeping a tab's copy (toe): about **4 ns a byte**, a single thread. This bounds how fast a huge burst of output goes through zero, and it's what makes reattach, previews, search and reboot recovery possible.
-- A key for a one-pane tab goes client → pty directly; its echo goes pty → server → client.
+- A key for a one-frame tab goes client → pty directly; its echo goes pty → server → client.
 - Plain output reaches the terminal byte for byte. Only frames zero draws itself (the bar, the menu) are wrapped in synchronized-output brackets.

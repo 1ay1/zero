@@ -49,10 +49,12 @@ zero work     # in both terminals
 
 ## Split a tab
 
-- <kbd>⌃B</kbd> <kbd>|</kbd>: a pane to the right
-- <kbd>⌃B</kbd> <kbd>-</kbd>: a pane below
+- <kbd>⌃B</kbd> <kbd>|</kbd>: a frame to the right
+- <kbd>⌃B</kbd> <kbd>-</kbd>: a frame below
 
-Click a pane to type in it. A split tab goes fullscreen while it's split. See [panes](panes.md).
+Click a frame to type in it. A split tab goes fullscreen while it's split.
+
+A frame can show any tab's shell, too: <kbd>⌃B</kbd> <kbd>b</kbd>, pick one, <kbd>↵</kbd>. Watch tab 2's build next to your editor without switching tabs. See [frames and buffers](frames.md).
 
 ## Another machine
 

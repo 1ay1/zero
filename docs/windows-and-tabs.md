@@ -11,7 +11,7 @@ zero has two things to learn.
 
 - A **window** is what you open in a terminal. Run `zero` in another terminal and you get another window, like a browser's "new window".
 - A window holds **tabs**, each its own shell.
-- A tab can be split into **panes**. See [panes](panes.md).
+- A tab can be split into **frames**, and a frame can show any tab's shell. See [frames and buffers](frames.md).
 
 There are no sessions to manage.
 
@@ -35,7 +35,7 @@ The bar is the last line of zero. It sits right under your output and moves to t
 
 - **Click** a tab to go to it, **drag** it to reorder, **double-click** to rename it, **middle-click** to close it. Hovering a tab shows ✕ in place of its number.
 - The **wheel over the bar** flips through the tabs.
-- **!** means a program rang the bell. A tab split into panes shows `⊞3` after its name.
+- **!** means a program rang the bell. A tab split into frames shows `⊞3` after its name.
 - ✓ and ✗ stay until you look at the tab.
 - The bar says `⌃B menu` for a few seconds after you open a window, then just `⌃B`. Hover it to see the word again.
 
@@ -59,7 +59,7 @@ Your own tab keeps its name the longest.
 
 ## Every key on one screen
 
-<kbd>⌃B</kbd> <kbd>?</kbd> shows every key, grouped into tabs, panes and windows, and what the mouse does. Click any key on it to do that.
+<kbd>⌃B</kbd> <kbd>?</kbd> shows every key, grouped into tabs, frames and windows, and what the mouse does. Click any key on it to do that.
 
 ## The windows menu
 

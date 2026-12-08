@@ -64,12 +64,12 @@ zero new logs wsl -- journalctl -f
 
 ## What's the same, what's different
 
-Everything in the [guide](windows-and-tabs.md) works: tabs and windows, the bar and the menu, panes, find, the mouse, themes, the inline and fullscreen modes, saved windows after a crash or a reboot, `zero ssh` to your Linux and macOS machines (with Windows' own OpenSSH).
+Everything in the [guide](windows-and-tabs.md) works: tabs and windows, the bar and the menu, frames and buffers, find, the mouse, themes, the inline and fullscreen modes, saved windows after a crash or a reboot, `zero ssh` to your Linux and macOS machines (with Windows' own OpenSSH).
 
 Four things work differently, because Windows is different:
 
 - **`zero restart-server` keeps your windows but not the programs in them.** On Linux and macOS the server becomes the new binary in place (`exec`), and its shells never notice. Windows has no `exec`: the new server brings back every window and tab -- in its folder, under its last screen -- with a new shell in each, exactly as after a reboot.
-- **Keys go to a tab through the server.** On Linux and macOS a one-pane tab gets its shell's terminal handed straight to your client, one hop less per key. Windows can't pass a handle over a socket, so keys take the server's way; it adds a few microseconds.
+- **Keys go to a tab through the server.** On Linux and macOS a one-frame tab gets its shell's terminal handed straight to your client, one hop less per key. Windows can't pass a handle over a socket, so keys take the server's way; it adds a few microseconds.
 - **What a tab runs** (its title) is the newest program started in it, since ConPTY has no foreground process group. Its folder comes from what the shell reports (OSC 7 / OSC 9;9), or from the process itself.
 - **Copying** puts the text on the Windows clipboard as well (OSC 52 reaches the terminal too). Links open with your default browser.
 

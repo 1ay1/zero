@@ -17,7 +17,7 @@ The `mouse.owner` setting decides.
 Either way, zero gives the mouse to:
 
 - a program that asks for it (vim, htop, a TUI), until it lets go
-- zero itself in fullscreen, in panes, and in zero's own history view
+- zero itself in fullscreen, in frames, and in zero's own history view
 
 ## The bar
 
