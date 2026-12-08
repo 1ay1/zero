@@ -68,7 +68,7 @@ Your own tab keeps its name the longest.
 
 ![⌃B s: the window's tabs, a split tab's frames under it, a hidden shell at the end, each previewed live as you move](../site/demos/panel.gif)
 
-<kbd>⌃B</kbd> <kbd>s</kbd>, or click the ⚡ window name. It's one panel for everything, as tall as your terminal: whatever you select plays live beside the list.
+<kbd>⌃B</kbd> <kbd>s</kbd>, or click the ⚡ window name. It's the map of everything: whatever you select plays live beside the list. (To put a shell in the frame you're in, <kbd>⌃B</kbd> <kbd>b</kbd> is quicker: see [frames](frames.md#show-another-shell).)
 
 ```
 ▣ app  3 tabs · 1 hidden · this window

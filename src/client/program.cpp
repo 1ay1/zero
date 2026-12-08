@@ -702,9 +702,7 @@ void draw_panel(Model& m, Fx& fx) {
     if (m.mode == PanelMode::settings) want = std::min(std::max(want, 22), std::max(8, pr - 1));  // the biggest section's cards, and the file
     if (m.mode == PanelMode::themes) want = std::min(std::max(want, 24), std::max(8, pr - 1));
     if (m.zoom && m.mode == PanelMode::list) want = std::max(8, pr - 1);  // zoomed: as big as the screen allows
-    if (m.pick_buffers || m.mode == PanelMode::list || m.mode == PanelMode::search || m.mode == PanelMode::confirm_close ||
-        m.mode == PanelMode::input_new || m.mode == PanelMode::input_rename)
-        want = std::max(8, pr);  // the menu is one panel: every row above the bar, the live view beside
+    if (m.pick_buffers) want = std::min(std::max(want, 16), std::max(8, pr - 1));  // ⌃B b: room for the picked shell, live
     int top, h;
     if (m.staged || (m.zoom && m.mode == PanelMode::list)) top = 0, h = pr;  // the stage, or zoomed: every row above the bar
     else if (below >= want) top = bar + 1, h = want;
@@ -1219,7 +1217,8 @@ std::string lives_where(const Model& m, const proto::TabInfo& tab) {
     if (const auto* w = my_window(m))
         for (std::size_t i = 0; i < w->tabs.size(); ++i) {
             const auto& o = w->tabs[i];
-            if (o.id != tab.id && (o.shows == tab.id || o.focus_shell == tab.focus_shell))
+            if (o.id != tab.id && (o.shows == tab.id || o.focus_shell == tab.focus_shell ||
+                                   std::ranges::find(o.frames, tab.focus_shell ? tab.focus_shell : tab.id) != o.frames.end()))
                 return tab.label + " lives on in tab " + std::to_string(i + 1);
         }
     if (tab.lives_on > 0) return tab.label + " lives on in another tab";
@@ -1498,8 +1497,8 @@ void refresh_found(Model& m) {
     };
 
     if (m.pick_buffers) {
-        // ⌃B b: this window's shells (a frame shows only its own window's),
-        // the busiest on top; the one already here goes last
+        // ⌃B b: this window's shells (a frame shows only its own window's):
+        // hidden ones first, then the busiest; the one already here goes last
         struct B {
             std::uint32_t id;
             int tab;  // the tab that shows it as its own (its number - 1), -1: none
@@ -1525,7 +1524,7 @@ void refresh_found(Model& m) {
         }
         const proto::TabInfo* here = current_tab(m);
         const auto in_here = [&](const B& b) {
-            return here && here->panes <= 1 && b.id == (here->focus_shell ? here->focus_shell : here->id);
+            return here && b.id == (here->focus_shell ? here->focus_shell : here->id);  // (the frame with the keys)
         };
         std::ranges::stable_sort(bs, [&](const B& a, const B& b) {
             const auto key = [&](const B& x) { return std::tuple{in_here(x), x.shown != 0, -x.active_ms}; };
@@ -1694,23 +1693,23 @@ int pick_first(const Model& m) {
     return its.size() > 1 ? 1 : 0;
 }
 
-/// ⌃B b: the panel, this window's shells -- ↵ shows the one picked in
-/// this frame, ⌃V beside it, ⌃S below; typing filters (the find view, only shells).
+/// ⌃B b: a quick picker -- this window's shells, one row each, flat (no
+/// windows, no tabs: that's ⌃B s), the picked one live beside. ↵ shows it
+/// in this frame, ⌃V beside it, ⌃S below; typing filters.
 void begin_buffers(Model& m, Fx& fx) {
-    m.mode = PanelMode::list;
+    m.mode = PanelMode::search;
     m.zoom = false;
     m.zoom_win = m.zoom_parent = -1;
     m.pick_buffers = true;
     m.input.clear();
     m.found.clear();
     m.hover = {};
-    m.scroll = 0;
-    m.selected = pick_first(m);
+    m.selected = m.scroll = 0;
     draw(m, fx);
 }
 
 void end_search(Model& m, Fx& fx) {
-    if (m.pick_buffers) return begin_buffers(m, fx);  // back to the shells, as listed
+    if (m.pick_buffers) return close_panel(m, fx);  // (the picker is all there is: esc is done)
     m.mode = PanelMode::list;
     m.pick_buffers = false;
     m.input.clear();

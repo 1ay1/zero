@@ -429,6 +429,30 @@ int crop_top(const Tab& b, int h) {
     return std::max(0, std::min(rows - h, static_cast<int>(b.term->screen.cursor().row.v)));
 }
 
+/// The part of frame `r` its shell covers: all of it, or -- another frame
+/// sizing the shell smaller -- its top-left, as wide and tall as the shell.
+std::pair<int, int> covered(const Tab& b, const FrameRect& r) {
+    return {std::min(r.w, static_cast<int>(b.term->screen.size().cols)), std::min(r.h, static_cast<int>(b.term->screen.size().rows))};
+}
+
+/// Past the shell, in a frame bigger than it: a sparse dotted margin (dim),
+/// so the frame reads "the shell ends here", not "the program printed
+/// nothing". Painted with the whole tab; row updates stay inside the shell.
+std::string margin(const Tab& b, const FrameRect& r, const Client& c) {
+    const auto [w, h] = covered(b, r);
+    if (w >= r.w && h >= r.h) return {};
+    std::string out = c.look.dim ? "\x1b[0;38;2;" + std::to_string(c.look.dim >> 16) + ";" + std::to_string((c.look.dim >> 8) & 255) + ";" +
+                                       std::to_string(c.look.dim & 255) + "m"
+                                 : std::string("\x1b[0;90m");
+    for (int y = 0; y < r.h; ++y) {
+        const int from = y < h ? w : 0;
+        if (from >= r.w) continue;
+        out += "\x1b[" + std::to_string(r.y + y + 1) + ";" + std::to_string(r.x + from + 1) + "H";
+        for (int x = from; x < r.w; ++x) out += ((x + y) % 2 == 0 && y % 2 == 0) ? "·" : " ";
+    }
+    return out + "\x1b[0m";
+}
+
 /// Tab `t`'s frames changed: which buffers it shows that live in other tabs
 /// (its guests) -- each buffer's `hosts` follow, so its output reaches this
 /// tab. O(frames).
@@ -733,7 +757,11 @@ std::string composed(Model& m, Tab& root, Client& c) {
     c.titles_painted = titles(m, root, l, c);
     out += c.titles_painted;
     for (const auto& r : l.frames)
-        if (Tab* p = find_tab(m, r.buffer)) out += term::paint_region(*p->term, r.x, r.y, r.w, r.h, &c.frame_rows[r.frame], crop_top(*p, r.h));
+        if (Tab* p = find_tab(m, r.buffer)) {
+            const auto [w, h] = covered(*p, r);
+            out += term::paint_region(*p->term, r.x, r.y, w, h, &c.frame_rows[r.frame], crop_top(*p, r.h));
+            out += margin(*p, r, c);
+        }
     Tab* f = focused(m, root);
     if (const FrameRect* fr = rect_of(l, root.focus_frame)) out += term::frame_focus(*f->term, fr->x, fr->y - crop_top(*f, fr->h), title_prefix(m, root));
     out += "\x1b[?2026l";
@@ -749,7 +777,8 @@ std::string frame_update(Model& m, Tab& root, Tab& pane, Client& c) {
     for (const auto& r : l.frames)  // (every frame showing it: one shell may be in several)
         if (r.buffer == pane.id) {
             any = true;
-            body += term::paint_region(*pane.term, r.x, r.y, r.w, r.h, &c.frame_rows[r.frame], crop_top(pane, r.h));
+            const auto [w, h] = covered(pane, r);
+            body += term::paint_region(*pane.term, r.x, r.y, w, h, &c.frame_rows[r.frame], crop_top(pane, r.h));
         }
     if (!any) return {};  // hidden (another pane is zoomed)
     // a title changes with what runs in it (a command starts, ends): only then
@@ -1569,7 +1598,10 @@ FrameTitle frame_title(const Model& m, const Tab& root, const FrameRect& r) {
     if (it == m.tabs.end()) return t;
     const Tab& s = it->second;
     t.name = label_of(s);
-    t.busy = busy(s);
+    // the dot: something is running -- a command (OSC 133) or a program that
+    // isn't a shell, unless it's a full-screen one that just sits open (an
+    // editor isn't "running" the way a build is)
+    t.busy = s.term->commands.in_progress() != nullptr || (busy(s) && !s.term->screen.on_alt_screen());
     // the command running, when the name doesn't already say it
     if (std::string line = running_in(s); !line.empty() && line != t.name) {
         if (line.size() > 40) line = line.substr(0, 39) + "…";
@@ -1577,7 +1609,7 @@ FrameTitle frame_title(const Model& m, const Tab& root, const FrameRect& r) {
     }
     const auto add = [&](std::string words, std::string sym) {
         t.note += (t.note.empty() ? "" : " · ") + words;
-        t.note_short += (t.note_short.empty() ? "" : " ") + sym;
+        t.note_short += (t.note_short.empty() ? "" : " · ") + sym;
     };
     std::vector<std::uint32_t> order;
     leaf_ids(root.layout, 0, order);
@@ -1589,25 +1621,25 @@ FrameTitle frame_title(const Model& m, const Tab& root, const FrameRect& r) {
     // zoomed: the others are still there
     if (root.zoom && order.size() > 1)
         add("zoomed, " + std::to_string(number_of(r.frame)) + " of " + std::to_string(order.size()) + " · ⌃B z: all",
-            "▣ " + std::to_string(number_of(r.frame)) + "/" + std::to_string(order.size()));
+            std::to_string(number_of(r.frame)) + " of " + std::to_string(order.size()));
     // the same shell in another frame of this tab, or in another tab
     const int here = frames_showing(root, s.id), all = views_of(m, s);
     int twin = 0;  // another frame of this tab showing it
     for (const auto f : order)
         if (f != r.frame)
             if (const int li = leaf_index(root.layout, f); li >= 0 && root.layout[static_cast<std::size_t>(li)].buffer == s.id) twin = twin ? twin : number_of(f);
-    if (here > 1 && twin) add("also in frame " + std::to_string(twin), "↔" + std::to_string(twin));
+    if (here > 1 && twin) add("also in frame " + std::to_string(twin), "in " + std::to_string(twin) + " too");
     else if (all > here) {
         const Tab& home = s.split_of ? (m.tabs.contains(s.split_of) ? m.tabs.at(s.split_of) : s) : s;
-        if (home.id != root.id) add("from tab " + tab_ref(m, home), "↤" + tab_ref(m, home).substr(0, tab_ref(m, home).find(' ')));
-        else add("also in " + std::to_string(all - here) + (all - here == 1 ? " other tab" : " other tabs"), "↔tab");
+        if (home.id != root.id) add("from tab " + tab_ref(m, home), "from " + tab_ref(m, home).substr(0, tab_ref(m, home).find(' ')));
+        else add("also in " + std::to_string(all - here) + (all - here == 1 ? " other tab" : " other tabs"), "+tab");
     }
     // another frame sizes it: this one shows it cut to fit
     if (const auto sz = proto::Size{static_cast<std::uint16_t>(r.w), static_cast<std::uint16_t>(r.h)}; s.size != sz && !root.zoom) {
         const std::string dims = std::to_string(s.size.cols) + "×" + std::to_string(s.size.rows);
         const std::uint32_t sizer = sizing_frame(root, s.id);
         add(sizer && sizer != r.frame ? "cropped, frame " + std::to_string(number_of(sizer)) + " sizes it" : "cropped to fit (" + dims + ")",
-            "✂" + dims);
+            "cropped");
     }
     return t;
 }
@@ -1655,32 +1687,47 @@ void close_tab(Model& m, Tab& r, std::string_view why, Fx& fx, bool keep = false
         return (keep || elsewhere || !in_frames) && home_for(s) != nullptr;
     };
     const std::vector<TabId> owned = r.owned;
+    std::vector<TabId> homes;  // tabs that took a survivor: their frames size it now
     for (const TabId p : owned) {
         Tab* s = find_tab(m, p);
         if (!s) continue;
         if (survives(*s)) {
-            adopt(m, *s, *home_for(*s));
+            Tab* h = home_for(*s);
+            adopt(m, *s, *h);
+            homes.push_back(h->id);
         } else {
             fx.cmds.emplace_back(Hangup{p});
             end_tab(m, p, why, fx);
         }
     }
+    // a shell shown in another tab's frames was sized by this tab's: those
+    // frames size it now (its program hears the new size)
+    const auto resize_homes = [&] {
+        for (const TabId h : homes)
+            if (Tab* t = find_tab(m, h); t && is_split(*t)) {
+                apply_layout(m, *t, fx);
+                repaint(m, *t, fx);
+            }
+    };
     Tab* rp = find_tab(m, rid);
     if (!rp) return;
     rp->owned.clear();
     if (!survives(*rp)) {
         fx.cmds.emplace_back(Hangup{rid});
         end_tab(m, rid, why, fx);
+        resize_homes();
         return;
     }
     // its first shell lives on: it stops being a tab, and is kept by another
     Tab& home = *home_for(*rp);
+    homes.push_back(home.id);
     const std::string ref = tab_ref(m, *rp);
     rp->name.clear();
     for (auto& [_, c] : m.clients)
         if (c.tab == rid) c.frame_rows.clear();
     adopt(m, *rp, home);
     left_window(m, wid, rid, ref, why, fx);
+    resize_homes();
     m.dirty = m.layout_dirty = true;
 }
 

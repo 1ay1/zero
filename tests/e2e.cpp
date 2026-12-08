@@ -2524,8 +2524,8 @@ int main() {
         run_zero({"close", "titled"});
     }
 
-    if (want("one list: ⌃B b is the panel in show-here mode; ✕ on a frame row closes that frame; ✕ on a hidden shell ends it")) {
-        section("one list: ⌃B b is the panel in show-here mode; ✕ on a frame row closes that frame; ✕ on a hidden shell ends it");
+    if (want("two keys, two jobs: ⌃B b picks a shell for this frame (hidden first, typing filters); ⌃B s is the map, x on a frame row closes it")) {
+        section("two keys, two jobs: ⌃B b picks a shell for this frame (hidden first, typing filters); ⌃B s is the map, x on a frame row closes it");
         Term p({zero_bin(), "open", "onelist"}, 110, 30);
         EXPECT(p.wait_text("$"), "no prompt");
         // tab 2: a shell to hide
@@ -2539,17 +2539,19 @@ int main() {
         p.type("q");
         EXPECT(p.until([&] { return p.bar().find("hidden") != std::string::npos; }), "⌃B q didn't hide the shell: '%s'", p.bar().c_str());
         p.drain(300);
-        // ⌃B b: the panel, this window's shells, the hidden one picked
+        // ⌃B b: the picker, this window's shells, the hidden one first; no
+        // windows, no tabs as such (that's ⌃B s)
         p.type(kPrefix);
         p.type("b");
-        EXPECT(p.until([&] { return p.screen_has("show a shell in this frame") && p.screen_has("→ ↵ shows it here") && p.screen_has("here"); }),
-               "⌃B b didn't show the panel's shell list");
+        EXPECT(p.until([&] { return p.screen_has("show a shell in this frame") && p.screen_has("hidden") && p.screen_has("here"); }),
+               "⌃B b didn't show the shell picker");
+        EXPECT(!p.screen_has("New window") && !p.screen_has("Detach"), "the picker shows the map's rows or buttons");
         p.drain(300);
-        // typing filters; esc comes back to the list
-        p.type("z");
-        EXPECT(p.until([&] { return p.screen_has("no shell matches") || !p.screen_has("→ ↵ shows it here"); }), "typing didn't filter");
-        p.type("\x1b");
-        EXPECT(p.until([&] { return p.screen_has("→ ↵ shows it here"); }), "esc in the filter didn't come back to the list");
+        // typing filters; backspace back to all
+        p.type("zqx");
+        EXPECT(p.until([&] { return p.screen_has("no shell matches"); }, 4000), "typing didn't filter");
+        p.type("\x7f\x7f\x7f");
+        EXPECT(p.until([&] { return p.screen_has("hidden"); }), "backspace didn't bring the list back");
         p.drain(200);
         p.type("\r");
         EXPECT(p.until([&] { return !p.screen_has("show a shell in this frame") && p.screen_has("HID-55"); }), "↵ didn't show the hidden shell");

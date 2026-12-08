@@ -107,7 +107,7 @@ Press the prefix (<kbd>⌃B</kbd> unless you changed it), then the key. The pref
 
 | keys (after the prefix) | does |
 |---|---|
-| <kbd>s</kbd> | windows: every window and tab, preview, open |
+| <kbd>s</kbd> | windows: the map -- every window, tab, frame and hidden shell, previewed |
 | <kbd>/</kbd> <kbd>f</kbd> | find: any window, tab, action or setting |
 | <kbd>d</kbd> | detach: the window keeps running |
 | <kbd>c</kbd> <kbd>t</kbd> | new tab (here, or home: ✦) |
@@ -120,7 +120,7 @@ Press the prefix (<kbd>⌃B</kbd> unless you changed it), then the key. The pref
 | <kbd>-</kbd> <kbd>"</kbd> | split below: a new frame under this one |
 | <kbd>z</kbd> | zoom: this frame fills the tab (again: back) |
 | <kbd>w</kbd> | go to frame: each shows its number; press one |
-| <kbd>b</kbd> | shells: show any of this window's shells in this frame (↵ here, ⌃V right, ⌃S below) |
+| <kbd>b</kbd> | shells: pick one of this window's shells for this frame (↵ here, ⌃V beside, ⌃S below) |
 | <kbd>]</kbd> | next shell: this frame shows the window's next one |
 | <kbd>[</kbd> | previous shell: this frame shows the one before |
 | <kbd>q</kbd> | hide: this shell keeps running out of sight; a fresh one takes its place (⌃B b brings it back) |

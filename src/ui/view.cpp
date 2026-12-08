@@ -1962,7 +1962,7 @@ Canvas panel(const PanelView& v, int width, int height) {
         const std::string hint = v.mode == PanelMode::keys       ? "esc back "
                                  : v.pick_buffers && !search && v.mode == PanelMode::list
                                      ? (inner_w >= 90 ? "↵ show here  ⌃V right  ⌃S below  type to filter  esc " : inner_w >= 60 ? "↵ here  ⌃V │  ⌃S ─  type: filter  esc " : "↵ here  esc ")
-                                 : search && v.pick_buffers      ? (inner_w >= 70 ? "↵ here  ⌃V right  ⌃S below  esc back " : "↵ here  ⌃V │  ⌃S ─  esc ")
+                                 : search && v.pick_buffers      ? (inner_w >= 70 ? "↵ show here  ⌃V beside  ⌃S below  esc " : "↵ here  ⌃V │  ⌃S ─  esc ")
                                  : search                        ? "↑↓ pick  ↵ go  esc back "
                                  : v.mode == PanelMode::settings ? "↑↓ pick  ←→ change  ⇥ section  ⌫ default  esc "
                                  : v.mode == PanelMode::themes   ? "type to filter  ↑↓ try  ↵ keep  esc back "
@@ -2028,6 +2028,8 @@ Canvas panel(const PanelView& v, int width, int height) {
             if (search) {
                 x = cv.text(x, 0, fit(v.input, field_w - 5), Style{c::text, fb, true}, st, fx0 + field_w - 1);
                 cv.text(x, 0, "▏", Style{acc, fb}, st);
+                if (v.input.empty() && v.pick_buffers)  // what it's for, until you type
+                    cv.text(x + 1, 0, "show a shell in this frame", Style{c::overlay0, fb}, st, fx0 + field_w - 1);
             } else {
                 cv.text(x, 0, v.pick_buffers ? "show a shell in this frame" : "find anything", Style{c::overlay0, fb}, st, fx0 + field_w - 3);
                 cv.text(fx0 + field_w - 2, 0, "/", Style{c::overlay1, fb, true}, st);

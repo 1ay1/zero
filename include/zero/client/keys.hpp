@@ -53,7 +53,7 @@ struct bind {
 };
 
 enum class Action : std::uint8_t {
-    switcher  [[= bind("s", "windows: every window and tab, preview, open")]],
+    switcher  [[= bind("s", "windows: the map -- every window, tab, frame and hidden shell, previewed")]],
     find      [[= bind("/ f", "find: any window, tab, action or setting")]],
     detach    [[= bind("d", "detach: the window keeps running")]],
     create    [[= bind("c t", "new tab (here, or home: ✦)")]],
@@ -66,7 +66,7 @@ enum class Action : std::uint8_t {
     split_down  [[= bind("- \"", "split below: a new frame under this one")]],
     zoom_frame  [[= bind("z", "zoom: this frame fills the tab (again: back)")]],
     pick_frame  [[= bind("w", "go to frame: each shows its number; press one")]],
-    buffers   [[= bind("b", "shells: show any of this window's shells in this frame (↵ here, ⌃V right, ⌃S below)")]],
+    buffers   [[= bind("b", "shells: pick one of this window's shells for this frame (↵ here, ⌃V beside, ⌃S below)")]],
     next_buffer [[= bind("]", "next shell: this frame shows the window's next one")]],
     prev_buffer [[= bind("[", "previous shell: this frame shows the one before")]],
     put_away  [[= bind("q", "hide: this shell keeps running out of sight; a fresh one takes its place (⌃B b brings it back)")]],

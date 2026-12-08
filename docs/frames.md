@@ -28,9 +28,14 @@ That's all of it. The rest of this page is keys.
 
 ## Show another shell
 
+Two keys, two jobs:
+
+- <kbd>⌃B</kbd> <kbd>s</kbd> is the **map**: every window, its tabs, a split tab's frames, its hidden shells. Use it to look around and go somewhere.
+- <kbd>⌃B</kbd> <kbd>b</kbd> is the **picker**: just this window's shells, to put one in the frame you're in.
+
 ![Three tabs: tests, a server and a shell. In tab 3, ⌃B b and ↵ show the tests in its frame; ⌃B \] steps to the next shell; ⌃B b and ⌃V show the server beside it](../site/demos/shells.gif)
 
-<kbd>⌃B</kbd> <kbd>b</kbd> opens the menu's list of this window's shells (the same panel as <kbd>⌃B</kbd> <kbd>s</kbd>, this window only), titled “show a shell in this frame”: its tabs, a split tab's frames, its hidden shells, a hidden one picked first. The row already in your frame says `here`. Beside the list, the selected shell plays live, so you see what you're about to show. Type to filter by name, folder or program (<kbd>esc</kbd> goes back to the list). Then:
+<kbd>⌃B</kbd> <kbd>b</kbd> is the quick way to put a shell in this frame. It lists this window's shells, one row each, hidden ones first and the one already here last (marked `here`). The selected shell plays live under the list, so you see what you're about to show. Type to filter by name, folder or program. Then:
 
 ![A tab shows vim. ⌃B b lists the window's shells: tests, in tab 1, and server, hidden. With tests picked: ↵ shows it in this frame instead of vim, ⌃V in a new frame to the right, ⌃S in a new frame below.](diagrams/show-shell.svg)
 
@@ -84,9 +89,9 @@ So nothing ever ends while you can still see it, and nothing keeps running out o
 
 The line above each frame is its title: its number, `●` if something runs in it, the shell's name, and what it runs. The frame with the keys is lit. The title also says when it matters:
 
-- `↔ 2 here`: the same shell is in another frame of this tab
-- `from 2 build`: it's another tab's shell, shown here too
-- `✂ 120×40`: another frame sizes the shell, so this one shows it cut to fit
+- `also in frame 2`: the same shell is in another frame of this tab
+- `from tab 2 build`: it's another tab's shell, shown here too
+- `cropped, frame 1 sizes it`: another frame sizes the shell, so this one shows it cut to fit, or with a dotted margin where it ends
 
 ## Move, resize, zoom
 

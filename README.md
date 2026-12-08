@@ -72,7 +72,7 @@ Every one of these is a recording of the real zero; in the [docs](https://1ay1.g
 <td width="50%"><img src="site/demos/shells.gif" alt="Ctrl+B b shows another tab's shell in this frame, Ctrl+B ] steps through shells, Ctrl+V shows one beside"><br><b>Any shell, any frame.</b> <kbd>⌃B</kbd> <kbd>b</kbd>, <kbd>⌃B</kbd> <kbd>]</kbd>.</td>
 </tr>
 <tr>
-<td width="50%"><img src="site/demos/panel.gif" alt="Ctrl+B s: one panel with the tabs, a split tab's frames under it and the hidden shells, each previewed live"><br><b>One panel for everything:</b> tabs, frames, hidden shells, live. <kbd>⌃B</kbd> <kbd>s</kbd>.</td>
+<td width="50%"><img src="site/demos/panel.gif" alt="Ctrl+B s: one panel with the tabs, a split tab's frames under it and the hidden shells, each previewed live"><br><b>The map:</b> tabs, frames, hidden shells, all live. <kbd>⌃B</kbd> <kbd>s</kbd>.</td>
 <td width="50%"><img src="site/demos/find.gif" alt="Ctrl+B /: find a window, tab, action or setting by typing"><br><b>Find anything:</b> <kbd>⌃B</kbd> <kbd>/</kbd>.</td>
 </tr>
 <tr>
