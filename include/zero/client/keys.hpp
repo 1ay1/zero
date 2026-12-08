@@ -53,7 +53,7 @@ struct bind {
 };
 
 enum class Action : std::uint8_t {
-    switcher  [[= bind("s w", "windows: every window and tab, preview, open")]],
+    switcher  [[= bind("s", "windows: every window and tab, preview, open")]],
     find      [[= bind("/ f", "find: any window, tab, action or setting")]],
     detach    [[= bind("d", "detach: the window keeps running")]],
     create    [[= bind("c t", "new tab (here, or home: ✦)")]],
@@ -61,15 +61,15 @@ enum class Action : std::uint8_t {
     previous  [[= bind("p (", "previous tab")]],
     last      [[= bind("l", "last tab you were in")]],
     rename    [[= bind(",", "rename this tab")]],
-    kill      [[= bind("x", "close this frame: its shell ends unless shown elsewhere; a busy one asks (end it, or hide it)")]],
+    kill      [[= bind("x", "close this frame: its shell ends unless shown elsewhere; a busy one asks (end it, or keep it running)")]],
     split_right [[= bind("| %", "split right: a new frame beside this one")]],
     split_down  [[= bind("- \"", "split below: a new frame under this one")]],
     zoom_frame  [[= bind("z", "zoom: this frame fills the tab (again: back)")]],
-    pick_frame  [[= bind("'", "go to frame: their numbers show; press one")]],
+    pick_frame  [[= bind("w", "go to frame: each shows its number; press one")]],
     buffers   [[= bind("b", "shells: show any of this window's shells in this frame (↵ here, ⌃V right, ⌃S below)")]],
     next_buffer [[= bind("]", "next shell: this frame shows the window's next one")]],
     prev_buffer [[= bind("[", "previous shell: this frame shows the one before")]],
-    put_away  [[= bind("q", "hide: this frame's shell keeps running, shown nowhere (⌃B b shows it again)")]],
+    put_away  [[= bind("q", "hide: this shell keeps running out of sight; a fresh one takes its place (⌃B b brings it back)")]],
     history   [[= bind("h", "search this tab's history: every match lit, n/N")]],
     settings  [[= bind("o", "settings: colours, prefix, bar, mouse, …")]],
     redraw    [[= bind("r", "redraw the screen")]],

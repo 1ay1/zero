@@ -133,10 +133,12 @@ struct Client {
         // what a confirm / rename in the panel is about, by identity (the
         // list's rows can move under it as listings arrive)
         std::uint32_t target_tab = 0;
+        int target_frame = -1;           // ...a frame of target_tab (index in its layout order)
+        std::uint32_t target_shell = 0;  // ...a hidden shell
         std::string target_window, target_host;  // fullscreen: looking at history, this many rows up (0: live)
         std::vector<ui::Found> found;    // search: the results, best first
-        bool pick_buffers = false;       // ...only buffers (⌃B b): ↵ shows one in the focused frame, | or - beside it
-        bool picking_frame = false;      // ⌃B ': the frames' numbers show; the next key picks one
+        bool pick_buffers = false;       // ⌃B b: the list is this window's shells (↵ shows one here); search: only shells
+        bool picking_frame = false;      // ⌃B w: the frames' numbers show; the next key picks one
 
         // what's on screen, for hit testing
         ui::Canvas bar_cv, panel_cv;

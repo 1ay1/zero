@@ -159,7 +159,8 @@ struct Machine {
     std::string status;                 // "checking…", "unreachable", "" (answered)
     std::vector<RemoteWin> windows;
 };
-[[nodiscard]] std::vector<Item> panel_items(const proto::Windows& w, const std::vector<Machine>& machines = {});
+[[nodiscard]] std::vector<Item> panel_items(const proto::Windows& w, const std::vector<Machine>& machines = {},
+                                                  std::uint32_t only_window = 0);  // non-zero: that window alone, no machines
 
 // ── the bar ───────────────────────────────────────────────────────────────
 /// A tab whose output came this recently is "streaming": its spinner turns.
@@ -179,7 +180,7 @@ struct BarView {
     std::string_view toast;        // a passing message, shown on the right
     bool lent = false;             // the mouse is lent to the terminal (native scrollback)
     bool armed = false;            // the prefix was pressed: the bar shows what keys do
-    int picking = 0;               // ⌃B ': the frames' numbers show (how many frames); the bar says so
+    int picking = 0;               // ⌃B w: the frames' numbers show (how many frames); the bar says so
     const proto::TabInfo* confirm = nullptr;  // closing this busy tab: the bar asks
     bool confirm_frame = false;    // ...only its focused frame (End it / Hide it)
     bool confirm_keep = false;     // ...offering Keep running (the window has another tab)
@@ -260,7 +261,8 @@ struct PanelView {
     // themes mode (the gallery): `input` filters, `selected` / `scroll` index `themes`
     const std::vector<int>* themes = nullptr;  // indices into ui::themes(), as filtered
     int theme_saved = 0;                       // the one in the file (✓)
-    bool pick_buffers = false;                 // search is the buffer picker (⌃B b)
+    bool pick_buffers = false;                 // ⌃B b: show a shell in this frame (the list: this window alone)
+    std::uint32_t here_shell = 0;              // the shell in the focused frame (its row says "here")
 };
 /// Where things go in a panel of `width` x `height`, at any width: wide,
 /// the list on the left and a live preview of the screen beside it; narrow,

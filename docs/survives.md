@@ -60,4 +60,4 @@ zero close work     # one window and all its tabs
 zero kill-server    # every window, and the server
 ```
 
-Closing a tab or a frame ends its shell, but never one you can still see somewhere else: a shell shown in another tab runs on there. When the shell is running something, zero asks first, and **Keep running** closes the tab (or **Hide it**, the frame) while the shell goes on, hidden. The bar counts hidden shells (`○ 1 hidden`); <kbd>⌃B</kbd> <kbd>b</kbd> shows them again. See [frames](frames.md#close).
+Closing a tab or a frame ends its shell, but never one you can still see somewhere else: a shell shown in another tab runs on there. When the shell is running something, zero asks first, and **Keep running** closes the tab or frame while the shell goes on, hidden. The bar counts hidden shells (`○ 1 hidden`); <kbd>⌃B</kbd> <kbd>b</kbd> shows them again. See [frames](frames.md#close).

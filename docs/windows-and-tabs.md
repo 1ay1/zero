@@ -82,6 +82,8 @@ Your own tab keeps its name the longest.
 
 <kbd>↵</kbd> does what the row is: goes to the tab, to the frame (it gets the keys), or shows the hidden shell in your frame. The footer says which.
 
+On any row of this window with a shell (a tab, a frame, a hidden shell), <kbd>⌃V</kbd> shows that shell in a new frame beside yours, <kbd>⌃S</kbd> below. A frame row's ✕ (or <kbd>x</kbd>) closes that frame; a hidden shell's ✕ ends it. If something running would end, it asks first: **End it**, **Keep running** (the frame goes, the shell runs on, hidden), or **Cancel**.
+
 Each tab row says what the tab last ran and how it went, and its folder:
 
 - `◌ cargo build 42s`: still running, for 42 seconds

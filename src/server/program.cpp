@@ -538,13 +538,14 @@ std::string borders(const Tab& root, const Laid& l) {
 }
 
 /// What a frame's title says: its shell's name, what it runs, and -- when
-/// it matters -- that the shell is in another frame too (↔ 2), or that
-/// another frame sizes it and this one shows it cut (✂ cropped), or that
-/// another tab's frames show it too.
+/// it matters, in words -- that it's zoomed, that the shell is in another
+/// frame too, or another tab's, or that another frame sizes it and this
+/// one shows it cropped.
 struct FrameTitle {
     std::string name;    // the shell, as the bar names a tab
-    std::string note;    // dimmer, after it
-    bool busy = false;   // something runs in it (a dot before the name)
+    std::string note;        // dimmer, after it: in words
+    std::string note_short;  // ...the same in symbols, when the words don't fit
+    bool busy = false;       // something runs in it (a dot before the name)
 };
 
 FrameTitle frame_title(const Model& m, const Tab& root, const FrameRect& r);
@@ -606,6 +607,7 @@ std::string titles(const Model& m, const Tab& root, const Laid& l, const Client&
             return o + "…";
         };
         const int dot = t.busy ? 2 : 0;
+        if (width(head) + dot + width(name) + width(note) > room) note = t.note_short.empty() ? std::string{} : "  " + t.note_short;
         if (width(head) + dot + width(name) + width(note) > room) note.clear();
         if (width(head) + dot + width(name) > room) head.clear();
         name = cut(name, room - width(head) - dot);
@@ -685,7 +687,7 @@ proto::ScreenShot split_shot(const Model& m, const Tab& root) {
     return out;
 }
 
-/// ⌃B ': each frame's number, big, in the middle of it (the focused one
+/// ⌃B w: each frame's number, big, in the middle of it (the focused one
 /// in the accent) -- kept over the frames' output until a key picks one.
 std::string numbers_overlay(const Tab& root, const Client& c) {
     // each frame's number, big, in the middle of it: three rows of block
@@ -1430,7 +1432,7 @@ proto::Windows listing(const Model& m, bool previews, WindowId watch = {}) {
             proto::TabInfo i = tab_info(m, t, previews && (wid == watch || watch.v == proto::kWatchAll));
             wi.active_ms = std::max(wi.active_ms, t.active_ms);
             from_folder.push_back(t.name.empty() && is_shell(i.program));
-            const bool speaks = i.panes <= 1 && i.shows == 0;  // (the tab's entry is its own buffer's)
+            const bool speaks = !is_split(t) && shown_of(m, t) == &t;  // (the tab's entry is its own shell's: else that one is listed as a shell of its own)
             wi.tabs.push_back(std::move(i));
             // the buffers it owns besides its own: in its frames, or put away
             // -- and its own, when its entry speaks for another (frames, or
@@ -1573,18 +1575,40 @@ FrameTitle frame_title(const Model& m, const Tab& root, const FrameRect& r) {
         if (line.size() > 40) line = line.substr(0, 39) + "…";
         t.note = line;
     }
-    const auto add = [&](std::string s2) { t.note += (t.note.empty() ? "" : " · ") + s2; };
+    const auto add = [&](std::string words, std::string sym) {
+        t.note += (t.note.empty() ? "" : " · ") + words;
+        t.note_short += (t.note_short.empty() ? "" : " ") + sym;
+    };
+    std::vector<std::uint32_t> order;
+    leaf_ids(root.layout, 0, order);
+    const auto number_of = [&](std::uint32_t frame) {
+        for (std::size_t k = 0; k < order.size(); ++k)
+            if (order[k] == frame) return static_cast<int>(k) + 1;
+        return 0;
+    };
+    // zoomed: the others are still there
+    if (root.zoom && order.size() > 1)
+        add("zoomed, " + std::to_string(number_of(r.frame)) + " of " + std::to_string(order.size()) + " · ⌃B z: all",
+            "▣ " + std::to_string(number_of(r.frame)) + "/" + std::to_string(order.size()));
     // the same shell in another frame of this tab, or in another tab
     const int here = frames_showing(root, s.id), all = views_of(m, s);
-    if (here > 1) add("↔ " + std::to_string(here) + " here");
+    int twin = 0;  // another frame of this tab showing it
+    for (const auto f : order)
+        if (f != r.frame)
+            if (const int li = leaf_index(root.layout, f); li >= 0 && root.layout[static_cast<std::size_t>(li)].buffer == s.id) twin = twin ? twin : number_of(f);
+    if (here > 1 && twin) add("also in frame " + std::to_string(twin), "↔" + std::to_string(twin));
     else if (all > here) {
         const Tab& home = s.split_of ? (m.tabs.contains(s.split_of) ? m.tabs.at(s.split_of) : s) : s;
-        if (home.id != root.id) add("from " + tab_ref(m, home));
-        else add("also in " + std::to_string(all - here) + (all - here == 1 ? " tab" : " tabs"));
+        if (home.id != root.id) add("from tab " + tab_ref(m, home), "↤" + tab_ref(m, home).substr(0, tab_ref(m, home).find(' ')));
+        else add("also in " + std::to_string(all - here) + (all - here == 1 ? " other tab" : " other tabs"), "↔tab");
     }
     // another frame sizes it: this one shows it cut to fit
-    if (const auto sz = proto::Size{static_cast<std::uint16_t>(r.w), static_cast<std::uint16_t>(r.h)}; s.size != sz && !root.zoom)
-        add("✂ " + std::to_string(s.size.cols) + "×" + std::to_string(s.size.rows));
+    if (const auto sz = proto::Size{static_cast<std::uint16_t>(r.w), static_cast<std::uint16_t>(r.h)}; s.size != sz && !root.zoom) {
+        const std::string dims = std::to_string(s.size.cols) + "×" + std::to_string(s.size.rows);
+        const std::uint32_t sizer = sizing_frame(root, s.id);
+        add(sizer && sizer != r.frame ? "cropped, frame " + std::to_string(number_of(sizer)) + " sizes it" : "cropped to fit (" + dims + ")",
+            "✂" + dims);
+    }
     return t;
 }
 
@@ -2269,23 +2293,31 @@ struct OnClient {
         show_in_focused(*root, *b);
     }
 
+    void operator()(const proto::EndShell& es) {  // the menu's ✕ on a hidden shell: end it
+        Tab* root = current();
+        if (!root) return;
+        Tab* b = showable(*root, TabId{es.shell});
+        if (!b) return;
+        const TabId id = b->id;
+        fx.cmds.emplace_back(Hangup{id});
+        end_tab(m, id, "was closed", fx);
+    }
     /// ⌃B q: this frame's shell is hidden -- it keeps running, shown by no
     /// frame here. Split, the frame goes; one frame, it shows another of the
     /// window's shells (a hidden one first).
-    void operator()(const proto::PutAway&) {
+    void operator()(const proto::PutAway& pa) {
         Tab* root = current();
         if (!root) return;
         Tab* b = focused(m, *root);
         if (is_split(*root)) return drop_frame(m, *root, root->focus_frame, fx);
-        Tab* next = nullptr;
-        for (const TabId id : window_shells(*root)) {
-            Tab* s = showable(*root, id);
-            if (!s || s == b || shows_buffer(*root, id)) continue;
-            if (views_of(m, *s) == 0) { next = s; break; }  // hidden: the one you'd want back
-            if (!next) next = s;
-        }
-        if (!next) return fx.notice(c, proto::Level::info, "", "no other shell to show here (⌃B c: a new tab)");
-        show_in_focused(*root, *next);
+        // one frame: it gets a fresh shell, in the same folder -- never
+        // another tab's running one (typing would go there by surprise)
+        Window* w = window();
+        if (!w) return;
+        Tab& fresh = create_tab(m, *w, b->size, tab_cwd(*b), pa.command, c, now, fx, false);
+        fresh.split_of = root->id;
+        root->owned.push_back(fresh.id);
+        show_in_focused(*root, fresh);
     }
 
     void operator()(const proto::ShowNumbers& sn) {
@@ -2340,6 +2372,22 @@ struct OnClient {
     void operator()(const proto::CloseFrame& cf) {
         Tab* root = current();
         if (!root) return;
+        if (cf.tab) {  // the menu's ✕ on a frame row: that tab's frame `number`
+            Tab* t = showable(*root, TabId{cf.tab});
+            if (!t || t->layout.empty()) return;
+            if (!is_split(*t)) return close_tab(m, *t, "was closed", fx, cf.keep);
+            std::vector<std::uint32_t> ids;
+            leaf_ids(t->layout, 0, ids);
+            if (cf.number < 1 || cf.number > ids.size()) return;
+            const std::uint32_t fid = ids[cf.number - 1u];
+            const int li = leaf_index(t->layout, fid);
+            if (li < 0) return;
+            Tab* b = find_tab(m, t->layout[static_cast<std::size_t>(li)].buffer);
+            if (!b || cf.keep || views_of(m, *b) > 1) return drop_frame(m, *t, fid, fx);
+            fx.cmds.emplace_back(Hangup{b->id});
+            end_tab(m, b->id, "was closed", fx);
+            return;
+        }
         if (!is_split(*root)) return close_tab(m, *root, "was closed", fx, cf.keep);
         Tab* b = focused(m, *root);
         if (cf.keep || views_of(m, *b) > 1) return drop_frame(m, *root, root->focus_frame, fx);  // shown elsewhere (or kept, hidden): it runs on

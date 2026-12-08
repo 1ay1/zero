@@ -107,7 +107,7 @@ Press the prefix (<kbd>⌃B</kbd> unless you changed it), then the key. The pref
 
 | keys (after the prefix) | does |
 |---|---|
-| <kbd>s</kbd> <kbd>w</kbd> | windows: every window and tab, preview, open |
+| <kbd>s</kbd> | windows: every window and tab, preview, open |
 | <kbd>/</kbd> <kbd>f</kbd> | find: any window, tab, action or setting |
 | <kbd>d</kbd> | detach: the window keeps running |
 | <kbd>c</kbd> <kbd>t</kbd> | new tab (here, or home: ✦) |
@@ -115,15 +115,15 @@ Press the prefix (<kbd>⌃B</kbd> unless you changed it), then the key. The pref
 | <kbd>p</kbd> <kbd>(</kbd> | previous tab |
 | <kbd>l</kbd> | last tab you were in |
 | <kbd>,</kbd> | rename this tab |
-| <kbd>x</kbd> | close this frame: its shell ends unless shown elsewhere; a busy one asks (end it, or hide it) |
+| <kbd>x</kbd> | close this frame: its shell ends unless shown elsewhere; a busy one asks (end it, or keep it running) |
 | <kbd>\|</kbd> <kbd>%</kbd> | split right: a new frame beside this one |
 | <kbd>-</kbd> <kbd>"</kbd> | split below: a new frame under this one |
 | <kbd>z</kbd> | zoom: this frame fills the tab (again: back) |
-| <kbd>'</kbd> | go to frame: their numbers show; press one |
+| <kbd>w</kbd> | go to frame: each shows its number; press one |
 | <kbd>b</kbd> | shells: show any of this window's shells in this frame (↵ here, ⌃V right, ⌃S below) |
 | <kbd>]</kbd> | next shell: this frame shows the window's next one |
 | <kbd>[</kbd> | previous shell: this frame shows the one before |
-| <kbd>q</kbd> | hide: this frame's shell keeps running, shown nowhere (⌃B b shows it again) |
+| <kbd>q</kbd> | hide: this shell keeps running out of sight; a fresh one takes its place (⌃B b brings it back) |
 | <kbd>h</kbd> | search this tab's history: every match lit, n/N |
 | <kbd>o</kbd> | settings: colours, prefix, bar, mouse, … |
 | <kbd>r</kbd> | redraw the screen |

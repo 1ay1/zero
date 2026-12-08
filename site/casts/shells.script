@@ -27,7 +27,7 @@ prefix ]
 wait 1200
 prefix b
 wait 900
-say serve
+say tes
 wait 500
 key ^v
 wait 2400

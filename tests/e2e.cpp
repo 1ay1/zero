@@ -725,7 +725,7 @@ int main() {
         EXPECT(t.until([&] { return t.bar_row() <= 3 && !t.screen_has("before20"); }), "clear didn't take the screen: bar on row %d", t.bar_row());
         t.drain(200);
         t.type(kPrefix);
-        t.type("w");
+        t.type("s");
         EXPECT(t.until([&] { return t.screen_has("this window"); }), "the menu didn't open");
         t.drain(200);
         t.type("\x1b");
@@ -2346,20 +2346,20 @@ int main() {
         // b : the picker, filtered to buffers; ↵ shows the one picked
         p.type(kPrefix);
         p.type("b");
-        EXPECT(p.until([&] { return p.screen_has("◫"); }), "⌃B b didn't open the buffer picker");
+        EXPECT(p.until([&] { return p.screen_has("show a shell in this frame"); }), "⌃B b didn't open the buffer picker");
         p.drain(200);
         p.type("\r");  // the first: tab 1's (this window's, not here)
-        EXPECT(p.until([&] { return !p.screen_has("◫") && p.screen_has("SHOWN-60"); }), "↵ in the picker didn't show tab 1's buffer");
+        EXPECT(p.until([&] { return !p.screen_has("show a shell in this frame") && p.screen_has("SHOWN-60"); }), "↵ in the picker didn't show tab 1's buffer");
         p.drain(300);
         EXPECT(!p.on_alt(), "picked inline: still inline");
 
         // | in the picker: beside -- two frames take the window; x: inline again
         p.type(kPrefix);
         p.type("b");
-        EXPECT(p.until([&] { return p.screen_has("◫"); }), "⌃B b again");
+        EXPECT(p.until([&] { return p.screen_has("show a shell in this frame"); }), "⌃B b again");
         p.drain(200);
-        p.type("|");
-        EXPECT(p.until([&] { return p.on_alt() && p.bar().find("⊞2") != std::string::npos; }), "| in the picker didn't split with that buffer");
+        p.type("\x16");  // ⌃V
+        EXPECT(p.until([&] { return p.on_alt() && p.bar().find("⊞2") != std::string::npos; }), "⌃V in the picker didn't split with that buffer");
         p.drain(300);
         p.type(kPrefix);
         p.type("x");  // closes the new frame: the shell only it showed ends
@@ -2367,8 +2367,8 @@ int main() {
         p.drain(300);
         EXPECT(p.count_rows("│") == 0, "joined: a border left inline");
 
-        // q: puts the shown buffer away -- the frame shows its own again, inline,
-        // and tab 1's shell still runs (its tab is there)
+        // q: hides the shell shown here -- a fresh shell takes the frame,
+        // inline, and the hidden one still runs
         p.type(kPrefix);
         p.type("q");
         p.drain(400);
@@ -2384,10 +2384,10 @@ int main() {
         p.drain(500);
         p.type(kPrefix);
         p.type("b");
-        EXPECT(p.until([&] { return p.screen_has("◫"); }), "⌃B b, to show the other shell beside");
+        EXPECT(p.until([&] { return p.screen_has("show a shell in this frame"); }), "⌃B b, to show the other shell beside");
         p.drain(200);
-        p.type("|");
-        EXPECT(p.until([&] { return p.on_alt() && p.bar().find("⊞2") != std::string::npos; }), "| didn't show the other shell beside");
+        p.type("\x16");  // ⌃V
+        EXPECT(p.until([&] { return p.on_alt() && p.bar().find("⊞2") != std::string::npos; }), "⌃V didn't show the other shell beside");
         p.drain(300);
         p.type(kPrefix);
         p.type("p");  // the tab it came from
@@ -2415,7 +2415,7 @@ int main() {
         p.drain(300);
         p.type(kPrefix);
         p.type("b");
-        EXPECT(p.until([&] { return p.screen_has("◫"); }), "⌃B b didn't open the picker");
+        EXPECT(p.until([&] { return p.screen_has("show a shell in this frame"); }), "⌃B b didn't open the picker");
         p.drain(200);
         p.type("\x1b[A");  // up: wraps to the last row -- the shell that's here
         p.drain(200);
@@ -2479,8 +2479,8 @@ int main() {
         run_zero({"close", "keeprun"});
     }
 
-    if (want("frames say what they show: a title over each, ⌃B ' numbers them, the menu lists every frame and hidden shell")) {
-        section("frames say what they show: a title over each, ⌃B ' numbers them, the menu lists every frame and hidden shell");
+    if (want("frames say what they show: a title over each, ⌃B w numbers them, the menu lists every frame and hidden shell")) {
+        section("frames say what they show: a title over each, ⌃B w numbers them, the menu lists every frame and hidden shell");
         Term p({zero_bin(), "open", "titled"}, 110, 30);
         EXPECT(p.wait_text("$"), "no prompt");
         p.type(kPrefix);
@@ -2490,17 +2490,17 @@ int main() {
         // the top row: each frame's title, numbered, the focused one (2) with the keys
         EXPECT(p.until([&] { return p.row(0).find("─ 1 ") != std::string::npos && p.row(0).find("─ 2 ") != std::string::npos; }),
                "no frame titles on the top row: '%s'", p.row(0).c_str());
-        // ⌃B ': big numbers; 1 moves the keys to the left frame
+        // ⌃B w: big numbers; 1 moves the keys to the left frame
         p.type(kPrefix);
-        p.type("'");
-        EXPECT(p.until([&] { return p.bar().find("go to frame") != std::string::npos; }), "⌃B ' didn't ask for a frame: '%s'", p.bar().c_str());
-        EXPECT(p.until([&] { return p.screen_has("█"); }), "⌃B ' drew no numbers");
+        p.type("w");
+        EXPECT(p.until([&] { return p.bar().find("go to frame") != std::string::npos; }), "⌃B w didn't ask for a frame: '%s'", p.bar().c_str());
+        EXPECT(p.until([&] { return p.screen_has("█"); }), "⌃B w drew no numbers");
         p.type("1");
         EXPECT(p.until([&] { return !p.screen_has("█"); }), "the numbers didn't go");
         p.drain(200);
         p.type("echo LEFT-$((6*7))\r");
-        EXPECT(p.until([&] { const int r = p.find_row("LEFT-42"); return r >= 0 && p.column_of(r, "LEFT-42") < 50; }), "⌃B ' 1 didn't move the keys left");
-        // a hidden shell: a new tab, its shell hidden with ⌃B q (it shows another)
+        EXPECT(p.until([&] { const int r = p.find_row("LEFT-42"); return r >= 0 && p.column_of(r, "LEFT-42") < 50; }), "⌃B w 1 didn't move the keys left");
+        // a hidden shell: a new tab, its shell hidden with ⌃B q (a fresh one takes its place)
         p.type(kPrefix);
         p.type("c");
         EXPECT(p.until([&] { return p.bar().find(" 2 ") != std::string::npos; }), "no second tab");
@@ -2522,6 +2522,61 @@ int main() {
         p.type("d");
         EXPECT(p.until([&] { return p.exited(); }), "detach should end it");
         run_zero({"close", "titled"});
+    }
+
+    if (want("one list: ⌃B b is the panel in show-here mode; ✕ on a frame row closes that frame; ✕ on a hidden shell ends it")) {
+        section("one list: ⌃B b is the panel in show-here mode; ✕ on a frame row closes that frame; ✕ on a hidden shell ends it");
+        Term p({zero_bin(), "open", "onelist"}, 110, 30);
+        EXPECT(p.wait_text("$"), "no prompt");
+        // tab 2: a shell to hide
+        p.type(kPrefix);
+        p.type("c");
+        EXPECT(p.until([&] { return p.bar().find(" 2 ") != std::string::npos; }), "no second tab");
+        p.drain(300);
+        p.type("echo HID-$((50+5)); sleep 999\r");
+        EXPECT(p.until([&] { return p.screen_has("HID-55"); }), "tab 2's shell doesn't run");
+        p.type(kPrefix);
+        p.type("q");
+        EXPECT(p.until([&] { return p.bar().find("hidden") != std::string::npos; }), "⌃B q didn't hide the shell: '%s'", p.bar().c_str());
+        p.drain(300);
+        // ⌃B b: the panel, this window's shells, the hidden one picked
+        p.type(kPrefix);
+        p.type("b");
+        EXPECT(p.until([&] { return p.screen_has("show a shell in this frame") && p.screen_has("→ ↵ shows it here") && p.screen_has("here"); }),
+               "⌃B b didn't show the panel's shell list");
+        p.drain(300);
+        // typing filters; esc comes back to the list
+        p.type("z");
+        EXPECT(p.until([&] { return p.screen_has("no shell matches") || !p.screen_has("→ ↵ shows it here"); }), "typing didn't filter");
+        p.type("\x1b");
+        EXPECT(p.until([&] { return p.screen_has("→ ↵ shows it here"); }), "esc in the filter didn't come back to the list");
+        p.drain(200);
+        p.type("\r");
+        EXPECT(p.until([&] { return !p.screen_has("show a shell in this frame") && p.screen_has("HID-55"); }), "↵ didn't show the hidden shell");
+        p.drain(300);
+        // split this tab: two frames; the menu's ✕ (x) on frame 2's row closes it
+        p.type(kPrefix);
+        p.type("|");
+        EXPECT(p.until([&] { return p.on_alt() && p.bar().find("⊞2") != std::string::npos; }), "no split");
+        p.drain(400);
+        p.type(kPrefix);
+        p.type("s");
+        EXPECT(p.until([&] { return p.screen_has("◫ 2"); }), "the menu doesn't list the frames");
+        p.drain(300);
+        // rows: the window, tab 1, tab 2 (selected: here), its frames 1 and 2 -- two down: frame 2
+        p.type("\x1b[B");
+        p.drain(200);
+        p.type("\x1b[B");
+        EXPECT(p.until([&] { const int r = p.find_row("◫ 2"); return r >= 0 && p.row(r).find("✕") != std::string::npos; }),
+               "frame 2's row isn't selected with its ✕");
+        p.type("x");
+        p.drain(300);
+        if (p.screen_has("Keep running")) p.type("y");  // (asked: something would end)
+        EXPECT(p.until([&] { return p.bar().find("⊞") == std::string::npos; }, 4000), "x on a frame row didn't close that frame: '%s'", p.bar().c_str());
+        p.drain(300);
+        p.type("\x1b");
+        p.drain(200);
+        run_zero({"close", "onelist"});
     }
 
     if (want("zero inside zero (over ssh): the prefix goes to the inner one, twice is the outer's")) {

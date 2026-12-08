@@ -30,7 +30,7 @@ That's all of it. The rest of this page is keys.
 
 ![Three tabs: tests, a server and a shell. In tab 3, ⌃B b and ↵ show the tests in its frame; ⌃B \] steps to the next shell; ⌃B b and ⌃V show the server beside it](../site/demos/shells.gif)
 
-<kbd>⌃B</kbd> <kbd>b</kbd> lists the window's shells: hidden ones first, then the busiest, the one here last. Beside the list, the selected shell plays live, so you see what you're about to show. Type to filter by name, folder or program. Then:
+<kbd>⌃B</kbd> <kbd>b</kbd> opens the menu's list of this window's shells (the same panel as <kbd>⌃B</kbd> <kbd>s</kbd>, this window only), titled “show a shell in this frame”: its tabs, a split tab's frames, its hidden shells, a hidden one picked first. The row already in your frame says `here`. Beside the list, the selected shell plays live, so you see what you're about to show. Type to filter by name, folder or program (<kbd>esc</kbd> goes back to the list). Then:
 
 ![A tab shows vim. ⌃B b lists the window's shells: tests, in tab 1, and server, hidden. With tests picked: ↵ shows it in this frame instead of vim, ⌃V in a new frame to the right, ⌃S in a new frame below.](diagrams/show-shell.svg)
 
@@ -38,9 +38,7 @@ That's all of it. The rest of this page is keys.
 - <kbd>⌃V</kbd>: show it in a new frame to the right
 - <kbd>⌃S</kbd>: show it in a new frame below
 
-Before you type anything, <kbd>|</kbd> and <kbd>-</kbd> do the same as <kbd>⌃V</kbd> and <kbd>⌃S</kbd>.
-
-Each row says where the shell is shown (`tab 2`, `here`, `2 views` when it's in several frames) or that it's `hidden` (○), and what's running in it (●).
+The filtered rows say where the shell is shown (`tab 2`, `here`, `2 views` when it's in several frames) or that it's `hidden` (○), and what's running in it (●).
 
 To flip through them in this frame without the list: <kbd>⌃B</kbd> <kbd>]</kbd> for the next shell, <kbd>⌃B</kbd> <kbd>[</kbd> for the one before.
 
@@ -53,7 +51,7 @@ A shell can be in several frames at once, even in one tab: the frame you type in
 
 ## Hide a shell
 
-<kbd>⌃B</kbd> <kbd>q</kbd> hides this frame's shell (the third case in the picture under [Close](#close)). It keeps running and no frame shows it. If the tab is split, the frame goes; if it has one frame, the frame shows another of the window's shells. While a window has hidden shells, the bar says so on the right, `○ 2 hidden`; click it for the list. <kbd>⌃B</kbd> <kbd>b</kbd> lists them first, marked `hidden`, so you can show them again.
+<kbd>⌃B</kbd> <kbd>q</kbd> hides this frame's shell (the third case in the picture under [Close](#close)). It keeps running and no frame shows it. If the tab is split, the frame goes; if it has one frame, a fresh shell takes its place, in the same folder. While a window has hidden shells, the bar says so on the right, `○ 2 hidden`; click it for the list. <kbd>⌃B</kbd> <kbd>b</kbd> lists them first, marked `hidden`, so you can show them again.
 
 ## Close
 
@@ -69,11 +67,11 @@ zero only asks when something running would end (the `tabs.confirm_close` settin
 
 ```
 ✕ Close 2 build?  make is running      [ Close ]  [ Keep running ]  [ Cancel ]   ↵ k esc
-✕ Close this frame?  make is running   [ End it ]  [ Hide it ]  [ Cancel ]        ↵ h esc
+✕ Close this frame?  make is running   [ End it ]  [ Keep running ]  [ Cancel ]   ↵ k esc
 ```
 
 - <kbd>↵</kbd> (or <kbd>y</kbd>): close, and the running shell ends.
-- <kbd>k</kbd> **Keep running** (a tab) or <kbd>h</kbd> **Hide it** (a frame): the tab or frame goes, the shell keeps running, hidden. <kbd>⌃B</kbd> <kbd>b</kbd> shows it again.
+- <kbd>k</kbd> **Keep running**: the tab or frame goes, the shell keeps running, hidden. <kbd>⌃B</kbd> <kbd>b</kbd> shows it again.
 - <kbd>esc</kbd> (or <kbd>n</kbd>): nothing closes.
 
 Keep running is offered when the window has another tab to keep the shell in. After closing, the bar says what happened to the shells.
@@ -82,7 +80,7 @@ So nothing ever ends while you can still see it, and nothing keeps running out o
 
 ## Every frame says what it shows
 
-![Three frames, each titled on the line above it: 1 vim, 2 tests, 3 serve. ⌃B ' shows a big number in each; 1 moves the keys to the editor. ⌃B z zooms one, and the bar says ▣ 1/3.](../site/demos/frames.gif)
+![Three frames, each titled on the line above it: 1 vim, 2 tests, 3 serve. ⌃B w shows a big number in each; 1 moves the keys to the editor. ⌃B z zooms one, and the bar says ▣ 1/3.](../site/demos/frames.gif)
 
 The line above each frame is its title: its number, `●` if something runs in it, the shell's name, and what it runs. The frame with the keys is lit. The title also says when it matters:
 
@@ -92,7 +90,7 @@ The line above each frame is its title: its number, `●` if something runs in i
 
 ## Move, resize, zoom
 
-- **Move:** click a frame or its title, or <kbd>⌃B</kbd> then an arrow key. Or <kbd>⌃B</kbd> <kbd>'</kbd>: every frame shows its number, big; press one to go there.
+- **Move:** click a frame or its title, or <kbd>⌃B</kbd> then an arrow key. Or <kbd>⌃B</kbd> <kbd>w</kbd>: every frame shows its number, big; press one to go there.
 - **Resize:** drag a border (double-click it to even it out), or <kbd>⌃B</kbd> <kbd>⇧←</kbd> / <kbd>⇧→</kbd> / <kbd>⇧↑</kbd> / <kbd>⇧↓</kbd>, and keep pressing the arrows.
 - **Zoom:** <kbd>⌃B</kbd> <kbd>z</kbd>, or a double-click on its title, fills the tab with this frame; again to go back. The bar shows `▣ 1/3` while one of three is zoomed.
 

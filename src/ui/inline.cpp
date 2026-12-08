@@ -36,10 +36,11 @@ int cp_width(char32_t cp) {
 
 }  // namespace
 
-std::vector<Item> panel_items(const proto::Windows& ws, const std::vector<Machine>& machines) {
+std::vector<Item> panel_items(const proto::Windows& ws, const std::vector<Machine>& machines, std::uint32_t only_window) {
     std::vector<Item> out;
     for (int w = 0; w < static_cast<int>(ws.list.size()); ++w) {
         const auto& win = ws.list[static_cast<std::size_t>(w)];
+        if (only_window && win.id != only_window) continue;
         out.push_back({w, -1});
         for (int t = 0; t < static_cast<int>(win.tabs.size()); ++t) {
             out.push_back({w, t});
@@ -52,6 +53,7 @@ std::vector<Item> panel_items(const proto::Windows& ws, const std::vector<Machin
         for (int s = 0; s < static_cast<int>(win.buffers.size()); ++s)
             if (win.buffers[static_cast<std::size_t>(s)].shown == 0) out.push_back({w, -1, -1, -1, -1, s});
     }
+    if (only_window) return out;
     for (int k = 0; k < static_cast<int>(machines.size()); ++k) {
         out.push_back({-1, -1, k});
         for (int j = 0; j < static_cast<int>(machines[static_cast<std::size_t>(k)].windows.size()); ++j) out.push_back({-1, -1, k, j});

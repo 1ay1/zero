@@ -227,14 +227,13 @@ Canvas bar(const BarView& v, int width) {
         }
         row.push_back(span("?", ink(c::red, c::mantle, true)));
         const std::string a = frame ? " End it " : " Close ";
-        const std::string b = frame ? " Hide it " : " Keep running ";
-        const std::string keys = frame ? "  ↵ h esc " : offer_keep ? "  ↵ k esc " : "  ↵ esc ";
+        const std::string b = " Keep running ";
+        const std::string keys = offer_keep ? "  ↵ k esc " : "  ↵ esc ";
         const int tail = text_width(a) + 1 + (offer_keep ? text_width(b) + 1 : 0) + 8 + text_width(keys);
         const int room = width - 3 - (frame ? 17 : 7 + text_width(name)) - 1 - tail - 2;
         std::string why;
         if (!frame && t.panes > 1 && t.ends > 1) why = std::to_string(t.ends) + " shells end";
         else if (!doing.empty() && doing != t.label) why = fit(doing, std::max(4, room - 14)) + " is running";
-        else if (!frame) why = "its shell is running";
         else why = "its shell is running";
         if (room > 12) row.push_back(span("  " + fit(why, room - 2), ink(c::subtext0, c::mantle)));
         row.push_back(spacer(c::mantle));
@@ -250,9 +249,9 @@ Canvas bar(const BarView& v, int width) {
         return raster(root, width, 1, c::subtext0, c::mantle);
     }
     if (v.armed && v.picking > 0) {
-        // ⌃B ': each frame shows its number; the bar says what to press
+        // ⌃B w: each frame shows its number; the bar says what to press
         std::vector<Element> row;
-        row.push_back(span(" " + prefix_label(v.prefix) + " ' ", ink(c::crust, c::peach, true)));
+        row.push_back(span(" " + prefix_label(v.prefix) + " w ", ink(c::crust, c::peach, true)));
         row.push_back(span("  go to frame  ", ink(c::text, c::mantle, true)));
         for (int k = 1; k <= std::min(v.picking, 9); ++k) {
             row.push_back(span(" " + std::to_string(k) + " ", ink(c::crust, acc, true)));
@@ -1561,7 +1560,7 @@ Canvas panel(const PanelView& v, int width, int height) {
     const auto& machines = v.machines ? *v.machines : no_machines;
     g_machines = &machines;
     g_hover = v.hover;
-    const std::vector<Item> items = panel_items(ws, machines);
+    const std::vector<Item> items = panel_items(ws, machines, v.pick_buffers ? v.current_window : 0);
     const int n = static_cast<int>(items.size());
     int ntabs = 0;
     for (const auto& w : ws.list) ntabs += static_cast<int>(w.tabs.size());
@@ -1671,6 +1670,10 @@ Canvas panel(const PanelView& v, int width, int height) {
             }
             const bool sel = i == v.selected;
             std::vector<Element> k;
+            if (i == n && v.pick_buffers) {  // (showing a shell here: no new window to make)
+                lrows.push_back(cell_box(list_w, c::base, {}));
+                continue;
+            }
             if (i == n) {  // "＋ New window" (or its name field)
                 const Target t{Hit::new_row, -1};
                 if (v.mode == PanelMode::input_new) {
@@ -1752,6 +1755,33 @@ Canvas panel(const PanelView& v, int width, int height) {
                     if (x.id == id) return running = x.running, x.label;
                 return "shell";
             };
+            // ✕ on a frame / a hidden shell, asked: what would end, and the choices
+            const auto shell_confirm = [&](const std::string& what, bool can_keep) {
+                const Target yes{Hit::confirm_yes, i}, kp{Hit::confirm_keep, i}, no{Hit::confirm_no, i};
+                k.push_back(span("▌", ink(c::red, c::surface0)));
+                k.push_back(span(" End ", ink(c::red, c::surface0, true)));
+                k.push_back(span(fit(what, name_w + 8), ink(c::text, c::surface0, true)));
+                k.push_back(span("?  ", ink(c::red, c::surface0, true)));
+                k.push_back(button("End it", c::red, yes, hov(yes)));
+                k.push_back(span(" ", ink(c::text, c::surface0)));
+                if (can_keep) {
+                    k.push_back(button("Keep running", c::green, kp, hov(kp)));
+                    k.push_back(span(" ", ink(c::text, c::surface0)));
+                }
+                k.push_back(button("Cancel", c::text, no, hov(no)));
+                k.push_back(spacer(c::surface0));
+                lrows.push_back(cell_box(list_w, c::surface0, std::move(k)));
+            };
+            // the end of a frame / shell row: "here" (pick mode), else its ✕ when hovered or selected
+            const auto row_end = [&](std::uint32_t id) {
+                if (v.pick_buffers) {
+                    k.push_back(span(id == v.here_shell ? " here " : "      ", ink(c::overlay0, rb)));
+                    return;
+                }
+                if (this_window && (sel || hv)) k.push_back(span(" ✕ ", ink(hov(cl) ? c::crust : c::red, hov(cl) ? c::red : rb, true), cl));
+                else k.push_back(span("   ", ink(c::text, rb)));
+                k.push_back(span(" ", ink(c::text, rb)));
+            };
             if (it.is_frame()) {  // a frame of a split tab: the shell it shows
                 const auto& tb = w.tabs[static_cast<std::size_t>(it.tab)];
                 const bool last = it.frame + 1 == static_cast<int>(tb.frames.size());
@@ -1760,6 +1790,10 @@ Canvas panel(const PanelView& v, int width, int height) {
                 const std::string name = shell_named(tb.frames[static_cast<std::size_t>(it.frame)], running);
                 int views = 0;
                 for (const auto f : tb.frames) views += f == tb.frames[static_cast<std::size_t>(it.frame)];
+                if (v.mode == PanelMode::confirm_close && v.target == i) {
+                    shell_confirm(name, true);
+                    continue;
+                }
                 k.push_back(span(sel ? "▌" : " ", ink(acc, rb)));
                 k.push_back(span(it.tab + 1 == static_cast<int>(w.tabs.size()) ? "       " : "   │   ", ink(c::surface2, rb)));
                 k.push_back(span(last ? "└ " : "├ ", ink(c::surface2, rb)));
@@ -1769,21 +1803,27 @@ Canvas panel(const PanelView& v, int width, int height) {
                 std::string note = running ? "  ● running" : "";
                 if (views > 1) note += "  ↔ same shell";
                 if (keys_here) note += "  · has the keys";
-                k.push_back(span(fit(note, std::max(0, list_w - name_w - 16)), ink(running ? c::green : c::overlay0, rb)));
+                k.push_back(span(fit(note, std::max(0, list_w - name_w - 22)), ink(running ? c::green : c::overlay0, rb)));
                 k.push_back(spacer(rb));
+                row_end(tb.frames[static_cast<std::size_t>(it.frame)]);
                 lrows.push_back(cell_box(list_w, rb, std::move(k), t));
                 continue;
             }
             if (it.is_shell()) {  // a hidden shell: running, in no frame -- ↵ shows it here
                 const auto& b = w.buffers[static_cast<std::size_t>(it.shell)];
+                if (v.mode == PanelMode::confirm_close && v.target == i) {
+                    shell_confirm(b.label, false);
+                    continue;
+                }
                 k.push_back(span(sel ? "▌" : " ", ink(acc, rb)));
                 k.push_back(span("   ○ ", ink(c::yellow, rb, true)));
                 k.push_back(cell_box(name_w + 3, rb, {span(fit(b.label, name_w + 2), ink(c::text, rb, true))}));
                 std::string where = "hidden";
                 if (b.running) where += " · ● running";
                 where += "  → ↵ shows it here";
-                k.push_back(span(fit(where, std::max(0, list_w - name_w - 12)), ink(c::yellow, rb)));
+                k.push_back(span(fit(where, std::max(0, list_w - name_w - 18)), ink(c::yellow, rb)));
                 k.push_back(spacer(rb));
+                row_end(b.id);
                 lrows.push_back(cell_box(list_w, rb, std::move(k), t));
                 continue;
             }
@@ -1863,7 +1903,10 @@ Canvas panel(const PanelView& v, int width, int height) {
                 k.push_back(cell_box(age_w, rb, {spacer(rb), span(age, ink(timing ? c::yellow : c::overlay0, rb))}));
                 k.push_back(spacer(rb));
             }
-            if (tools) {
+            if (v.pick_buffers) {  // ⌃B b: no ✎ ✕ here -- "here" on the shell this frame shows
+                const bool here_tab = is_tab && (tab->focus_shell ? tab->focus_shell : tab->id) == v.here_shell;
+                k.push_back(span(here_tab ? " here " : "      ", ink(c::overlay0, rb)));
+            } else if (tools) {
                 k.push_back(span(" ✎ ", ink(hov(rn) ? c::crust : c::blue, hov(rn) ? c::blue : rb, true), rn));
                 k.push_back(span(" ✕ ", ink(hov(cl) ? c::crust : c::red, hov(cl) ? c::red : rb, true), cl));
             } else {
@@ -1906,6 +1949,7 @@ Canvas panel(const PanelView& v, int width, int height) {
         const int tier = width_of(full) <= inner_w ? 0 : width_of(mid) <= inner_w ? 1 : 2;
         int used = 0;
         for (const auto& b : buttons) {
+            if (v.pick_buffers) break;  // (showing a shell here: the keys are what matter)
             const Target t{b.h, -1};
             const std::string& label = tier == 0 ? b.label : tier == 1 ? b.mid : b.icon;
             foot.push_back(foot_button(label, t, hov(t)));
@@ -1914,14 +1958,17 @@ Canvas panel(const PanelView& v, int width, int height) {
         }
         foot.push_back(spacer(c::base));
         const Item* sel_it = !search && v.selected >= 0 && v.selected < n ? &items[static_cast<std::size_t>(v.selected)] : nullptr;
+        const bool mine = sel_it && sel_it->window >= 0 && ws.list[static_cast<std::size_t>(sel_it->window)].id == v.current_window;
         const std::string hint = v.mode == PanelMode::keys       ? "esc back "
-                                 : search && v.pick_buffers      ? (inner_w >= 70 ? "↵ here  ⌃V right  ⌃S below  esc " : "↵ here  ⌃V │  ⌃S ─  esc ")
+                                 : v.pick_buffers && !search && v.mode == PanelMode::list
+                                     ? (inner_w >= 90 ? "↵ show here  ⌃V right  ⌃S below  type to filter  esc " : inner_w >= 60 ? "↵ here  ⌃V │  ⌃S ─  type: filter  esc " : "↵ here  esc ")
+                                 : search && v.pick_buffers      ? (inner_w >= 70 ? "↵ here  ⌃V right  ⌃S below  esc back " : "↵ here  ⌃V │  ⌃S ─  esc ")
                                  : search                        ? "↑↓ pick  ↵ go  esc back "
                                  : v.mode == PanelMode::settings ? "↑↓ pick  ←→ change  ⇥ section  ⌫ default  esc "
                                  : v.mode == PanelMode::themes   ? "type to filter  ↑↓ try  ↵ keep  esc back "
                                  : zoom                          ? "←→ flip  ↵ open  space back "
-                                 : sel_it && sel_it->is_frame()  ? "↑↓ move  ↵ go to this frame  esc "
-                                 : sel_it && sel_it->is_shell()  ? "↑↓ move  ↵ show it here  esc "
+                                 : sel_it && sel_it->is_frame()  ? (mine ? "↵ go to this frame  ⌃V beside  ✕ close  esc " : "↑↓ move  ↵ go to this frame  esc ")
+                                 : sel_it && sel_it->is_shell()  ? (mine ? "↵ show it here  ⌃V beside  ✕ end it  esc " : "↑↓ move  ↵ show it here  esc ")
                                                                  : "↑↓ move  ␣ zoom in  ↵ open  esc ";
         if (used + text_width(hint) + 2 < inner_w) foot.push_back(span(hint, ink(c::overlay0, c::base)));
     }
@@ -1959,7 +2006,7 @@ Canvas panel(const PanelView& v, int width, int height) {
                  v.mode == PanelMode::keys       ? " keys & mouse "
                  : v.mode == PanelMode::settings ? " settings "
                  : v.mode == PanelMode::themes   ? " themes "
-                 : search && v.pick_buffers      ? " shells "
+                 : v.pick_buffers                ? " shells "
                  : search                        ? " find "
                                                  : " windows ",
                  Style{c::subtext1, c::base, true});
@@ -1982,7 +2029,7 @@ Canvas panel(const PanelView& v, int width, int height) {
                 x = cv.text(x, 0, fit(v.input, field_w - 5), Style{c::text, fb, true}, st, fx0 + field_w - 1);
                 cv.text(x, 0, "▏", Style{acc, fb}, st);
             } else {
-                cv.text(x, 0, v.pick_buffers ? "shells" : "find anything", Style{c::overlay0, fb}, st, fx0 + field_w - 3);
+                cv.text(x, 0, v.pick_buffers ? "show a shell in this frame" : "find anything", Style{c::overlay0, fb}, st, fx0 + field_w - 3);
                 cv.text(fx0 + field_w - 2, 0, "/", Style{c::overlay1, fb, true}, st);
             }
         }
@@ -2164,7 +2211,7 @@ Canvas window_zoomed(const PanelView& v, int W, int H) {
     static const std::vector<Machine> no_machines;
     const proto::Windows& ws = v.windows ? *v.windows : empty;
     const auto& machines = v.machines ? *v.machines : no_machines;
-    const std::vector<Item> items = panel_items(ws, machines);
+    const std::vector<Item> items = panel_items(ws, machines, v.pick_buffers ? v.current_window : 0);
     Canvas cv(W, H, Style{c::text, c::crust});
     cv.hit_rect(0, 0, W, H, Target{Hit::list, -1});
     const int wi = v.zoom_window;
@@ -2227,7 +2274,7 @@ Canvas zoomed(const PanelView& v, int W, int H) {
     static const std::vector<Machine> no_machines;
     const proto::Windows& ws = v.windows ? *v.windows : empty;
     const auto& machines = v.machines ? *v.machines : no_machines;
-    const std::vector<Item> items = panel_items(ws, machines);
+    const std::vector<Item> items = panel_items(ws, machines, v.pick_buffers ? v.current_window : 0);
     const int n = static_cast<int>(items.size());
     const auto hov = [&](Target t) { return v.hover == t; };
     const auto at = [&](int i) -> const Item& { return items[static_cast<std::size_t>(i)]; };
@@ -2555,7 +2602,7 @@ Canvas staged(const PanelView& v, int W, int H) {
     const auto& machines = v.machines ? *v.machines : no_machines;
     g_machines = &machines;
     const auto& found = v.found ? *v.found : no_found;
-    const std::vector<Item> items = panel_items(ws, machines);
+    const std::vector<Item> items = panel_items(ws, machines, v.pick_buffers ? v.current_window : 0);
     const int n = static_cast<int>(items.size()), nfound = static_cast<int>(found.size());
     const bool zoom = v.zoom && v.mode == PanelMode::list;
     const bool search = v.mode == PanelMode::search;

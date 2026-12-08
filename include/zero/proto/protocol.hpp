@@ -94,7 +94,7 @@ struct SetMode  { bool fullscreen = false; };          // the Mode setting chang
 // Frames (fullscreen while a tab has more than one): in my tab, the focused frame.
 struct Split     { bool down = false; std::vector<std::string> command; std::uint32_t buffer = 0; };  // a new frame beside (or below) it: a new shell, or `buffer` shown
 struct FocusFrame { std::int8_t dir = 0; std::uint8_t number = 0; };  // 0 left, 1 right, 2 up, 3 down; number: the frame numbered so (1-based, its title's) instead
-struct CloseFrame { bool keep = false; };  // keep: its shell runs on, hidden. Else the frame goes; the buffer it shows with it, unless it's another tab's (then it's only no longer shown here)
+struct CloseFrame { bool keep = false; std::uint32_t tab = 0; std::uint8_t number = 0; };  // tab: that tab's frame `number` (1-based, layout order) instead of the focused one  // keep: its shell runs on, hidden. Else the frame goes; the buffer it shows with it, unless it's another tab's (then it's only no longer shown here)
 struct ZoomFrame  {};                                     // the focused frame fills the tab (again: back)
 struct ResizeFrame { std::int8_t dir = 0; };             // the focused frame's border that way moves that way (0 ← 1 → 2 ↑ 3 ↓)
 /// Buffers: the focused frame shows `buffer` instead (any buffer: this tab's,
@@ -103,9 +103,11 @@ struct ResizeFrame { std::int8_t dir = 0; };             // the focused frame's 
 struct ShowBuffer { std::uint32_t buffer = 0; std::int8_t step = 0; };
 /// Put the focused frame's buffer away: it keeps running, shown nowhere
 /// (⌃B b brings it back); the frame shows the next buffer, else it goes.
-struct PutAway {};
+struct PutAway { std::vector<std::string> command; };  // one frame: a fresh shell takes its place (this command)
+/// End a shell of my window (the menu's ✕ on a hidden shell).
+struct EndShell { std::uint32_t shell = 0; };
 struct FrameMouse { std::int32_t b = 0, x = 0, y = 0; bool release = false; std::uint32_t seq = 0; };  // SGR, 1-based, in my tab's area; seq: the press's (echoed in FrameSelect)
-/// ⌃B ': every frame of my tab shows its number, big, over it (on) until
+/// ⌃B w: every frame of my tab shows its number, big, over it (on) until
 /// a key picks one or lets go (off).
 struct ShowNumbers { bool on = false; };
 // Show the tab's history, `offset` rows up. With `find`: highlight it in
@@ -118,7 +120,7 @@ struct Scroll  { std::int32_t offset = 0; std::uint16_t rows = 0; std::string fi
 using ClientMsg = std::variant<Hello, Input, Resize, SelectTab, NewTab, NewWindow, Open, Rename, Close, Cycle,
                                Detach, List, Redraw, Shutdown, Watch, MoveTab, SetMode, Scroll, Split, FocusFrame,
                                CloseFrame, ZoomFrame, FrameMouse, ResizeFrame, WantDirect, Typed, Look, RestartReady, ShowBuffer, PutAway,
-                               ShowNumbers>;
+                               ShowNumbers, EndShell>;
 
 // ── server → client ───────────────────────────────────────────────────────
 
