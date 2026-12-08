@@ -126,6 +126,36 @@ TEST("outer: absolute moves past the program's rows stop above the bar") {
     CHECK(screen_row(out, 23).find('X') == std::string::npos);
 }
 
+TEST("outer: a program frame that ends inside zero's frame doesn't end it first") {
+    // agentty's redraw ends ...\e[J\e[?2026l: the \e[J takes the bar's row
+    // with it, and zero repaints the bar after. A terminal must never be let
+    // draw between the two -- one frame, closed after the bar.
+    client::Outer o;
+    (void)o.attach({80, 24}, 0);
+    std::string body = o.program("\x1b[?2026hredraw\x1b[J\x1b[?2026l");
+    body += o.ui_begin() + "\x1b[24;1HBAR" + o.ui_end();
+    const std::string out = o.frame(body);
+    const auto first_close = out.find("\x1b[?2026l");
+    CHECK(first_close != std::string::npos && first_close > out.find("BAR"));
+    CHECK(out.find("\x1b[?2026l", first_close + 1) == std::string::npos);
+    // ...and a program still mid-frame keeps its frame open past zero's drawing
+    std::string mid = o.program("\x1b[?2026hhalf");
+    mid += o.ui_begin() + "\x1b[24;1HBAR" + o.ui_end();
+    CHECK(o.frame(mid).find("\x1b[?2026l") == std::string::npos);
+    // ...and every program frame still closes: a close followed by its next
+    // frame (opened in the same read, ended in a later one) is the program's
+    client::Outer p;
+    (void)p.attach({80, 24}, 0);
+    std::string two = p.program("\x1b[?2026hone\x1b[?2026l\x1b[?2026htwo");
+    two += p.ui_begin() + "\x1b[24;1HBAR" + p.ui_end();
+    const std::string out2 = p.frame(two);
+    std::string next = p.frame(p.program(" done\x1b[?2026l"));
+    toe::term::Model t{toe::term::Config{}, toe::Extent{80, 24}};
+    (void)toe::term::feed_output(t, out2 + next);
+    CHECK(!t.screen.sync_active());
+    CHECK(next.find("zero:fe") == std::string::npos && out2.find("zero:fe") == std::string::npos);
+}
+
 TEST("outer: a long OSC 52 split in many reads arrives whole") {
     std::string payload(200000, 'A');
     const std::string in = "\x1b]52;c;" + payload + "\x1b\\after";

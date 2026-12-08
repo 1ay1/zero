@@ -207,6 +207,11 @@ private:
     [[nodiscard]] bool passive_ok() const;
     bool need_wheel_ = false;
     mutable bool drew_ = false;  // zero drew into the frame being built (ui_begin): frame() syncs it
+    /// Where the program's own synchronized frame ended (its \e[?2026l), as
+    /// program_into leaves it in the output for frame() to place: the end
+    /// itself, or held until zero's drawing after it has landed. An APC
+    /// string no terminal acts on, should one ever slip past frame().
+    static constexpr std::string_view kProgramFrameEnd = "\x1b_zero:fe\x1b\\";
     void feed(std::string_view bytes);
     /// Program output that clears the screen or moves into the foreign rows
     /// makes them the program's (so zero gives them back like any other).

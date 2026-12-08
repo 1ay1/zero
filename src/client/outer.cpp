@@ -343,6 +343,17 @@ void Outer::program_into(std::string& out, std::string_view bytes) {
                     i = esc + len;
                     continue;
                 }
+                if (c.final == 'l' && c.params == "2026") {
+                    // The program's frame ends: marked, so frame() can hold
+                    // it until zero's drawing after it has landed too (its
+                    // \e[J may have taken the bar). Unmarked if nothing follows.
+                    flush(esc);
+                    feed(seq);
+                    out += kProgramFrameEnd;
+                    flushed = esc + len;
+                    i = esc + len;
+                    continue;
+                }
             }
             if (fullscreen_ && !c.marker && c.intermediates.empty() && c.final == 'J' && arg(c.params, 0, 0) == 3) {
                 // ED 3 would empty the terminal's scrollback -- yours, from
@@ -470,7 +481,21 @@ std::string Outer::frame(std::string body) const {
     // Only a frame zero drew into (the bar, the menu) needs the terminal to
     // hold still while it lands. Plain program output goes as it came -- a
     // typed key's echo is the key, byte for byte, as in a native terminal.
-    if (!std::exchange(drew_, false)) return body;
+    // The body is the program's bytes, then zero's drawing. A program frame
+    // that ends in it (agentty's redraw: ...\e[J\e[?2026l) must not end
+    // before zero's drawing lands: its \e[J may have taken the bar, and the
+    // terminal would show that until zero's repaint. program_into marked the
+    // program's own ends (kProgramFrameEnd); the last one, when zero drew
+    // after it and the program didn't open another, moves to the very end.
+    const bool zero_drew = std::exchange(drew_, false);
+    std::string_view mark = kProgramFrameEnd;
+    const auto last = body.rfind(mark);
+    const bool hold = zero_drew && last != std::string::npos && body.find("\x1b[?2026h", last) == std::string::npos;
+    for (std::size_t at = body.find(mark); at != std::string::npos; at = body.find(mark, at)) {
+        if (hold && at == body.rfind(mark)) body.erase(at, mark.size());
+        else body.replace(at, mark.size(), "\x1b[?2026l");
+    }
+    if (!zero_drew) return body;
     return R::frame(body, m_ && m_->screen.sync_active());
 }
 
