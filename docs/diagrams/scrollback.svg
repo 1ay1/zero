@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 330" width="760" height="330" role="img" aria-labelledby="t d">
+  <title id="t">Your scrollback, with zero</title>
+  <desc id="d">A terminal's scrollback while using zero inline: output from tab 1 (make), then a dim divider "── 2 logs ──" where you switched to tab 2 and only the lines of it you hadn't seen, then "── 1 make ──" where you came back and what make printed meanwhile. The bar is the last line and never enters the scrollback. The wheel, search and selection are the terminal's own.</desc>
+  <style>
+    text { white-space: pre; font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, "DejaVu Sans Mono", monospace; fill: #ebdbb2; }
+    .t { font-size: 12px; fill: #bdae93; }
+    .dv { font-size: 12px; fill: #665c54; }
+    .l { font-size: 12px; fill: #bdae93; }
+    .lead { stroke: #665c54; stroke-width: 1.1; fill: none; }
+    .dot { fill: #665c54; }
+  </style>
+  <rect width="760" height="330" rx="12" fill="#1d2021"/>
+  <rect x="20" y="20" width="400" height="290" rx="6" fill="#282828" stroke="#504945"/>
+  <rect x="404" y="30" width="6" height="250" rx="3" fill="#3c3836"/>
+  <rect x="404" y="160" width="6" height="70" rx="3" fill="#665c54"/>
+
+  <text class="t" x="34" y="48">~/app ❯ make</text>
+  <text class="t" x="34" y="66">[ 31%] Building view.cpp</text>
+  <text class="t" x="34" y="84">[ 62%] Building bar.cpp</text>
+  <text class="dv" x="34" y="108">──────── 2 logs ────────────────────</text>
+  <text class="t" x="34" y="130">12:04:51 GET /api 200</text>
+  <text class="t" x="34" y="148">12:04:53 GET /api 200</text>
+  <text class="dv" x="34" y="172">──────── 1 make ────────────────────</text>
+  <text class="t" x="34" y="194">[ 94%] Building main.cpp</text>
+  <text class="t" x="34" y="212">[100%] Linking zero</text>
+  <text class="t" x="34" y="230">~/app ❯ ▏</text>
+  <rect x="28" y="280" width="370" height="22" rx="3" fill="#3c3836"/>
+  <rect x="32" y="283" width="64" height="16" rx="2" fill="#fe8019"/>
+  <text x="38" y="295" style="font-size:11px;fill:#1d2021;font-weight:700">⚡ work</text>
+  <text x="108" y="295" style="font-size:11px;fill:#ebdbb2"><tspan style="fill:#fe8019;font-weight:700">1</tspan> make   <tspan style="fill:#928374">2</tspan> logs   <tspan style="fill:#b8bb26">+</tspan></text>
+
+  <path class="lead" d="M332 108 H460"/><circle class="dot" cx="460" cy="108" r="2"/>
+  <text class="l" x="470" y="104">you switched to tab 2:</text>
+  <text class="l" x="470" y="120">a dim line, then only</text>
+  <text class="l" x="470" y="136">what you hadn't seen</text>
+
+  <path class="lead" d="M332 172 H460"/><circle class="dot" cx="460" cy="172" r="2"/>
+  <text class="l" x="470" y="176">back to tab 1: what it</text>
+  <text class="l" x="470" y="192">printed meanwhile</text>
+
+  <path class="lead" d="M412 250 H460"/><circle class="dot" cx="460" cy="250" r="2"/>
+  <text class="l" x="470" y="232">the scrollbar, the wheel,</text>
+  <text class="l" x="470" y="248">search and selection are</text>
+  <text class="l" x="470" y="264">your terminal's own</text>
+
+  <path class="lead" d="M398 291 H460"/><circle class="dot" cx="460" cy="291" r="2"/>
+  <text class="l" x="470" y="295" style="fill:#fe8019">zero: one line, never</text>
+  <text class="l" x="470" y="311" style="fill:#fe8019">in the scrollback</text>
+
+  <text class="l" x="470" y="48">It reads like a log, in</text>
+  <text class="l" x="470" y="64">the order you saw it.</text>
+</svg>

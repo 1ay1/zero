@@ -9,6 +9,8 @@ order: 60
 
 Inline, scrolling back is your terminal's job. The wheel, the scrollbar, Shift+PgUp and the terminal's search all work as they do without zero.
 
+![A terminal's scrollback with zero: make's output, a dim "2 logs" line where you switched to tab 2 and the lines of it you hadn't seen, then "1 make" where you came back and what make printed meanwhile. The scrollbar, wheel, search and selection are the terminal's own; the bar is the last line and never enters the scrollback.](diagrams/scrollback.svg)
+
 ## Why it works
 
 zero doesn't repaint your programs into a box. Their output goes to your terminal byte for byte. The program's region is anchored at the top row, and every terminal saves lines that scroll off the top to its history. The bar stays out of it.

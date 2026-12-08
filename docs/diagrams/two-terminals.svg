@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 300" width="760" height="300" role="img" aria-labelledby="t d">
+  <title id="t">One window in two terminals of different sizes</title>
+  <desc id="d">A big terminal and a small one both show the window work. The terminal you typed in last sizes the tab, so its program fits it exactly. The other one shows the same tab, following the cursor, with a chip on its bar saying the tab has the other terminal's size; click the chip, or type, and the tab takes this terminal's size instead. Each terminal can also be on a tab of its own.</desc>
+  <style>
+    text { white-space: pre; font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, "DejaVu Sans Mono", monospace; fill: #ebdbb2; }
+    .h { font-size: 13px; font-weight: 700; }
+    .k { font-size: 12px; fill: #a89984; }
+    .s { font-size: 11px; fill: #928374; }
+    .t { font-size: 11px; fill: #bdae93; }
+    .term { fill: #282828; stroke: #504945; stroke-width: 1.2; }
+  </style>
+  <rect width="760" height="300" rx="12" fill="#1d2021"/>
+
+  <!-- big -->
+  <text class="h" x="30" y="34">your desk <tspan class="s" style="font-weight:400">120×40 · typed here last</tspan></text>
+  <rect class="term" x="30" y="46" width="390" height="190" rx="6" stroke="#fe8019" stroke-width="1.4"/>
+  <text class="t" x="44" y="72">~/app ❯ htop</text>
+  <rect x="44" y="82" width="362" height="114" rx="2" fill="#1d2021"/>
+  <text class="t" x="52" y="100">  PID USER   CPU%  MEM%  COMMAND</text>
+  <text class="t" x="52" y="116"> 4121 you    12.0   1.4  make</text>
+  <text class="t" x="52" y="132"> 4188 you     3.1   0.9  vim</text>
+  <rect x="38" y="208" width="374" height="20" rx="3" fill="#3c3836"/>
+  <rect x="42" y="211" width="60" height="14" rx="2" fill="#fe8019"/>
+  <text x="47" y="222" style="font-size:10px;fill:#1d2021;font-weight:700">⚡ work</text>
+  <text x="112" y="222" style="font-size:10px;fill:#ebdbb2"><tspan style="fill:#fe8019;font-weight:700">1</tspan> htop   2 vim   +</text>
+
+  <!-- small -->
+  <text class="h" x="450" y="34">a laptop <tspan class="s" style="font-weight:400">80×24</tspan></text>
+  <rect class="term" x="450" y="46" width="280" height="150" rx="6"/>
+  <text class="t" x="464" y="72">~/app ❯ htop</text>
+  <rect x="464" y="82" width="252" height="74" rx="2" fill="#1d2021"/>
+  <text class="t" x="472" y="100">  PID USER   CPU%  ME</text>
+  <text class="t" x="472" y="116"> 4121 you    12.0   1</text>
+  <text class="t" x="472" y="132"> 4188 you     3.1   0</text>
+  <rect x="458" y="168" width="264" height="20" rx="3" fill="#3c3836"/>
+  <rect x="462" y="171" width="60" height="14" rx="2" fill="#fe8019"/>
+  <text x="467" y="182" style="font-size:10px;fill:#1d2021;font-weight:700">⚡ work</text>
+  <text x="530" y="182" style="font-size:10px;fill:#ebdbb2"><tspan style="fill:#fe8019;font-weight:700">1</tspan> htop</text>
+  <rect x="610" y="170" width="108" height="16" rx="2" fill="#fe8019"/>
+  <text x="664" y="182" text-anchor="middle" style="font-size:10px;fill:#1d2021;font-weight:700">↕ fit here</text>
+  <path d="M664 196 V212" stroke="#665c54" stroke-width="1.1"/><circle cx="664" cy="212" r="2" fill="#665c54"/>
+  <text class="s" x="664" y="228" text-anchor="middle">the tab has the other</text>
+  <text class="s" x="664" y="242" text-anchor="middle">terminal's size: click,</text>
+  <text class="s" x="664" y="256" text-anchor="middle">or type, to take it here</text>
+
+  <text class="k" x="30" y="266">Same window, same tab: the terminal you use sizes it; the other follows the cursor.</text>
+  <text class="k" x="30" y="284">Each terminal can be on its own tab, too.</text>
+</svg>

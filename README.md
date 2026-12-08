@@ -52,6 +52,12 @@ zero ssh box    # the same, on another machine (zero installs itself there)
 - **Linux, macOS and Windows.** The same zero on all three, natively: ptys and termios on one side, ConPTY and the Windows console on the other, under one API ([maya](https://github.com/1ay1/maya) on [jaal](https://github.com/agentty-org/jaal)).
 - **No config to write.** Every setting is in a menu and applies at once. 616 themes, previewed as you browse. Save the plain-text file from your editor and every running zero applies it.
 
+## Windows, tabs, frames and shells
+
+<p align="center"><img src="docs/diagrams/model.svg" alt="A window called work has three shells: tests, vim and server. Tab 1 has one frame showing tests; tab 2 has two frames, showing tests and vim. tests is live in both; server is in no frame, hidden and still running." width="760"></p>
+
+A window has shells (what runs) and tabs (what you see). A tab holds one or more frames, and each frame shows one of the window's shells: one frame and it's inline, several and they're side by side. [Frames](https://1ay1.github.io/zero/docs/frames/) has the keys.
+
 ## Fast
 
 Medians of interleaved runs on an idle machine ([method](https://1ay1.github.io/zero/docs/performance/); `python3 tools/bench.py 64 --runs=5` runs it on yours):

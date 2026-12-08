@@ -9,6 +9,8 @@ order: 40
 
 zero has two modes. Pick one in ◆ Settings (<kbd>⌃B</kbd> <kbd>o</kbd>) under Mode, or in the config file. It switches live.
 
+![Inline: zero is one bar under your prompt, and everything above it is your terminal's own scrollback. Fullscreen: zero takes the whole window, frames side by side, the bar on the last row. Splitting a tab goes fullscreen; back to one frame, it's inline again.](diagrams/modes.svg)
+
 ```vibe
 general {
   mode inline
@@ -20,6 +22,8 @@ general {
 zero lives under your prompt. It starts below whatever was on screen and never clears your terminal or its scrollback. Output goes to your terminal as it is, so its scrollback, scrollbar, Shift+PgUp, search and selection are the terminal's own.
 
 Switching tabs appends the tab under a dim `── name ──` line, only what you haven't seen of it yet. Your scrollback reads in the order you saw things.
+
+![A terminal's scrollback with zero: make's output, a dim "2 logs" line where you switched to tab 2 and the lines of it you hadn't seen, then "1 make" where you came back and what make printed meanwhile. The bar is the last line and never enters the scrollback.](diagrams/scrollback.svg)
 
 ## Fullscreen
 

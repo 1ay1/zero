@@ -11,12 +11,7 @@ order: 50
 
 A window has two kinds of thing: **shells**, which run, and **tabs**, which you look through.
 
-```
-window
-├── shells   what runs: your shell, vim, a build, a server…
-└── tabs     what you see
-    └── frames   each one a view of one of the window's shells
-```
+![A window called work has three shells: tests, vim and server. Tab 1 has one frame showing tests. Tab 2 has two frames, showing tests and vim. So tests is in two frames at once, live in both; server is in no frame, hidden and still running.](diagrams/model.svg)
 
 - A **window** has shells. Every new tab starts one, and so does every split.
 - A **tab** contains one or more **frames** at a time. With one frame it sits inline in your terminal; with two or more it takes the whole window.
@@ -32,6 +27,8 @@ That's all of it. The rest of this page is keys.
 ## Show another shell
 
 <kbd>⌃B</kbd> <kbd>b</kbd> lists the window's shells, the busiest first. Type to filter by name, folder or program. Then:
+
+![A tab shows vim. ⌃B b lists the window's shells: tests, in tab 1, and server, hidden. With tests picked: ↵ shows it in this frame instead of vim, ⌃V in a new frame to the right, ⌃S in a new frame below.](diagrams/show-shell.svg)
 
 - <kbd>↵</kbd>: show it in this frame
 - <kbd>⌃V</kbd>: show it in a new frame to the right
@@ -52,9 +49,11 @@ A shell is shown at most once per tab. Frames show only their own window's shell
 
 ## Hide a shell
 
-<kbd>⌃B</kbd> <kbd>q</kbd> hides this frame's shell. It keeps running and no frame shows it. If the tab is split, the frame goes; if it has one frame, the frame shows another of the window's shells. <kbd>⌃B</kbd> <kbd>b</kbd> lists hidden shells as `hidden`, so you can show them again.
+<kbd>⌃B</kbd> <kbd>q</kbd> hides this frame's shell (the third case in the picture under [Close](#close)). It keeps running and no frame shows it. If the tab is split, the frame goes; if it has one frame, the frame shows another of the window's shells. <kbd>⌃B</kbd> <kbd>b</kbd> lists hidden shells as `hidden`, so you can show them again.
 
 ## Close
+
+![Three cases. ⌃B x on a frame whose shell is shown only there: the frame closes and the shell ends. ⌃B x on a frame whose shell tab 1 also shows: the frame closes and the shell runs on in tab 1. ⌃B q: the shell keeps running, in no frame, and ⌃B b brings it back.](diagrams/close.svg)
 
 <kbd>⌃B</kbd> <kbd>x</kbd> closes this frame, and its shell ends with it. There's one exception: if another frame still shows the shell, it keeps running there. Closing a tab's last frame closes the tab.
 

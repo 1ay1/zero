@@ -9,6 +9,8 @@ order: 80
 
 Your windows live on the machine that runs them. ssh is how you reach them.
 
+![On your laptop, zero ssh box connects to box, installing zero there if it's missing. The window work lives on box, run by its zero server. When the connection drops, the bar says connection lost, reconnecting; the window on box never stops, and you come back to the same window and tab.](diagrams/ssh.svg)
+
 ```sh
 zero ssh box          # your window on box
 zero ssh me@box work  # the window called "work" on box

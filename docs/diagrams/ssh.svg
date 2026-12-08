@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 260" width="760" height="260" role="img" aria-labelledby="t d">
+  <title id="t">zero ssh, and a dropped connection</title>
+  <desc id="d">On your laptop, zero ssh box connects over ssh to box, installing zero there if it isn't. The windows live on box, run by its zero server. When the connection drops, your bar says connection lost, reconnecting; the window on box never stops, and when box answers you are back in the same window and tab.</desc>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="#8ec07c"/></marker>
+    <style>
+      text { white-space: pre; font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, "DejaVu Sans Mono", monospace; fill: #ebdbb2; }
+      .h { font-size: 13px; font-weight: 700; }
+      .k { font-size: 12px; fill: #a89984; }
+      .s { font-size: 11px; fill: #928374; }
+      .box { fill: #282828; stroke: #504945; stroke-width: 1.2; }
+    </style>
+  </defs>
+  <rect width="760" height="260" rx="12" fill="#1d2021"/>
+
+  <text class="k" x="30" y="36">your laptop</text>
+  <rect class="box" x="30" y="46" width="270" height="120" rx="8"/>
+  <text x="44" y="72" style="font-size:12px;fill:#bdae93">~ ❯ zero ssh box</text>
+  <rect x="40" y="128" width="250" height="24" rx="3" fill="#3c3836"/>
+  <rect x="44" y="132" width="92" height="16" rx="2" fill="#fe8019"/>
+  <text x="50" y="144" style="font-size:11px;fill:#1d2021;font-weight:700">⚡ work@box</text>
+  <text x="146" y="144" style="font-size:11px;fill:#ebdbb2">1 api  2 logs  +</text>
+
+  <!-- the link, broken -->
+  <path d="M300 106 H380" stroke="#8ec07c" stroke-width="1.6"/>
+  <path d="M380 96 l10 10 l-10 10 M394 96 l10 10 l-10 10" stroke="#fb4934" stroke-width="1.6" fill="none"/>
+  <path d="M404 106 H468" stroke="#8ec07c" stroke-width="1.6" marker-end="url(#a)"/>
+  <text class="s" x="386" y="86" text-anchor="middle">ssh</text>
+
+  <text class="k" x="472" y="36">box</text>
+  <rect x="472" y="46" width="260" height="120" rx="8" fill="#282828" stroke="#fe8019" stroke-width="1.4"/>
+  <text class="h" x="486" y="70">zero server</text>
+  <text class="s" x="486" y="88">installed by zero ssh if missing</text>
+  <rect class="box" x="486" y="100" width="232" height="52" rx="5"/>
+  <text class="k" x="498" y="120">⚡ work</text>
+  <text class="s" x="498" y="140" style="fill:#8ec07c">● api ● logs  never stopped</text>
+
+  <!-- while it's down -->
+  <rect x="30" y="190" width="702" height="26" rx="3" fill="#3c3836"/>
+  <rect x="34" y="194" width="92" height="18" rx="2" fill="#fe8019"/>
+  <text x="40" y="207" style="font-size:11px;fill:#1d2021;font-weight:700">⚡ work@box</text>
+  <text x="136" y="207" style="font-size:11px;fill:#fabd2f">⠋ connection lost · reconnecting in 3s</text>
+  <text x="726" y="207" text-anchor="end" style="font-size:11px;fill:#928374">↵ now · esc stop</text>
+  <text class="k" x="30" y="242">The network drops: zero keeps trying, then puts you back in the same window and tab.</text>
+</svg>

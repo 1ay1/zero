@@ -7,6 +7,8 @@ order: 85
 
 # What survives what
 
+![Terminals come and go; the zero server owns every window, tab and shell, and saves each window to a state file as it changes. Detach, close the terminal, lose ssh or upgrade: the same shells keep running. Server crash, kill -9 or reboot: every window, tab and folder comes back from the file, under its output, each with a new shell.](diagrams/survives.svg)
+
 | What happens | Windows and tabs | Running programs | Output |
 |---|---|---|---|
 | Detach (<kbd>⌃B</kbd> <kbd>d</kbd>) | kept | keep running | kept |
