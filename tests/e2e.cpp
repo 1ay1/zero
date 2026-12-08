@@ -2288,7 +2288,7 @@ int main() {
     }
 
     {
-        section("buffers inline: one frame showing another tab's buffer stays inline; ⌃B ] [ step, ⌃B b picks, ⌃B q puts away");
+        section("shells are the window's, frames show them: one frame showing another shell stays inline; ⌃B ] [ step, ⌃B b picks, ⌃B q hides, closing a tab keeps a shell shown elsewhere");
         Term p({zero_bin(), "open", "bufs"}, 100, 30);
         EXPECT(p.wait_text("$"), "no prompt");
         p.type("echo ONE-$((40+2))\r");
@@ -2355,7 +2355,7 @@ int main() {
         EXPECT(p.until([&] { return p.on_alt() && p.bar().find("⊞2") != std::string::npos; }), "| in the picker didn't split with that buffer");
         p.drain(300);
         p.type(kPrefix);
-        p.type("x");  // closes the new frame: a shown buffer only stops being shown
+        p.type("x");  // closes the new frame: the shell only it showed ends
         EXPECT(p.until([&] { return !p.on_alt() && p.bar().find("⊞") == std::string::npos; }), "⌃B x didn't join back inline");
         p.drain(300);
         EXPECT(p.count_rows("│") == 0, "joined: a border left inline");
@@ -2368,6 +2368,30 @@ int main() {
         EXPECT(!p.on_alt(), "put away: not inline");
         p.type("echo AFTER-Q-$((40+5))\r");
         EXPECT(p.until([&] { return p.screen_has("AFTER-Q-45"); }), "after ⌃B q the frame doesn't type");
+        p.drain(300);
+
+        // shells are the window's: a new tab shows the other shell beside its
+        // own; the tab that shell came from closes -- the shell runs on here
+        p.type(kPrefix);
+        p.type("c");
+        p.drain(500);
+        p.type(kPrefix);
+        p.type("b");
+        EXPECT(p.until([&] { return p.screen_has("◫"); }), "⌃B b, to show the other shell beside");
+        p.drain(200);
+        p.type("|");
+        EXPECT(p.until([&] { return p.on_alt() && p.bar().find("⊞2") != std::string::npos; }), "| didn't show the other shell beside");
+        p.drain(300);
+        p.type(kPrefix);
+        p.type("p");  // the tab it came from
+        p.drain(500);
+        p.type(kPrefix);
+        p.type("x");  // closes it; its shell is shown in the new tab's frame, so it runs on there
+        EXPECT(p.until([&] { return p.screen_has("AFTER-Q-45") && p.bar().find("⊞2") != std::string::npos; }, 4000),
+               "closing a tab lost its shell, shown in another tab");
+        p.drain(300);
+        p.type("echo SURVIVED-$((40+6))\r");  // (the focus: the new frame, the shell that lived on)
+        EXPECT(p.until([&] { return p.screen_has("SURVIVED-46"); }), "the shell that lived on doesn't type");
 
         p.type(kPrefix);
         p.type("d");

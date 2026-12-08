@@ -54,7 +54,7 @@ zero work     # in both terminals
 
 Click a frame to type in it. A split tab goes fullscreen while it's split.
 
-A frame can show any tab's shell, too: <kbd>⌃B</kbd> <kbd>b</kbd>, pick one, <kbd>↵</kbd>. Watch tab 2's build next to your editor without switching tabs. See [frames](frames.md).
+A frame can show any of the window's shells, too: <kbd>⌃B</kbd> <kbd>b</kbd>, pick one, <kbd>⌃V</kbd> -- tab 2's build, live, next to your editor. See [frames](frames.md).
 
 ## Another machine
 

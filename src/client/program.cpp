@@ -1364,37 +1364,37 @@ void refresh_found(Model& m) {
     };
 
     if (m.pick_buffers) {
-        // ⌃B b: every buffer, this window's first, the busiest on top; one
-        // already in this tab can't be shown again, so it goes last
+        // ⌃B b: this window's shells (a frame shows only its own window's),
+        // the busiest on top; the one already here goes last
         struct B {
             std::uint32_t id;
-            const proto::WindowInfo* w;
-            std::string label, home, cwd, program, title;
+            int tab;  // the tab that shows it as its own (its number - 1), -1: none
+            std::string label, cwd, program, title;
             std::uint8_t shown;
             bool running;
             std::int64_t active_ms;
         };
         std::vector<B> bs;
-        for (const auto& w : m.windows.list) {
-            for (const auto& t : w.tabs)
-                if (t.panes <= 1 && t.shows == 0)  // (the tab speaks for its own buffer)
-                    bs.push_back({t.id, &w, t.label, {}, t.cwd, t.program, t.title, 1, t.running, t.active_ms});
-            for (const auto& b : w.buffers) {
-                std::string home;
-                if (b.home != b.id)
-                    for (const auto& t : w.tabs)
-                        if (t.id == b.home) home = t.label;
-                bs.push_back({b.id, &w, b.label, std::move(home), b.cwd, b.program, b.title, b.shown, b.running, b.active_ms});
+        const proto::WindowInfo* w = my_window(m);
+        if (w) {
+            for (int k = 0; k < static_cast<int>(w->tabs.size()); ++k) {
+                const auto& t = w->tabs[static_cast<std::size_t>(k)];
+                if (t.panes <= 1 && t.shows == 0)  // (the tab's entry is its one shell)
+                    bs.push_back({t.id, k, t.label, t.cwd, t.program, t.title, 1, t.running, t.active_ms});
+            }
+            for (const auto& b : w->buffers) {
+                int tab = -1;
+                for (int k = 0; k < static_cast<int>(w->tabs.size()) && b.shown; ++k)
+                    if (w->tabs[static_cast<std::size_t>(k)].id == b.home) tab = k;
+                bs.push_back({b.id, tab, b.label, b.cwd, b.program, b.title, b.shown, b.running, b.active_ms});
             }
         }
         const proto::TabInfo* here = current_tab(m);
         const auto in_here = [&](const B& b) {
-            if (!here) return false;
-            if (here->panes <= 1) return b.id == (here->shows ? here->shows : here->id);
-            return false;  // (several frames: the server says if it's there already)
+            return here && here->panes <= 1 && b.id == (here->shows ? here->shows : here->id);
         };
         std::ranges::stable_sort(bs, [&](const B& a, const B& b) {
-            const auto key = [&](const B& x) { return std::tuple{in_here(x), x.w->id != m.window, -x.active_ms}; };
+            const auto key = [&](const B& x) { return std::tuple{in_here(x), -x.active_ms}; };
             return key(a) < key(b);
         });
         for (const B& b : bs) {
@@ -1409,13 +1409,12 @@ void refresh_found(Model& m) {
             };
             if (in_here(b)) add("here");
             else if (b.shown == 0) add("hidden");
+            else if (b.tab >= 0) add("tab " + std::to_string(b.tab + 1));
             if (b.running) add("● running");
-            if (b.w->id != m.window) add(b.w->name);
-            if (!b.home.empty()) add("in " + b.home);
             add(home_short(b.cwd));
             f.detail = std::move(d);
             f.target = {Hit::buffer, static_cast<int>(b.id)};
-            best_of(std::move(f), {b.program, b.cwd, b.title, b.w->name, b.home});
+            best_of(std::move(f), {b.program, b.cwd, b.title});
         }
         if (!q.empty()) std::ranges::stable_sort(out, [](const ui::Found& a, const ui::Found& b) { return a.score > b.score; });
         if (out.size() > 200) out.resize(200);
@@ -1505,8 +1504,8 @@ void refresh_found(Model& m) {
     act("Split right", "a new frame beside this one", key(A::split_right));
     act("Split down", "a new frame below this one", key(A::split_down));
     if (m.split) act("Zoom this frame", "fill the tab with it; again: back", key(A::zoom_frame));
-    act("Show a shell here", "any tab's, in this frame", key(A::buffers));
-    act("Next shell", "this frame shows the next tab's", key(A::next_buffer));
+    act("Show a shell here", "any of this window's, in this frame", key(A::buffers));
+    act("Next shell", "this frame shows the window's next shell", key(A::next_buffer));
     act("Hide this shell", "it keeps running; Show a shell brings it back", key(A::put_away));
     act("Detach", "leave; this window keeps running", {Hit::btn_detach, -1});
     act("Search this tab's history", "every match lit, n/N to jump", key(A::history));

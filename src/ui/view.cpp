@@ -759,7 +759,7 @@ Element keys_view(const PanelView& v, int inner_w, int rows) {
         {"tabs", {pick("create", "new tab"), pick("next", "next"), pick("previous", "previous"), pick("last", "the last one"),
                   pick("rename", "rename"), pick("kill", "close"), K{"1-9", "go to tab n", {}}}},
         {"frames", {pick("split_right", "split right"), pick("split_down", "split below"), pick("zoom_frame", "zoom one"),
-                    pick("buffers", "any tab's shell here"), pick("next_buffer", "next shell"), pick("put_away", "hide"),
+                    pick("buffers", "a shell here"), pick("next_buffer", "next shell"), pick("put_away", "hide"),
                     pick("history", "search history")}},
         {"windows", {pick("switcher", "every window"), pick("find", "find anything"), pick("detach", "detach"),
                      pick("settings", "settings"), pick("help", "this screen"), K{pk, "send " + pk + " on", {}}}},

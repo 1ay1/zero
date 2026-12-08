@@ -10,8 +10,9 @@ order: 30
 zero has two things to learn.
 
 - A **window** is what you open in a terminal. Run `zero` in another terminal and you get another window, like a browser's "new window".
-- A window holds **tabs**, each its own shell.
-- A tab can be split into **frames**, and a frame can show any tab's shell. See [frames](frames.md).
+- A window has **tabs**. A new tab is a new shell, shown in it.
+
+That's enough to start. Later, if you want two things side by side: a tab can hold several **frames**, and each frame shows one of the window's shells -- see [frames](frames.md).
 
 There are no sessions to manage.
 

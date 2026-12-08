@@ -1,26 +1,37 @@
 ---
 title: Frames
-description: Split a tab into frames, and show any tab's shell in any of them.
+description: A window's shells, and the frames that show them.
 section: Guide
 order: 50
 ---
 
 # Frames
 
-Split a tab and it has **frames**, side by side. Each frame shows a shell: a new one of its own, or any other tab's, from this window or another.
+## The model
 
-That's the whole idea: windows hold tabs, a tab can be split into frames, and a frame shows a shell.
+A window has two kinds of thing: **shells**, which run, and **tabs**, which you look through.
+
+```
+window
+├── shells   what runs: your shell, vim, a build, a server…
+└── tabs     what you see
+    └── frames   each one a view of one of the window's shells
+```
+
+- A **window** has shells. Every new tab starts one, and so does every split.
+- A **tab** contains one or more **frames** at a time. With one frame it sits inline in your terminal; with two or more it takes the whole window.
+- A **frame** is a view of one shell. Most of the time it's the shell the frame started with, but it can show any of the window's shells. One shell can be in several frames at once, all of them live, and typing in any of them reaches the same shell.
+
+That's all of it. The rest of this page is keys.
 
 ## Split
 
 - <kbd>⌃B</kbd> <kbd>|</kbd> (or <kbd>%</kbd>): a new frame to the right, with a new shell in this folder
 - <kbd>⌃B</kbd> <kbd>-</kbd> (or <kbd>"</kbd>): a new frame below
 
-Or find "split" with <kbd>⌃B</kbd> <kbd>/</kbd>. A tab with two or more frames is shown fullscreen until it's one frame again; see [the split rule](inline-and-fullscreen.md#the-split-rule).
+## Show another shell
 
-## Show another tab's shell
-
-<kbd>⌃B</kbd> <kbd>b</kbd> lists every shell: this window's first, the busiest on top. Type to filter by name, folder, program or window. Then:
+<kbd>⌃B</kbd> <kbd>b</kbd> lists the window's shells, the busiest first. Type to filter by name, folder or program. Then:
 
 - <kbd>↵</kbd>: show it in this frame
 - <kbd>⌃V</kbd>: show it in a new frame to the right
@@ -28,60 +39,47 @@ Or find "split" with <kbd>⌃B</kbd> <kbd>/</kbd>. A tab with two or more frames
 
 Before you type anything, <kbd>|</kbd> and <kbd>-</kbd> do the same as <kbd>⌃V</kbd> and <kbd>⌃S</kbd>.
 
-Each row says which tab the shell belongs to, whether something is running in it, and whether it's hidden.
+Each row says where the shell is shown (`tab 2`, `here`) or that it's `hidden`, and whether something is running in it.
 
-To flip through without the list:
+To flip through them in this frame without the list: <kbd>⌃B</kbd> <kbd>]</kbd> for the next shell, <kbd>⌃B</kbd> <kbd>[</kbd> for the one before.
 
-- <kbd>⌃B</kbd> <kbd>]</kbd>: this frame shows the next tab's shell
-- <kbd>⌃B</kbd> <kbd>[</kbd>: the one before
+For example:
 
-It's the same shell, live, not a copy: type in either place and both see it. Some things to try:
+- **Watch your tests from your editor's tab.** The tests run in tab 2. In tab 1, press <kbd>⌃B</kbd> <kbd>b</kbd>, pick the tests and press <kbd>⌃V</kbd>. They're live beside your editor, and still in tab 2.
+- **Glance at a shell without splitting.** <kbd>⌃B</kbd> <kbd>b</kbd> and then <kbd>↵</kbd> swaps what this frame shows. You stay inline, and <kbd>⌃B</kbd> <kbd>[</kbd> takes you back.
 
-- Keep your tests running in tab 2 and watch them next to your editor in tab 1: <kbd>⌃B</kbd> <kbd>b</kbd>, pick the tests, <kbd>⌃V</kbd>.
-- Two windows, one log: show the same shell in a frame of each.
-- Without splitting: a tab can show another tab's shell in its one frame, and it stays inline.
-
-A shell is shown at most once per tab. It can be in many tabs at once.
+A shell is shown at most once per tab. Frames show only their own window's shells; another window's shells stay there.
 
 ## Hide a shell
 
-<kbd>⌃B</kbd> <kbd>q</kbd> hides this frame's shell without stopping it. The frame shows another of this tab's shells instead, or goes if there's none. A hidden shell keeps running, and <kbd>⌃B</kbd> <kbd>b</kbd> lists it as `hidden` until you show it again.
-
-## Move between frames
-
-Click a frame, or <kbd>⌃B</kbd> then an arrow key.
-
-## Resize
-
-- Drag a border.
-- Double-click a border to even it out.
-- <kbd>⌃B</kbd> <kbd>⇧←</kbd> / <kbd>⇧→</kbd> / <kbd>⇧↑</kbd> / <kbd>⇧↓</kbd>, and keep pressing the arrows.
-
-## Zoom
-
-<kbd>⌃B</kbd> <kbd>z</kbd> fills the tab with this frame. Press it again to go back.
+<kbd>⌃B</kbd> <kbd>q</kbd> hides this frame's shell. It keeps running and no frame shows it. If the tab is split, the frame goes; if it has one frame, the frame shows another of the window's shells. <kbd>⌃B</kbd> <kbd>b</kbd> lists hidden shells as `hidden`, so you can show them again.
 
 ## Close
 
-<kbd>⌃B</kbd> <kbd>x</kbd> closes this frame:
+<kbd>⌃B</kbd> <kbd>x</kbd> closes this frame, and its shell ends with it. There's one exception: if another frame still shows the shell, it keeps running there. Closing a tab's last frame closes the tab.
 
-- showing a shell of this tab: the shell ends with it
-- showing another tab's shell: it's only no longer shown here, and keeps running in its own tab
+Closing a tab works the same way. Its shells end unless a frame in another tab shows them, or you hid them with <kbd>⌃B</kbd> <kbd>q</kbd>.
 
-Closing the last frame closes the tab.
+So nothing ever ends while you can still see it, and nothing keeps running out of sight unless you hid it on purpose.
 
-## Select text
+## Move, resize, zoom
 
-Drag in a frame to select its text. Double-click a word, triple-click a line. A selection stops at the frame's border and never runs into the next frame. If the frame's program uses the mouse, hold Shift while you drag.
+- **Move:** click a frame, or <kbd>⌃B</kbd> then an arrow key.
+- **Resize:** drag a border (double-click it to even it out), or <kbd>⌃B</kbd> <kbd>⇧←</kbd> / <kbd>⇧→</kbd> / <kbd>⇧↑</kbd> / <kbd>⇧↓</kbd>, and keep pressing the arrows.
+- **Zoom:** <kbd>⌃B</kbd> <kbd>z</kbd> fills the tab with this frame; press it again to go back.
 
-## Scrolling
+## Select and scroll
 
-The wheel scrolls the frame under the pointer: its program if it uses the mouse, otherwise its history.
+Drag in a frame to select its text: double-click selects a word, triple-click a line. A selection stops at the frame's border. If the program uses the mouse, hold Shift while you drag. The wheel scrolls the frame under the pointer.
 
 ## The bar
 
-A tab split into frames shows `⊞3` after its name. A tab whose one frame shows another tab's shell is named after that shell.
+A tab with several frames shows `⊞3` after its name. Unless you rename it, a tab is named after the shell in its focused frame.
+
+## Inline or fullscreen
+
+A tab with one frame is inline, whatever shell it shows. A tab with two or more frames takes the whole window until it's back to one frame. What the shell printed in the meantime is then added to your terminal's scrollback, each line once. See [the split rule](inline-and-fullscreen.md#the-split-rule).
 
 ## After a reboot
 
-Frames are saved like everything else. The tab comes back split, each frame a fresh shell in its folder.
+Tabs come back with their frames, and each frame starts a fresh shell in its folder.
