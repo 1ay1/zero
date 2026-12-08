@@ -2060,10 +2060,12 @@ void set_pointer(Model& m, std::string_view shape, Fx& fx) {
     m.pointer = shape;
     fx.out += "\x1b]22;" + m.pointer + "\x1b\\";
 }
-/// The terminal's own pointer again (before it gets the mouse back).
+/// The terminal's own pointer again (before it gets the mouse back, or over
+/// text a passive terminal selects itself): OSC 22 with no name, kitty's
+/// reset -- "default" would pin the arrow over the terminal's text.
 std::string reset_pointer(Model& m) {
     if (std::exchange(m.pointer, {}).empty()) return {};
-    return "\x1b]22;default\x1b\\";
+    return "\x1b]22;\x1b\\";
 }
 
 bool sel_has_row(const Model& m, int r) { return m.selected_any && r >= m.sel.r0 && r <= m.sel.r1; }
@@ -3205,6 +3207,7 @@ void live_mouse(Model& m, const Mouse& ev, std::string& out, Fx& fx) {
     // are the terminal's own (it reports them with "handled"); zero answers
     // its bar, its menu and programs' clicks only.
     if (m.outer.grabbed_passive()) {
+        if (ev.motion()) fx.out += reset_pointer(m);  // off the bar: the terminal's own pointer (its I-beam, its links)
         if (ev.press() && ev.button() == 2 && !ev.handled) open_panel(m, fx);  // right click: the menu
         return;
     }
