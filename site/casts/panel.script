@@ -11,6 +11,8 @@ run vim src/bar.cpp
 wait 800
 prefix |
 wait 500
+prefix q
+wait 500
 run tests
 wait 800
 prefix c

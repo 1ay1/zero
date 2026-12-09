@@ -92,7 +92,7 @@ inline constexpr std::uint32_t kWatchAll = 0xffffffffu;
 struct MoveTab { std::uint32_t tab = 0; std::uint32_t to = 0; };  // reorder: tab to position `to` in its window
 struct SetMode  { bool fullscreen = false; };          // the Mode setting changed (see shows_fullscreen)
 // Frames (fullscreen while a tab has more than one): in my tab, the focused frame.
-struct Split     { bool down = false; std::vector<std::string> command; std::uint32_t buffer = 0; };  // a new frame beside (or below) it: a new shell, or `buffer` shown
+struct Split { bool down = false; std::vector<std::string> command; std::uint32_t buffer = 0; };  // new frame: focused shell by default, `command` starts one, or show `buffer`
 struct FocusFrame { std::int8_t dir = 0; std::uint8_t number = 0; };  // 0 left, 1 right, 2 up, 3 down; number: the frame numbered so (1-based, its title's) instead
 struct CloseFrame { bool keep = false; std::uint32_t tab = 0; std::uint8_t number = 0; };  // tab: that tab's frame `number` (1-based, layout order) instead of the focused one  // keep: its shell runs on, hidden. Else the frame goes; the buffer it shows with it, unless it's another tab's (then it's only no longer shown here)
 struct ZoomFrame  {};                                     // the focused frame fills the tab (again: back)
@@ -101,9 +101,9 @@ struct ResizeFrame { std::int8_t dir = 0; };             // the focused frame's 
 /// another tab's, any window's). `step` instead: the next (+1) or previous
 /// (-1) buffer, in the buffer list's order.
 struct ShowBuffer { std::uint32_t buffer = 0; std::int8_t step = 0; };
-/// Put the focused frame's buffer away: it keeps running, shown nowhere
-/// (⌃B b brings it back); the frame shows the next buffer, else it goes.
-struct PutAway { std::vector<std::string> command; };  // one frame: a fresh shell takes its place (this command)
+/// Put the focused frame's shell away: it keeps running, and the frame gets
+/// a fresh shell in the same folder (⌃B b can show the old one again).
+struct PutAway { std::vector<std::string> command; };
 /// End a shell of my window (the menu's ✕ on a hidden shell).
 struct EndShell { std::uint32_t shell = 0; };
 struct FrameMouse { std::int32_t b = 0, x = 0, y = 0; bool release = false; std::uint32_t seq = 0; };  // SGR, 1-based, in my tab's area; seq: the press's (echoed in FrameSelect)

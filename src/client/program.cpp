@@ -1501,8 +1501,8 @@ void refresh_found(Model& m) {
         // hidden ones first, then the busiest; the one already here goes last
         struct B {
             std::uint32_t id;
-            int tab;  // the tab that shows it as its own (its number - 1), -1: none
-            std::string label, cwd, program, title;
+            int tab;  // the tab that owns this shell (its number - 1), -1: none
+            std::string label, home_label, cwd, program, title;
             std::uint8_t shown;
             bool running;
             std::int64_t active_ms;
@@ -1513,13 +1513,17 @@ void refresh_found(Model& m) {
             for (int k = 0; k < static_cast<int>(w->tabs.size()); ++k) {
                 const auto& t = w->tabs[static_cast<std::size_t>(k)];
                 if (t.panes <= 1 && (t.focus_shell == 0 || t.focus_shell == t.id))  // (the tab's entry is its one shell)
-                    bs.push_back({t.id, k, t.label, t.cwd, t.program, t.title, std::max<std::uint8_t>(1, t.focus_views), t.running, t.active_ms});
+                    bs.push_back({t.id, k, t.label, t.label, t.cwd, t.program, t.title, std::max<std::uint8_t>(1, t.focus_views), t.running, t.active_ms});
             }
             for (const auto& b : w->buffers) {
                 int tab = -1;
-                for (int k = 0; k < static_cast<int>(w->tabs.size()) && b.shown; ++k)
-                    if (w->tabs[static_cast<std::size_t>(k)].id == b.home) tab = k;
-                bs.push_back({b.id, tab, b.label, b.cwd, b.program, b.title, b.shown, b.running, b.active_ms});
+                std::string home_label;
+                for (int k = 0; k < static_cast<int>(w->tabs.size()); ++k)
+                    if (w->tabs[static_cast<std::size_t>(k)].id == b.home) {
+                        tab = k;
+                        home_label = w->tabs[static_cast<std::size_t>(k)].label;
+                    }
+                bs.push_back({b.id, tab, b.label, std::move(home_label), b.cwd, b.program, b.title, b.shown, b.running, b.active_ms});
             }
         }
         const proto::TabInfo* here = current_tab(m);
@@ -1542,7 +1546,12 @@ void refresh_found(Model& m) {
             };
             if (in_here(b)) add("here");
             else if (b.shown == 0) add("hidden");
-            else if (b.tab >= 0) add("tab " + std::to_string(b.tab + 1));
+            if (b.tab >= 0) {
+                std::string home = "tab " + std::to_string(b.tab + 1);
+                if (!b.home_label.empty() && b.home_label != b.label) home += " " + b.home_label;
+                add(std::move(home));
+            }
+            if (!b.title.empty() && b.title != b.label && b.title != b.program) add(b.title);
             if (b.running) add("● " + (b.program.empty() ? std::string("running") : b.program));
             if (b.shown >= 2) add(std::to_string(b.shown) + " views");
             add(home_short(b.cwd));
@@ -1552,7 +1561,15 @@ void refresh_found(Model& m) {
             best_of(std::move(f), {b.program, b.cwd, b.title});
         }
         if (!q.empty()) std::ranges::stable_sort(out, [](const ui::Found& a, const ui::Found& b) { return a.score > b.score; });
-        if (out.size() > 200) out.resize(200);
+        if (out.size() > 200) {
+            // The current shell is last by design; don't trim it off the picker.
+            const int current = static_cast<int>(here_shell(m));
+            const auto here = std::ranges::find_if(out, [&](const ui::Found& f) {
+                return f.kind == K::buffer && f.target.index == current;
+            });
+            if (here != out.end() && here >= out.begin() + 200) out[199] = std::move(*here);
+            out.resize(200);
+        }
         m.found = std::move(out);
         return;
     }
@@ -1641,7 +1658,7 @@ void refresh_found(Model& m) {
     if (m.split) act("Zoom this frame", "fill the tab with it; again: back", key(A::zoom_frame));
     act("Show a shell here", "any of this window's, in this frame", key(A::buffers));
     act("Next shell", "this frame shows the window's next shell", key(A::next_buffer));
-    act("Hide this shell", "it keeps running out of sight; a fresh shell takes its place", key(A::put_away));
+    act("New shell here", "the current shell keeps running; ⌃B b can show it again", key(A::put_away));
     act("Detach", "leave; this window keeps running", {Hit::btn_detach, -1});
     act("Search this tab's history", "every match lit, n/N to jump", key(A::history));
     act("Keys & mouse", "what everything does", {Hit::btn_keys, -1});
@@ -1704,7 +1721,15 @@ void begin_buffers(Model& m, Fx& fx) {
     m.input.clear();
     m.found.clear();
     m.hover = {};
-    m.selected = m.scroll = 0;
+    refresh_found(m);
+    m.selected = 0;
+    const int current = static_cast<int>(here_shell(m));
+    for (int i = 0; i < static_cast<int>(m.found.size()); ++i)
+        if (m.found[static_cast<std::size_t>(i)].target.index == current) {
+            m.selected = i;
+            break;
+        }
+    m.scroll = m.selected;
     draw(m, fx);
 }
 
@@ -1798,7 +1823,7 @@ void panel_key(Model& m, const Key& k, Fx& fx) {
                 if (m.selected < 0 || m.selected >= nf) return;
                 const ui::Found f = m.found[static_cast<std::size_t>(m.selected)];
                 close_panel(m, fx);
-                fx.send(proto::Split{below, m.settings.shell_command(), static_cast<std::uint32_t>(f.target.index)});
+                fx.send(proto::Split{below, {}, static_cast<std::uint32_t>(f.target.index)});
                 return;
             }
         }
@@ -1894,7 +1919,7 @@ void panel_key(Model& m, const Key& k, Fx& fx) {
     if (k.ctrl && (k.cp == U'v' || k.cp == U's') && !m.zoom) {
         if (const std::uint32_t id = shell_of(m, m.selected)) {
             close_panel(m, fx);
-            return fx.send(proto::Split{k.cp == U's', m.settings.shell_command(), id});
+            return fx.send(proto::Split{k.cp == U's', {}, id});
         }
         return draw(m, fx);
     }
@@ -2153,7 +2178,7 @@ void run_action(Model& m, keys::Action a, Fx& fx) {
         case A::split_right:
         case A::split_down:
             close_panel(m, fx);
-            fx.send(proto::Split{a == A::split_down, m.settings.shell_command()});
+            fx.send(proto::Split{a == A::split_down, {}, 0});
             break;
         case A::zoom_frame:
             if (m.split) fx.send(proto::ZoomFrame{});

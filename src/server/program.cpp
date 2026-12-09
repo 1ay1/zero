@@ -2268,9 +2268,11 @@ struct OnClient {
         Window* w = window();
         if (!root || !w) return;
         Tab* f = focused(m, *root);
-        // what the new frame shows: an existing buffer (⌃B b, then | or -),
-        // else a new shell, in the focused frame's folder
-        Tab* shown = sp.buffer ? showable(*root, TabId{sp.buffer}) : nullptr;
+        if (!f) return;
+        // A split is another live view of this shell by default. The picker can
+        // choose an existing shell; an explicit command starts a fresh one.
+        Tab* shown = sp.buffer ? showable(*root, TabId{sp.buffer})
+                               : (sp.command.empty() ? f : nullptr);
         if (sp.buffer && !shown) return fx.notice(c, proto::Level::info, "", "that shell isn't one of this window's");
         if (!is_split(*root)) {
             each_viewer(m, root->id, [&](Client& o) { leaving_inline(m, o, *root); });  // (before it reflows into a frame)
@@ -2349,18 +2351,15 @@ struct OnClient {
         fx.cmds.emplace_back(Hangup{id});
         end_tab(m, id, "was closed", fx);
     }
-    /// ⌃B q: this frame's shell is hidden -- it keeps running, shown by no
-    /// frame here. Split, the frame goes; one frame, it shows another of the
-    /// window's shells (a hidden one first).
+    /// ⌃B q: replace the focused frame's shell with a fresh shell in the same
+    /// folder. The old shell keeps running; it is hidden unless shown elsewhere.
     void operator()(const proto::PutAway& pa) {
         Tab* root = current();
         if (!root) return;
         Tab* b = focused(m, *root);
-        if (is_split(*root)) return drop_frame(m, *root, root->focus_frame, fx);
-        // one frame: it gets a fresh shell, in the same folder -- never
-        // another tab's running one (typing would go there by surprise)
         Window* w = window();
         if (!w) return;
+        // Create before retargeting the frame: an open window is never shell-less.
         Tab& fresh = create_tab(m, *w, b->size, tab_cwd(*b), pa.command, c, now, fx, false);
         fresh.split_of = root->id;
         root->owned.push_back(fresh.id);

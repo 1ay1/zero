@@ -13,7 +13,7 @@ A window has two kinds of thing: **shells**, which run, and **tabs**, which you 
 
 ![A window called work has three shells: tests, vim and server. Tab 1 has one frame showing tests. Tab 2 has two frames, showing tests and vim. So tests is in two frames at once, live in both; server is in no frame, hidden and still running.](diagrams/model.svg)
 
-- A **window** has shells. Every new tab starts one, and so does every split.
+- A **window** has shells. Every new tab starts one; a split starts another frame showing the shell you're in.
 - A **tab** contains one or more **frames** at a time. With one frame it sits inline in your terminal; with two or more it takes the whole window.
 - A **frame** is a view of one shell. Most of the time it's the shell the frame started with, but it can show any of the window's shells. One shell can be in several frames at once, all of them live, and typing in any of them reaches the same shell.
 
@@ -23,8 +23,10 @@ That's all of it. The rest of this page is keys.
 
 ![⌃B | and ⌃B - split a tab into frames and it takes the window; ⌃B z zooms one; ⌃B x closes frames until one is left, inline again](../site/demos/split.gif)
 
-- <kbd>⌃B</kbd> <kbd>|</kbd> (or <kbd>%</kbd>): a new frame to the right, with a new shell in this folder
-- <kbd>⌃B</kbd> <kbd>-</kbd> (or <kbd>"</kbd>): a new frame below
+- <kbd>⌃B</kbd> <kbd>|</kbd> (or <kbd>%</kbd>): a new frame to the right, showing the shell you're in
+- <kbd>⌃B</kbd> <kbd>-</kbd> (or <kbd>"</kbd>): a new frame below, also showing that shell
+
+Both frames are live views of the same shell. In the new frame, <kbd>⌃B</kbd> <kbd>q</kbd> starts a fresh shell in the same folder; <kbd>⌃B</kbd> <kbd>b</kbd> switches it to any existing shell in the window.
 
 ## Show another shell
 
@@ -33,9 +35,9 @@ Two keys, two jobs:
 - <kbd>⌃B</kbd> <kbd>s</kbd> is the **map**: every window, its tabs, a split tab's frames, its hidden shells. Use it to look around and go somewhere.
 - <kbd>⌃B</kbd> <kbd>b</kbd> is the **picker**: just this window's shells, to put one in the frame you're in.
 
-![Three tabs: tests, a server and a shell. In tab 3, ⌃B b and ↵ show the tests in its frame; ⌃B \] steps to the next shell; ⌃B b and ⌃V show the server beside it](../site/demos/shells.gif)
+![Three tabs: tests, a server and a shell. In tab 3, ⌃B b opens on this shell; typing "tes" filters to tests, ↵ shows it here, and ⌃B ] steps through the shells; ⌃V shows one beside it.](../site/demos/shells.gif)
 
-<kbd>⌃B</kbd> <kbd>b</kbd> is the quick way to put a shell in this frame. It lists this window's shells, one row each, hidden ones first and the one already here last (marked `here`). The selected shell plays live under the list, so you see what you're about to show. Type to filter by name, folder or program. Then:
+<kbd>⌃B</kbd> <kbd>b</kbd> is the quick way to put a shell in this frame. It lists this window's shells, one row each, and opens with the shell already here selected. Rows show the home tab, terminal title or running program, folder, and `here` or `hidden` status; the selected shell plays live under the list inline, or fills the fullscreen view behind it, so you can recognize it before switching. Type to filter by name, folder or program. Then:
 
 ![A tab shows vim. ⌃B b lists the window's shells: tests, in tab 1, and server, hidden. With tests picked: ↵ shows it in this frame instead of vim, ⌃V in a new frame to the right, ⌃S in a new frame below.](diagrams/show-shell.svg)
 
@@ -54,9 +56,9 @@ For example:
 
 A shell can be in several frames at once, even in one tab: the frame you type in sizes it, the others show it cropped. Frames show only their own window's shells; another window's shells stay there.
 
-## Hide a shell
+## Open a new shell in this frame
 
-<kbd>⌃B</kbd> <kbd>q</kbd> hides this frame's shell (the third case in the picture under [Close](#close)). It keeps running and no frame shows it. If the tab is split, the frame goes; if it has one frame, a fresh shell takes its place, in the same folder. While a window has hidden shells, the bar says so on the right, `○ 2 hidden`; click it for the list. <kbd>⌃B</kbd> <kbd>b</kbd> lists them first, marked `hidden`, so you can show them again.
+<kbd>⌃B</kbd> <kbd>q</kbd> replaces this frame's shell with a fresh shell in the same folder. The original keeps running; if no other frame shows it, it becomes hidden. While a window has hidden shells, the bar says so on the right, `○ 2 hidden`; click it for the list. <kbd>⌃B</kbd> <kbd>b</kbd> lists them first, marked `hidden`, so you can show them again.
 
 ## Close
 

@@ -69,7 +69,7 @@ enum class Action : std::uint8_t {
     buffers   [[= bind("b", "shells: pick one of this window's shells for this frame (↵ here, ⌃V beside, ⌃S below)")]],
     next_buffer [[= bind("]", "next shell: this frame shows the window's next one")]],
     prev_buffer [[= bind("[", "previous shell: this frame shows the one before")]],
-    put_away  [[= bind("q", "hide: this shell keeps running out of sight; a fresh one takes its place (⌃B b brings it back)")]],
+    put_away  [[= bind("q", "new shell here: this shell keeps running; ⌃B b can show it again")]],
     history   [[= bind("h", "search this tab's history: every match lit, n/N")]],
     settings  [[= bind("o", "settings: colours, prefix, bar, mouse, …")]],
     redraw    [[= bind("r", "redraw the screen")]],

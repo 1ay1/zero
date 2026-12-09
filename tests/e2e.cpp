@@ -2063,6 +2063,10 @@ int main() {
         EXPECT(p.until([&] { return p.on_alt() && p.row(5).find("│") != std::string::npos; }), "no split: %s", p.row(5).c_str());
         EXPECT(p.until([&] { return p.bar().find("⊞2") != std::string::npos; }), "the bar should show the tab has 2 panes: '%s'", p.bar().c_str());
         p.drain(300);
+        // A split starts as a second view of LEFT-PANE; q gives the focused frame its own shell.
+        p.type(kPrefix);
+        p.type("q");
+        p.drain(300);
         p.type("echo RIGHT-PANE\r");
         EXPECT(p.until([&] { return p.count_rows("RIGHT-PANE") >= 2; }), "the new pane doesn't type");
         const int border = static_cast<int>(p.row(5).find("│"));
@@ -2229,14 +2233,20 @@ int main() {
             p.drain(300);
         };
 
-        // 1. split, then the new pane's shell exits
+        // 1. split, then the new frame's shell exits; the original is still there
         split("|");
+        p.type(kPrefix);
+        p.type("q");  // create a distinct shell in the new frame
+        p.drain(300);
         p.type("exit\r");
         one_frame_inline("the new pane exited", "BEFORE-SPLIT");
 
         // 2. split, then the FIRST pane's shell exits (the other pane becomes the tab)
         split("-");
-        p.type("echo IN-THE-HEIR\r");  // (the new pane, focused: it lives on)
+        p.type(kPrefix);
+        p.type("q");  // the new frame starts on the first frame's shell; make it independent
+        p.drain(300);
+        p.type("echo IN-THE-HEIR\r");  // the new frame's shell: it lives on
         EXPECT(p.until([&] { return p.count_rows("IN-THE-HEIR") >= 2; }), "the new pane doesn't type");
         p.click(5, 3);  // the top pane: the tab's own shell
         p.drain(200);
@@ -2348,8 +2358,9 @@ int main() {
         p.type("b");
         EXPECT(p.until([&] { return p.screen_has("show a shell in this frame"); }), "⌃B b didn't open the buffer picker");
         p.drain(200);
-        p.type("\r");  // the first: tab 1's (this window's, not here)
-        EXPECT(p.until([&] { return !p.screen_has("show a shell in this frame") && p.screen_has("SHOWN-60"); }), "↵ in the picker didn't show tab 1's buffer");
+        p.type("\x1b[A");  // the other shell: tab 1 (this window, not here)
+        p.type("\r");
+        EXPECT(p.until([&] { return !p.screen_has("show a shell in this frame") && p.screen_has("SHOWN-60"); }), "↵ in the picker didn't show tab 1's shell");
         p.drain(300);
         EXPECT(!p.on_alt(), "picked inline: still inline");
 
@@ -2386,6 +2397,8 @@ int main() {
         p.type("b");
         EXPECT(p.until([&] { return p.screen_has("show a shell in this frame"); }), "⌃B b, to show the other shell beside");
         p.drain(200);
+        p.type("\x1b[A");
+        p.type("\x1b[A");  // the recently used shell from tab 2, after the hidden and tab 1 shells
         p.type("\x16");  // ⌃V
         EXPECT(p.until([&] { return p.on_alt() && p.bar().find("⊞2") != std::string::npos; }), "⌃V didn't show the other shell beside");
         p.drain(300);
@@ -2404,6 +2417,92 @@ int main() {
         p.type("d");
         EXPECT(p.until([&] { return p.exited(); }), "detach should end it");
         run_zero({"close", "bufs"});
+    }
+
+    if (want("q opens a fresh shell in the focused frame without losing the split; the old shell stays available")) {
+        section("q opens a fresh shell in the focused frame without losing the split; the old shell stays available");
+        Term p({zero_bin(), "open", "new-here"}, 100, 30);
+        EXPECT(p.wait_text("$"), "no prompt");
+        p.type(kPrefix);
+        p.type("|");
+        EXPECT(p.until([&] { return p.on_alt() && p.bar().find("⊞2") != std::string::npos; }), "no split");
+        p.drain(300);
+        p.type("echo OLD-FRAME-$((20+1)); sleep 999\r");
+        EXPECT(p.until([&] { return p.screen_has("OLD-FRAME-21"); }), "the split shell doesn't run");
+        const auto old_shell_in_both_frames = [&] {
+            const int r = p.find_row("OLD-FRAME-21");
+            if (r < 0) return false;
+            const std::string row = p.row(r);
+            const auto first = row.find("OLD-FRAME-21");
+            return first != std::string::npos && row.find("OLD-FRAME-21", first + 1) != std::string::npos;
+        };
+        EXPECT(p.until(old_shell_in_both_frames), "the new frame didn't initially show the same live shell");
+
+        p.type(kPrefix);
+        p.type("q");
+        EXPECT(p.until([&] {
+            return p.on_alt() && p.bar().find("⊞2") != std::string::npos && p.bar().find("hidden") == std::string::npos;
+        }), "q didn't create a new shell in the focused frame while keeping the old one visible");
+        p.drain(300);
+        p.type("echo NEW-FRAME-$((20+2))\r");
+        EXPECT(p.until([&] {
+            const int r = p.find_row("NEW-FRAME-22");
+            return r >= 0 && p.column_of(r, "NEW-FRAME-22") > 40;
+        }), "the fresh shell isn't active in the same frame");
+
+        p.type(kPrefix);
+        p.type("b");
+        EXPECT(p.until([&] { return p.screen_has("show here"); }), "the shell picker didn't open");
+        p.drain(200);
+        p.type("\x1b[A");  // select the original shell, not the one already here
+        p.type("\r");
+        EXPECT(p.until([&] { return !p.screen_has("show here") && old_shell_in_both_frames(); }),
+               "the shell picker didn't switch this frame back to the original shell");
+
+        p.type(kPrefix);
+        p.type("d");
+        EXPECT(p.until([&] { return p.exited(); }), "detach should end it");
+        run_zero({"close", "new-here"});
+    }
+
+    if (want("fullscreen shell picker previews each selected shell live")) {
+        section("fullscreen shell picker previews each selected shell live");
+        set_config("general { mode fullscreen }\n");
+        Term p({zero_bin(), "open", "shell-preview"}, 100, 30);
+        EXPECT(p.wait_text("$"), "no prompt");
+        p.type("echo PREVIEW-ALPHA-$((20+1))\r");
+        EXPECT(p.until([&] { return p.screen_has("PREVIEW-ALPHA-21"); }), "first shell didn't print its marker");
+        p.type(kPrefix);
+        p.type("c");
+        EXPECT(p.until([&] { return p.bar().find("2 ") != std::string::npos; }), "no second tab");
+        p.drain(300);
+        p.type("echo PREVIEW-BETA-$((20+2))\r");
+        EXPECT(p.until([&] { return p.screen_has("PREVIEW-BETA-22"); }), "second shell didn't print its marker");
+
+        p.type(kPrefix);
+        p.type("b");
+        EXPECT(p.until([&] { return p.screen_has("show here"); }), "fullscreen shell picker didn't open");
+        EXPECT(p.screen_has("tab 2"), "the shell row doesn't identify its home tab");
+        EXPECT(p.until([&] { return p.screen_has("PREVIEW-BETA-22") && !p.screen_has("PREVIEW-ALPHA-21"); }),
+               "the picker didn't start on this frame's current shell");
+        p.type("\x1b[A");
+        EXPECT(p.until([&] { return p.screen_has("PREVIEW-ALPHA-21") && !p.screen_has("PREVIEW-BETA-22"); }),
+               "moving to the other shell didn't update the live preview");
+        p.type("\x1b[B");
+        EXPECT(p.until([&] { return p.screen_has("PREVIEW-BETA-22") && !p.screen_has("PREVIEW-ALPHA-21"); }),
+               "moving back to this frame's shell didn't update the live preview");
+        p.type("\x1b[A");
+        EXPECT(p.until([&] { return p.screen_has("PREVIEW-ALPHA-21") && !p.screen_has("PREVIEW-BETA-22"); }),
+               "moving back didn't restore the other shell's preview");
+        p.type("\r");
+        EXPECT(p.until([&] { return !p.screen_has("show here") && p.screen_has("PREVIEW-ALPHA-21"); }),
+               "Enter didn't switch this frame to the previewed shell");
+
+        p.type(kPrefix);
+        p.type("d");
+        EXPECT(p.until([&] { return p.exited(); }), "detach should end it");
+        run_zero({"close", "shell-preview"});
+        set_config("");
     }
 
     if (want("one shell, two frames: ⌃B b then ⌃V on the shell that's here shows it twice, live in both; ⌃B x closes one view, the shell runs on")) {
@@ -2465,6 +2564,7 @@ int main() {
         p.type("b");
         EXPECT(p.until([&] { return p.screen_has("hidden") && p.screen_has("●"); }), "the picker doesn't list the hidden shell");
         p.drain(300);
+        p.type("\x1b[A");  // select the hidden shell above the current one
         p.type("\r");
         const auto last_tick = [&] {
             const std::string all = p.screen_text();
@@ -2563,13 +2663,13 @@ int main() {
         p.drain(400);
         p.type(kPrefix);
         p.type("s");
-        EXPECT(p.until([&] { return p.screen_has("◫ 2"); }), "the menu doesn't list the frames");
+        EXPECT(p.until([&] { return p.screen_has("frame 2"); }), "the menu doesn't list the frames: %s", p.screen_text().c_str());
         p.drain(300);
         // rows: the window, tab 1, tab 2 (selected: here), its frames 1 and 2 -- two down: frame 2
         p.type("\x1b[B");
         p.drain(200);
         p.type("\x1b[B");
-        EXPECT(p.until([&] { const int r = p.find_row("◫ 2"); return r >= 0 && p.row(r).find("✕") != std::string::npos; }),
+        EXPECT(p.until([&] { const int r = p.find_row("frame 2"); return r >= 0 && p.row(r).find("✕") != std::string::npos; }),
                "frame 2's row isn't selected with its ✕");
         p.type("x");
         p.drain(300);
@@ -3129,6 +3229,9 @@ int main() {
         d.type(kPrefix);
         d.type("|");
         EXPECT(d.until([&] { return d.on_alt() && d.bar().find("⊞2") != std::string::npos; }), "no split");
+        d.drain(300);
+        d.type(kPrefix);
+        d.type("q");
         d.drain(300);
         d.type("echo IN-PANE\r");
         EXPECT(d.until([&] { const int r = d.find_row("IN-PANE"); return r >= 0 && d.column_of(r, "IN-PANE") > 40; }),
