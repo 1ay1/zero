@@ -245,11 +245,12 @@ struct HistoryView {
     std::uint64_t pushed = 0;      // rows the tab's output has pushed into its history so far (an anchor: see Scroll)
 };
 
-/// The wheel over a pane whose program doesn't use the mouse: scroll its
-/// history (the pane is focused already).
+/// The wheel over a frame whose program doesn't use the mouse: scroll its
+/// history (that frame is focused already).
 struct Wheel { std::int32_t delta = 0; };
-/// A left press in a pane whose program doesn't use the mouse (or with
-/// shift): select there, within the pane's rectangle (0-based, in the tab's area).
+/// A left press in a frame whose program doesn't use the mouse (or with
+/// shift): select there, within the frame's rectangle (0-based, in the tab's area).
+/// seq 0: the focused frame's rectangle for fullscreen history scrolling.
 struct FrameSelect { std::int32_t x = 0, y = 0, w = 0, h = 0; std::uint32_t seq = 0; };
 
 /// The server is about to restart as `exe` (an upgrade) and keep everything:

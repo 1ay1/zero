@@ -308,5 +308,9 @@ struct CardRect {
 /// `query` is the search being typed (`typing`), else the last one.
 [[nodiscard]] Canvas history(const proto::HistoryView& hv, int width, int height, std::uint32_t accent, std::string_view query = {},
                              bool typing = false, const std::function<void(Canvas&)>& mark = {}, bool news = false);
+[[nodiscard]] Canvas history_frame(const proto::HistoryView& hv, const proto::ScreenShot& background, int width, int height,
+                                  int x, int y, int frame_width, int frame_height, std::uint32_t accent,
+                                  std::string_view query = {}, bool typing = false,
+                                  const std::function<void(Canvas&)>& mark = {}, bool news = false);
 
 }  // namespace zero::ui

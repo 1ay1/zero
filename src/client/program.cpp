@@ -2729,6 +2729,8 @@ void paste_clip(const Model& m, std::string& out) {
 void end_scroll(Model& m, Fx& fx) {
     if (!m.history) return;
     m.history = false;
+    m.history_in_frame = false;
+    m.history_x = m.history_y = m.history_w = m.history_h = 0;
     m.hview.reset();
     m.hist_cv = {};
     m.hselecting = m.hselected = false;
@@ -2748,7 +2750,10 @@ void end_scroll(Model& m, Fx& fx) {
     draw_bar(m, fx);
 }
 
-std::uint16_t view_rows(const Model& m) { return static_cast<std::uint16_t>(m.outer.program_size().rows); }
+std::uint16_t view_rows(const Model& m) {
+    if (m.split && m.history_in_frame && m.history_h > 0) return static_cast<std::uint16_t>(m.history_h);
+    return static_cast<std::uint16_t>(m.outer.program_size().rows);
+}
 
 /// Ask for the view again (at the current place, with the search lit).
 void refresh_history(Model& m, Fx& fx) {
@@ -2894,15 +2899,28 @@ bool hv_in(const Outer::Span& s, int r, int c) {
 void draw_history(Model& m, Fx& fx, bool whole) {
     if (!m.hview) return;
     const int off = m.hview->offset, W = m.outer.full().cols, H = m.outer.program_size().rows;
+    const bool in_frame = m.split && m.history_in_frame && m.history_w > 0 && m.history_h > 0;
+    const int view_w = in_frame ? m.history_w : W, view_h = in_frame ? m.history_h : H;
     const auto mark = [&](ui::Canvas& cv) {
-        for (int y = 0; y < H; ++y)
-            for (int x = 0; x < W; ++x) {
+        for (int y = 0; y < cv.height(); ++y)
+            for (int x = 0; x < cv.width(); ++x) {
                 if (m.hselected && hv_in(m.hsel, y - off, x)) cv.invert(x, y);
                 if (m.hlink && hv_in(m.hlink->span, y - off, x)) cv.underline(x, y);
                 if (m.hkeys && y - off == m.hkey_r && x == m.hkey_c) cv.recolor(x, y, ui::pal().crust, m.settings.accent());  // the moving end
             }
     };
-    ui::Canvas cv = ui::history(*m.hview, W, H, m.settings.accent(), m.find, m.find_typing, mark, !m.held_output.empty());
+    ui::Canvas cv;
+    if (in_frame) {
+        if (const toe::term::Model* base = m.outer.model()) {
+            const proto::ScreenShot background = term::screen_shot(*base, H, W);
+            cv = ui::history_frame(*m.hview, background, W, H, m.history_x, m.history_y, view_w, view_h,
+                                   m.settings.accent(), m.find, m.find_typing, mark, !m.held_output.empty());
+        } else {
+            cv = ui::history(*m.hview, W, H, m.settings.accent(), m.find, m.find_typing, mark, !m.held_output.empty());
+        }
+    } else {
+        cv = ui::history(*m.hview, W, H, m.settings.accent(), m.find, m.find_typing, mark, !m.held_output.empty());
+    }
     fx.out += m.outer.ui_begin() + (whole ? cv.render(0) : cv.render_diff(m.hist_cv, 0)) + m.outer.ui_end() + "\x1b[?25l";
     m.hist_cv = std::move(cv);
 }
@@ -2913,8 +2931,11 @@ void hist_mouse(Model& m, const Mouse& ev, Fx& fx) {
         if (ev.wheel() && !ev.hwheel()) scroll_by(m, (ev.b & 1) ? -3 : 3, fx);
         return;
     }
-    const int W = m.outer.full().cols, H = m.outer.program_size().rows;
-    const int x = std::clamp(ev.x - 1, 0, W - 1), y = std::clamp(ev.y - 1, 0, H - 1);
+    const bool in_frame = m.split && m.history_in_frame && m.history_w > 0 && m.history_h > 0;
+    const int W = in_frame ? m.history_w : m.outer.full().cols;
+    const int H = in_frame ? m.history_h : m.outer.program_size().rows;
+    const int ox = in_frame ? m.history_x : 0, oy = in_frame ? m.history_y : 0;
+    const int x = std::clamp(ev.x - 1 - ox, 0, W - 1), y = std::clamp(ev.y - 1 - oy, 0, H - 1);
     if (ev.press() || ev.wheel()) ++m.hclick_gen;  // (a lone click waiting to end it: it wasn't lone)
     const int off = m.hview->offset, r = y - off;
     const auto unit = [&](int row, int col) -> Outer::Span {  // row: stable
@@ -4500,7 +4521,17 @@ Cmd Client::update(Model& m, FromServer f) {
             } else if constexpr (std::is_same_v<T, proto::Wheel>) {
                 if (m.outer.fullscreen() && !m.open) scroll_by(m, msg.delta, fx);
             } else if constexpr (std::is_same_v<T, proto::FrameSelect>) {
-                // the press in that pane selects: from where it was, to where the pointer is now
+                if (msg.seq == 0) {  // the frame whose history was requested
+                    if (msg.w > 0 && msg.h > 0) {
+                        m.history_in_frame = true;
+                        m.history_x = msg.x;
+                        m.history_y = msg.y;
+                        m.history_w = msg.w;
+                        m.history_h = msg.h;
+                    }
+                    return;
+                }
+                // the press in that frame selects: from where it was, to where the pointer is now
                 if (!m.split || m.open || m.history || msg.seq != m.frame_seq || !(m.frame_down || m.frame_up) || msg.w <= 0 || msg.h <= 0) return;
                 const bool released = m.frame_up;
                 m.frame_up = false;

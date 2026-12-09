@@ -755,6 +755,8 @@ int main() {
             EXPECT(c > 0, "no ＋ on the bar: '%s'", o.bar().c_str());
             o.click(c + 1, br + 1);
             EXPECT(o.until([&] { return o.bar().find("2 ") != std::string::npos; }), "a click on ＋ didn't open a tab: '%s'", o.bar().c_str());
+            o.type("echo MENU-TAB-$((3*7))\r");
+            EXPECT(o.until([&] { return o.screen_has("MENU-TAB-21"); }), "the new tab didn't type");
             o.type(kPrefix);
             o.type("p");
             EXPECT(o.until([&] { return o.screen_has("nat80"); }), "back to the first tab");
@@ -794,13 +796,12 @@ int main() {
         // the menu: clicks work in it
         o.type(kPrefix);
         o.type("s");
-        EXPECT(o.until([&] { return o.screen_has("Detach") && o.mouse_on(); }), "the menu should hold the mouse");
-        const int r = o.find_row("◆ Settings");
-        if (r >= 0) o.click(o.column_of(r, "◆ Settings") + 1, r + 1);
-        EXPECT(o.until([&] { return o.screen_has("Prefix key"); }), "a click in the menu didn't work");
-        o.type("\x1b");
-        o.type("\x1b");
-        EXPECT(o.until([&] { return !o.screen_has("Detach") && o.mouse_on(); }), "after the menu the bar should still answer the mouse");
+        EXPECT(o.until([&] { return o.screen_has("windows") && o.mouse_on(); }), "the menu should hold the mouse (on=%d): %s", o.mouse_on(), o.screen_text().c_str());
+        const int row = o.find_row("2 zero");
+        EXPECT(row >= 0, "the tab row isn't in the map: %s", o.screen_text().c_str());
+        if (row >= 0) o.click(o.column_of(row, "2 zero") + 1, row + 1);
+        EXPECT(o.until([&] { return o.screen_has("MENU-TAB-21") && !o.screen_has("windows") && o.mouse_on(); }),
+               "clicking the tab row didn't open that shell");
         // a program that wants the mouse gets its clicks, in its own encoding
         o.type("printf '\\033[?1000h'; echo WANTS-MOUSE; sleep 1; printf '\\033[?1000l'\r");
         EXPECT(o.until([&] { return o.screen_has("WANTS-MOUSE"); }, 3000), "the program didn't run");
@@ -837,9 +838,9 @@ int main() {
         // the menu: zero needs the wheel there
         o.type(kPrefix);
         o.type("s");
-        EXPECT(o.until([&] { return o.screen_has("Detach") && o.mouse_on() && !o.mouse_passive(); }), "the menu should hold the mouse fully");
+        EXPECT(o.until([&] { return o.screen_has("windows") && o.mouse_on() && !o.mouse_passive(); }), "the menu should hold the mouse fully");
         o.type("\x1b");
-        EXPECT(o.until([&] { return !o.screen_has("Detach") && o.mouse_passive(); }), "after the menu, passive again");
+        EXPECT(o.until([&] { return !o.screen_has("windows") && o.mouse_passive(); }), "after the menu, passive again");
         o.type(kPrefix);
         o.type("d");
         EXPECT(o.until([&] { return o.exited(); }), "detach should end it");
@@ -938,9 +939,9 @@ int main() {
             a.type("\x1b[<35;" + std::to_string(col + 1) + ";" + std::to_string(br + 1) + "M");  // motion over it
             a.drain(100);
             a.click(col + 1, br + 1);
-            EXPECT(a.until([&] { return a.screen_has("Detach"); }), "clicking ⌃B menu didn't open the panel");
+            EXPECT(a.until([&] { return a.screen_has("windows"); }), "clicking ⌃B menu didn't open the panel");
             a.type("\x1b");
-            EXPECT(a.until([&] { return !a.screen_has("Detach"); }), "panel didn't close");
+            EXPECT(a.until([&] { return !a.screen_has("windows"); }), "panel didn't close");
             a.drain();
         }
 
@@ -1196,14 +1197,14 @@ int main() {
             const int bar0 = a.bar_row(), hist0 = a.history_rows();
             a.type(kPrefix);
             a.type("s");
-            EXPECT(a.until([&] { return a.screen_has("Detach"); }), "panel not shown");
+            EXPECT(a.until([&] { return a.screen_has("windows"); }), "panel not shown");
             if (std::getenv("ZERO_E2E_DEBUG")) a.dump();
             EXPECT(a.bar_row() == bar0, "inline, the bar stays put under the prompt (%d, was %d)", a.bar_row(), bar0);
             EXPECT(a.find_row(" windows ") > bar0, "the menu should hang under the bar");
             EXPECT(a.row(0) == before.substr(0, before.find('\n')), "inline, the menu took the window: '%s'", a.row(0).c_str());
             EXPECT(a.history_rows() == hist0, "opening the menu pushed the screen into scrollback (%d -> %d)", hist0, a.history_rows());
             a.type("\x1b");
-            EXPECT(a.until([&] { return !a.screen_has("Detach"); }), "panel didn't close");
+            EXPECT(a.until([&] { return !a.screen_has("windows"); }), "panel didn't close");
             a.drain();
             EXPECT(a.screen_text() == before, "screen not restored after the drop-down");
             if (a.screen_text() != before) {
@@ -1302,13 +1303,13 @@ int main() {
         const int hist0 = b.history_rows();
         b.type(kPrefix);
         b.type("s");
-        EXPECT(b.until([&] { return b.screen_has("Detach"); }), "panel not shown");
+        EXPECT(b.until([&] { return b.screen_has("windows"); }), "panel not shown");
         if (std::getenv("ZERO_E2E_DEBUG")) b.dump();
         EXPECT(!b.on_alt(), "the panel must be inline, not on the alternate screen");
         EXPECT(b.mouse_on(), "the panel should take the mouse while open");
-        EXPECT(b.screen_has("New window") && b.screen_has("+ Tab") && b.screen_has("Detach"), "panel missing its actions");
+        EXPECT(b.screen_has("New window") && b.screen_has("2 tabs") && b.screen_has("windows"), "panel missing its window and tabs");
         b.type("\x1b");
-        EXPECT(b.until([&] { return !b.screen_has("Detach"); }), "panel didn't close");
+        EXPECT(b.until([&] { return !b.screen_has("windows"); }), "panel didn't close");
         b.drain();
         EXPECT(b.screen_text() == before, "rows under the panel not restored");
         if (b.screen_text() != before) b.dump();
@@ -1333,7 +1334,7 @@ int main() {
         section("everything by mouse: click a tab on the bar, click a tab in the panel");
         b.type(kPrefix);
         b.type("s");
-        EXPECT(b.until([&] { return b.screen_has("Detach"); }), "panel not shown");
+        EXPECT(b.until([&] { return b.screen_has("windows"); }), "panel not shown");
         {
             // the bar's tab 2
             const int col = b.column_of(b.bar_row(), "2 ");
@@ -1344,7 +1345,7 @@ int main() {
         }
         b.type(kPrefix);
         b.type("s");
-        EXPECT(b.until([&] { return b.screen_has("Detach"); }), "panel not shown");
+        EXPECT(b.until([&] { return b.screen_has("windows"); }), "panel not shown");
         {
             // a tab row in the panel: click tab 1 of this window
             int r = -1, col = 0;
@@ -1361,9 +1362,9 @@ int main() {
         b.drain();
         b.type(kPrefix);
         b.type("s");
-        EXPECT(b.until([&] { return b.screen_has("← Detach"); }), "panel not shown");
-        if (const int r = b.find_row("› Rename"); r >= 0) {
-            b.click(b.column_of(r, "› Rename") + 1, r + 1);
+        EXPECT(b.until([&] { return b.screen_has("windows"); }), "panel not shown");
+        if (const int r = b.find_row("✎"); r >= 0) {
+            b.click(b.column_of(r, "✎") + 1, r + 1);
             b.drain(200);
             b.type("\x15renamed\r");
             EXPECT(b.until([&] { return b.bar().find("renamed") != std::string::npos; }), "rename didn't show on the bar: '%s'",
@@ -1390,12 +1391,14 @@ int main() {
         section("✦ settings: everything by mouse, applied live, saved");
         {
             b.type(kPrefix);
-            b.type("s");
-            EXPECT(b.until([&] { return b.screen_has("◆ Settings") && b.screen_has("New window"); }), "no Settings button");
+            b.type("/");
+            EXPECT(b.until([&] { return b.screen_has("New tab"); }), "the global finder didn't open");
+            b.type("settings");
+            EXPECT(b.until([&] { return b.screen_has("Settings"); }), "the finder didn't list Settings");
             b.drain(150);
-            const int r = b.find_row("◆ Settings");
-            const int sc = b.column_of(r, "◆ Settings");
-            EXPECT(sc > 0, "Settings button not found on row %d: '%s'", r, b.row(r).c_str());
+            const int r = b.find_row("Settings");
+            const int sc = b.column_of(r, "Settings");
+            EXPECT(sc > 0, "Settings result not found on row %d: '%s'", r, b.row(r).c_str());
             b.click(sc + 1, r + 1);
             b.drain(300);
             if (std::getenv("ZERO_E2E_DEBUG")) b.dump();
@@ -1598,7 +1601,7 @@ int main() {
             EXPECT(!n.screen_has("↵ open  esc back"), "unzoomed, the dock should be gone");
             // resizing with the menu open keeps it open, laid out for the new width
             n.resize(110, 30);
-            EXPECT(n.until([&] { return n.screen_has("Detach") && n.screen_has("New window"); }),
+            EXPECT(n.until([&] { return n.screen_has("windows") && n.screen_has("New window"); }),
                    "after a resize the menu should still be open");
             n.drain(150);
             EXPECT(n.count_rows("╰─") == 1, "pieces of the old panel left on screen after the resize");
@@ -1845,7 +1848,7 @@ int main() {
         n.type("\x1b");
         EXPECT(n.until([&] { return !n.screen_has("Set up native"); }), "esc didn't leave the settings page");
         n.type("\x1b");
-        EXPECT(n.until([&] { return !n.screen_has("Detach"); }), "esc didn't close the menu");
+        EXPECT(n.until([&] { return !n.screen_has("windows"); }), "esc didn't close the menu");
         n.type(kPrefix);
         n.type("d");
         EXPECT(n.until([&] { return n.exited(); }), "detach should end it");
@@ -1994,9 +1997,9 @@ int main() {
         // a click on the bar works straight away: back to live, and the click is the bar's
         const int cm = w.column_of(w.bar_row(), "⌃B");
         w.click(cm + 1, w.bar_row() + 1);
-        EXPECT(w.until([&] { return w.screen_has("Detach") && !w.screen_has("lines up"); }), "clicking the bar from the history didn't open the menu");
+        EXPECT(w.until([&] { return w.screen_has("windows") && !w.screen_has("lines up"); }), "clicking the bar from the history didn't open the menu");
         w.type("\x1b");
-        EXPECT(w.until([&] { return !w.screen_has("Detach"); }), "menu didn't close");
+        EXPECT(w.until([&] { return !w.screen_has("windows"); }), "menu didn't close");
         w.type(kPrefix);
         w.type("d");
         EXPECT(w.until([&] { return w.exited(); }), "detach should end it");
@@ -2191,6 +2194,38 @@ int main() {
         p.type(kPrefix);
         p.type("x");
         p.until([&] { return p.exited(); });
+    }
+
+    if (want("scrollback stays inside the focused fullscreen frame")) {
+        section("scrollback stays inside the focused fullscreen frame");
+        Term p({zero_bin(), "open", "frame-history"}, 100, 30);
+        EXPECT(p.wait_text("$"), "no prompt");
+        p.type("for i in $(seq 1 60); do echo LEFT-HIST-$((i*37+11)); done\r");
+        EXPECT(p.until([&] { return p.screen_has("LEFT-HIST-2231"); }), "the shell didn't fill its history");
+        p.type(kPrefix);
+        p.type("|");
+        EXPECT(p.until([&] { return p.on_alt() && p.bar().find("⊞2") != std::string::npos; }), "no split");
+        p.drain(300);
+        p.type(kPrefix);
+        p.type("q");
+        p.drain(300);
+        p.type("echo RIGHT-LIVE-$((80+8))\r");
+        EXPECT(p.until([&] { return p.screen_has("RIGHT-LIVE-88"); }), "the new frame didn't run its own shell");
+
+        for (int i = 0; i < 20; ++i) {
+            p.type("\x1b[<64;25;5M");  // wheel up in the left frame
+            p.drain(40);
+        }
+        EXPECT(p.until([&] { return p.screen_has("LEFT-HIST-48") && p.screen_has("RIGHT-LIVE-88"); }, 5000),
+               "scrolling the left frame hid its old output or blanked the right frame");
+        EXPECT(p.screen_has("lines up"), "the focused frame doesn't show its scroll position");
+
+        p.type("\x1b");
+        p.drain(150);
+        p.type(kPrefix);
+        p.type("d");
+        EXPECT(p.until([&] { return p.exited(); }), "detach should end it");
+        run_zero({"close", "frame-history"});
     }
 
     if (want("panes take the window, one pane gives it back: split -> fullscreen, joined -> inline, per tab")) {
@@ -2645,7 +2680,7 @@ int main() {
         p.type("b");
         EXPECT(p.until([&] { return p.screen_has("show a shell in this frame") && p.screen_has("hidden") && p.screen_has("here"); }),
                "⌃B b didn't show the shell picker");
-        EXPECT(!p.screen_has("New window") && !p.screen_has("Detach"), "the picker shows the map's rows or buttons");
+        EXPECT(!p.screen_has("New window") && !p.screen_has("windows"), "the picker shows the map's rows or buttons");
         p.drain(300);
         // typing filters; backspace back to all
         p.type("zqx");
@@ -2699,9 +2734,9 @@ int main() {
         // the inner zero now, not later behind the menu's back
         o.type(kPrefix);
         o.click(4, o.bar_row() + 1);  // the ⚡ pill
-        EXPECT(o.until([&] { return o.screen_has("Detach"); }), "the pill didn't open the menu");
+        EXPECT(o.until([&] { return o.screen_has("windows"); }), "the pill didn't open the menu");
         o.type("\x1b");
-        EXPECT(o.until([&] { return !o.screen_has("Detach"); }), "esc didn't close the menu");
+        EXPECT(o.until([&] { return !o.screen_has("windows"); }), "esc didn't close the menu");
         o.type("y\r");
         EXPECT(o.until([&] { return o.screen_has("^By"); }), "the held prefix should have reached the inner zero, then y");
         o.drain(600);
@@ -2842,7 +2877,7 @@ int main() {
         EXPECT(d.until([&] { return d.bar().find("3 ") != std::string::npos; }), "three tabs");
         d.type(kPrefix);
         d.type("s");
-        EXPECT(d.until([&] { return d.screen_has("Detach"); }), "menu didn't open");
+        EXPECT(d.until([&] { return d.screen_has("windows"); }), "menu didn't open");
         // up to the window's own row (the tab you're on is selected; its window is above its tabs)
         for (int k = 0; k < 3; ++k) d.type("\x1b[A");
         EXPECT(d.until([&] { return d.screen_has("3 tabs") && d.screen_has("click a tab to open it"); }),
@@ -2853,7 +2888,7 @@ int main() {
         // click the first tab's card: it opens
         const int r = d.find_row("CARD-ONE");
         d.click(d.column_of(r, "CARD-ONE") + 1, r + 1);
-        EXPECT(d.until([&] { return !d.screen_has("Detach"); }), "clicking a card didn't open it");
+        EXPECT(d.until([&] { return !d.screen_has("windows"); }), "clicking a card didn't open it");
         EXPECT(d.until([&] { return d.screen_has("CARD-ONE") && !d.screen_has("CARD-THREE"); }), "the card's tab isn't the one shown");
         {  // inline too: ␣ on a window zooms its cards across the window; the arrows walk them
             set_config("");
@@ -2861,12 +2896,12 @@ int main() {
             d.drain(300);
             d.type(kPrefix);
             d.type("s");
-            EXPECT(d.until([&] { return d.screen_has("Detach"); }), "menu didn't open (inline)");
+            EXPECT(d.until([&] { return d.screen_has("windows"); }), "menu didn't open (inline)");
             d.type("\x1b[A");  // up from tab 1 to its window's row
             d.drain(150);
             d.type(" ");
             EXPECT(d.until([&] { return d.screen_has("←→↑↓ move") && d.screen_has("CARD-ONE") && d.screen_has("CARD-TWO") &&
-                                        d.screen_has("CARD-THREE") && !d.screen_has("Detach"); }),
+                                        d.screen_has("CARD-THREE") && !d.screen_has("windows"); }),
                    "␣ on a window didn't zoom its cards across the window");
             if (std::getenv("ZERO_E2E_DEBUG")) d.dump();
             // the card the keys are on is lifted, in the accent: → moves it
@@ -2888,7 +2923,7 @@ int main() {
             EXPECT(d.until([&] { return d.screen_has("←→↑↓ move"); }), "esc didn't go back to the window's cards");
             if (!d.screen_has("←→↑↓ move")) d.dump();
             d.type("\r");
-            EXPECT(d.until([&] { return !d.screen_has("←→↑↓ move") && !d.screen_has("Detach"); }), "↵ didn't open the card's tab");
+            EXPECT(d.until([&] { return !d.screen_has("←→↑↓ move") && !d.screen_has("windows"); }), "↵ didn't open the card's tab");
             EXPECT(d.until([&] { return d.screen_has("CARD-TWO") && !d.screen_has("CARD-ONE"); }), "↵ opened the wrong tab");
             set_config("general { mode fullscreen }\n");
             EXPECT(d.until([&] { return d.on_alt(); }, 4000), "didn't go back to fullscreen");
@@ -2905,7 +2940,7 @@ int main() {
         EXPECT(d.until([&] { return d.bar().find("12") != std::string::npos || d.bar().find("›") != std::string::npos; }), "12 tabs: '%s'", d.bar().c_str());
         d.type(kPrefix);
         d.type("s");
-        EXPECT(d.until([&] { return d.screen_has("Detach"); }), "menu didn't open");
+        EXPECT(d.until([&] { return d.screen_has("windows"); }), "menu didn't open");
         {  // up to the window's own row: ↑ until it shows the window's cards
             d.drain(200);
             if (std::getenv("ZERO_E2E_DEBUG")) d.dump();
@@ -2923,7 +2958,7 @@ int main() {
         EXPECT(d.until([&] { return d.screen_has("click a tab to open it") && d.screen_has(" more"); }, 3000), "12 tabs, small: no '+N more' card");
         if (!d.screen_has(" more")) d.dump();
         d.type("\x1b");
-        EXPECT(d.until([&] { return !d.screen_has("Detach"); }), "menu didn't close");
+        EXPECT(d.until([&] { return !d.screen_has("windows"); }), "menu didn't close");
         d.type(kPrefix);
         d.type("d");
         EXPECT(d.until([&] { return d.exited(); }), "detach should end it");
@@ -3063,11 +3098,11 @@ int main() {
         EXPECT(d.wait_text("boom"), "command didn't run");
         d.type(kPrefix);
         d.type("s");
-        EXPECT(d.until([&] { return d.screen_has("Detach"); }), "menu didn't open");
+        EXPECT(d.until([&] { return d.screen_has("windows"); }), "menu didn't open");
         EXPECT(d.until([&] { return d.screen_has("✗ make deploy"); }), "the failed command isn't on its row");
         if (std::getenv("ZERO_E2E_DEBUG")) d.dump();
         d.type("\x1b");
-        EXPECT(d.until([&] { return !d.screen_has("Detach"); }), "menu didn't close");
+        EXPECT(d.until([&] { return !d.screen_has("windows"); }), "menu didn't close");
         d.type(kPrefix);
         d.type("d");
         EXPECT(d.until([&] { return d.exited(); }), "detach should end it");
@@ -3343,9 +3378,9 @@ int main() {
         };
         const auto leave = [](Term& t) {
             t.drain(300);
-            if (t.screen_has("← Detach")) {  // (a bare `zero` offers the other windows waiting: never mind)
+            if (t.screen_has("windows")) {  // (a bare `zero` offers the other windows waiting: never mind)
                 t.type("\x1b");
-                t.until([&] { return !t.screen_has("← Detach"); }, 2000);
+                t.until([&] { return !t.screen_has("windows"); }, 2000);
             }
             t.type(kPrefix);
             t.type("d");
@@ -3377,7 +3412,7 @@ int main() {
                 return said.find(" ! ") != std::string::npos;
             });
             EXPECT(said.find(" ! ") != std::string::npos, "coming back doesn't say what happened meanwhile (the bell): '%s'", said.c_str());
-            EXPECT(said.find("more windows") != std::string::npos && !e.screen_has("← Detach"),
+            EXPECT(said.find("more windows") != std::string::npos && !e.screen_has("windows"),
                    "your own window back: the others should be named, not a menu opened over it: '%s'", said.c_str());
             EXPECT(leave(e), "didn't detach");
         }
@@ -3706,7 +3741,7 @@ int main() {
         section("a bare `zero` with windows waiting offers them to resume");
         {
             Term w({zero_bin()});
-            EXPECT(w.until([&] { return w.screen_has("Detach") && w.screen_has("▢ main2"); }),
+            EXPECT(w.until([&] { return w.screen_has("windows") && w.screen_has("▢ main2"); }),
                    "no resume picker for the waiting windows");
             if (std::getenv("ZERO_E2E_DEBUG")) w.dump();
             w.type("\x1b");

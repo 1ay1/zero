@@ -105,7 +105,9 @@ struct Client {
         int zoom_parent = -1;            // zoomed on a tab from a window's cards: esc goes back to them
         int scroll_off = 0, scroll_total = 0;
         bool history = false;            // the tab's history is shown (scrolled, or searching)
-        bool split = false;              // the tab shown is split into panes (fullscreen while it is)
+        bool split = false;              // the tab shown is split into frames (fullscreen while it is)
+        bool history_in_frame = false;   // a split frame's history, kept inside that frame
+        int history_x = 0, history_y = 0, history_w = 0, history_h = 0;
         proto::Sizing sizing{};          // the tab's size: this terminal's, or another one's (Sizing)
         std::int64_t late_cpr_until = 0;    // the attach-time cursor reply may still arrive (not typing)
         // Attaching: zero asked the terminal where the cursor is and what it

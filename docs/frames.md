@@ -103,7 +103,7 @@ The line above each frame is its title: its number, `●` if something runs in i
 
 ## Select and scroll
 
-Drag in a frame to select its text: double-click selects a word, triple-click a line. A selection stops at the frame's border. If the program uses the mouse, hold Shift while you drag. The wheel scrolls the frame under the pointer.
+Drag in a frame to select its text: double-click selects a word, triple-click a line. A selection stops at the frame's border. If the program uses the mouse, hold Shift while you drag. In fullscreen, the wheel scrolls the shell in the frame under the pointer while the other frames stay visible.
 
 ## The bar
 

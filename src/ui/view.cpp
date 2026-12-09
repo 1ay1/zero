@@ -2908,4 +2908,17 @@ Canvas history(const proto::HistoryView& hv, int width, int height, std::uint32_
     return cv;
 }
 
+Canvas history_frame(const proto::HistoryView& hv, const proto::ScreenShot& background, int width, int height, int x, int y,
+                     int frame_width, int frame_height, std::uint32_t accent, std::string_view query, bool typing,
+                     const std::function<void(Canvas&)>& mark, bool news) {
+    acc = accent;
+    acc2 = accent;
+    constexpr std::uint32_t D = proto::kDefaultColor;
+    Canvas cv(width, height, Style{D, D});
+    paint_screen(cv, background, width, height);
+    Canvas frame = history(hv, frame_width, frame_height, accent, query, typing, mark, news);
+    cv.blit(frame, x, y);
+    return cv;
+}
+
 }  // namespace zero::ui
