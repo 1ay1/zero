@@ -123,7 +123,7 @@ Press the prefix (<kbd>⌃B</kbd> unless you changed it), then the key. The pref
 | <kbd>b</kbd> | shells: pick one of this window's shells for this frame (↵ here, ⌃V beside, ⌃S below) |
 | <kbd>]</kbd> | next shell: this frame shows the window's next one |
 | <kbd>[</kbd> | previous shell: this frame shows the one before |
-| <kbd>q</kbd> | hide: this shell keeps running out of sight; a fresh one takes its place (⌃B b brings it back) |
+| <kbd>q</kbd> | new shell here: this shell keeps running; ⌃B b can show it again |
 | <kbd>h</kbd> | search this tab's history: every match lit, n/N |
 | <kbd>o</kbd> | settings: colours, prefix, bar, mouse, … |
 | <kbd>r</kbd> | redraw the screen |
