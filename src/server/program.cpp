@@ -19,6 +19,7 @@
 #include <toe/term/width.hpp>
 #include <ctime>
 
+#include "zero/core/frame_key.hpp"
 #include "zero/core/paths.hpp"
 
 #include "zero/server/server.hpp"
@@ -603,7 +604,8 @@ std::string titles(const Model& m, const Tab& root, const Laid& l, const Client&
         int num = 0;
         for (std::size_t k = 0; k < order.size(); ++k)
             if (order[k] == r.frame) num = static_cast<int>(k) + 1;
-        std::string head = (num > 0 && num <= 9 ? std::to_string(num) + " " : std::string{});
+        const char32_t key = frame_key::label(static_cast<std::uint32_t>(num));
+        std::string head = key ? std::string(1, static_cast<char>(key)) + " " : std::string{};
         std::string name = t.name;
         std::string note = t.note.empty() ? std::string{} : "  " + t.note;
         const auto width = [](std::string_view s) {
@@ -706,11 +708,11 @@ proto::ScreenShot split_shot(const Model& m, const Tab& root) {
     return out;
 }
 
-/// ⌃B w: each frame's number, big, in the middle of it (the focused one
+/// ⌃B w: each frame's key label, big, in the middle of it (the focused one
 /// in the accent) -- kept over the frames' output until a key picks one.
 std::string numbers_overlay(const Tab& root, const Client& c) {
-    // each frame's number, big, in the middle of it: three rows of block
-    // glyphs, in the accent (the focused one inverted), and a hint under
+    // A one-key label in the middle of each frame: big digits, then letters.
+    // The accent block keeps the letter labels just as easy to spot as digits.
     const Laid l = lay(root);
     std::vector<std::uint32_t> order;
     leaf_ids(root.layout, 0, order);
@@ -725,7 +727,9 @@ std::string numbers_overlay(const Tab& root, const Client& c) {
     };
     const bool themed = c.look.accent != 0;
     std::string out;
-    for (std::size_t k = 0; k < order.size() && k < 9; ++k) {
+    for (std::size_t k = 0; k < order.size() && k < 35; ++k) {
+        const char32_t key = frame_key::label(static_cast<std::uint32_t>(k + 1));
+        if (!key) continue;
         const FrameRect* r = rect_of(l, order[k]);
         if (!r || r->w < 9 || r->h < 5) continue;
         const bool lit = r->frame == root.focus_frame;
@@ -736,7 +740,9 @@ std::string numbers_overlay(const Tab& root, const Client& c) {
             at(out, cy + row, cx);
             out += "\x1b[0m" + bg + fg + "\x1b[1m";
             if (row == 0 || row == 4) out += "           ";
-            else out += "   " + std::string(kDigits[k + 1][row - 1]) + "   ";
+            else if (k < 9) out += "   " + std::string(kDigits[k + 1][row - 1]) + "   ";
+            else if (row == 2) out += "     " + std::string(1, static_cast<char>(key)) + "     ";
+            else out += "           ";
         }
         out += "\x1b[0m";
     }
@@ -787,7 +793,7 @@ std::string frame_update(Model& m, Tab& root, Tab& pane, Client& c) {
     Tab* f = focused(m, root);
     const FrameRect* fr = rect_of(l, root.focus_frame);
     if (body.empty() && f != &pane) return {};
-    if (c.numbers_on && !body.empty()) body += numbers_overlay(root, c);  // (picking a frame: the numbers stay over the output)
+    if (c.numbers_on && !body.empty()) body += numbers_overlay(root, c);  // (picking a frame: its key label stays over the output)
     std::string out = "\x1b[?2026h\x1b[?25l" + body;
     if (fr) out += term::frame_focus(*f->term, fr->x, fr->y - crop_top(*f, fr->h), title_prefix(m, root));
     out += "\x1b[?2026l";
@@ -1480,9 +1486,23 @@ WindowId watched_window(const Client& c) { return c.watch_window ? WindowId{c.wa
 proto::TabsChanged changed_tabs(const Model& m, const Client& c) {
     proto::TabsChanged out;
     const WindowId watch = watched_window(c);
-    for (const TabId id : m.changed)
-        if (const auto it = m.tabs.find(id); it != m.tabs.end())
-            out.tabs.push_back(tab_info(m, it->second, c.watching && (it->second.window == watch || watch.v == proto::kWatchAll)));
+    for (const TabId id : m.changed) {
+        const auto it = m.tabs.find(id);
+        if (it == m.tabs.end()) continue;
+        const bool preview = c.watching && (it->second.window == watch || watch.v == proto::kWatchAll);
+        proto::TabInfo info = tab_info(m, it->second, preview);
+        if (preview && it->second.split_of) {  // its tab's preview is composite; the shell list needs this shell alone
+            proto::BufferInfo shell = buffer_info(m, it->second, true);
+            info.label = std::move(shell.label);
+            info.title = std::move(shell.title);
+            info.cwd = std::move(shell.cwd);
+            info.program = std::move(shell.program);
+            info.active_ms = shell.active_ms;
+            info.running = shell.running;
+            info.screen = std::move(shell.screen);
+        }
+        out.tabs.push_back(std::move(info));
+    }
     return out;
 }
 
@@ -1493,6 +1513,14 @@ void touched(Model& m, Tab& t) {
     if (root.queued) return;
     root.queued = true;
     m.changed.push_back(root.id);
+}
+
+/// A shell shown as a row in the picker can be owned by another tab. Send its
+/// own screen too, so the picker can update that shell independently.
+void touched_shell(Model& m, Tab& t) {
+    if (t.queued) return;
+    t.queued = true;
+    m.changed.push_back(t.id);
 }
 
 /// A tab is gone (its shell exited, or it was closed). Its window shows a
@@ -2392,7 +2420,7 @@ struct OnClient {
     void operator()(const proto::FocusFrame& fp) {
         Tab* root = current();
         if (!root || !is_split(*root)) return;
-        if (fp.number > 0) {  // ⌃B w, then the frame's number (as its title shows it)
+        if (fp.number > 0) {  // ⌃B w, then the frame's key label (as its title shows it)
             std::vector<std::uint32_t> order;
             leaf_ids(root->layout, 0, order);
             if (fp.number > order.size()) return;
@@ -2753,9 +2781,15 @@ Cmd Server::update(Model& m, PtyData d) {
         fx.cmds.emplace_back(ToPty{t->id, std::exchange(t->retype, {})});
     // Background activity and title changes show on the tab bar; an open
     // panel shows the screens it looks at live. Just this tab goes out.
-    bool previews = false;
-    for (const auto& [_, c] : m.clients) previews = previews || (c.attach_mode && c.watching);
+    bool previews = false, shell_preview = false;
+    for (const auto& [_, c] : m.clients) {
+        if (!c.attach_mode || !c.watching) continue;
+        previews = true;
+        const WindowId watch = watched_window(c);
+        shell_preview = shell_preview || watch.v == t->window.v || watch.v == proto::kWatchAll;
+    }
     if (!watched || tm.title != title_before || previews) touched(m, *root);
+    if (shell_preview && root != t) touched_shell(m, *t);
     m.screen_dirty = true;
 
     // A command finished while nobody was watching: say so, wherever they are.

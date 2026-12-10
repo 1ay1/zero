@@ -1,15 +1,20 @@
+#include "zero/core/frame_key.hpp"
 #include "zero/ui/inline.hpp"
 #include "zt.hpp"
 
 using zero::ui::fit_path;
 using zero::ui::text_width;
 
-TEST("stage_card: compact leaves the cards room, never collapses") {
+TEST("stage_card: compact leaves the cards room, full-width panels use every column") {
     const auto a = zero::ui::stage_card(120, 35, 16, false), b = zero::ui::stage_card(120, 35, 16, true);
-    CHECK(a.h >= 12 && a.y + a.h <= 35);
+    CHECK(a.h >= 12 && a.y + a.h <= 35 && a.w < 120);
     CHECK(b.h >= 7 && b.h < a.h && b.y > a.y);
     const auto c = zero::ui::stage_card(120, 35, 2, true);
     CHECK(c.h >= 7);
+    const auto wide = zero::ui::stage_card(120, 35, 16, false, true);
+    CHECK(wide.w == 120 && wide.x == 0);
+    const auto narrow = zero::ui::stage_card(72, 20, 2, false, true);
+    CHECK(narrow.w == 72 && narrow.x == 0 && narrow.h < 20);
 }
 
 TEST("colour depth: macOS Terminal gets palette colours, every 24-bit terminal its RGB") {
@@ -48,9 +53,21 @@ TEST("fit_path: the last folder survives, whatever the width") {
     for (int w = 1; w < 30; ++w) CHECK(text_width(fit_path("~/Projects/zero/external/toe/src", w)) <= w);
 }
 
+TEST("frame focus labels: digits then letters") {
+    using zero::frame_key::label;
+    using zero::frame_key::position;
+    CHECK(label(1) == U'1' && label(9) == U'9');
+    CHECK(label(10) == U'a' && label(35) == U'z' && label(36) == 0);
+    CHECK(position(U'1') == 1 && position(U'9') == 9);
+    CHECK(position(U'a') == 10 && position(U'z') == 35 && position(U'A') == 10);
+    CHECK(position(U'0') == 0 && position(U'!') == 0);
+}
+
 namespace {
 int bar_width = 0;  // the last bar_text canvas, in cells
-std::string bar_text(int width, int current = 2, int tab_count = 6, int others = 0, int hidden = 0, std::string_view clock = {}, std::string_view toast = {}, bool other_sized = false) {
+std::string bar_text(int width, int current = 2, int tab_count = 6, int others = 0, int hidden = 0, std::string_view clock = {},
+                     std::string_view toast = {}, bool other_sized = false, std::string_view tab_pill = "folder",
+                     bool custom_first = false, bool duplicate_folders = false) {
     static zero::proto::WindowInfo w = [] {
         zero::proto::WindowInfo w;
         w.name = "zero";
@@ -61,15 +78,23 @@ std::string bar_text(int width, int current = 2, int tab_count = 6, int others =
             t.id = id++;
             t.label = l;
             t.program = "bash";
+            t.cwd = std::string("/work/") + l;
+            t.title = std::string("title-") + l;
             w.tabs.push_back(t);
         }
         return w;
     }();
     auto window = w;
     window.tabs.resize(static_cast<std::size_t>(tab_count));
+    if (custom_first && !window.tabs.empty()) window.tabs[0].name = "named";
+    if (duplicate_folders && window.tabs.size() >= 2) {
+        window.tabs[0].cwd = "/a/zero";
+        window.tabs[1].cwd = "/b/zero";
+    }
     zero::ui::BarView v;
     v.window = &window;
     v.current_tab = static_cast<std::uint32_t>(current + 1);
+    v.tab_pill = tab_pill;
     v.menu_word = false;
     v.others = others;
     v.hidden = hidden;
@@ -130,4 +155,71 @@ TEST("bar: visible tabs keep readable names and scroll when they do not fit") {
         CHECK(has(s, "⚡"));
         CHECK(has(s, "＋") && has(s, "⌃B") && has(s, " 3"));
     }
+}
+
+TEST("bar: tab pill label modes honor folder default and explicit names") {
+    const auto folder = bar_text(160);
+    CHECK(has(folder, " 3 backend-service "));
+    const auto program = bar_text(160, 2, 6, 0, 0, {}, {}, false, "program");
+    CHECK(has(program, " 3 bash "));
+    const auto title = bar_text(160, 2, 6, 0, 0, {}, {}, false, "title");
+    CHECK(has(title, " 3 title-backend-service "));
+    const auto named = bar_text(160, 0, 6, 0, 0, {}, {}, false, "program", true);
+    CHECK(has(named, " 1 named "));
+    const auto duplicates = bar_text(160, 2, 6, 0, 0, {}, {}, false, "folder", false, true);
+    CHECK(has(duplicates, "a/zero") && has(duplicates, "b/zero"));
+}
+
+TEST("settings navigation: narrow section controls stay reachable") {
+    using namespace zero::ui;
+    std::vector<SettingSection> sections{
+        {"general", "General", "General", "◆", "", 0}, {"look", "Look", "Look", "◉", "", 0},
+        {"bar", "Tab bar", "Bar", "─", "", 0}, {"mouse", "Mouse & scrolling", "Mouse", "↕", "", 0},
+        {"tabs", "Tabs", "Tabs", "◫", "", 0}, {"notify", "Notifications", "Notify", "!", "", 0}};
+    std::vector<SettingRow> settings;
+    for (std::size_t i = 0; i < sections.size(); ++i) {
+        SettingRow row;
+        row.section = sections[i].key;
+        row.sec = static_cast<int>(i);
+        row.label = "Setting " + sections[i].title;
+        row.help = "A setting for this page.";
+        row.choices = {"off", "on"};
+        settings.push_back(std::move(row));
+    }
+    PanelView view;
+    view.mode = PanelMode::settings;
+    view.settings = &settings;
+    view.sections = &sections;
+    for (int selected = 0; selected < static_cast<int>(sections.size()); ++selected) {
+        view.selected = selected;
+        const Canvas cv = panel(view, 19, 16);  // the icons alone need more room: use the section stepper
+        std::vector<bool> reachable(sections.size());
+        for (int y = 0; y < cv.height(); ++y)
+            for (int x = 0; x < cv.width(); ++x) {
+                const Target t = cv.hit(x, y);
+                if (t.hit == Hit::setting_section && t.index >= 0 && t.index < static_cast<int>(sections.size()))
+                    reachable[static_cast<std::size_t>(t.index)] = true;
+            }
+        CHECK(reachable[static_cast<std::size_t>(selected)]);
+        if (selected > 0) CHECK(reachable[static_cast<std::size_t>(selected - 1)]);
+        if (selected + 1 < static_cast<int>(sections.size())) CHECK(reachable[static_cast<std::size_t>(selected + 1)]);
+    }
+}
+
+TEST("shell picker: list and live preview adapt cleanly to panel width") {
+    using namespace zero::ui;
+    const PanelLayout wide = panel_layout(100, 24, 4, false, true);
+    CHECK(!wide.stacked && wide.list_w >= 46 && wide.pv_w >= 32);
+
+    const PanelLayout compact = panel_layout(92, 24, 4, false, true);
+    CHECK(!compact.stacked && compact.list_w >= 46 && compact.pv_w >= 28);
+
+    const PanelLayout narrow = panel_layout(80, 24, 4, false, true);
+    CHECK(narrow.stacked && narrow.pv_w == 76 && narrow.pv_y > 1);
+
+    const PanelLayout tight = panel_layout(72, 8, 7, false, true);
+    CHECK(tight.pv_w == 0 && tight.list_rows > 0);
+
+    // The lower breakpoint belongs to the shell picker, not every panel.
+    CHECK(panel_layout(100, 24, 4).stacked);
 }

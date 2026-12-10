@@ -65,7 +65,7 @@ enum class Action : std::uint8_t {
     split_right [[= bind("| %", "split right: a new frame beside this one")]],
     split_down  [[= bind("- \"", "split below: a new frame under this one")]],
     zoom_frame  [[= bind("z", "zoom: this frame fills the tab (again: back)")]],
-    pick_frame  [[= bind("w", "go to frame: each shows its number; press one")]],
+    pick_frame  [[= bind("w", "go to frame: each shows a key label (1–9, then a–z); press it")]],
     buffers   [[= bind("b", "shells: pick one of this window's shells for this frame (↵ here, ⌃V beside, ⌃S below)")]],
     next_buffer [[= bind("]", "next shell: this frame shows the window's next one")]],
     prev_buffer [[= bind("[", "previous shell: this frame shows the one before")]],

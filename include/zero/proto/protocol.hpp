@@ -92,7 +92,7 @@ struct MoveTab { std::uint32_t tab = 0; std::uint32_t to = 0; };  // reorder: ta
 struct SetMode  { bool fullscreen = false; };          // the Mode setting changed (see shows_fullscreen)
 // Frames (fullscreen while a tab has more than one): in my tab, the focused frame.
 struct Split { bool down = false; std::vector<std::string> command; std::uint32_t buffer = 0; };  // new frame: focused shell by default, `command` starts one, or show `buffer`
-struct FocusFrame { std::int8_t dir = 0; std::uint8_t number = 0; };  // 0 left, 1 right, 2 up, 3 down; number: the frame numbered so (1-based, its title's) instead
+struct FocusFrame { std::int8_t dir = 0; std::uint8_t number = 0; };  // 0 left, 1 right, 2 up, 3 down; number: 1-based layout position instead
 struct CloseFrame { bool keep = false; std::uint32_t tab = 0; std::uint8_t number = 0; };  // tab: that tab's frame `number` (1-based, layout order) instead of the focused one  // keep: its shell runs on, hidden. Else the frame goes; the buffer it shows with it, unless it's another tab's (then it's only no longer shown here)
 struct ZoomFrame  {};                                     // the focused frame fills the tab (again: back)
 struct ResizeFrame { std::int8_t dir = 0; };             // the focused frame's border that way moves that way (0 ← 1 → 2 ↑ 3 ↓)
@@ -106,7 +106,7 @@ struct PutAway { std::vector<std::string> command; };
 /// End a shell of my window (the menu's ✕ on a hidden shell).
 struct EndShell { std::uint32_t shell = 0; };
 struct FrameMouse { std::int32_t b = 0, x = 0, y = 0; bool release = false; std::uint32_t seq = 0; };  // SGR, 1-based, in my tab's area; seq: the press's (echoed in FrameSelect)
-/// ⌃B w: every frame of my tab shows its number, big, over it (on) until
+/// ⌃B w: every frame of my tab shows its one-key label (1–9, then a–z through 35), big, over it (on) until
 /// a key picks one or lets go (off).
 struct ShowNumbers { bool on = false; };
 // Show the tab's history, `offset` rows up. With `find`: highlight it in

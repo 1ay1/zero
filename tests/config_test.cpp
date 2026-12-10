@@ -5,10 +5,12 @@ using namespace zero::client;
 
 TEST("config: VIBE in, settings out; what isn't said keeps its default") {
     Settings::Report r;
-    const Settings s = Settings::parse("look {\n  accent teal   # a comment\n}\nbar { clock on }\n", Settings{}, &r);
+    const Settings s = Settings::parse("look {\n  accent teal   # a comment\n}\nbar { clock on }\ntabs { tab_pill program }\n", Settings{}, &r);
     CHECK(r.ok && r.problems.empty());
     CHECK(s.value(Opt::accent) == "teal");
     CHECK(s.clock());
+    CHECK(s.value(Opt::tab_pill) == "program");
+    CHECK(Settings{}.value(Opt::tab_pill) == "folder");
     CHECK(s.value(Opt::mode) == "inline");  // default
 }
 

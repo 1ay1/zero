@@ -68,7 +68,7 @@ Every one of these is a recording of the real zero; in the [docs](https://1ay1.g
 <td width="50%"><img src="site/demos/survive.gif" alt="Ctrl+B d leaves the tests running; zero comes back to them further along"><br><b>It survives.</b> <kbd>⌃B</kbd> <kbd>d</kbd>, then <code>zero</code>: further along.</td>
 </tr>
 <tr>
-<td width="50%"><img src="site/demos/frames.gif" alt="Three frames, each titled with what it shows; Ctrl+B w numbers them; Ctrl+B z zooms one"><br><b>Frames</b> say what they show. <kbd>⌃B</kbd> <kbd>|</kbd> <kbd>-</kbd> split, <kbd>w</kbd> jumps, <kbd>z</kbd> zooms.</td>
+<td width="50%"><img src="site/demos/frames.gif" alt="Three frames, each titled with what it shows; Ctrl+B w labels frames 1–9, then a–z for direct focus; Ctrl+B z zooms one"><br><b>Frames</b> say what they show. <kbd>⌃B</kbd> <kbd>|</kbd> <kbd>-</kbd> split, <kbd>w</kbd> jumps, <kbd>z</kbd> zooms.</td>
 <td width="50%"><img src="site/demos/shells.gif" alt="Ctrl+B b shows another tab's shell in this frame, Ctrl+B ] steps through shells, Ctrl+V shows one beside"><br><b>Any shell, any frame.</b> <kbd>⌃B</kbd> <kbd>b</kbd>, <kbd>⌃B</kbd> <kbd>]</kbd>.</td>
 </tr>
 <tr>

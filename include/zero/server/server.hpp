@@ -182,7 +182,7 @@ struct Client {
     std::uint32_t watch_window = 0;  // ...of this window's tabs (0: its own)
     std::map<std::uint32_t, std::vector<std::uint64_t>> frame_rows;  // split tab: each frame's rows already on its terminal (by frame id)
     std::string titles_painted;  // ...and its frames' titles, as last sent (repainted only when they change)
-    bool numbers_on = false;     // ⌃B w: its frames' numbers show, over their output
+    bool numbers_on = false;     // ⌃B w: one-key labels show over the frames' output
     int drag_node = -1;          // dragging a pane border (a layout node)
     std::int64_t press_ms = 0;   // the last press on a split tab: when and where (double clicks)
     int press_x = -1, press_y = -1;

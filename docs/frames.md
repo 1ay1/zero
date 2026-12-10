@@ -37,7 +37,7 @@ Two keys, two jobs:
 
 ![Three tabs: tests, a server and a shell. In tab 3, ⌃B b opens on this shell; typing "tes" filters to tests, ↵ shows it here, and ⌃B ] steps through the shells; ⌃V shows one beside it.](../site/demos/shells.gif)
 
-<kbd>⌃B</kbd> <kbd>b</kbd> is the quick way to put a shell in this frame. It lists this window's shells, one row each, and opens with the shell already here selected. Rows show the home tab, terminal title or running program, folder, and `here` or `hidden` status; the selected shell plays live under the list inline, or fills the fullscreen view behind it, so you can recognize it before switching. Type to filter by name, folder or program. Then:
+<kbd>⌃B</kbd> <kbd>b</kbd> is the quick way to put a shell in this frame. It lists this window's shells, one row each, and opens with the shell already here selected. Each shell's status, home tab, running process, and folder are labeled in the preview; a distinct terminal title appears when there is one. The selected shell plays live beside the list inline, or fills the fullscreen view behind it. In the inline picker, click the preview or press <kbd>⌃Z</kbd> to lift that same shell behind the floating list; <kbd>⌃Z</kbd> or <kbd>esc</kbd> returns. Type to filter by name, folder or program. Then:
 
 ![A tab shows vim. ⌃B b lists the window's shells: tests, in tab 1, and server, hidden. With tests picked: ↵ shows it in this frame instead of vim, ⌃V in a new frame to the right, ⌃S in a new frame below.](diagrams/show-shell.svg)
 
@@ -89,7 +89,7 @@ So nothing ever ends while you can still see it, and nothing keeps running out o
 
 ![Three frames, each titled on the line above it: 1 vim, 2 tests, 3 serve. ⌃B w shows a big number in each; 1 moves the keys to the editor. ⌃B z zooms one, and the bar says ▣ 1/3.](../site/demos/frames.gif)
 
-The line above each frame is its title: its number, `●` if something runs in it, the shell's name, and what it runs. The frame with the keys is lit. The title also says when it matters:
+The line above each frame is its title: its one-key label (`1`–`9`, then `a`–`z` through frame 35), `●` if something runs in it, the shell's name, and what it runs. The frame with the keys is lit. The title also says when it matters:
 
 - `also in frame 2`: the same shell is in another frame of this tab
 - `from tab 2 build`: it's another tab's shell, shown here too
@@ -97,7 +97,7 @@ The line above each frame is its title: its number, `●` if something runs in i
 
 ## Move, resize, zoom
 
-- **Move:** click a frame or its title, or <kbd>⌃B</kbd> then an arrow key. Or <kbd>⌃B</kbd> <kbd>w</kbd>: every frame shows its number, big; press one to go there.
+- **Move:** click a frame or its title, or <kbd>⌃B</kbd> then an arrow key. Or <kbd>⌃B</kbd> <kbd>w</kbd>: every frame shows a big label (`1`–`9`, then `a`–`z` through frame 35); for more, use arrows or the map.
 - **Resize:** drag a border (double-click it to even it out), or <kbd>⌃B</kbd> <kbd>⇧←</kbd> / <kbd>⇧→</kbd> / <kbd>⇧↑</kbd> / <kbd>⇧↓</kbd>, and keep pressing the arrows.
 - **Zoom:** <kbd>⌃B</kbd> <kbd>z</kbd>, or a double-click on its title, fills the tab with this frame; again to go back. The bar shows `▣ 1/3` while one of three is zoomed.
 

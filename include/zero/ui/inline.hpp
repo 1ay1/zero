@@ -41,7 +41,7 @@ enum class Hit : std::uint8_t {
     found,          // a search result, index = result
     zoom_prev,      // zoomed: the ‹ handle (the tab before)
     zoom_next,      // zoomed: the › handle (the tab after)
-    zoom_to,        // zoomed: a tab's chip on the dock, index = item
+    zoom_to,        // zoomed tab-menu row or chip: preview/open this item
     card,           // a window's preview: one of its tabs' cards, index = item (a click opens it)
     native_setup,   // settings: set up the terminal's native scrollback (or copy how)
     theme,          // the gallery: a theme's row, index = its place in the filtered list
@@ -170,6 +170,7 @@ struct BarView {
     bool menu_word = true;         // say "menu" after the prefix chip (just attached, or under the pointer)
     const proto::WindowInfo* window = nullptr;  // this terminal's window
     std::uint32_t current_tab = 0;
+    std::string_view tab_pill = "folder";  // the pill's automatic label: folder, program, or title
     bool active = false;           // the panel is open: interactive styling
     Target hover;                  // under the mouse
     const std::map<std::uint32_t, std::int64_t>* seen = nullptr;  // tab -> last active_ms seen
@@ -180,7 +181,7 @@ struct BarView {
     std::string_view toast;        // a passing message, shown on the right
     bool lent = false;             // the mouse is lent to the terminal (native scrollback)
     bool armed = false;            // the prefix was pressed: the bar shows what keys do
-    int picking = 0;               // ⌃B w: the frames' numbers show (how many frames); the bar says so
+    int picking = 0;               // ⌃B w: the frames' key labels show; the bar says what to press
     const proto::TabInfo* confirm = nullptr;  // closing this busy tab: the bar asks
     bool confirm_frame = false;    // ...only its focused frame (End it / Hide it)
     bool confirm_keep = false;     // ...offering Keep running (the window has another tab)
@@ -199,12 +200,18 @@ struct BarView {
 // ── the panel ─────────────────────────────────────────────────────────────
 enum class PanelMode : std::uint8_t { list, input_new, input_rename, confirm_close, keys, settings, search, themes };
 
+/// Explicit context for a shell row; callers should not have to infer fields from a separator-packed string.
+struct ShellDetails {
+    std::string status, home, title, process, folder;
+};
+
 /// One search result: a window, a tab, an action or a setting -- with what
 /// clicking it (or ↵) does, so every kind runs through the same path.
 struct Found {
     enum class Kind : std::uint8_t { window, tab, action, setting, machine, buffer } kind = Kind::action;
     std::string title, detail;
     std::string about;                // longer, for the preview side (settings: what it does)
+    ShellDetails shell;               // buffer rows: status, home tab, process, title, folder
     std::string glyph;                // overrides the kind's glyph (shells: ● running, ○ hidden)
     std::vector<std::uint16_t> hits;  // byte offsets in `title` that matched
     Target target;                    // what it does
@@ -272,11 +279,11 @@ struct PanelLayout {
     int pv_x = 0, pv_y = 0, pv_w = 0, pv_h = 0;  // the screen preview (0 x 0: none)
     bool stacked = false;            // preview under the list
 };
-[[nodiscard]] PanelLayout panel_layout(int width, int height, int items, bool zoom = false);
+[[nodiscard]] PanelLayout panel_layout(int width, int height, int items, bool zoom = false, bool shell_picker = false);
 /// Rows the panel wants for this many list items, given the space.
-[[nodiscard]] int panel_height(int items, int program_rows, int width);
+[[nodiscard]] int panel_height(int items, int program_rows, int width, bool shell_picker = false);
 /// How many list rows a panel of `width` x `height` shows.
-[[nodiscard]] int panel_list_rows(int height, int width = 0, int items = 0);
+[[nodiscard]] int panel_list_rows(int height, int width = 0, int items = 0, bool shell_picker = false);
 [[nodiscard]] Canvas panel(const PanelView& v, int width, int height);
 
 /// How a window's tabs lay out as cards in a W x H area: `cols` per row, and
@@ -297,8 +304,8 @@ struct GridArea {
 struct CardRect {
     int x = 0, y = 0, w = 0, h = 0;
 };
-/// `compact`: a window's row is selected, its tabs' cards take the room above.
-[[nodiscard]] CardRect stage_card(int width, int height, int items, bool compact = false);
+/// `compact`: a window's row is selected, its tabs' cards take the room above. `full_width`: the fullscreen panel uses every terminal column.
+[[nodiscard]] CardRect stage_card(int width, int height, int items, bool compact = false, bool full_width = false);
 /// A terminal big enough to stage the preview behind the menu.
 [[nodiscard]] constexpr bool can_stage(int cols, int rows) { return cols >= 60 && rows >= 14; }
 

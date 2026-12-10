@@ -48,6 +48,7 @@ mouse {
 
 tabs {
   start_in here
+  tab_pill folder
   shell zsh
   confirm_close busy
 }

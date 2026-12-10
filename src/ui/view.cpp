@@ -9,11 +9,15 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <unordered_map>
+#include <unordered_set>
 
 #include <maya/maya.hpp>
 #include <maya/render/renderer.hpp>
 
 #include "zero/client/keys.hpp"
+#include "zero/core/frame_key.hpp"
+#include "zero/core/paths.hpp"
 #include "zero/ui/inline.hpp"
 #include "zero/ui/theme.hpp"
 
@@ -195,7 +199,147 @@ Status status_of(const proto::TabInfo& t) {
     return {"›", t.running ? "running" : "shell", c::overlay1};
 }
 
+enum class PillAlign { left, center, right };
+struct PillSegment { std::string text; Style style; int drop = -1; bool accent = false; };
+
+void tab_pill(Canvas& cv, int x0, int y, int width, const proto::WindowInfo& window, const proto::TabInfo& tab,
+              std::int64_t now_ms, int position = 0, int total = 0, std::string_view hint = {},
+              PillAlign align = PillAlign::left) {
+    if (width <= 0 || y < 0 || y >= cv.height()) return;
+    std::string count;
+    if (total > 1 && position > 0) count = " " + std::to_string(position) + "/" + std::to_string(total);
+    std::vector<PillSegment> parts{
+        {" ⚡" + count + " ", Style{c::crust, acc, true}, -1, true},
+        {" " + fit(window.name, 18) + " › ", Style{c::subtext0, c::surface0}},
+        {fit(tab.label, 24) + " ", Style{c::text, c::surface0, true}},
+    };
+    if (!tab.title.empty() && tab.title != tab.label)
+        parts.push_back({" " + fit(tab.title, 24) + " ", Style{c::subtext1, c::surface0}, 3});
+    const Status status = status_of(tab);
+    if (status.glyph != "›") {
+        std::string text = " " + status.glyph + " " + fit(status.text, 20);
+        if (tab.running && tab.started_ms > 0 && now_ms > tab.started_ms) text += " " + took(now_ms - tab.started_ms);
+        parts.push_back({text + " ", Style{status.fg, c::mantle}, 2});
+    }
+    if (now_ms - tab.active_ms < 2000) parts.push_back({" ● live ", Style{c::green, c::mantle}, 1});
+    parts.push_back({std::to_string(tab.size.cols) + "×" + std::to_string(tab.size.rows) + " ", Style{c::overlay0, c::mantle}, 0});
+    if (!hint.empty()) parts.push_back({" " + std::string(hint) + " ", Style{c::text, c::surface1}, 4});
+
+    const int room = std::max(0, width - 2);
+    const auto used = [&] {
+        int n = 0;
+        for (const auto& p : parts) n += text_width(p.text);
+        return n;
+    };
+    while (used() > room) {
+        int remove = -1;
+        for (int rank = 4; rank >= 0 && remove < 0; --rank)
+            for (std::size_t i = parts.size(); i-- > 0;)
+                if (parts[i].drop == rank) { remove = static_cast<int>(i); break; }
+        if (remove < 0) break;
+        parts.erase(parts.begin() + remove);
+    }
+    if (used() > room) {
+        const int brand = text_width(parts.front().text);
+        const int identity = std::max(0, room - brand);
+        if (identity < 5) {
+            parts.resize(1);
+            parts.front().text = fit(parts.front().text, room);
+        } else {
+            const int name_w = std::min(18, (identity - 5) / 2);
+            const int label_w = std::max(0, identity - name_w - 5);
+            parts[1].text = " " + fit(window.name, name_w) + " › ";
+            parts[2].text = fit(tab.label, label_w) + " ";
+            parts.front().text = fit(parts.front().text, room - text_width(parts[1].text) - text_width(parts[2].text));
+        }
+    }
+    const int width_used = std::min(used(), room);
+    int x = align == PillAlign::left ? x0 + 1
+          : align == PillAlign::right ? x0 + width - width_used - 1
+                                      : x0 + (width - width_used) / 2;
+    const int start = x;
+    for (const auto& p : parts) {
+        const int before = x;
+        x = cv.text(x, y, p.text, p.style, {}, x0 + width - 1);
+        if (p.accent && x > before) cv.tint_bg(before, y, x - before, acc, acc2);
+    }
+    if (y + 1 < cv.height()) cv.shade(start + 1, y + 1, std::min(width_used, x0 + width - start - 1), 1, c::crust, 0.4f);
+}
+
 std::string prefix_label(char prefix) { return std::string("⌃") + static_cast<char>(prefix - 32); }
+
+std::string folder_label(const proto::TabInfo& tab) {
+    if (tab.cwd.empty()) return tab.label;
+    if (paths::is_home(tab.cwd)) return "~";
+    const std::string_view path = paths::trim_seps(tab.cwd);
+    const auto sep = paths::last_sep(path);
+    const std::string_view leaf = sep == std::string::npos ? std::string_view(path) : std::string_view(path).substr(sep + 1);
+    return leaf.empty() ? tab.label : std::string(leaf);
+}
+
+std::vector<std::string> tab_pill_labels(const proto::WindowInfo* window, std::string_view mode) {
+    if (!window) return {};
+    const auto& tabs = window->tabs;
+    std::vector<std::string> labels(tabs.size());
+    std::vector<bool> folder(tabs.size(), false);
+    const auto use_folder = [&](std::size_t i) {
+        folder[i] = !tabs[i].cwd.empty();
+        labels[i] = folder_label(tabs[i]);
+    };
+    for (std::size_t i = 0; i < tabs.size(); ++i) {
+        const auto& tab = tabs[i];
+        if (!tab.name.empty()) labels[i] = tab.name;
+        else if (mode == "folder") use_folder(i);
+        else if (mode == "program" && !tab.program.empty()) labels[i] = tab.program;
+        else if (mode == "title" && !tab.title.empty()) labels[i] = tab.title;
+        else if (mode == "title" && !tab.program.empty()) labels[i] = tab.program;
+        else use_folder(i);
+    }
+
+    // Folder names can collide across different directories. Add just enough
+    // parent folders to keep those pills distinct, as the server does by default.
+    std::vector<std::vector<std::string>> parts(tabs.size());
+    for (std::size_t i = 0; i < tabs.size(); ++i) {
+        if (!folder[i]) continue;
+        std::string_view path = paths::trim_seps(tabs[i].cwd);
+        while (!path.empty()) {
+            const auto sep = paths::last_sep(path);
+            parts[i].emplace_back(sep == path.npos ? path : path.substr(sep + 1));
+            if (sep == path.npos) break;
+            path = paths::trim_seps(path.substr(0, sep));
+        }
+    }
+    std::unordered_map<std::string, std::vector<std::size_t>> groups;
+    for (std::size_t i = 0; i < tabs.size(); ++i)
+        if (folder[i]) groups[labels[i]].push_back(i);
+    for (const auto& [_, group] : groups) {
+        if (group.size() < 2) continue;
+        std::unordered_set<std::string_view> directories;
+        for (const auto i : group) directories.insert(tabs[i].cwd);
+        if (directories.size() < 2) continue;
+        for (std::size_t depth = 2; depth <= 4; ++depth) {
+            std::vector<std::string> candidates;
+            std::unordered_map<std::string, std::string_view> seen;
+            bool clash = false;
+            for (const auto i : group) {
+                std::string label;
+                const auto count = std::min(depth, parts[i].size());
+                for (std::size_t k = count; k > 0; --k) {
+                    if (!label.empty()) label += '/';
+                    label += parts[i][k - 1];
+                }
+                const auto [it, inserted] = seen.emplace(label, tabs[i].cwd);
+                if (!inserted && it->second != tabs[i].cwd) clash = true;
+                candidates.push_back(std::move(label));
+            }
+            if (!clash || depth == 4) {
+                for (std::size_t k = 0; k < group.size(); ++k) labels[group[k]] = std::move(candidates[k]);
+                break;
+            }
+        }
+    }
+    return labels;
+}
 
 }  // namespace
 
@@ -249,7 +393,7 @@ Canvas bar(const BarView& v, int width) {
         return raster(root, width, 1, c::subtext0, c::mantle);
     }
     if (v.armed && v.picking > 0) {
-        // ⌃B w: each frame shows its number; the bar says what to press
+        // ⌃B w: each frame shows a one-key label; the bar says what to press
         std::vector<Element> row;
         row.push_back(span(" " + prefix_label(v.prefix) + " w ", ink(c::crust, c::peach, true)));
         row.push_back(span("  go to frame  ", ink(c::text, c::mantle, true)));
@@ -257,6 +401,13 @@ Canvas bar(const BarView& v, int width) {
             row.push_back(span(" " + std::to_string(k) + " ", ink(c::crust, acc, true)));
             row.push_back(span(" ", ink(c::text, c::mantle)));
         }
+        if (v.picking > 9) {
+            const int last = std::min(v.picking, 35);
+            std::string letters(1, static_cast<char>(frame_key::label(10)));
+            if (last > 10) letters += "–" + std::string(1, static_cast<char>(frame_key::label(static_cast<std::uint32_t>(last))));
+            row.push_back(span(" " + letters + " ", ink(c::crust, acc, true)));
+        }
+        if (v.picking > 35) row.push_back(span(" arrows ", ink(c::overlay0, c::mantle)));
         row.push_back(spacer(c::mantle));
         row.push_back(span("esc ", ink(c::overlay0, c::mantle)));
         const Element root = hstack().width(m::Dimension::fixed(width)).height(m::Dimension::fixed(1)).bg(col(c::mantle))(std::move(row));
@@ -300,6 +451,7 @@ Canvas bar(const BarView& v, int width) {
     }
     static const std::vector<proto::TabInfo> none;
     const auto& list = v.window ? v.window->tabs : none;
+    const auto labels = tab_pill_labels(v.window, v.tab_pill);
     const int n = static_cast<int>(list.size());
     int cur = 0;
     for (int i = 0; i < n; ++i)
@@ -315,11 +467,8 @@ Canvas bar(const BarView& v, int width) {
     // Room is spent on the tabs first: secondary status, the clock and the
     // menu word give way before any visible tab loses its name.
     int natural = 0;  // the tabs as they'd like to be, + the window chip, ＋, the prefix chip
-    if (v.window) {
-        int i = 0;
-        for (const auto& t : v.window->tabs)
-            natural += 4 + text_width(std::to_string(++i)) + std::min(text_width(t.label), 24) + 2;
-    }
+    for (std::size_t i = 0; i < labels.size(); ++i)
+        natural += 4 + text_width(std::to_string(i + 1)) + std::min(text_width(labels[i]), 24) + 2;
     natural += (v.window ? std::min(text_width(v.window->name), 16) : 4) + 6 + 4 + 5;
     const int share_width = v.other_sized && !v.active
         ? text_width(" ↕ " + std::to_string(v.other_size.cols) + "×" + std::to_string(v.other_size.rows) + " · other terminal ")
@@ -405,7 +554,7 @@ Canvas bar(const BarView& v, int width) {
     std::vector<Tab> tabs;
     for (int i = 0; i < n; ++i) {
         const auto& s = list[static_cast<std::size_t>(i)];
-        Tab t{i, std::to_string(i + 1), s.label,
+        Tab t{i, std::to_string(i + 1), labels[static_cast<std::size_t>(i)],
               s.panes > 1 ? (s.zoomed ? " ▣ 1/" + std::to_string(s.panes) : " ⊞" + std::to_string(s.panes)) : "", "", c::overlay1, 0, {}, 0};
         const bool unseen = v.seen && i != cur &&
                             (!v.seen->contains(s.id) || v.seen->at(s.id) < s.active_ms);
@@ -632,12 +781,14 @@ Canvas bar(const BarView& v, int width) {
 // Width bands. Wide: list | preview, the preview gets every column the list
 // doesn't need. Narrow: the preview goes under the list. Tiny: list only.
 constexpr int kSideBySide = 110;  // inner columns for list | preview (narrower: the preview goes under the list)
+constexpr int kShellSideBySide = 90;  // at 92 terminal columns, retain a useful list and live preview
 constexpr int kListMin = 46, kListMax = 80;
 constexpr int kStackedPreviewMin = 6;  // rows a stacked preview needs to be worth it
 
-PanelLayout panel_layout(int width, int height, int items, bool zoom) {
+PanelLayout panel_layout(int width, int height, int items, bool zoom, bool shell_picker) {
     PanelLayout l;
     const int inner_w = width - 2, body_h = std::max(1, height - 3);  // borders + footer
+    const int side_by_side_at = shell_picker ? kShellSideBySide : kSideBySide;
     if (zoom) {  // the preview takes the whole body
         l.list_w = 0;
         l.list_rows = 0;
@@ -649,8 +800,9 @@ PanelLayout panel_layout(int width, int height, int items, bool zoom) {
     }
     l.list_w = inner_w;
     l.list_rows = body_h;
-    if (inner_w >= kSideBySide) {
-        l.list_w = std::clamp(inner_w * 11 / 20, kListMin, kListMax);  // room for what each tab runs, and its folder
+    if (inner_w >= side_by_side_at) {
+        const int list_share = shell_picker ? inner_w * 13 / 20 : inner_w * 11 / 20;
+        l.list_w = std::clamp(list_share, kListMin, kListMax);  // room for what each row shows, and its folder
         l.pv_x = 1 + l.list_w + 2;  // after the list, a separator and a gap
         l.pv_y = 1;
         l.pv_w = width - 2 - l.pv_x;
@@ -666,19 +818,20 @@ PanelLayout panel_layout(int width, int height, int items, bool zoom) {
     return l;
 }
 
-int panel_height(int items, int program_rows, int width) {
+int panel_height(int items, int program_rows, int width, bool shell_picker) {
     const int list = items + 1;  // and the "new window" row
     const int inner_w = width - 2;
+    const int side_by_side_at = shell_picker ? kShellSideBySide : kSideBySide;
     int want = list + 3;         // borders and the footer
-    if (inner_w >= kSideBySide) want = std::max(list, 14) + 3;            // room for a real preview
+    if (inner_w >= side_by_side_at) want = std::max(list, 14) + 3;            // room for a real preview
     else want = list + 1 + 10 + 3;                                          // list, separator, preview
     const int cap = std::max(8, program_rows * 65 / 100);
     return std::clamp(want, 8, std::max(1, std::min(cap, program_rows)));
 }
 
-int panel_list_rows(int height, int width, int items) {
+int panel_list_rows(int height, int width, int items, bool shell_picker) {
     if (width <= 0) return std::max(1, height - 3);
-    return panel_layout(width, height, items).list_rows;
+    return panel_layout(width, height, items, false, shell_picker).list_rows;
 }
 
 namespace {
@@ -1104,23 +1257,49 @@ Element settings_view(const PanelView& v, int inner_w, int rows) {
             while (static_cast<int>(col_.size()) < body_h) col_.push_back(blank(side_w, c::mantle));
             nav = vstack().width(m::Dimension::fixed(side_w)).bg(col(c::mantle))(std::move(col_));
         } else {
-            // a row of tabs: their short names if they fit, else icons (the current one named)
-            int need = 0;
-            for (std::size_t s = 0; s < ss.size(); ++s) need += text_width(ss[s].short_title) + 3 + (badge(s).first.empty() ? 0 : 3);
-            const bool icons = need > inner_w;
-            std::vector<Element> k;
+            // Names when they fit, icons when those fit, then a compact stepper.
+            int full_need = 0, icon_need = 0;
+            const auto icon_badge = [&](std::size_t s) {
+                const auto b = badge(s).first;
+                return b.substr(0, b.find_first_of("0123456789"));
+            };
             for (std::size_t s = 0; s < ss.size(); ++s) {
-                const Target t{Hit::setting_section, static_cast<int>(s)};
-                const bool on = static_cast<int>(s) == cur_sec, h = hov(t);
-                const auto b = badge(s);
-                const std::string label = icons && !on ? ss[s].icon : icons ? ss[s].icon + " " + ss[s].short_title : ss[s].short_title;
-                k.push_back(span(" " + label + (b.first.empty() ? "" : " ") + " ",
-                                 ink(on ? c::crust : h ? c::text : c::subtext0, on ? acc : h ? c::surface1 : c::mantle, on), t));
-                if (!b.first.empty()) k.push_back(span(icons ? b.first.substr(0, b.first.find_first_of("0123456789")) : b.first,
-                                                       ink(on ? c::crust : b.second, on ? acc : c::mantle, true), t));
-                if (!icons) k.push_back(span(" ", ink(c::text, c::mantle)));
+                const auto b = badge(s).first;
+                full_need += text_width(ss[s].short_title) + 3 + (b.empty() ? 0 : text_width(b) + 1);
+                const auto ib = icon_badge(s);
+                icon_need += text_width(ss[s].icon) + 2 + (ib.empty() ? 0 : text_width(ib) + 1);
             }
-            k.push_back(spacer(c::mantle));
+            const bool names = full_need <= inner_w;
+            const bool icons = !names && icon_need <= inner_w;
+            std::vector<Element> k;
+            if (names || icons) {
+                for (std::size_t s = 0; s < ss.size(); ++s) {
+                    const Target t{Hit::setting_section, static_cast<int>(s)};
+                    const bool on = static_cast<int>(s) == cur_sec, h = hov(t);
+                    const auto b = badge(s);
+                    const std::string label = icons ? ss[s].icon : ss[s].short_title;
+                    k.push_back(span(" " + label + (b.first.empty() ? "" : " ") + " ",
+                                     ink(on ? c::crust : h ? c::text : c::subtext0, on ? acc : h ? c::surface1 : c::mantle, on), t));
+                    if (!b.first.empty()) k.push_back(span(icons ? icon_badge(s) : b.first,
+                                                           ink(on ? c::crust : b.second, on ? acc : c::mantle, true), t));
+                    if (names) k.push_back(span(" ", ink(c::text, c::mantle)));
+                }
+            } else {
+                bool previous = cur_sec > 0, next = cur_sec + 1 < static_cast<int>(ss.size());
+                if (inner_w < 3 && previous && next) previous = false;  // leave a cell for the current section
+                const int center_w = std::max(0, inner_w - static_cast<int>(previous) - static_cast<int>(next));
+                if (previous) k.push_back(span("‹", ink(c::overlay1, c::mantle, true),
+                                               {Hit::setting_section, cur_sec - 1}));
+                std::string current = ss[static_cast<std::size_t>(cur_sec)].icon + " " +
+                                      ss[static_cast<std::size_t>(cur_sec)].short_title;
+                const auto b = badge(static_cast<std::size_t>(cur_sec)).first;
+                if (!b.empty()) current += " " + b;
+                if (center_w > 0)
+                    k.push_back(span(fit(current, center_w), ink(c::text, c::surface0, true),
+                                     {Hit::setting_section, cur_sec}));
+                if (next) k.push_back(span("›", ink(c::overlay1, c::mantle, true),
+                                           {Hit::setting_section, cur_sec + 1}));
+            }
             nav = cell_box(inner_w, c::mantle, std::move(k));
         }
     }
@@ -1322,29 +1501,27 @@ void paint_screen(Canvas& cv, const proto::ScreenShot& shot, int W, int H);
 const proto::ScreenShot* shell_screen(const proto::Windows& ws, std::uint32_t id) {
     const proto::ScreenShot* shot = nullptr;
     for (const auto& w : ws.list) {
-        for (const auto& t : w.tabs)
-            if (t.id == id && t.panes <= 1) shot = &t.screen;
         for (const auto& b : w.buffers)
             if (b.id == id) shot = &b.screen;
+        for (const auto& t : w.tabs)
+            if (t.id == id && t.panes <= 1) shot = &t.screen;  // the watched tab updates incrementally
     }
     return shot;
 }
 
-/// The shell picker's preview: the picked shell's live screen, under a
-/// header saying what it is, where it's shown, and its size.
-void paint_shell_preview(Canvas& cv, const PanelLayout& L, const proto::Windows& ws, const Found& f) {
+/// The shell list already names the selection and its process/folder; this
+/// pane is only its live screen, with every row available to the preview.
+void paint_shell_preview(Canvas& cv, const PanelLayout& L, const proto::Windows& ws, const Found& f,
+                        const proto::ScreenShot* here = nullptr, std::uint32_t here_shell = 0) {
     const int x0 = L.pv_x, y0 = L.pv_y, pw = L.pv_w, ph = L.pv_h;
     const auto id = static_cast<std::uint32_t>(f.target.index);
     const proto::ScreenShot* shot = shell_screen(ws, id);
-    int x = cv.text(x0, y0, "◫ " + f.title, Style{c::lavender, c::base, true}, {}, x0 + pw);
-    std::string d = "  " + f.detail;
-    if (shot && shot->cols) d += " · " + std::to_string(shot->cols) + "×" + std::to_string(shot->rows.size());
-    cv.text(x, y0, d, Style{c::overlay0, c::base}, {}, x0 + pw);
-    if (!shot || shot->rows.empty() || pw < 4 || ph < 4) {
-        cv.text(x0, y0 + 2, "…", Style{c::overlay0, c::base});
+    if ((!shot || shot->rows.empty()) && id == here_shell && here && !here->rows.empty()) shot = here;
+    if (!shot || shot->rows.empty() || pw < 4 || ph <= 0) {
+        if (ph > 0) cv.text(x0, y0, "…", Style{c::overlay0, c::base});
         return;
     }
-    const int h = ph - 2;
+    const int h = ph;
     proto::ScreenShot tail = *shot;
     int last = shot->cursor ? static_cast<int>(shot->cursor_row) : -1;
     for (int k = static_cast<int>(shot->rows.size()) - 1; k > last; --k) {
@@ -1362,14 +1539,13 @@ void paint_shell_preview(Canvas& cv, const PanelLayout& L, const proto::Windows&
     tail.cursor = shot->cursor && static_cast<int>(shot->cursor_row) >= first;
     Canvas inner(pw, h, Style{proto::kDefaultColor, proto::kDefaultColor});
     paint_screen(inner, tail, pw, h);
-    cv.blit(inner, x0, y0 + 2);
+    cv.blit(inner, x0, y0);
 }
 
 void paint_preview(Canvas& cv, const PanelLayout& L, const proto::Windows& ws, const std::vector<Item>& items, int show,
                    std::int64_t now_ms, bool zoom) {
     const int n = static_cast<int>(items.size());
     const int x0 = L.pv_x, y0 = L.pv_y, pw = L.pv_w, ph = L.pv_h;
-    const std::uint32_t screen_bg = c::mantle, screen_fg = c::text;
     if (show < 0 || show >= n) {  // the "new window" row
         cv.text(x0, y0, "a new window", Style{c::text, c::base, true});
         cv.text(x0, y0 + 1, "one tab, in this directory; it keeps running", Style{c::overlay1, c::base}, {}, x0 + pw);
@@ -1462,90 +1638,23 @@ void paint_preview(Canvas& cv, const PanelLayout& L, const proto::Windows& ws, c
     }
     const auto& shot = t->screen;
 
-    // header: window › tab · title ............ ● live  132×40
-    {
-        const bool live = now_ms - t->active_ms < 2000;
-        const std::string dims = std::to_string(shot.cols ? shot.cols : t->size.cols) + "×" + std::to_string(t->size.rows);
-        const std::string right = (live ? "● live  " : "") + dims;
-        const int rw = text_width(right);
-        int x = x0;
-        if (zoom) {  // where you are among the tabs: ‹ 2/5 ›
-            int k = 0, total = 0;
-            for (int i = 0; i < n; ++i)
-                if (items[static_cast<std::size_t>(i)].is_tab()) {
-                    ++total;
-                    if (i <= show) k = total;
-                }
-            x = cv.text(x, y0, "‹ " + std::to_string(std::max(k, 1)) + "/" + std::to_string(total) + " › ", Style{acc, c::base, true});
-        }
-        x = cv.text(x, y0, fit(w.name, pw / 3), Style{c::overlay1, c::base}, {}, x0 + pw);
-        x = cv.text(x, y0, " › ", Style{c::surface2, c::base}, {}, x0 + pw);
-        x = cv.text(x, y0, fit(t->label, pw / 3), Style{c::lavender, c::base, true}, {}, x0 + pw);
-        if (!t->title.empty() && t->title != t->label)
-            cv.text(x, y0, " · " + fit(t->title, std::max(0, x0 + pw - rw - 2 - x - 3)), Style{c::overlay1, c::base}, {}, x0 + pw - rw - 2);
-        const int rx = x0 + pw - rw;
-        if (live) {
-            cv.text(rx, y0, "●", Style{c::green, c::base, true});
-            cv.text(rx + 2, y0, "live", Style{c::green, c::base});
-            cv.text(rx + 8, y0, dims, Style{c::overlay0, c::base});
-        } else {
-            cv.text(rx, y0, dims, Style{c::overlay0, c::base});
-        }
-    }
+    // A compact version of the same identity pill used at full preview size.
+    int position = 0, total = 0;
+    if (zoom)
+        for (int i = 0; i < n; ++i)
+            if (items[static_cast<std::size_t>(i)].is_tab()) {
+                ++total;
+                if (i <= show) position = total;
+            }
+    tab_pill(cv, x0, y0, pw, w, *t, now_ms, position, total);
 
-    // the screen well
+    // the screen well: use the same terminal-cell painter as fullscreen and cards
     const int sy = y0 + 1, sh = ph - 1;
     if (sh <= 0) return;
-    for (int y = sy; y < sy + sh; ++y) cv.fill(x0, y, pw, Style{screen_fg, screen_bg});
-    const int R = static_cast<int>(shot.rows.size());
-    if (R == 0) {
-        cv.text(x0 + 2, sy + 1, "…", Style{c::overlay0, screen_bg});
-        return;
-    }
-    // which rows: all if they fit; else keep the cursor two thirds down
-    int top = 0;
-    if (R > sh) top = shot.cursor ? std::clamp(static_cast<int>(shot.cursor_row) - sh * 2 / 3, 0, R - sh) : R - sh;
-    // which columns: from the left, unless the cursor would be cut off
-    const int cols = shot.cols;
-    int left = 0;
-    if (cols > pw && shot.cursor && shot.cursor_col >= pw - 2) left = std::min(static_cast<int>(shot.cursor_col) - pw * 2 / 3, cols - pw);
-    left = std::max(left, 0);
-
-    int widest = 0;  // the furthest column anything is drawn in
-    for (int r = 0; r < std::min(sh, R - top); ++r) {
-        int col = 0;
-        for (const auto& run : shot.rows[static_cast<std::size_t>(top + r)]) {
-            std::uint32_t fg = run.fg == proto::kDefaultColor ? screen_fg : run.fg;
-            std::uint32_t bg = run.bg == proto::kDefaultColor ? screen_bg : run.bg;
-            if (run.attr & proto::run_reverse) std::swap(fg, bg);
-            if (run.attr & proto::run_dim) fg = blend(fg, bg, 0.45f);
-            const Style st{fg, bg, (run.attr & proto::run_bold) != 0, false, (run.attr & proto::run_italic) != 0,
-                           (run.attr & proto::run_underline) != 0};
-            for (std::size_t i = 0; i < run.text.size();) {
-                char32_t cp;
-                const std::size_t len = next_cp(run.text, i, cp);
-                const int cw = std::max(1, text_width(run.text.substr(i, len)));
-                i += len;
-                const int x = col - left;
-                col += cw;
-                if (x < 0 || x + cw > pw) continue;
-                cv.put(x0 + x, sy + r, cp, cw, st);
-            }
-        }
-        widest = std::max(widest, col);
-    }
-    // the cursor, where the program has it
-    if (shot.cursor) {
-        const int cy = static_cast<int>(shot.cursor_row) - top, cx = static_cast<int>(shot.cursor_col) - left;
-        if (cy >= 0 && cy < sh && cx >= 0 && cx < pw) {
-            const char32_t under = cv.cp_at(x0 + cx, sy + cy);
-            cv.put(x0 + cx, sy + cy, under ? under : U' ', 1, Style{screen_bg, acc, false});
-        }
-    }
-    // fades where the screen goes on past the box
-    const bool more_right = widest - left > pw, more_left = left > 0;
-    const bool more_up = top > 0, more_down = top + sh < R;
-    cv.fade(x0, sy, pw, sh, screen_bg, more_left, more_right, more_up, more_down);
+    Canvas screen(pw, sh, Style{proto::kDefaultColor, proto::kDefaultColor});
+    paint_screen(screen, shot, pw, sh);
+    if (shot.rows.empty()) screen.text(2, 1, "…", Style{c::overlay0, proto::kDefaultColor});
+    cv.blit(screen, x0, sy);
 }
 
 Element input_row(int list_w, std::string_view glyph, std::uint32_t accent, std::string_view input, std::string_view hint,
@@ -1569,7 +1678,7 @@ Canvas zoomed(const PanelView& v, int width, int height);
 
 Canvas panel(const PanelView& v, int width, int height) {
     if (v.zoom && v.mode == PanelMode::list && !v.card) return zoomed(v, width, height);
-    if (v.stage) return staged(v, width, height);
+    if (v.stage && !v.card) return staged(v, width, height);
     acc = v.accent;
     acc2 = v.accent2;
     static const proto::Windows empty;
@@ -1591,7 +1700,7 @@ Canvas panel(const PanelView& v, int width, int height) {
     static const std::vector<Found> no_found;
     const auto& found = v.found ? *v.found : no_found;
     const int nfound = static_cast<int>(found.size());
-    PanelLayout L = panel_layout(W, H, search ? std::max(nfound, 1) : n, zoom);
+    PanelLayout L = panel_layout(W, H, search ? std::max(nfound, 1) : n, zoom, v.pick_buffers);
     if (v.card) {  // floating over the stage: the list alone (the stage is the preview)
         L = PanelLayout{};
         L.list_w = inner_w;
@@ -1617,8 +1726,8 @@ Canvas panel(const PanelView& v, int width, int height) {
         body = settings_view(v, inner_w, rows);
     } else if (v.mode == PanelMode::themes) {
         body = themes_view(v, inner_w, rows);
-    } else if (zoom) {
-        body = spacer(c::base);  // the preview is painted over it
+    } else if (zoom && !v.card) {
+        body = spacer(c::base);  // the full-screen preview is painted over it; cards still show the menu rows
     } else if (search) {
         // results: what it is, its name with the matched letters lit, and
         // where / what it does, dimmer, on the right
@@ -1650,14 +1759,31 @@ Canvas panel(const PanelView& v, int width, int height) {
             std::vector<Element> k;
             k.push_back(span(sel ? "▌" : " ", ink(acc, rb)));
             k.push_back(span(std::string(" ") + glyph + " ", ink(gc, rb, true)));
-            // the title, matched bytes highlighted
-            const int detail_w = std::min(text_width(f.detail), std::max(0, list_w / 2 - 2));
-            const std::string title = fit(f.title, list_w - 6 - detail_w - 2);
+            const bool shell_row = v.pick_buffers && f.kind == Found::Kind::buffer;
+            const int data_w = std::max(0, list_w - 4);  // the selection mark and shell glyph
+            int title_w = list_w - 6, process_w = 0, folder_w = 0, status_w = 0, home_w = 0, place_w = 0;
+            if (shell_row && list_w >= 60) {  // the floating list: stable columns like a tab row
+                title_w = std::clamp(list_w / 6, 10, 20);
+                process_w = std::clamp(list_w / 5, 10, 22);
+                status_w = std::clamp(list_w / 7, 10, 16);
+                home_w = std::clamp(list_w / 7, 10, 18);
+                folder_w = std::max(0, data_w - title_w - process_w - status_w - home_w - 4);
+            } else if (shell_row) {  // inline/narrow: give the preview the detail, keep all four row fields terse
+                const int usable = std::max(0, data_w - 3);
+                title_w = usable / 4;
+                process_w = usable / 4;
+                place_w = usable / 4;
+                folder_w = usable - title_w - process_w - place_w;
+            }
+            const int detail_w = shell_row ? 0 : std::min(text_width(f.detail), std::max(0, list_w / 2 - 2));
+            if (!shell_row) title_w = list_w - 6 - detail_w - 2;
+            const std::string title = fit(f.title, title_w);
+            std::vector<Element> title_parts;
             std::string run;
             bool lit = false;
             const auto flush = [&] {
                 if (!run.empty())
-                    k.push_back(span(std::exchange(run, {}), lit ? ink(acc, rb, true).with_underline() : ink(sel ? c::text : c::subtext1, rb, sel)));
+                    title_parts.push_back(span(std::exchange(run, {}), lit ? ink(acc, rb, true).with_underline() : ink(sel ? c::text : c::subtext1, rb, sel)));
             };
             for (std::size_t b = 0; b < title.size(); ++b) {
                 const bool h = std::ranges::find(f.hits, static_cast<std::uint16_t>(b)) != f.hits.end();
@@ -1669,8 +1795,29 @@ Canvas panel(const PanelView& v, int width, int height) {
                 run += title[b];
             }
             flush();
-            k.push_back(spacer(rb));
-            if (detail_w > 0) k.push_back(span(fit(f.detail, detail_w) + " ", ink(c::overlay0, rb)));
+            if (shell_row) {
+                k.push_back(cell_box(title_w, rb, std::move(title_parts)));
+                k.push_back(span(" ", ink(c::text, rb)));
+                k.push_back(cell_box(process_w, rb, {span(fit(f.shell.process, process_w), ink(f.glyph == "●" ? c::yellow : c::subtext0, rb))}));
+                k.push_back(span(" ", ink(c::text, rb)));
+                k.push_back(cell_box(folder_w, rb, {span(fit_path(f.shell.folder, folder_w), ink(c::blue, rb))}));
+                k.push_back(span(" ", ink(c::text, rb)));
+                if (list_w >= 60) {
+                    std::string status = f.shell.status;
+                    if (status.starts_with("shown in ")) status = "in " + status.substr(9);
+                    const std::uint32_t sc = f.shell.status == "here" ? c::green : c::overlay0;
+                    k.push_back(cell_box(status_w, rb, {span(fit(status, status_w), ink(sc, rb))}));
+                    k.push_back(span(" ", ink(c::text, rb)));
+                    k.push_back(cell_box(home_w, rb, {span(fit(f.shell.home, home_w), ink(c::overlay0, rb))}));
+                } else {
+                    const std::string place = f.shell.home.empty() ? f.shell.status : f.shell.status + " · " + f.shell.home;
+                    k.push_back(cell_box(place_w, rb, {span(fit(place, place_w), ink(c::overlay0, rb))}));
+                }
+            } else {
+                for (Element& part : title_parts) k.push_back(std::move(part));
+                k.push_back(spacer(rb));
+                if (detail_w > 0) k.push_back(span(fit(f.detail, detail_w) + " ", ink(c::overlay0, rb)));
+            }
             lrows.push_back(cell_box(list_w, rb, std::move(k), t));
         }
         Element list_col = vstack().width(m::Dimension::fixed(list_w)).bg(col(c::base))(std::move(lrows));
@@ -1982,18 +2129,21 @@ Canvas panel(const PanelView& v, int width, int height) {
         };
         const auto full = [](const B& b) -> const std::string& { return b.label; };
         const auto mid = [](const B& b) -> const std::string& { return b.mid; };
-        // the keys for what's selected, as chips: "↵ open  ␣ zoom  x close".
+        // the keys for what's selected, as chips: "↵ open  ⌃Z zoom  x close".
         // Always shown (they're how you use the panel); the buttons take what's left
         using KeyHint = std::pair<std::string, std::string>;  // key, what it does
         const Item* sel_it = !search && v.selected >= 0 && v.selected < n ? &items[static_cast<std::size_t>(v.selected)] : nullptr;
         const bool mine = sel_it && sel_it->window >= 0 && ws.list[static_cast<std::size_t>(sel_it->window)].id == v.current_window;
         std::vector<KeyHint> hints;
         if (v.mode == PanelMode::keys) hints = {{"esc", "back"}};
+        else if (search && v.pick_buffers && v.zoom) hints = {{"↑↓", "pick"}, {"↵", "show here"}, {"⌃Z", "back"}, {"esc", "back"}};
+        else if (search && v.pick_buffers && !v.stage) hints = {{"↑↓", "pick"}, {"↵", "show here"}, {"⌃Z", "zoom"}, {"⌃V", "beside"}, {"⌃S", "below"}, {"esc", "close"}};
         else if (search && v.pick_buffers) hints = {{"↑↓", "pick"}, {"↵", "show here"}, {"⌃V", "beside"}, {"⌃S", "below"}, {"esc", "close"}};
         else if (search) hints = {{"↑↓", "pick"}, {"↵", "go"}, {"esc", "back"}};
-        else if (v.mode == PanelMode::settings) hints = {{"↑↓", "pick"}, {"←→", "change"}, {"⇥", "section"}, {"⌫", "default"}, {"esc", "back"}};
+        else if (v.mode == PanelMode::settings) hints = {{"↑↓", "setting"}, {"←→", "change"}, {"⇥", "section"}, {"⌫", "default"}, {"esc", "back"}};
         else if (v.mode == PanelMode::themes) hints = {{"type", "filter"}, {"↑↓", "try"}, {"↵", "keep"}, {"esc", "back"}};
-        else if (zoom) hints = {{"←→", "flip"}, {"↵", "open"}, {"␣", "back"}};
+        else if (zoom && v.zoom_parent) hints = {{"←→", "flip"}, {"↵", "open"}, {"⌃Z", "all tabs"}};
+        else if (zoom) hints = {{"←→", "flip"}, {"↵", "open"}, {"⌃Z", "back"}};
         else if (sel_it && sel_it->is_frame())
             hints = mine ? std::vector<KeyHint>{{"↵", "go to frame"}, {"⌃V", "beside"}, {"x", "close frame"}, {"esc", "close"}}
                          : std::vector<KeyHint>{{"↵", "go to frame"}, {"esc", "close"}};
@@ -2001,9 +2151,11 @@ Canvas panel(const PanelView& v, int width, int height) {
             hints = mine ? std::vector<KeyHint>{{"↵", "show here"}, {"⌃V", "beside"}, {"x", "end shell"}, {"esc", "close"}}
                          : std::vector<KeyHint>{{"↵", "show here"}, {"esc", "close"}};
         else if (sel_it && sel_it->is_tab())
-            hints = {{"↵", "open tab"}, {"␣", "zoom"}, {"x", "close tab"}, {"/", "find"}, {"esc", "close"}};
+            hints = v.stage ? std::vector<KeyHint>{{"↵", "open tab"}, {"x", "close tab"}, {"/", "find"}, {"esc", "close"}}
+                            : std::vector<KeyHint>{{"↵", "open tab"}, {"⌃Z", "zoom"}, {"x", "close tab"}, {"/", "find"}, {"esc", "close"}};
         else if (sel_it && sel_it->is_window())
-            hints = {{"↵", "open window"}, {"␣", "its tabs"}, {"x", "close window"}, {"/", "find"}, {"esc", "close"}};
+            hints = v.stage ? std::vector<KeyHint>{{"↵", "open window"}, {"x", "close window"}, {"/", "find"}, {"esc", "close"}}
+                            : std::vector<KeyHint>{{"↵", "open window"}, {"⌃Z", "its tabs"}, {"x", "close window"}, {"/", "find"}, {"esc", "close"}};
         else hints = {{"↵", "open"}, {"/", "find"}, {"esc", "close"}};
         // drop words, then whole hints, until they fit the width they're given
         const auto hints_w = [&](bool words) {
@@ -2012,9 +2164,17 @@ Canvas panel(const PanelView& v, int width, int height) {
             return w;
         };
         bool words = true;
-        while (!hints.empty() && hints_w(words) > inner_w - 4) {
-            if (words && hints.size() <= 3) words = false;
-            else hints.erase(hints.end() - (hints.size() > 1 ? 2 : 1));  // (keep esc, last)
+        const int action_floor = v.stage && !v.pick_buffers
+                                     ? (inner_w >= width_of(mid) + 16 ? width_of(mid) : width_of([](const B& b) -> const std::string& { return b.icon; }))
+                                     : 0;
+        const auto crowded = [&] {
+            return hints_w(words) > inner_w - 4 || (action_floor > 0 && inner_w - hints_w(words) - 2 < action_floor);
+        };
+        while (!hints.empty() && crowded()) {
+            if (words) words = false;
+            else if (action_floor > 0 && hints.size() > 2) hints.erase(hints.end() - 2);  // keep open and close
+            else if (hints_w(words) > inner_w - 4 && hints.size() > 1) hints.erase(hints.end() - 2);
+            else break;
         }
         const int room = inner_w - hints_w(words) - 2;
         const int tier = width_of(full) <= room ? 0 : width_of(mid) <= room ? 1 : 2;
@@ -2092,9 +2252,9 @@ Canvas panel(const PanelView& v, int width, int height) {
                 x = cv.text(x, 0, fit(v.input, field_w - 5), Style{c::text, fb, true}, st, fx0 + field_w - 1);
                 cv.text(x, 0, "▏", Style{acc, fb}, st);
                 if (v.input.empty() && v.pick_buffers)  // what it's for, until you type
-                    cv.text(x + 1, 0, "show a shell in this frame", Style{c::overlay0, fb}, st, fx0 + field_w - 1);
+                    cv.text(x + 1, 0, "show shell here", Style{c::overlay0, fb}, st, fx0 + field_w - 1);
             } else {
-                cv.text(x, 0, v.pick_buffers ? "show a shell in this frame" : "find anything", Style{c::overlay0, fb}, st, fx0 + field_w - 3);
+                cv.text(x, 0, v.pick_buffers ? "show shell here" : "find anything", Style{c::overlay0, fb}, st, fx0 + field_w - 3);
                 cv.text(fx0 + field_w - 2, 0, "/", Style{c::overlay1, fb, true}, st);
             }
         }
@@ -2119,7 +2279,7 @@ Canvas panel(const PanelView& v, int width, int height) {
             else if (!zoom)
                 for (int y = 1; y < H - 2; ++y) cv.text(1 + list_w, y, "│", Style{c::surface0, c::base});
             if (search && show == -2 && picked && picked->kind == Found::Kind::buffer) {
-                paint_shell_preview(cv, L, ws, *picked);
+                paint_shell_preview(cv, L, ws, *picked, v.here, v.here_shell);
             } else if (search && show == -2) {
                 // an action or a setting: say what ↵ will do
                 if (picked) {
@@ -2156,13 +2316,13 @@ Canvas panel(const PanelView& v, int width, int height) {
 //
 // Staged, the menu shows the tab you're on in the list the way it really
 // is: its screen across the whole window, real size, in its own colours on
-// the terminal's -- readable, as if you'd switched to it. The list floats
-// over the bottom as a card with a shadow, and a pill at the top says what
-// you're looking at. Zoomed, the card steps away.
+// the terminal's. The list floats over the bottom as a card with a shadow,
+// and a shared pill at the top says what you're looking at. Zoom keeps that
+// same menu card while giving the screen the full window.
 
-CardRect stage_card(int width, int height, int items, bool compact) {
+CardRect stage_card(int width, int height, int items, bool compact, bool full_width) {
     CardRect r;
-    r.w = std::min(width, std::clamp(width * 7 / 10, 72, 100));
+    r.w = full_width ? width : std::min(width, std::clamp(width * 7 / 10, 72, 100));
     const int want = items + 1 + 3;  // its rows, the "new window" row, borders and buttons
     // as tall as it needs, up to 60% of the window (35% while a window's cards show above it)
     const int cap = compact && height >= 20 ? height * 35 / 100 : height * 60 / 100;
@@ -2179,6 +2339,7 @@ namespace {
 /// its own, the cursor where the program has it.
 void paint_screen(Canvas& cv, const proto::ScreenShot& shot, int W, int H) {
     constexpr std::uint32_t D = proto::kDefaultColor;
+    for (int y = 0; y < H; ++y) cv.fill(0, y, W, Style{D, D});
     const int cols = shot.cols ? shot.cols : W;
     if (cols < W)  // the tab is narrower than this window: what's past its edge is nothing
         for (int y = 0; y < H; ++y) {
@@ -2263,10 +2424,10 @@ namespace {
 //   │ $ make                    │  │    Compiling api …          │   (every tab, big: the
 //   │ $ █                       │  │    Building [===>      ]   │    one the keys are on
 //   ╰ ~/…/zero              now ╯  ╰ ~/…/api           ● live ╯    lifted, in the accent)
-//        ←→↑↓ move  ␣ closer  ↵ open  ⇥ next window  esc back       (the hints)
+//        ←→↑↓ move  ⌃Z closer  ↵ open  ⇥ next window  esc back       (the hints)
 //
 // The window's exposé, across the whole window: the arrow keys walk the
-// cards the way they're laid out, space looks closer at one (the tab,
+// cards the way they're laid out, Ctrl+Z looks closer at one (the tab,
 // full size; esc comes back here), ↵ opens it.
 
 Canvas window_zoomed(const PanelView& v, int W, int H) {
@@ -2321,8 +2482,8 @@ Canvas window_zoomed(const PanelView& v, int W, int H) {
     }
     // the hints, bottom centre
     if (H >= 6) {
-        const std::string hint = W >= 78 ? " ←→↑↓ move   ␣ closer   ↵ open   ⇥ next window   esc back "
-                                         : " ←→↑↓  ␣ closer  ↵ open  esc ";
+        const std::string hint = W >= 78 ? " ←→↑↓ move   ⌃Z closer   ↵ open   ⇥ next window   esc back "
+                                         : " ←→↑↓  ⌃Z closer  ↵ open  esc ";
         const int hw = text_width(hint);
         const int x = std::max(0, (W - hw) / 2);
         cv.text(x, H - 2, hint, Style{c::overlay1, c::surface0}, {}, W);
@@ -2333,172 +2494,7 @@ Canvas window_zoomed(const PanelView& v, int W, int H) {
 
 Canvas zoomed(const PanelView& v, int W, int H) {
     if (v.zoom_window >= 0) return window_zoomed(v, W, H);
-    acc = v.accent;
-    acc2 = v.accent2;
-    static const proto::Windows empty;
-    static const std::vector<Machine> no_machines;
-    const proto::Windows& ws = v.windows ? *v.windows : empty;
-    const auto& machines = v.machines ? *v.machines : no_machines;
-    const std::vector<Item> items = panel_items(ws, machines, v.pick_buffers ? v.current_window : 0);
-    const int n = static_cast<int>(items.size());
-    const auto hov = [&](Target t) { return v.hover == t; };
-    const auto at = [&](int i) -> const Item& { return items[static_cast<std::size_t>(i)]; };
-
-    // the item shown: a dock chip under the mouse peeks, else the selection;
-    // a window's row shows the tab it shows
-    const int show = v.hover.hit == Hit::zoom_to ? v.hover.index : v.selected;
-    const proto::WindowInfo* win = nullptr;
-    const proto::TabInfo* tab = nullptr;
-    if (show >= 0 && show < n && at(show).machine < 0 && at(show).window >= 0) {
-        win = &ws.list[static_cast<std::size_t>(at(show).window)];
-        if (at(show).is_tab()) tab = &win->tabs[static_cast<std::size_t>(at(show).tab)];
-        else
-            for (const auto& t : win->tabs)
-                if (t.id == win->active) tab = &t;
-    }
-    // every tab, as items, and which of them is shown
-    std::vector<int> tabs;
-    int pos = -1;
-    for (int i = 0; i < n; ++i)
-        if (at(i).machine < 0 && at(i).is_tab()) {
-            const auto& w = ws.list[static_cast<std::size_t>(at(i).window)];
-            if (&w.tabs[static_cast<std::size_t>(at(i).tab)] == tab) pos = static_cast<int>(tabs.size());
-            tabs.push_back(i);
-        }
-
-    // ── the screen
-    Canvas cv(W, H, Style{proto::kDefaultColor, proto::kDefaultColor});
-    if (tab) {
-        const bool own = win->id == v.current_window && tab->id == v.current_tab;
-        paint_screen(cv, tab->screen.rows.empty() && own && v.here ? *v.here : tab->screen, W, H);
-    } else {
-        for (int y = 0; y < H; ++y) cv.fill(0, y, W, Style{c::overlay0, c::crust});
-        const std::string msg = "nothing to show here";
-        cv.text(std::max(0, (W - text_width(msg)) / 2), H / 2, msg, Style{c::overlay0, c::crust});
-    }
-    cv.hit_rect(0, 0, W, H, Target{Hit::preview, tab ? show : -1});
-
-    // ── the handles, at the edges, halfway down: the tab before, the tab after
-    if (W >= 24 && H >= 7 && tabs.size() > 1) {
-        const int y0 = H / 2 - 1;
-        const auto handle = [&](int x, std::string_view glyph, Hit h) {
-            const Target t{h, -1};
-            const bool lit = hov(t);
-            const Style st{lit ? c::crust : c::text, lit ? acc : c::surface0, true};
-            for (int y = y0; y < y0 + 3; ++y) cv.fill(x, y, 3, st, t);
-            cv.text(x + 1, y0 + 1, glyph, st, t);
-            if (lit) cv.tint_bg(x, y0 + 1, 3, acc, acc2);
-        };
-        handle(0, "‹", Hit::zoom_prev);
-        handle(W - 3, "›", Hit::zoom_next);
-    }
-
-    // ── the header pill, top centre: which tab, what it's doing, how big
-    if (tab) {
-        const Status st = status_of(*tab);
-        const bool live = v.now_ms - tab->active_ms < 2000;
-        const bool timing = tab->running && tab->started_ms > 0 && v.now_ms > tab->started_ms;
-        struct Seg {
-            std::string s;
-            Style st;
-        };
-        const std::string count = tabs.size() > 1 && pos >= 0 ? " " + std::to_string(pos + 1) + "/" + std::to_string(tabs.size()) + " " : " ";
-        std::vector<Seg> segs = {
-            {" ⚡" + count, Style{c::crust, acc, true}},
-            {" " + fit(win->name, 18) + " › ", Style{c::subtext0, c::surface0}},
-            {fit(tab->label, 24) + " ", Style{c::text, c::surface0, true}},
-        };
-        std::vector<Seg> extra;
-        if (st.glyph != "›")  // (an idle shell has nothing to say)
-            extra.push_back({" " + st.glyph + " " + fit(st.text, 28) + (timing ? " " + took(v.now_ms - tab->started_ms) : std::string{}) + " ",
-                             Style{st.fg, c::mantle}});
-        extra.push_back({live ? " ● live " : " ", Style{c::green, c::mantle}});
-        extra.push_back({std::to_string(tab->size.cols) + "×" + std::to_string(tab->size.rows) + " ", Style{c::overlay0, c::mantle}});
-        const auto width = [&] {
-            int w = 0;
-            for (const auto& s : segs) w += text_width(s.s);
-            return w;
-        };
-        for (auto& e : extra)  // as much as fits
-            if (width() + text_width(e.s) <= W - 8) segs.push_back(std::move(e));
-        const int pw = width();
-        int x = std::max(0, (W - pw) / 2);
-        const int x0 = x;
-        for (const auto& s : segs) x = cv.text(x, 0, s.s, s.st, {}, W);
-        cv.tint_bg(x0, 0, text_width(segs[0].s), acc, acc2);
-        cv.shade(x0 + 1, 1, std::min(pw, W - x0 - 1), 1, c::crust, 0.4f);  // a soft shadow under it
-    }
-
-    // ── the dock, bottom centre: every tab, the shown one lit
-    if (H >= 4 && !tabs.empty()) {
-        struct Chip {
-            std::string text;
-            Style st;
-            Target t;
-            int w;
-            bool lit = false;
-        };
-        std::vector<Chip> chips;
-        const bool many_windows = ws.list.size() > 1;
-        int lit_at = 0;
-        int last_window = -1;
-        for (const int i : tabs) {
-            const Item& it = at(i);
-            const auto& w = ws.list[static_cast<std::size_t>(it.window)];
-            const auto& t = w.tabs[static_cast<std::size_t>(it.tab)];
-            if (many_windows && it.window != last_window) {  // where a window starts: its name
-                const std::string name = (last_window >= 0 ? "│ " : " ") + fit(w.name, 14) + " ";
-                chips.push_back({name, Style{w.id == v.current_window ? c::green : c::overlay1, c::mantle, true}, {}, text_width(name)});
-            }
-            last_window = it.window;
-            const bool lit = &t == tab;
-            const bool here = w.id == v.current_window && t.id == v.current_tab;
-            const Target tt{Hit::zoom_to, i};
-            const Status st = status_of(t);
-            std::string s = " " + std::to_string(it.tab + 1) + " " + fit(t.label, 14);
-            if (st.glyph != "›") s += " " + st.glyph;
-            s += " ";
-            const Style style = lit ? Style{c::crust, acc, true}
-                                : hov(tt) ? Style{c::text, c::surface1, false}
-                                : here    ? Style{c::green, c::surface0, false}
-                                          : Style{c::subtext0, c::surface0, false};
-            if (lit) lit_at = static_cast<int>(chips.size());
-            chips.push_back({s, style, tt, text_width(s), lit});
-            chips.push_back({" ", Style{c::text, c::mantle}, {}, 1});
-        }
-        const std::string hint = v.zoom_parent ? "│ ←→ flip  ↵ open  esc all tabs " : "│ ←→ flip  ↵ open  esc back ";
-        const int hint_w = text_width(hint);
-        // too many for the width: a window of them around the lit one
-        int lo = 0, hi = static_cast<int>(chips.size());
-        const auto span_w = [&] {
-            int w = 0;
-            for (int k = lo; k < hi; ++k) w += chips[static_cast<std::size_t>(k)].w;
-            return w;
-        };
-        const int room = W - 6 - hint_w;
-        while (span_w() > room && hi - lo > 1) {
-            if (lit_at - lo > hi - 1 - lit_at) ++lo;
-            else --hi;
-        }
-        const bool cut_l = lo > 0, cut_r = hi < static_cast<int>(chips.size());
-        const int dw = 1 + (cut_l ? 2 : 0) + span_w() + (cut_r ? 2 : 0) + (W >= 50 ? hint_w : 0) + 1;
-        const int dy = H >= 6 ? H - 2 : H - 1;
-        int x = std::max(0, (W - dw) / 2);
-        const int x0 = x;
-        x = cv.text(x, dy, " ", Style{c::text, c::mantle}, {}, W);
-        if (cut_l) x = cv.text(x, dy, "… ", Style{c::overlay0, c::mantle}, {}, W);
-        for (int k = lo; k < hi; ++k) {
-            const auto& ch = chips[static_cast<std::size_t>(k)];
-            const int cx = x;
-            x = cv.text(x, dy, ch.text, ch.st, ch.t, W);
-            if (ch.lit) cv.tint_bg(cx, dy, x - cx, acc, acc2);
-        }
-        if (cut_r) x = cv.text(x, dy, "… ", Style{c::overlay0, c::mantle}, {}, W);
-        if (W >= 50) x = cv.text(x, dy, hint, Style{c::overlay0, c::mantle}, {}, W);
-        x = cv.text(x, dy, " ", Style{c::text, c::mantle}, {}, W);
-        if (dy + 1 < H) cv.shade(x0 + 1, dy + 1, std::min(x - x0, W - x0 - 1), 1, c::crust, 0.45f);
-    }
-    return cv;
+    return staged(v, W, H);
 }
 
 }  // namespace
@@ -2748,34 +2744,33 @@ Canvas staged(const PanelView& v, int W, int H) {
         cv.shade(x0 + 1, 1, std::min(pw, W - x0 - 1), 1, c::crust, 0.35f);
     }
 
-    // the pill, top right: what you're looking at
-    if (real && !win_row) {
-        const bool live = v.now_ms - tab->active_ms < 2000;
-        std::string lead;
-        if (zoom) {
-            int k = 0, total = 0;
+    // A shell preview gets the same centered pill as a tab zoom, using its own identity.
+    if (shell_pick && win && tab) {
+        proto::TabInfo shell_tab;
+        shell_tab.id = static_cast<std::uint32_t>(picked->target.index);
+        shell_tab.label = picked->title;
+        shell_tab.title = picked->shell.title;
+        shell_tab.program = picked->shell.process == "shell prompt" ? "" : picked->shell.process;
+        shell_tab.running = picked->glyph == "●";
+        shell_tab.cwd = picked->shell.folder;
+        shell_tab.active_ms = v.now_ms;
+        shell_tab.size = tab->size;
+        if (shell_shot && shell_shot->cols) shell_tab.size.cols = shell_shot->cols;
+        const std::string_view hint = v.zoom ? "⌃Z back" : std::string_view{};
+        tab_pill(cv, 0, 0, W, *win, shell_tab, v.now_ms, 0, 0, hint,
+                 v.zoom ? PillAlign::center : PillAlign::right);
+    } else if (real && !win_row) {
+        int position = 0, total = 0;
+        if (zoom)
             for (int i = 0; i < n; ++i)
                 if (items[static_cast<std::size_t>(i)].is_tab()) {
                     ++total;
-                    if (i <= show) k = total;
+                    if (i <= show) position = total;
                 }
-            lead = " ‹ " + std::to_string(std::max(k, 1)) + "/" + std::to_string(total) + " ›";
-        }
-        const std::string name = lead + " " + fit(win->name, 20) + " › " + fit(tab->label, 24) + " ";
-        const std::string title = tab->title.empty() || tab->title == tab->label ? std::string{} : " " + fit(tab->title, 30) + " ";
-        const std::string state = std::string(live ? " ● live " : " ") + std::to_string(tab->size.cols) + "×" + std::to_string(tab->size.rows) + " ";
-        const std::string hint = zoom ? " ←→ flip  ↵ open  space back " : "";
-        const int pw = text_width(name) + text_width(title) + text_width(state) + text_width(hint);
-        int x = std::max(0, W - pw - 1);
-        const int x0 = x;
-        x = cv.text(x, 0, name, Style{c::crust, acc, true});
-        cv.tint_bg(x0, 0, x - x0, acc, acc2);
-        if (!title.empty()) x = cv.text(x, 0, title, Style{c::subtext1, c::surface0});
-        const int sx = x;
-        x = cv.text(x, 0, state, Style{c::overlay1, c::surface0});
-        if (live) cv.recolor(sx + 1, 0, c::green, c::surface0);
-        if (!hint.empty()) cv.text(x, 0, hint, Style{c::text, c::surface1});
-        cv.shade(x0 + 1, 1, pw, 1, c::crust, 0.35f);  // a soft shadow under it
+        const std::string_view hint = zoom ? (v.zoom_parent ? "←→ flip  ↵ open  ⌃Z all tabs" : "←→ flip  ↵ open  ⌃Z back")
+                                          : std::string_view{};
+        tab_pill(cv, 0, 0, W, *win, *tab, v.now_ms, position, total, hint,
+                 v.zoom ? PillAlign::center : PillAlign::right);
     }
 
     // a window on another machine, with its tabs' last lines: those, as cards
@@ -2844,19 +2839,23 @@ Canvas staged(const PanelView& v, int W, int H) {
         cv.shade(bx + bw, by + 1, 2, bh, c::crust, 0.5f);
     }
 
-    // the list, floating over the bottom (zoomed: out of the way; a window's cards: a compact list, the cards get the room)
-    if (!zoom) {
-        CardRect r = stage_card(W, H, search ? nfound : n, compact_list);
-        if (aside) {  // keys and settings: a taller card, centred
+    // the same floating tab-menu card, in normal and zoomed stage views
+    {
+        CardRect r = stage_card(W, H, search ? nfound : n, compact_list, true);
+        if (aside) {  // keys, settings and themes: a taller card, centred
             const int rows = v.mode == PanelMode::keys ? 29 : v.mode == PanelMode::themes ? 24 : (v.settings ? static_cast<int>(v.settings->size()) : 10) + 7;
-            r.w = std::min(W, 100);
             r.h = std::min(H - 1, rows);
             r.x = (W - r.w) / 2;
             r.y = std::max(0, (H - r.h) / 2 - 1);
         }
         PanelView cardv = v;
-        cardv.stage = false;
         cardv.card = true;
+        const int card_rows = std::max(1, r.h - 3);
+        const int total_rows = search ? nfound : n + 1;
+        cardv.selected = std::clamp(cardv.selected, 0, std::max(0, total_rows - 1));
+        cardv.scroll = std::clamp(cardv.scroll, 0, std::max(0, total_rows - card_rows));
+        if (cardv.selected < cardv.scroll) cardv.scroll = cardv.selected;
+        if (cardv.selected >= cardv.scroll + card_rows) cardv.scroll = cardv.selected - card_rows + 1;
         const Canvas card = panel(cardv, r.w, r.h);
         cv.shade(r.x + 2, r.y + r.h, r.w, 1, c::crust, 0.55f);  // the shadow: below, and to the right
         cv.shade(r.x + r.w, r.y + 1, 2, r.h, c::crust, 0.55f);

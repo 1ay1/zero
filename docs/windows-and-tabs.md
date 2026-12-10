@@ -44,11 +44,7 @@ The bar is the last line of zero. It sits right under your output and moves to t
 
 ### How tabs are named
 
-You don't have to name tabs. Each one is called, in order of preference:
-
-1. the name you gave it (<kbd>⌃B</kbd> <kbd>,</kbd>), else
-2. the program running in it (`nvim`, `cargo`, `python3`), even one that's printing nothing yet, else
-3. its folder (`api`). If two tabs' folders have the same name, zero adds the parent folder to tell them apart: `a/zero` and `b/zero`.
+By default, each tab pill shows the folder name (`api`). In Settings → Tabs → Tab pill, choose `program` to show the foreground program (`nvim`, `cargo`) or `title` to show the terminal title instead. Missing program/title values fall back to the next available label. A name you set with <kbd>⌃B</kbd> <kbd>,</kbd> always wins. If two folder labels have the same name, zero adds parent folders to tell them apart: `a/zero` and `b/zero`.
 
 ### On a narrow terminal
 
@@ -97,7 +93,7 @@ In the menu:
 
 - Select a **window** and all its tabs show as live cards. Click one to go there.
 - Its header counts its tabs and its hidden shells (`3 tabs · 1 hidden`).
-- <kbd>␣</kbd> on a tab zooms it to fill the terminal screen. <kbd>←</kbd> <kbd>→</kbd> flip, <kbd>↵</kbd> goes there, <kbd>esc</kbd> comes back.
+- In the inline menu, <kbd>⌃Z</kbd> on a tab zooms it to fill the terminal; the live fullscreen menu already shows the selected tab at full size. <kbd>←</kbd> <kbd>→</kbd> flip, <kbd>↵</kbd> goes there, <kbd>⌃Z</kbd> or <kbd>esc</kbd> comes back.
 - Rename, close, new window and detach are in the menu too.
 - Machines you've `zero ssh`'d to are listed with their windows. See [ssh](ssh.md#remote-windows-in-the-menu).
 

@@ -140,7 +140,7 @@ struct Client {
         std::string target_window, target_host;  // fullscreen: looking at history, this many rows up (0: live)
         std::vector<ui::Found> found;    // search: the results, best first
         bool pick_buffers = false;       // ⌃B b: the list is this window's shells (↵ shows one here); search: only shells
-        bool picking_frame = false;      // ⌃B w: the frames' numbers show; the next key picks one
+        bool picking_frame = false;      // ⌃B w: the frames' key labels show; the next key picks one
 
         // what's on screen, for hit testing
         ui::Canvas bar_cv, panel_cv;
@@ -153,7 +153,9 @@ struct Client {
         ui::Target bar_hover;            // what the pointer is over on the bar
         bool program_drag = false;       // a press went to the program: so do its motion and release
         int press_b = 0;                 // ...that press's button code (to release it if its release is lost)
-        int tab_drag = -1, tab_drop = -1;  // a bar tab pressed (index), and where it would land
+        int tab_drag = -1, tab_drop = -1;  // a pressed tab, and where an active drag would land
+        bool tab_drag_active = false;
+        int tab_press_x = -1, tab_press_y = -1;  // pointer position when the tab was pressed
         bool selecting = false;          // left-drag over the program: zero's own selection
         bool selected_any = false;       // a selection is painted
         Outer::Span sel, sel_anchor;

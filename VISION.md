@@ -215,9 +215,7 @@ you are in your terminal's own history, not zero's.
 
 **Finding.** ⌃B (or a click on ⚡) drops the menu from the bar: every window
 and tab, with live previews. `/` finds anything — a window, a tab by name,
-program, folder or title, an action, a setting. Space zooms: a tab fills the
-window real size; a window shows all its tabs as live cards the arrow keys
-walk.
+program, folder or title, an action, a setting. In the inline menu, ⌃Z zooms a tab to its real size with the tab-menu card still at the bottom; fullscreen mode already shows the selected preview full size. ⌃Z on a window promotes its tabs to live cards that the arrow keys walk; fullscreen mode already shows those cards.
 
 **Leaving.** Close the terminal, or ⌃B d. Nothing stops. Your terminal is
 as it was.

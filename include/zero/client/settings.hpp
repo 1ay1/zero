@@ -40,7 +40,7 @@ struct Option {
 };
 
 // In the page's order: grouped by section.
-enum class Opt : int { mode, prefix, theme, accent, motion, bar, clock, mouse, wheel, new_tab, shell, confirm, notify, count };
+enum class Opt : int { mode, prefix, theme, accent, motion, bar, clock, mouse, wheel, new_tab, tab_pill, shell, confirm, notify, count };
 
 /// Every option, in the order the page shows them.
 [[nodiscard]] const std::vector<Option>& options();
@@ -76,6 +76,7 @@ struct Settings {
     [[nodiscard]] bool notify() const { return value(Opt::notify) == "on"; }
     [[nodiscard]] std::string_view confirm() const { return value(Opt::confirm); }  // busy | always | never
     [[nodiscard]] bool new_tab_home() const { return value(Opt::new_tab) == "home"; }
+    [[nodiscard]] std::string_view tab_pill() const { return value(Opt::tab_pill); }  // folder | program | title
     [[nodiscard]] bool motion() const { return value(Opt::motion) != "off"; }
     /// Inline, the wheel shows zero's own history view instead of the
     /// terminal's native scrollback.

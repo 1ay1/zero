@@ -16,7 +16,7 @@ Every command, key and setting, generated from the declarations zero runs on, so
 
 ### `zero open [name]`
 
-open a window here (the most recently used one across terminals, or a new one if none exists). Also: `a`, `attach`
+open a window here (default: most recently used across terminals, or a new one). Also: `a`, `attach`
 
 | argument | |
 |---|---|
@@ -79,7 +79,7 @@ close every window and stop the server.
 
 ### `zero restart-server`
 
-restart the server as this zero (an upgrade): on Linux/macOS, windows and programs stay; on Windows, shells restart in their saved folders under their output.
+restart the server (programs survive on Linux/macOS; Windows restores fresh shells).
 
 ### `zero server`
 
@@ -119,7 +119,7 @@ Press the prefix (<kbd>⌃B</kbd> unless you changed it), then the key. The pref
 | <kbd>\|</kbd> <kbd>%</kbd> | split right: a new frame beside this one |
 | <kbd>-</kbd> <kbd>"</kbd> | split below: a new frame under this one |
 | <kbd>z</kbd> | zoom: this frame fills the tab (again: back) |
-| <kbd>w</kbd> | go to frame: each shows its number; press one |
+| <kbd>w</kbd> | go to frame: each shows a key label (1–9, then a–z); press it |
 | <kbd>b</kbd> | shells: pick one of this window's shells for this frame (↵ here, ⌃V beside, ⌃S below) |
 | <kbd>]</kbd> | next shell: this frame shows the window's next one |
 | <kbd>[</kbd> | previous shell: this frame shows the one before |
@@ -177,7 +177,8 @@ what a new tab is, and closing one.
 | key | choices (first: the default) | what it does |
 |---|---|---|
 | `start_in` | `here` · `home` | the directory a new tab starts in |
-| `shell` | `login` · or any shell in `/etc/shells` (`bash`, `zsh`, `fish`, …) | what a new tab starts; a new window starts its first tab with this too (existing shells keep theirs) |
+| `tab_pill` | `folder` · `program` · `title` | folder name (default), foreground program or terminal title · a name you set always wins |
+| `shell` | `login` · or any shell in `/etc/shells` (`bash`, `zsh`, `fish`, …) | what new tabs and windows run (tabs already open keep theirs) |
 | `confirm_close` | `busy` · `always` · `never` | when closing a tab asks first |
 
 ### Notifications <small>`notify { … }`</small>

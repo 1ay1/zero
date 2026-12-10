@@ -124,6 +124,8 @@ const std::vector<Option>& options() {
          {{"terminal", "terminal"}, {"zero", "zero"}}},
         {"tabs", "start_in", "new_tab", "New tabs open in", "the directory a new tab starts in",
          {{"this tab's folder", "here"}, {"home", "home"}}},
+        {"tabs", "tab_pill", "tab_pill", "Tab pill", "folder name (default), foreground program or terminal title · a name you set always wins",
+         {{"folder", "folder"}, {"program", "program"}, {"title", "title"}}},
         {"tabs", "shell", "shell", "Shell", "what new tabs and windows run (tabs already open keep theirs)", shell_choices()},
         {"tabs", "confirm_close", "confirm", "Closing a tab", "when closing a tab asks first",
          {{"when busy", "busy"}, {"always", "always"}, {"never", "never"}}},
