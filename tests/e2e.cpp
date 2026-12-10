@@ -2560,6 +2560,9 @@ int main() {
         EXPECT(!p.screen_has("zoom"), "fullscreen shell picker offered a redundant preview zoom");
         EXPECT(p.until([&] { return p.screen_has("PREVIEW-BETA-22") && !p.screen_has("PREVIEW-ALPHA-21"); }),
                "the picker didn't start on this frame's current shell");
+        const int preview_row = p.find_row("PREVIEW-BETA-22");
+        EXPECT(preview_row >= 0 && preview_row < shell_row && p.column_of(preview_row, "PREVIEW-BETA-22") < 20,
+               "fullscreen preview isn't above the full-width shell list: preview row %d, list row %d", preview_row, shell_row);
         p.type("\x1b[A");
         EXPECT(p.until([&] { return p.screen_has("PREVIEW-ALPHA-21") && !p.screen_has("PREVIEW-BETA-22"); }),
                "moving to the other shell didn't update the live preview");
@@ -2763,6 +2766,8 @@ int main() {
         EXPECT(p.wait_text("$"), "no prompt");
         p.type("echo MARK-$((30+1))\r");
         EXPECT(p.until([&] { return p.screen_has("MARK-31"); }), "the shell doesn't type");
+        p.type("for i in $(seq 1 50); do echo SHARE-HIST-$i; done\r");
+        EXPECT(p.until([&] { return p.screen_has("SHARE-HIST-50"); }), "the shell didn't build scrollback");
         p.drain(300);
         p.type(kPrefix);
         p.type("b");
@@ -2781,15 +2786,23 @@ int main() {
             return n;
         };
         EXPECT(p.until([&] { return times("SAME-42") >= 2; }), "one shell in two frames: its output isn't in both");  // (side by side: both on one row)
-        for (int i = 0; i < 5; ++i) {  // make the left mirror smaller than the focused right frame
+        for (int i = 0; i < 2; ++i) {  // make the left mirror smaller than the focused right frame
             p.type(kPrefix);
             p.type("\x1b[1;2D");  // Ctrl+B Shift+Left moves the border left
             p.drain(30);
         }
         p.type("\x1b[<64;5;5M");  // wheel over the smaller left frame
-        const bool resized_to_left = p.until([&] { return p.screen_has("cropped, frame 1 sizes it"); }, 5000);
-        EXPECT(resized_to_left, "scrolling the shared shell in the left frame didn't transfer sizing to it:\n%s", p.screen_text().c_str());
-        EXPECT(p.screen_has("empty"), "the larger frame didn't label the empty space where the shell ends");
+        EXPECT(p.until([&] { return p.screen_has("lines up"); }), "the first wheel didn't open scrollback");
+        const std::string first_history = p.screen_text();
+        p.type("\x1b[<64;75;5M");  // wheel over the right frame while history is open
+        EXPECT(p.until([&] { return p.screen_text() != first_history; }), "the later wheel didn't update the history view");
+        p.type("\x1b");  // reveal the live frame titles to verify which frame sizes the shell
+        EXPECT(p.until([&] {
+                   const std::string top = p.row(0);
+                   const auto divider = top.find("┬"), cropped = top.find("cropped");
+                   return !p.screen_has("lines up") && divider != top.npos && cropped != top.npos && cropped < divider;
+               }),
+               "a later wheel didn't transfer sizing to the right frame while history was open:\n%s", p.screen_text().c_str());
         p.drain(300);
         p.type(kPrefix);
         p.type("x");  // one view goes; the shell is still in the other
@@ -3731,6 +3744,14 @@ int main() {
         EXPECT(big.until([&] { return big.bar().find("↕ 70×15") != std::string::npos; }), "no size chip on the big terminal: '%s'", big.bar().c_str());
         if (const int col = big.column_of(big.bar_row(), "↕"); col > 0) big.click(col + 1, big.bar_row() + 1);
         EXPECT(big.until([&] { return big.bar().find("↕ ") == std::string::npos; }), "clicking the chip didn't fit the tab here: '%s'", big.bar().c_str());
+        // Scroll on the smaller terminal must take sizing immediately, without a keypress.
+        small.type("\x1b[<64;10;5M");
+        EXPECT(big.until([&] { return big.bar().find("↕ 70×15") != std::string::npos; }),
+               "scrolling on the small terminal didn't transfer sizing to it: '%s'", big.bar().c_str());
+        EXPECT(small.until([&] { return small.bar().find("↕ ") == std::string::npos; }),
+               "the phone still reports the computer's size after scrolling: '%s'", small.bar().c_str());
+        small.type("stty size\r");
+        EXPECT(small.until([&] { return small.screen_has("15 70"); }), "scrolling didn't resize the shell to the phone's terminal");
         // the terminal in use leaves: the other one takes the size
         big.type(kPrefix);
         big.type("d");

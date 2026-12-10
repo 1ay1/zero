@@ -118,3 +118,5 @@ In the menu:
 Run `zero work` in two terminals and both show the window called `work`. Each can be on its own tab.
 
 ![A big terminal and a small one both show the window work. The terminal you typed in last sizes the tab, so its program fits exactly; the other shows the same tab, following the cursor, with a "fit here" chip that gives the tab its size instead.](diagrams/two-terminals.svg)
+
+Scrolling in a terminal makes it the active terminal for sizing too, even when the wheel scrolls that terminal's own inline history.

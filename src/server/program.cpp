@@ -1899,7 +1899,7 @@ void left_window(Model& m, WindowId wid, TabId tid, const std::string& ref, std:
     }
 }
 
-/// The client typed or attached with a size: it's now the one in charge.
+/// The terminal used last (a key, focus, click or scroll), or attached with a size, is now in charge.
 void make_active(Model& m, Client& c, Tab& t, Fx& fx) {
     if (c.synced && c.size == tab_size(m, t)) return;
     resize_tab(m, t, c.size, fx);
@@ -2218,9 +2218,14 @@ struct OnClient {
         if (t && fullscreen_now(c, *t) != was) resync(m, c, *t, true, fx);  // the terminal switched: the tab, in its new mode
     }
 
+    void operator()(const proto::Use&) {
+        if (Tab* t = current()) make_active(m, c, *t, fx);
+    }
+
     void operator()(const proto::Scroll& sc) {
         Tab* t = current();
         if (!t) return;
+        make_active(m, c, *t, fx);
         Tab* active = focused(m, *t);
         if (!active) return;
         const auto& tm = *active->term;
@@ -2529,9 +2534,10 @@ struct OnClient {
     void operator()(const proto::FrameMouse& pm) {
         Tab* root = current();
         if (!root || !is_split(*root)) return;
-        const Laid l = lay(*root);
         const int x0 = pm.x - 1, y0 = pm.y - 1;
         const bool motion = pm.b & 32, wheel = (pm.b & 64) && !(pm.b & 128), press = !pm.release && !motion && !wheel;
+        if (wheel || press) make_active(m, c, *root, fx);
+        const Laid l = lay(*root);
         if (c.drag_node >= 0) {  // dragging a border: the split follows the mouse
             if (pm.release) {
                 c.drag_node = -1;
@@ -2630,6 +2636,27 @@ struct OnClient {
         }
     }
 
+    void operator()(const proto::FrameWheel& pm) {
+        Tab* root = current();
+        if (!root || !is_split(*root)) {
+            fx.send(c, proto::Wheel{pm.delta});
+            return;
+        }
+        make_active(m, c, *root, fx);
+        const Laid l = lay(*root);
+        const int x0 = pm.x - 1, y0 = pm.y - 1;
+        const FrameRect* r = nullptr;
+        for (const auto& fr : l.frames)
+            if (x0 >= fr.x && x0 < fr.x + fr.w && y0 >= fr.y && y0 < fr.y + fr.h) r = &fr;
+        if (r && root->focus_frame != r->frame) {
+            root->focus_frame = r->frame;
+            apply_layout(m, *root, fx);
+            repaint(m, *root, fx);
+            m.dirty = true;
+        }
+        fx.send(c, proto::Wheel{pm.delta});
+    }
+
     void operator()(const proto::MoveTab& mv) {
         Tab* t = find_tab(m, TabId{mv.tab});
         Window* w = t ? find_window(m, t->window) : nullptr;
@@ -2701,7 +2728,10 @@ Cmd Server::update(Model& m, FromClient f) {
     if (!it->second.hello && !std::holds_alternative<proto::Hello>(f.msg)) return Cmd::none();
     // Using a terminal makes it the one in use (its window is the one you
     // worked in last, and it sizes the tab). Not: resizes, queries, repaints.
+    const auto* fm = std::get_if<proto::FrameMouse>(&f.msg);
     if (std::holds_alternative<proto::Input>(f.msg) || std::holds_alternative<proto::Typed>(f.msg) ||
+        std::holds_alternative<proto::Scroll>(f.msg) || std::holds_alternative<proto::FrameWheel>(f.msg) ||
+        std::holds_alternative<proto::Use>(f.msg) || (fm && !fm->release && !(fm->b & 32)) ||
         std::holds_alternative<proto::SelectTab>(f.msg) || std::holds_alternative<proto::NewTab>(f.msg) ||
         std::holds_alternative<proto::NewWindow>(f.msg) || std::holds_alternative<proto::Open>(f.msg) ||
         std::holds_alternative<proto::Cycle>(f.msg) || std::holds_alternative<proto::Split>(f.msg) ||

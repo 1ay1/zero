@@ -106,6 +106,10 @@ struct PutAway { std::vector<std::string> command; };
 /// End a shell of my window (the menu's ✕ on a hidden shell).
 struct EndShell { std::uint32_t shell = 0; };
 struct FrameMouse { std::int32_t b = 0, x = 0, y = 0; bool release = false; std::uint32_t seq = 0; };  // SGR, 1-based, in my tab's area; seq: the press's (echoed in FrameSelect)
+/// Scroll a split tab's history from the frame under the pointer, even while history is already open.
+struct FrameWheel { std::int32_t x = 0, y = 0, delta = 0; };
+/// Local terminal actions such as native scrollback still make this client the size owner.
+struct Use {};
 /// ⌃B w: every frame of my tab shows its one-key label (1–9, then a–z through 35), big, over it (on) until
 /// a key picks one or lets go (off).
 struct ShowNumbers { bool on = false; };
@@ -119,7 +123,7 @@ struct Scroll  { std::int32_t offset = 0; std::uint16_t rows = 0; std::string fi
 using ClientMsg = std::variant<Hello, Input, Resize, SelectTab, NewTab, NewWindow, Open, Rename, Close, Cycle,
                                Detach, List, Redraw, Shutdown, Watch, MoveTab, SetMode, Scroll, Split, FocusFrame,
                                CloseFrame, ZoomFrame, FrameMouse, ResizeFrame, WantDirect, Typed, Look, RestartReady, ShowBuffer, PutAway,
-                               ShowNumbers, EndShell>;
+                               ShowNumbers, EndShell, FrameWheel, Use>;
 
 // ── server → client ───────────────────────────────────────────────────────
 

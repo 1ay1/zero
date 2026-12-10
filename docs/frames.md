@@ -37,7 +37,7 @@ Two keys, two jobs:
 
 ![Three tabs: tests, a server and a shell. In tab 3, ⌃B b opens on this shell; typing "tes" filters to tests, ↵ shows it here, and ⌃B ] steps through the shells; ⌃V shows one beside it.](../site/demos/shells.gif)
 
-<kbd>⌃B</kbd> <kbd>b</kbd> is the quick way to put a shell in this frame. It lists this window's shells, one row each, and opens with the shell already here selected. Each row shows status, home tab, running process, folder, and creation age (`new 2h`); a distinct terminal title appears when there is one. Inline, the selected shell's live screen sits above the list; fullscreen, it fills the stage behind it. The inline preview is a temporary overlay: it doesn't scroll or add lines to your terminal's scrollback. There is no shell-preview zoom action. Type to filter by name, folder or program. Then:
+<kbd>⌃B</kbd> <kbd>b</kbd> is the quick way to put a shell in this frame. It lists this window's shells, one row each, and opens with the shell already here selected. Each row shows status, home tab, running process, folder, and creation age (`new 2h`); a distinct terminal title appears when there is one. Inline and fullscreen, the selected shell's live screen sits above the list. The preview is a temporary overlay: it doesn't scroll or add lines to your terminal's scrollback. There is no shell-preview zoom action. Type to filter by name, folder or program. Then:
 
 ![A tab shows vim. ⌃B b lists the window's shells: tests, in tab 1, and server, hidden. With tests picked: ↵ shows it in this frame instead of vim, ⌃V in a new frame to the right, ⌃S in a new frame below.](diagrams/show-shell.svg)
 
@@ -103,7 +103,7 @@ The line above each frame is its title: its one-key label (`1`–`9`, then `a`�
 
 ## Select and scroll
 
-Drag in a frame to select its text: double-click selects a word, triple-click a line. A selection stops at the frame's border. If the program uses the mouse, hold Shift while you drag. In fullscreen, scrolling over a frame makes it the size owner of its shell before scrolling its history. If another frame still shows that shell, it keeps its own size and marks the extra area with a dim dotted `empty` pattern.
+Drag in a frame to select its text: double-click selects a word, triple-click a line. A selection stops at the frame's border. If the program uses the mouse, hold Shift while you drag. In fullscreen, scrolling over a frame makes it the size owner of its shell before scrolling its history; this still works while history is open, so successive wheel turns can move sizing between frames. If another frame still shows that shell, it keeps its own size and marks the extra area with a dim dotted `empty` pattern.
 
 ## The bar
 

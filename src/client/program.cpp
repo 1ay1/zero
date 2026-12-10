@@ -300,7 +300,7 @@ void toast(Model& m, std::string text, Fx& fx);
 void close_panel(Model& m, Fx& fx);
 void end_scroll(Model& m, Fx& fx);
 void begin_find(Model& m, Fx& fx);
-void open_panel(Model& m, Fx& fx, PanelMode mode = PanelMode::list);
+void open_panel(Model& m, Fx& fx, PanelMode mode = PanelMode::list, bool shell_picker = false);
 
 /// The menu as a stage (the window behind a floating list): when zero has
 /// the window anyway -- fullscreen mode, or panes -- and it's big enough.
@@ -845,7 +845,7 @@ void copy(Model& m, std::string text, Fx& fx) {
     fx.cmds.emplace_back(Clipboard{std::move(text)});
 }
 
-void open_panel(Model& m, Fx& fx, PanelMode mode) {
+void open_panel(Model& m, Fx& fx, PanelMode mode, bool shell_picker) {
     m.keys_direct = !m.open && mode == PanelMode::keys;
     if (!m.open) {
         m.open = true;
@@ -856,11 +856,8 @@ void open_panel(Model& m, Fx& fx, PanelMode mode) {
         m.bar_hover = {};
         fx.out += unlink(m);  // (before the panel covers its row)
         fx.out += clear_selection(m);
-        // Room for it: fullscreen, the stage -- the selected tab across the
-        // window, the list floating over it, the bar on the last row. Inline,
-        // the menu drops below the bar and leaves the screen where it is;
-        // ⌃Z can promote a normal tab/window preview to full size. The shell picker instead keeps its live screen above the list inline.
-        m.staged = stage_ok(m);
+        // fullscreen normally stages the selected tab behind the menu; the shell picker instead overlays its preview above the list.
+        m.staged = stage_ok(m) && !shell_picker;
         if (m.staged) {
             fx.out += m.outer.adopt();  // the rows from before zero: up into your scrollback, kept
             m.outer.set_pinned(true);
@@ -2232,7 +2229,7 @@ void run_action(Model& m, keys::Action a, Fx& fx) {
             draw_bar(m, fx);
             break;
         case A::buffers:
-            open_panel(m, fx);
+            open_panel(m, fx, PanelMode::list, true);
             begin_buffers(m, fx);
             break;
         case A::next_buffer:
@@ -3186,7 +3183,10 @@ void scroll_input(Model& m, std::string_view input, Fx& fx, std::string& rest) {
                     rest.assign(r);
                     return;
                 }
-                hist_mouse(m, *ev, fx);
+                if (m.split && ev->wheel() && !ev->hwheel() && !ev->ctrl())
+                    fx.send(proto::FrameWheel{ev->x, ev->y, (ev->b & 1) ? -3 : 3});
+                else
+                    hist_mouse(m, *ev, fx);
             }
             i += len;
             continue;
@@ -3462,6 +3462,7 @@ void live_mouse(Model& m, const Mouse& ev, std::string& out, Fx& fx) {
         return;
     }
 
+    if (ev.wheel()) fx.send(proto::Use{});  // native scrollback is still activity on this terminal
     if (ev.wheel()) {
         if (m.outer.grabbed_passive() && !program) return;  // (passive: the terminal scrolled already)
         if (program) {
