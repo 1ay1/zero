@@ -446,6 +446,12 @@ std::string margin(const Tab& b, const FrameRect& r, const Client& c) {
         out += "\x1b[" + std::to_string(r.y + y + 1) + ";" + std::to_string(r.x + from + 1) + "H";
         for (int x = from; x < r.w; ++x) out += ((x + y) % 2 == 0 && y % 2 == 0) ? "·" : " ";
     }
+    int label_x = w < r.w ? w : 0, label_y = 0, label_w = r.w - label_x;
+    if (label_w < 7 && h < r.h) label_x = 0, label_y = h, label_w = r.w;
+    if (label_w >= 7) {
+        out += "\x1b[" + std::to_string(r.y + label_y + 1) + ";" + std::to_string(r.x + label_x + 1) + "H";
+        out += " empty ";
+    }
     return out + "\x1b[0m";
 }
 

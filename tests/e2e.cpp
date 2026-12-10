@@ -2789,7 +2789,7 @@ int main() {
         p.type("\x1b[<64;5;5M");  // wheel over the smaller left frame
         const bool resized_to_left = p.until([&] { return p.screen_has("cropped, frame 1 sizes it"); }, 5000);
         EXPECT(resized_to_left, "scrolling the shared shell in the left frame didn't transfer sizing to it:\n%s", p.screen_text().c_str());
-        EXPECT(p.screen_has("· ·"), "the larger frame didn't show a dotted margin where the shell ends");
+        EXPECT(p.screen_has("empty"), "the larger frame didn't label the empty space where the shell ends");
         p.drain(300);
         p.type(kPrefix);
         p.type("x");  // one view goes; the shell is still in the other

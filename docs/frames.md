@@ -103,7 +103,7 @@ The line above each frame is its title: its one-key label (`1`â€“`9`, then `a`â€
 
 ## Select and scroll
 
-Drag in a frame to select its text: double-click selects a word, triple-click a line. A selection stops at the frame's border. If the program uses the mouse, hold Shift while you drag. In fullscreen, scrolling over a frame makes it the size owner of its shell before scrolling its history. If another frame still shows that shell, it keeps its own size and shows a dim dotted margin where the shell's screen ends.
+Drag in a frame to select its text: double-click selects a word, triple-click a line. A selection stops at the frame's border. If the program uses the mouse, hold Shift while you drag. In fullscreen, scrolling over a frame makes it the size owner of its shell before scrolling its history. If another frame still shows that shell, it keeps its own size and marks the extra area with a dim dotted `empty` pattern.
 
 ## The bar
 
