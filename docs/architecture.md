@@ -30,7 +30,7 @@ Each OS-facing piece is a jaal capability: a concept, one backend per OS, and a 
 
 | Capability | Linux, macOS | Windows |
 |---|---|---|
-| A tab's terminal (`native_pty`) | `posix_openpt` + a double fork: the shell is init's, and the tab ends when its output does | ConPTY over two pipes; the pseudo-console is released (24H2+) or closed when the shell ends, so the tab ends the same way |
+| A shell's terminal (`native_pty`) | `posix_openpt` + a double fork: the shell is init's, and ends when its output does | ConPTY over two pipes; the pseudo-console is released (24H2+) or closed when the shell ends |
 | Waiting on everything at once (`native_reactor`) | epoll, kqueue | `WaitForMultipleObjects`, with a reader thread parked on each pipe and `WSAEventSelect` on each socket |
 | Client ↔ server (`local_stream`) | AF_UNIX, with SCM_RIGHTS for direct input | AF_UNIX (Windows 10 1803+), no handle passing |
 | The terminal zero runs in (`maya::SharedTty`) | termios raw mode, SIGWINCH, a signal-handler rescue | console VT modes, resize records, win32-input-mode keys decoded, an exception-filter rescue |

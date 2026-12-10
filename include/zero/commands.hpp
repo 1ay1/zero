@@ -17,7 +17,7 @@ using cli::doc;
 using cli::flag;
 using cli::positional;
 
-struct [[= doc("open a window here (the last one you left, or a new one)"), = alias("a"), = alias("attach")]] open {
+struct [[= doc("open a window here (default: most recently used across terminals, or a new one)"), = alias("a"), = alias("attach")]] open {
     [[= doc("window name (created if missing)"), = positional{}]] std::string name;
     [[= doc("fail instead of creating the window"), = flag('x')]] bool no_create = false;
     [[= doc("prefix key: ctrl + this letter"), = flag('p')]] std::string prefix;
@@ -59,7 +59,7 @@ struct [[= doc("run the server (normally started for you)")]] server {
     [[= doc("(internal) take over from the server that exec'd this one")]] int handoff = -1;
 };
 
-struct [[= doc("restart the server as this zero (an upgrade): windows and running programs stay")]] restart_server {};
+struct [[= doc("restart the server (programs survive on Linux/macOS; Windows restores fresh shells)")]] restart_server {};
 
 struct [[= doc("print every command, key and setting as Markdown (the manual's reference)")]] reference {};
 

@@ -27,18 +27,18 @@ struct Size {
 enum class HelloMode : std::uint8_t { attach, query };
 
 /// THE rule for how a terminal shows a tab. Fullscreen -- zero's alternate
-/// screen, the whole window -- when the Mode setting says so, or when the tab
-/// is split into panes (they need the whole window). Otherwise inline: under
-/// your prompt, in your terminal's own scrollback. Splitting goes fullscreen,
-/// joining back to one pane comes back inline, per tab. Client and server both
-/// decide from the same two facts (the setting, the tab's shape) with this, so
-/// they never disagree about what the terminal is showing.
+/// screen, filling your terminal -- when the Mode setting says so, or when the
+/// tab has several frames (they need the terminal screen). Otherwise inline:
+/// under your prompt, in your terminal's own scrollback. Splitting fills the
+/// screen; returning to one frame comes back inline, per tab. Client and server
+/// both decide from the same two facts (the setting, the tab's shape) with
+/// this, so they never disagree about what the terminal is showing.
 [[nodiscard]] constexpr bool shows_fullscreen(bool mode_fullscreen, bool split) noexcept { return mode_fullscreen || split; }
 
 struct Hello {
     HelloMode mode = HelloMode::attach;
     Size size{};
-    std::string window;         // empty: the last window nobody is looking at, or a new one
+    std::string window;         // empty: most recently used window (even if open elsewhere), or a new one
     bool create = true;         // create `window` if it doesn't exist
     std::string cwd;            // for a created window's first tab
     std::string term;           // the client's $TERM, exported into new tabs
@@ -47,9 +47,8 @@ struct Hello {
     bool fullscreen = false;    // the Mode setting (see shows_fullscreen)
     std::int32_t cursor_row = -1;  // inline: the row the terminal's cursor is on (a new tab starts there); -1 unknown
     std::vector<std::string> command;  // for a created window's first tab; empty = login shell
-    // A bare `zero` brings back where you left off. Which terminal this is,
-    // as its emulator names it (a kitty window, a WezTerm pane, a Windows
-    // Terminal tab...; else its tty): the window it showed comes back here.
+    // This terminal's identity, for recording which window it last showed.
+    // Bare `zero` chooses the most recently used window globally, not by place.
     std::string place;
     // An upgrade in place: this terminal showed the window a moment ago, in
     // a zero that restarted -- every byte of it is on screen already. The
@@ -63,7 +62,7 @@ struct Input   { std::string bytes; };
 /// This terminal's look, for what the server draws into it (the divider a
 /// tab switch writes into your scrollback): zero's theme, as colours.
 struct Look    { std::uint32_t accent = 0, accent2 = 0, on_accent = 0, rule = 0, dim = 0; };
-/// Direct input. A tab of one pane: may this terminal write its keys straight
+/// Direct input. A tab with one frame: may this terminal write its keys straight
 /// to the tab's shell? The server answers DirectInput, carrying the shell's
 /// terminal (SCM_RIGHTS), once every Input this client sent before has reached
 /// the shell -- so nothing is ever reordered. One less hop per keystroke.
@@ -206,8 +205,8 @@ struct Attached {
     std::uint32_t window = 0;
     std::string name;            // the window's
     std::uint32_t tab = 0;
-    bool split = false;          // the tab is split into panes (they need the whole window)
-    bool own = false;            // a bare `zero` brought back this terminal's own window: nothing to offer over it
+    bool split = false;          // the tab has multiple frames and fills the terminal screen
+    bool own = false;            // a bare `zero` returned to a window this terminal has shown before: no picker
 };
 /// Two terminals of different sizes show one window: the tab can have only
 /// one size, the one of the terminal in use. The others mirror it (cropped
@@ -220,8 +219,8 @@ struct Sizing {
     std::uint8_t others = 0;     // other terminals showing this window
     constexpr bool operator==(const Sizing&) const = default;
 };
-/// The tab this terminal shows was split into panes, or joined back into one:
-/// panes take the whole window (fullscreen), one pane is inline again.
+/// The tab this terminal shows gained or lost frames; a split fills the
+/// terminal screen, while one frame is inline again.
 struct TabShape { std::uint32_t tab = 0; bool split = false; };
 /// Granted (see WantDirect): the tab's shell's terminal rides with this frame
 /// as a file descriptor. Stop using it the moment the tab shown changes or splits.
@@ -274,8 +273,8 @@ using ServerMsg = std::variant<Attached, Output, Windows, Notice, Bye, HistoryVi
 // the same folder, its old output still there above the prompt.
 
 struct SavedTab {
-    std::int32_t pane_of = -1;         // a pane of that tab (index in the window's list); -1: a tab
-    std::string layout;                // a split tab's panes: "|50(#0,-50(#1,#2))", #k = index in the list
+    std::int32_t pane_of = -1;         // a frame of that tab (index in the window's list); -1: a tab
+    std::string layout;                // a split tab's frame layout: "|50(#0,-50(#1,#2))", #k = index in the list
     std::string name;                  // as the user named it
     std::string cwd;
     std::vector<std::string> command;  // what it was started with (empty: login shell)

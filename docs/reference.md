@@ -16,7 +16,7 @@ Every command, key and setting, generated from the declarations zero runs on, so
 
 ### `zero open [name]`
 
-open a window here (the last one you left, or a new one). Also: `a`, `attach`
+open a window here (the most recently used one across terminals, or a new one if none exists). Also: `a`, `attach`
 
 | argument | |
 |---|---|
@@ -79,7 +79,7 @@ close every window and stop the server.
 
 ### `zero restart-server`
 
-restart the server as this zero (an upgrade): windows and running programs stay.
+restart the server as this zero (an upgrade): on Linux/macOS, windows and programs stay; on Windows, shells restart in their saved folders under their output.
 
 ### `zero server`
 
@@ -139,7 +139,7 @@ how zero runs, and the key that starts everything.
 
 | key | choices (first: the default) | what it does |
 |---|---|---|
-| `mode` | `inline` · `fullscreen` | inline: zero lives under your prompt, output goes to your terminal's own scrollback · fullscreen: zero takes the window (like tmux), and leaving gives your terminal back exactly as it was |
+| `mode` | `inline` · `fullscreen` | inline: zero lives under your prompt, output goes to your terminal's own scrollback · fullscreen: zero fills your terminal screen (like tmux), and leaving gives your terminal back exactly as it was |
 | `prefix` | `b` · `a` · `g` · `t` · `]` | the key that starts every shortcut (press it alone to see them all) |
 
 ### Look <small>`look { … }`</small>
@@ -177,7 +177,7 @@ what a new tab is, and closing one.
 | key | choices (first: the default) | what it does |
 |---|---|---|
 | `start_in` | `here` · `home` | the directory a new tab starts in |
-| `shell` | `login` · or any shell in `/etc/shells` (`bash`, `zsh`, `fish`, …) | what new tabs and windows run (tabs already open keep theirs) |
+| `shell` | `login` · or any shell in `/etc/shells` (`bash`, `zsh`, `fish`, …) | what a new tab starts; a new window starts its first tab with this too (existing shells keep theirs) |
 | `confirm_close` | `busy` · `always` · `never` | when closing a tab asks first |
 
 ### Notifications <small>`notify { … }`</small>

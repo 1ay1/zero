@@ -4403,8 +4403,8 @@ Cmd Client::update(Model& m, FromServer f) {
                 toast(m, "↻ restarting zero · nothing is lost", fx);
                 fx.send(proto::RestartReady{});
             } else if constexpr (std::is_same_v<T, proto::TabShape>) {
-                // the tab shown was split, or joined back into one pane: panes
-                // take the whole window, one pane is inline again (its repaint follows)
+                // the tab shown gained or lost frames: a split fills the terminal screen,
+                // one frame is inline again (its repaint follows)
                 if (msg.tab != m.tab || msg.split == m.split) return;
                 if (m.open) close_panel(m, fx);
                 m.split = msg.split;
@@ -4446,7 +4446,7 @@ Cmd Client::update(Model& m, FromServer f) {
                     schedule_clock(m, fx);
                     fx.cmds.push_back(Cmd::after("config", std::chrono::milliseconds(1000), ConfigCheck{}));  // zero.vibe, watched
                 }
-                if (msg.own) m.welcome = false;  // your own window, back: nothing offered over it (the welcome line names the rest)
+                if (msg.own) m.welcome = false;  // this terminal returned to a window it has seen before; keep the screen clear
                 if (m.resume) {  // back after an upgrade, in place: say so, once
                     m.resume = false;
                     m.welcome = false;

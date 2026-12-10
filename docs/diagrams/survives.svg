@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 320" width="760" height="320" role="img" aria-labelledby="t d">
   <title id="t">What survives what</title>
-  <desc id="d">Your terminals only show windows; the zero server owns them, with every shell. Detach, close the terminal, lose ssh, or upgrade zero: the server keeps going and the shells keep running. The server also writes every window to a state file as it changes. After a crash, kill -9 or a reboot, the windows come back from that file: the same tabs and folders, under their output, each with a new shell.</desc>
+  <desc id="d">Your terminals only show zero windows; the server owns windows, tabs, frame layouts and shells. Detach, close the terminal or lose ssh: the same shells keep running. Upgrades keep shells running on Linux and macOS; on Windows they restart fresh in their saved folders. The server writes their state as it changes. After a crash, kill -9 or reboot, the windows and frame layouts return with their output; each saved shell starts fresh in its saved folder.</desc>
   <defs>
     <marker id="g" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="#8ec07c"/></marker>
     <marker id="y" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="#fabd2f"/></marker>
@@ -59,6 +59,6 @@
   <rect x="388" y="200" width="348" height="100" rx="8" fill="#282828" stroke="#fabd2f" stroke-width="1.2"/>
   <text class="y" x="404" y="224" style="font-weight:700">comes back</text>
   <text class="k" x="404" y="246">server crash · kill -9 · reboot</text>
-  <text class="s" x="404" y="268">every window, tab and folder, under its</text>
-  <text class="s" x="404" y="286">output, each with a new shell</text>
+  <text class="s" x="404" y="268">tabs, frame layouts and output restored</text>
+  <text class="s" x="404" y="286">shells start fresh in their saved folders</text>
 </svg>

@@ -345,8 +345,8 @@ def home(base):
     t += f'\n<script src="{base}assets/player.js?v={asset_hash("player.js")}" defer></script>'
     t = (t.replace("{{bench:cat}}", tput).replace("{{bench:echo}}", echo).replace("{{bench:mb}}", str(b["mb"]))
           .replace("{{bench:machine}}", html.escape(b["machine"])).replace("{{bench:date}}", b["date"]).replace("{{base}}", base))
-    return layout(base, "zero — terminal tabs that survive, scrollback that's yours",
-                  "zero gives your terminal tabs that keep running when you close it, without taking over your scrollback.", t, "home")
+    return layout(base, "zero — persistent terminal tabs, native scrollback",
+                  "Zero windows group tabs and shells. Bare zero opens the most recently used window across terminals, and your terminal's scrollback stays yours.", t, "home")
 
 # ── build ────────────────────────────────────────────────────────────────────
 

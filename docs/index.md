@@ -1,13 +1,17 @@
 ---
 title: zero
-description: Terminal windows and tabs that survive, with scrollback that stays yours.
+description: Zero windows group persistent tabs and shells; your terminal's scrollback stays yours.
 section: Start
 order: 0
 ---
 
 # zero
 
-zero gives your terminal tabs, like a browser's, and keeps them running when you close the terminal. Unlike tmux and screen it doesn't repaint your programs into a box: their output goes straight to your terminal, so scrolling, search, selection, links and images stay native. Detach, reboot, crash or lose the network, and `zero` brings you back to the same windows, tabs, folders and output.
+zero adds persistent tabs to your terminal. A **zero window** is a named workspace—not a window of your terminal app. It holds tabs and running shells; a split tab has frames that show those shells.
+
+Bare `zero` opens the most recently used window, even when another terminal is showing it. If none exists, it creates one. Closing a terminal leaves programs running. A crash or reboot restores the windows, tabs, frame layouts, folders and output, but starts each shell fresh.
+
+Unlike tmux and screen, zero doesn't repaint your programs into a box: their output goes straight to your terminal, so scrolling, search, selection, links and images stay native.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/1ay1/zero/main/install.sh | sh
@@ -23,7 +27,7 @@ irm https://raw.githubusercontent.com/1ay1/zero/main/install.ps1 | iex
 ## Start
 
 - [Install](install.md): one line, updating, building, removing
-- [Windows](windows.md): zero on Windows, natively
+- [Windows OS](windows.md): zero on Windows, natively
 - [Quick start](quick-start.md): the first five minutes
 
 ## Guide

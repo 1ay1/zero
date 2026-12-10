@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 330" width="760" height="330" role="img" aria-labelledby="t d">
   <title id="t">Inline and fullscreen</title>
-  <desc id="d">Inline: zero is one bar under your prompt; everything above it is your terminal's own scrollback, and below it is empty. Fullscreen: zero takes the whole window, frames side by side, the bar on the last row. Splitting a tab goes fullscreen; back to one frame, it is inline again, and what was printed meanwhile goes into your scrollback, each line once.</desc>
+  <desc id="d">Inline: zero is one bar under your prompt; everything above it is your terminal's own scrollback, and below it is empty. Fullscreen: zero fills your terminal screen, frames side by side, the bar on the last row. Splitting a tab goes fullscreen; back to one frame, it is inline again, and what was printed meanwhile goes into your scrollback, each line once.</desc>
   <defs>
     <marker id="a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="#928374"/></marker>
     <style>

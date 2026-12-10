@@ -9,19 +9,19 @@ order: 50
 
 ## The model
 
-A window has two kinds of thing: **shells**, which run, and **tabs**, which you look through.
+A window owns shells, which run, and tabs, which organize what you see.
 
 ![A window called work has three shells: tests, vim and server. Tab 1 has one frame showing tests. Tab 2 has two frames, showing tests and vim. So tests is in two frames at once, live in both; server is in no frame, hidden and still running.](diagrams/model.svg)
 
-- A **window** has shells. Every new tab starts one; a split starts another frame showing the shell you're in.
-- A **tab** contains one or more **frames** at a time. With one frame it sits inline in your terminal; with two or more it takes the whole window.
-- A **frame** is a view of one shell. Most of the time it's the shell the frame started with, but it can show any of the window's shells. One shell can be in several frames at once, all of them live, and typing in any of them reaches the same shell.
+- Every new tab starts a shell. A tab contains one or more **frames**. With one frame it sits inline in your terminal; with two or more it fills the terminal screen.
+- A **frame** is a view of one shell. Splitting adds a frame, not a shell: at first, both frames show the same live shell. One shell can appear in several frames at once, and typing in any of them reaches that same shell. A frame can also show any other shell in the window.
+- A **shell** keeps running even when no frame is showing it.
 
-That's all of it. The rest of this page is keys.
+That's the model. The rest of this page is keys.
 
 ## Split
 
-![⌃B | and ⌃B - split a tab into frames and it takes the window; ⌃B z zooms one; ⌃B x closes frames until one is left, inline again](../site/demos/split.gif)
+![⌃B | and ⌃B - split a tab into frames and fill the terminal screen; ⌃B z zooms one; ⌃B x closes frames until one is left, inline again](../site/demos/split.gif)
 
 - <kbd>⌃B</kbd> <kbd>|</kbd> (or <kbd>%</kbd>): a new frame to the right, showing the shell you're in
 - <kbd>⌃B</kbd> <kbd>-</kbd> (or <kbd>"</kbd>): a new frame below, also showing that shell
@@ -111,8 +111,8 @@ A tab with several frames shows `⊞3` after its name (`▣ 1/3` while zoomed). 
 
 ## Inline or fullscreen
 
-A tab with one frame is inline, whatever shell it shows. A tab with two or more frames takes the whole window until it's back to one frame. What the shell printed in the meantime is then added to your terminal's scrollback, each line once. See [the split rule](inline-and-fullscreen.md#the-split-rule).
+A tab with one frame is inline, whatever shell it shows. A tab with two or more frames fills your terminal screen until it's back to one frame. What the shell printed in the meantime is then added to your terminal's scrollback, each line once. See [the split rule](inline-and-fullscreen.md#the-split-rule).
 
 ## After a reboot
 
-Tabs come back with their frames, and each frame starts a fresh shell in its folder.
+After a crash or reboot, each saved shell starts fresh in its saved folder. The tabs and frame layout return, with the old output underneath.

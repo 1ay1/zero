@@ -97,7 +97,7 @@ const std::vector<Option>& options() {
     static const std::vector<Option> opts = {
         {"general", "mode", "mode", "Mode",
          "inline: zero lives under your prompt, output goes to your terminal's own scrollback · "
-         "fullscreen: zero takes the window (like tmux), and leaving gives your terminal back exactly as it was",
+         "fullscreen: zero fills your terminal screen (like tmux), and leaving gives your terminal back exactly as it was",
          {{"inline", "inline"}, {"fullscreen", "fullscreen"}}},
         {"general", "prefix", "prefix", "Prefix key", "the key that starts every shortcut (press it alone to see them all)",
          {{"⌃B", "b"}, {"⌃A", "a"}, {"⌃G", "g"}, {"⌃T", "t"}, {"⌃]", "]"}}},

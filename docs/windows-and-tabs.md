@@ -7,24 +7,26 @@ order: 30
 
 # Windows and tabs
 
-zero has two things to learn.
+Tabs organize views; shells run work.
 
-- A **window** is what you open in a terminal. Run `zero` in another terminal and you get another window, like a browser's "new window".
-- A window has **tabs**. A new tab is a new shell, shown in it.
+- A **zero window** is a named workspace, not a window of your terminal app. It owns tabs and running shells.
+- A **tab** contains one or more **frames**. A new tab starts with a new shell.
+- A **frame** is a view that shows one of the window's shells.
+- A **shell** is what runs: usually your command-line shell, but it can be another program.
 
-That's enough to start. Later, if you want two things side by side: a tab can hold several **frames**, and each frame shows one of the window's shells -- see [frames](frames.md).
+For splitting frames and switching shells, see [Frames](frames.md).
 
-There are no sessions to manage.
-
-## Open a window by name
+## Open, return to, or name a window
 
 ```sh
-zero              # the window you left, or a new one
+zero              # the most recently used window, even from another terminal
 zero work         # the window called "work", created if needed
 zero open -x work # fail instead of creating it
 zero new build -d # a new window, kept in the background
 zero new logs -- tail -f /var/log/syslog   # run a command instead of a shell
 ```
+
+Use <kbd>⌃B</kbd> <kbd>s</kbd>, the map, to choose a different window.
 
 Inside zero's tabs, `ZERO_WINDOW` holds the window's name.
 
@@ -50,13 +52,13 @@ You don't have to name tabs. Each one is called, in order of preference:
 
 ### On a narrow terminal
 
-When the tabs don't fit, the bar gives up the least useful things first:
+When space is tight, the bar gives up secondary details before tab names:
 
-1. long names are shortened (`backend-service` becomes `backend…`),
-2. tabs far from yours show only their number (and their ✓ or •),
-3. only then do tabs scroll out of sight, and `‹2` or `3›` says how many are hidden on each side.
+1. the window name and status details (like the clock or “also open” notice) shrink or disappear,
+2. long tab names are shortened (`backend-service` becomes `backend…`),
+3. if the names still don't fit, distant tabs scroll out of sight; `‹2` or `3›` counts the tabs hidden on each side.
 
-Your own tab keeps its name the longest.
+A tab shown in the bar always keeps a name. Your current tab gets room first; use the wheel over the bar to move through tabs that don't fit. On very narrow terminals, the logo and status details compact further to preserve the current tab's name.
 
 ## Every key on one screen
 
@@ -95,7 +97,7 @@ In the menu:
 
 - Select a **window** and all its tabs show as live cards. Click one to go there.
 - Its header counts its tabs and its hidden shells (`3 tabs · 1 hidden`).
-- <kbd>␣</kbd> on a tab zooms it across the whole window. <kbd>←</kbd> <kbd>→</kbd> flip, <kbd>↵</kbd> goes there, <kbd>esc</kbd> comes back.
+- <kbd>␣</kbd> on a tab zooms it to fill the terminal screen. <kbd>←</kbd> <kbd>→</kbd> flip, <kbd>↵</kbd> goes there, <kbd>esc</kbd> comes back.
 - Rename, close, new window and detach are in the menu too.
 - Machines you've `zero ssh`'d to are listed with their windows. See [ssh](ssh.md#remote-windows-in-the-menu).
 

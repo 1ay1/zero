@@ -2,7 +2,7 @@
 <header class="home-head">
   <svg class="logo" viewBox="0 0 180 42" role="img" aria-label="zero"><g fill="var(--accent)"><rect x="0" y="0" width="36" height="6"/><rect x="30" y="6" width="6" height="6"/><rect x="24" y="12" width="6" height="6"/><rect x="18" y="18" width="6" height="6"/><rect x="12" y="24" width="6" height="6"/><rect x="6" y="30" width="6" height="6"/><rect x="0" y="36" width="36" height="6"/><rect x="48" y="0" width="36" height="6"/><rect x="48" y="6" width="6" height="6"/><rect x="48" y="12" width="6" height="6"/><rect x="48" y="18" width="30" height="6"/><rect x="48" y="24" width="6" height="6"/><rect x="48" y="30" width="6" height="6"/><rect x="48" y="36" width="36" height="6"/><rect x="96" y="0" width="30" height="6"/><rect x="96" y="6" width="6" height="6"/><rect x="126" y="6" width="6" height="6"/><rect x="96" y="12" width="6" height="6"/><rect x="126" y="12" width="6" height="6"/><rect x="96" y="18" width="30" height="6"/><rect x="96" y="24" width="6" height="6"/><rect x="114" y="24" width="6" height="6"/><rect x="96" y="30" width="6" height="6"/><rect x="120" y="30" width="6" height="6"/><rect x="96" y="36" width="6" height="6"/><rect x="126" y="36" width="6" height="6"/><rect x="150" y="0" width="24" height="6"/><rect x="144" y="6" width="6" height="6"/><rect x="174" y="6" width="6" height="6"/><rect x="144" y="12" width="6" height="6"/><rect x="174" y="12" width="6" height="6"/><rect x="144" y="18" width="6" height="6"/><rect x="174" y="18" width="6" height="6"/><rect x="144" y="24" width="6" height="6"/><rect x="174" y="24" width="6" height="6"/><rect x="144" y="30" width="6" height="6"/><rect x="174" y="30" width="6" height="6"/><rect x="150" y="36" width="24" height="6"/></g></svg>
   <h1>Terminal tabs that survive. Scrollback that stays yours.</h1>
-  <p><span class="nobr">Tabs like a browser's, under your prompt.</span> <span class="nobr">Close the terminal; they keep running.</span></p>
+  <p><span class="nobr">A zero window groups tabs and shells.</span> <span class="nobr">Bare <code class="c-cmd">zero</code> opens your latest window, anywhere.</span></p>
 </header>
 
 {{demos}}
@@ -28,17 +28,17 @@
 <section class="home-info">
   <dl class="home-facts">
     <dt>scrollback</dt><dd>your terminal's own: output goes straight through, so the wheel, search and selection are native</dd>
-    <dt>survives</dt><dd>closing the terminal, a dropped ssh, even upgrading zero: <code class="c-cmd">zero</code> brings it all back</dd>
+    <dt>survives</dt><dd>close the terminal or lose ssh: shells keep running; bare <code class="c-cmd">zero</code> opens the most recently used window</dd>
     <dt>keys</dt><dd><kbd>^B</kbd> alone shows every key on the bar; <kbd>^B</kbd> <kbd>c</kbd> new tab, <kbd>^B</kbd> <kbd>s</kbd> every window, <kbd>^B</kbd> <kbd>|</kbd> split</dd>
     <dt>remote</dt><dd><code class="c-cmd">zero ssh box</code>: the same, on another machine; zero installs itself there</dd>
-    <dt>windows</dt><dd>a native multiplexer for Windows: tabs are ConPTYs, they outlive Windows Terminal, and they come back after a reboot</dd>
+    <dt>Windows OS</dt><dd>a native multiplexer for Windows: tabs are ConPTYs, they outlive Windows Terminal, and they come back after a reboot</dd>
     <dt>setup</dt><dd>none; every setting is in a menu, saved to <code class="c-path">~/.config/zero/zero.vibe</code></dd>
     <dt>tmux-like</dt><dd>settings → mode → fullscreen, and leaving gives your terminal back exactly as it was</dd>
   </dl>
 </section>
 
 <nav class="home-links" aria-label="More">
-  <a href="{{base}}docs/">docs</a><a href="{{base}}docs/quick-start/">quick start</a><a href="{{base}}docs/windows/">windows</a><a href="{{base}}docs/reference/">keys &amp; commands</a><a href="{{base}}docs/compare/">compare</a><a href="{{base}}docs/how-it-works/">how it works</a><a href="https://github.com/1ay1/zero">github</a><a href="https://github.com/1ay1/zero/releases">releases</a>
+  <a href="{{base}}docs/">docs</a><a href="{{base}}docs/quick-start/">quick start</a><a href="{{base}}docs/windows/">Windows OS</a><a href="{{base}}docs/reference/">keys &amp; commands</a><a href="{{base}}docs/compare/">compare</a><a href="{{base}}docs/how-it-works/">how it works</a><a href="https://github.com/1ay1/zero">github</a><a href="https://github.com/1ay1/zero/releases">releases</a>
   <span class="home-license">MIT · the demos are the real zero, recorded as <a href="https://github.com/1ay1/maya">maya</a> cell frames and replayed here as text</span>
 </nav>
 </div>

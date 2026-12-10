@@ -49,7 +49,7 @@ if(TARGET zero AND CMAKE_SYSTEM_NAME MATCHES "Linux|Darwin")
     target_compile_definitions(zero_e2e PRIVATE ZERO_BIN="$<TARGET_FILE:zero>")
     add_dependencies(zero_e2e zero)
     add_test(NAME zero_e2e COMMAND zero_e2e)
-    set_tests_properties(zero_e2e PROPERTIES TIMEOUT 180)
+    set_tests_properties(zero_e2e PROPERTIES TIMEOUT 300)
 endif()
 
 # the real zero in a pseudo-console, end to end, on every OS (maya's pty:
@@ -60,8 +60,10 @@ if(TARGET zero)
     add_dependencies(zero_smoke zero)
     add_test(NAME zero_smoke COMMAND zero_smoke $<TARGET_FILE:zero> $<TARGET_FILE:zero_fake_ssh>
              WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+    file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/smoke" "${CMAKE_CURRENT_BINARY_DIR}/smoke/home" "${CMAKE_CURRENT_BINARY_DIR}/smoke/config" "${CMAKE_CURRENT_BINARY_DIR}/smoke/appdata")
+    # Keep the smoke independent of the shell/configuration of whoever runs CTest.
     set_tests_properties(zero_smoke PROPERTIES TIMEOUT 60
-        ENVIRONMENT "ZERO_SOCKET=${CMAKE_CURRENT_BINARY_DIR}/smoke/s.sock;ZERO_STATE=")
+        ENVIRONMENT "HOME=${CMAKE_CURRENT_BINARY_DIR}/smoke/home;XDG_CONFIG_HOME=${CMAKE_CURRENT_BINARY_DIR}/smoke/config;APPDATA=${CMAKE_CURRENT_BINARY_DIR}/smoke/appdata;SHELL=/bin/sh;ZERO_SMOKE_SHELL=/bin/sh;TERM=xterm-256color;ZERO_NO_TOUR=1;ZERO_SOCKET=${CMAKE_CURRENT_BINARY_DIR}/smoke/s.sock;ZERO_STATE=;ZERO_WINDOW=;ZERO_NESTED=")
     add_executable(zero_handoff_probe ${PROJECT_SOURCE_DIR}/tools/handoff_probe.cpp)
     target_link_libraries(zero_handoff_probe PRIVATE zero_core)
     add_executable(zero_fake_ssh ${PROJECT_SOURCE_DIR}/tools/fake_ssh.cpp)

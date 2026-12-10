@@ -1,6 +1,6 @@
 ---
 title: Inline and fullscreen
-description: The two ways zero shows a window, and when each one is used.
+description: When zero stays under your prompt and when it fills your terminal screen.
 section: Guide
 order: 40
 ---
@@ -9,7 +9,7 @@ order: 40
 
 zero has two modes. Pick one in ◆ Settings (<kbd>⌃B</kbd> <kbd>o</kbd>) under Mode, or in the config file. It switches live.
 
-![Inline: zero is one bar under your prompt, and everything above it is your terminal's own scrollback. Fullscreen: zero takes the whole window, frames side by side, the bar on the last row. Splitting a tab goes fullscreen; back to one frame, it's inline again.](diagrams/modes.svg)
+![Inline: zero is one bar under your prompt, and everything above it is your terminal's own scrollback. Fullscreen: zero fills your terminal screen, frames side by side, the bar on the last row. Splitting a tab goes fullscreen; back to one frame, it's inline again.](diagrams/modes.svg)
 
 ```vibe
 general {
@@ -27,11 +27,11 @@ Switching tabs appends the tab under a dim `── name ──` line, only what 
 
 ## Fullscreen
 
-zero takes the whole window, like tmux, with the bar on the last row. Leaving gives the terminal back exactly as it was. Scrolling back uses [zero's own view](scrollback.md#zeros-own-view), since the terminal keeps no scrollback in this mode.
+zero fills your terminal screen, like tmux, with the bar on the last row. Leaving gives the terminal back exactly as it was. Scrolling back uses [zero's own view](scrollback.md#zeros-own-view), since the terminal keeps no scrollback in this mode.
 
 ## The split rule
 
-Frames side by side need the whole window. So in inline mode:
+Frames side by side need the full terminal screen. So in inline mode:
 
 - a tab split into frames goes fullscreen automatically
 - when it's one frame again, it comes back inline

@@ -69,4 +69,4 @@ ZERO_SOCKET=/tmp/other.sock zero
 
 ## Does it work on Windows?
 
-Yes, natively: no WSL or Cygwin. Each tab is a ConPTY, so PowerShell, cmd, Git Bash and WSL all run in tabs, and they keep running when you close Windows Terminal. See [zero on Windows](windows.md).
+Yes, natively: no WSL or Cygwin. Each shell has a ConPTY; it can run PowerShell, cmd, Git Bash or WSL. Closing Windows Terminal doesn't stop those shells; bare `zero` opens the most recently used window. See [zero on Windows](windows.md).

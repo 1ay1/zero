@@ -66,6 +66,21 @@ struct Term {
     }
 };
 
+void stop_server(const std::string& zero, const std::string& socket) {
+    if (socket.empty()) return;  // never guess at the user's default socket
+    mp::process_spec s;
+    s.argv = {zero, "kill-server"};
+    s.env = {{"ZERO_SOCKET", socket}, {"ZERO_STATE", ""}};
+    s.stdout_to = s.stderr_to = mp::stream_to::null;
+    if (auto p = mp::native_process::spawn(s))
+        for (int i = 0; i < 300 && !p->reap(); ++i) std::this_thread::sleep_for(10ms);
+}
+
+struct StopSmokeServer {
+    std::string zero, socket;
+    ~StopSmokeServer() { stop_server(zero, socket); }
+};
+
 std::string printable(const std::string& s) {
     std::string out;
     for (char c : s) {
@@ -83,6 +98,8 @@ std::string printable(const std::string& s) {
 int main(int argc, char** argv) {
     if (argc < 2) return std::fprintf(stderr, "usage: win_smoke <zero.exe> [fake_ssh.exe]\n"), 2;
     const std::string zero = argv[1];
+    const char* socket = std::getenv("ZERO_SOCKET");
+    StopSmokeServer cleanup{zero, socket ? socket : ""};
     // The tab's shell: a POSIX sh (this test types $((...))): $ZERO_SMOKE_SHELL,
     // else $SHELL when it's a file here (MSYS2 sets it), else Git's bash.
     std::string sh;
@@ -99,6 +116,10 @@ int main(int argc, char** argv) {
     spec.cols = 100;
     spec.rows = 30;
     spec.env = {{"ZERO_NO_TOUR", "1"}, {"SHELL", sh}};
+    // native_pty may start with a clean environment: carry the isolated test
+    // paths into zero so user config and the user's active window cannot leak in.
+    for (const char* key : {"PATH", "HOME", "XDG_CONFIG_HOME", "APPDATA", "TERM", "LANG", "ZERO_SOCKET", "ZERO_STATE", "ZERO_WINDOW", "ZERO_NESTED"})
+        if (const char* value = std::getenv(key)) spec.env.emplace_back(key, value);
     auto p = mp::native_pty::spawn(spec);
     if (!p) return std::fprintf(stderr, "spawn failed\n"), 1;
     Term t{std::move(*p)};

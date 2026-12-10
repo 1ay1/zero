@@ -12,11 +12,11 @@
 
 </div>
 
-zero gives your terminal tabs, like a browser's, and keeps them running when you close it. Unlike tmux and screen it doesn't repaint your programs into a box of its own: their output goes straight to your terminal, so the wheel, search, selection, links, images and reflow are your terminal's own.
+zero adds persistent tabs to your terminal. A **zero window** is a named workspace that groups tabs and running shells. Bare `zero` opens the most recently used window across terminals, or creates one if none exists. Use <kbd>⌃B</kbd> <kbd>s</kbd> to choose a different window. Unlike tmux and screen, zero doesn't repaint your programs into a box of its own: their output goes straight to your terminal, so the wheel, search, selection, links, images and reflow are your terminal's own.
 
 <p align="center"><img src="site/demos/zero.gif" alt="zero under the prompt: tests run in tab 1, vim opens in tab 2, Ctrl+B b shows the tests live in a frame beside vim, Ctrl+B d detaches, zero list shows the window running, and zero comes back to it with the tests further along" width="820"></p>
 
-<p align="center"><sub>Tests run in tab 1. Vim opens in tab 2, and <kbd>⌃B</kbd> <kbd>b</kbd> shows the tests, live, in a frame beside it. <kbd>⌃B</kbd> <kbd>d</kbd> leaves; <code>zero</code> comes back to everything, the tests further along. The bar is zero; everything above it is your terminal's own scrollback.</sub></p>
+<p align="center"><sub>Tests run in tab 1. Vim opens in tab 2, and <kbd>⌃B</kbd> <kbd>b</kbd> shows the tests, live, in a frame beside it. <kbd>⌃B</kbd> <kbd>d</kbd> leaves; <code>zero</code> returns to the most recently used window, with the tests further along. The bar is zero; everything above it is your terminal's own scrollback.</sub></p>
 
 ## Install
 
@@ -32,10 +32,10 @@ One binary for Linux (x86_64, aarch64) and macOS (Apple Silicon, Intel) in `~/.l
 irm https://raw.githubusercontent.com/1ay1/zero/main/install.ps1 | iex
 ```
 
-Each tab is a ConPTY running PowerShell, cmd, Git Bash, WSL or anything else, and it keeps running when you close Windows Terminal: a multiplexer for Windows' own shells. No admin needed: there's also a per-user `setup.exe` on every [release](https://github.com/1ay1/zero/releases/latest) and a Scoop bucket (`scoop bucket add zero https://github.com/1ay1/zero; scoop install zero/zero`). See [zero on Windows](https://1ay1.github.io/zero/docs/windows/).
+Each shell is a ConPTY running PowerShell, cmd, Git Bash, WSL or anything else, and keeps running when you close Windows Terminal: a multiplexer for Windows' own shells. No admin needed: there's also a per-user `setup.exe` on every [release](https://github.com/1ay1/zero/releases/latest) and a Scoop bucket (`scoop bucket add zero https://github.com/1ay1/zero; scoop install zero/zero`). See [zero on Windows](https://1ay1.github.io/zero/docs/windows/).
 
 ```sh
-zero            # a window here: the one you left, or a new one
+zero            # the most recently used window, from any terminal
 zero work       # the window called "work" (made if it isn't there)
 zero ssh box    # the same, on another machine (zero installs itself there)
 ```
@@ -45,18 +45,18 @@ zero ssh box    # the same, on another machine (zero installs itself there)
 ## Why zero
 
 - **Your scrollback stays yours.** Inline by default: output lands in your terminal's own scrollback. No copy mode, no second scrollbar. Switching tabs writes a line saying where you went, so your history reads like a log.
-- **It survives.** Close the terminal, lose the network: tabs keep running. The server crashes or the machine reboots: every window comes back in its folder, under its output. Upgrade zero: the same shells keep running.
+- **It survives.** Close the terminal or lose the network: shells keep running. After a server crash or reboot, windows, tabs, frame layouts, folders and output return, but shells start fresh. Upgrades keep the same shells on Linux/macOS; Windows restarts them in their saved folders.
 - **Mouse first, and every key too.** Click and drag tabs, middle-click to close, drag to select and copy (OSC 52, over ssh too), click links.
-- **Frames when you need them.** A window has shells; a tab shows them in frames -- one, inline, or several side by side. Any frame can show any of the window's shells (<kbd>⌃B</kbd> <kbd>b</kbd>, each one previewed live), in as many frames as you like. Closing never loses a running shell by surprise: zero asks, and **Keep running** keeps it going, hidden. A split tab takes the whole window; back to one frame, it's inline again, and what it printed meanwhile is in your scrollback.
+- **Frames when you need them.** A zero window owns tabs and shells; a tab contains one or more frames, and each frame shows a shell. Any frame can show any of the window's shells (<kbd>⌃B</kbd> <kbd>b</kbd>, each one previewed live), in as many frames as you like. Closing never loses a running shell by surprise: zero asks, and **Keep running** keeps it going, hidden. A split tab fills the terminal screen; back to one frame, it's inline again, and what it printed meanwhile is in your scrollback.
 - **Over ssh.** `zero ssh host` installs zero there over the same connection, reconnects by itself when the network drops, and lists the remote windows next to yours.
 - **Linux, macOS and Windows.** The same zero on all three, natively: ptys and termios on one side, ConPTY and the Windows console on the other, under one API ([maya](https://github.com/1ay1/maya) on [jaal](https://github.com/agentty-org/jaal)).
 - **No config to write.** Every setting is in a menu and applies at once. 616 themes, previewed as you browse. Save the plain-text file from your editor and every running zero applies it.
 
 ## Windows, tabs, frames and shells
 
-<p align="center"><img src="docs/diagrams/model.svg" alt="A window called work has three shells: tests, vim and server. Tab 1 has one frame showing tests; tab 2 has two frames, showing tests and vim. tests is live in both; server is in no frame, hidden and still running." width="760"></p>
+<p align="center"><img src="docs/diagrams/model.svg" alt="A zero window called work has three shells: tests, vim and server. Tab 1 has one frame showing tests; tab 2 has two frames, showing tests and vim. tests is live in both; server is in no frame, hidden and still running." width="760"></p>
 
-A window has shells (what runs) and tabs (what you see). A tab holds one or more frames, and each frame shows one of the window's shells: one frame and it's inline, several and they're side by side. [Frames](https://1ay1.github.io/zero/docs/frames/) has the keys.
+A **zero window** is a named workspace, not a window of your terminal app. It owns tabs and shells. A tab contains one or more frames; each frame is a live view of a shell. One frame stays inline, several fill the terminal screen. [Frames](https://1ay1.github.io/zero/docs/frames/) explains the keys.
 
 ## See each part
 

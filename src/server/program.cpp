@@ -1,10 +1,11 @@
 // The server's pure logic: windows and their tabs, clients, and the choice
 // between passthrough (native scrollback) and repaint. No fd in sight.
 //
-// A window is what a terminal shows; it holds tabs, each a shell. A terminal
-// that runs `zero` gets a window of its own (the most recent window nobody is
-// looking at, or a new one); detaching leaves the window and all its tabs
-// running. Two terminals can show the same window (`zero <name>` on both):
+// A window is what a terminal shows; it holds tabs, each a shell. A bare
+// `zero` opens the most recently used window, even if another terminal shows
+// it already; when there is no window yet, it creates one. Detaching leaves
+// the window and all its tabs running. Two terminals can show the same window
+// (`zero <name>` on both):
 // they follow each other's tab, like a mirrored screen.
 
 #include <algorithm>
@@ -104,22 +105,16 @@ std::uint32_t viewers_of(const Model& m, TabId tid) {
     return n;
 }
 
-/// The window a bare `zero` should bring back: the one this very terminal
-/// showed last (`place`), else the most recent one no terminal is showing
-/// (a second terminal gets its own window, like a browser's "new window",
-/// instead of mirroring the first).
-Window* most_recent_free(Model& m, std::string_view place = {}) {
+/// The window a bare `zero` should open: the most recently used one,
+/// regardless of whether another terminal is already showing it.
+Window* most_recent(Model& m) {
     Window* best = nullptr;
-    if (!place.empty())
-        for (auto& [id, w] : m.windows)
-            if (clients_of(m, id) == 0 && std::ranges::find(w.places, place) != w.places.end() && (!best || w.used > best->used)) best = &w;
-    if (best) return best;
     for (auto& [id, w] : m.windows)
-        if (clients_of(m, id) == 0 && (!best || w.used > best->used)) best = &w;
+        if (!best || w.used > best->used) best = &w;
     return best;
 }
 
-/// Terminal `place` shows window `w` now: a bare `zero` there brings it back.
+/// Record the last window shown by this terminal in persisted state.
 void note_place(Model& m, Window& w, const std::string& place) {
     if (place.empty() || (!w.places.empty() && w.places.back() == place)) return;
     for (auto& [_, o] : m.windows) std::erase(o.places, place);  // (a terminal shows one window)
@@ -1984,10 +1979,10 @@ struct OnClient {
                 return;
             }
         }
-        Window* w = h.window.empty() ? most_recent_free(m, h.place) : find_window(m, h.window);
+        Window* w = h.window.empty() ? most_recent(m) : find_window(m, h.window);
         const bool resumed = w && h.window.empty();
-        // its own window, named by the terminal itself (a tty name gets reused
-        // by strangers: the others are still offered then)
+        // Selection is global, but a terminal returning to a window it has
+        // shown before gets a quiet return; a new terminal can be offered other windows.
         c.own = resumed && !h.place.empty() && !h.place.starts_with("tty:") && std::ranges::find(w->places, h.place) != w->places.end();
         std::string welcome = resumed ? welcome_back(m, *w) : std::string{};
         if (c.own) {
@@ -2100,7 +2095,10 @@ struct OnClient {
         if (rn.tab) {
             Tab* t = find_tab(m, TabId{rn.tab});
             if (!t) return fx.notice(c, proto::Level::error, "", "no such tab");
-            t->name = rn.to;  // empty: back to the automatic label
+            if (t->name != rn.to) {
+                t->name = rn.to;  // empty: back to the automatic label
+                m.dirty = m.layout_dirty = true;
+            }
             return;
         }
         Window* w = rn.window.empty() ? window() : find_window(m, rn.window);
@@ -2108,6 +2106,7 @@ struct OnClient {
         if (rn.to.empty() || (find_window(m, rn.to) && find_window(m, rn.to) != w))
             return fx.notice(c, proto::Level::error, rn.to, "name '" + rn.to + "' is taken or empty");
         w->name = rn.to;
+        m.dirty = m.layout_dirty = true;
         each_client_of(m, w->id, [&](Client& o) {
             if (Tab* t = find_tab(m, o.tab)) {
                 o.filter->set_title_prefix(title_prefix(m, *t));

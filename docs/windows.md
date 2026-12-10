@@ -7,10 +7,10 @@ order: 12
 
 # zero on Windows
 
-zero runs natively on Windows 10 (1809) and later: one `zero.exe`, no WSL, no Cygwin, no MSYS2 runtime. It is the same zero as on Linux and macOS -- tabs that keep running when you close the terminal, windows that come back after a crash or a reboot, and your terminal's own scrollback, selection and search -- built on Windows' own pieces:
+zero runs natively on Windows 10 (1809) and later: one `zero.exe`, no WSL, no Cygwin, no MSYS2 runtime. It is the same zero as on Linux and macOS: shells keep running when you close the terminal; after a crash or reboot, zero windows and frame layouts return with fresh shells. Your terminal's scrollback, selection and search stay native too.
 
-- **Each tab is a ConPTY**, the pseudo-console Windows Terminal and VS Code use. PowerShell, cmd, Git Bash, WSL, Nushell, vim, htop-likes: anything that runs in a console runs in a tab.
-- **The server is a background process** of its own, with no console window. Close Windows Terminal (or VS Code, whose terminals end everything started in them) and your tabs keep running; `zero` in a new one brings them back.
+- **Each shell has a ConPTY**, the pseudo-console Windows Terminal and VS Code use. PowerShell, cmd, Git Bash, WSL, Nushell, vim, htop-likes: anything that runs in a console can run in a shell.
+- **The server is a background process** of its own, with no console window. Close Windows Terminal (or VS Code, whose terminals end everything started in them) and your shells keep running; bare `zero` in any terminal opens the most recently used window, creating one if none exists.
 - **Client and server talk over an AF_UNIX socket** in your profile, which Windows has had since 1803.
 - **The terminal you run zero in** is used as it is: Windows Terminal, the classic console, WezTerm, Alacritty, mintty. Keys arrive as the terminal sends them, including Windows Terminal's full keyboard encoding (`Ctrl+B` is a key, not an escape sequence).
 
@@ -43,9 +43,9 @@ $env:ZERO_VERSION = "v0.5.0"; $env:ZERO_BIN = "C:\tools"; irm https://raw.github
 
 Or download `zero-windows-x86_64.zip` and put `zero.exe` anywhere on your `PATH`. On ARM64 Windows the x86_64 build runs under emulation.
 
-## Which shell a tab runs
+## Shells for new tabs
 
-A new tab runs your shell: `%SHELL%` if it names a program that exists, else PowerShell 7 (`pwsh`), else Windows PowerShell, else `cmd`. The ⚙ settings list every shell zero finds -- `pwsh`, `powershell`, `cmd`, Git Bash, Nushell, `wsl` -- and one click makes it the default. A command after the window name runs that instead:
+A new tab starts your configured shell: `%SHELL%` if it names a program that exists, else PowerShell 7 (`pwsh`), else Windows PowerShell, else `cmd`. The ⚙ settings list every shell zero finds -- `pwsh`, `powershell`, `cmd`, Git Bash, Nushell, `wsl` -- and one click makes it the default. A command after the window name runs in the new tab instead:
 
 ```powershell
 zero new build cargo watch -x test
@@ -68,9 +68,9 @@ Everything in the [guide](windows-and-tabs.md) works: tabs and windows, the bar 
 
 Four things work differently, because Windows is different:
 
-- **`zero restart-server` keeps your windows but not the programs in them.** On Linux and macOS the server becomes the new binary in place (`exec`), and its shells never notice. Windows has no `exec`: the new server brings back every window and tab -- in its folder, under its last screen -- with a new shell in each, exactly as after a reboot.
+- **`zero restart-server` keeps your windows but not the programs in them.** On Linux and macOS the server becomes the new binary in place (`exec`), and its shells never notice. Windows has no `exec`: the new server restores each window's tabs and frame layouts, then starts each saved shell fresh in its folder, under its saved output -- exactly as after a reboot.
 - **Keys go to a tab through the server.** On Linux and macOS a one-frame tab gets its shell's terminal handed straight to your client, one hop less per key. Windows can't pass a handle over a socket, so keys take the server's way; it adds a few microseconds.
-- **What a tab runs** (its title) is the newest program started in it, since ConPTY has no foreground process group. Its folder comes from what the shell reports (OSC 7 / OSC 9;9), or from the process itself.
+- **A tab's title** follows the shell in its focused frame and shows the newest program started in that shell. ConPTY has no foreground process group. The shell's folder comes from what it reports (OSC 7 / OSC 9;9), or from the process itself.
 - **Copying** puts the text on the Windows clipboard as well (OSC 52 reaches the terminal too). Links open with your default browser.
 
 ## Terminals

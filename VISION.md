@@ -115,7 +115,7 @@ never a fallback, and nothing in inline mode may get worse to serve it.
   same as detaching: nothing stops. A shell ends when you close the last
   frame showing it (or hide it first, ⌃B q, to keep it running unseen).
 
-There are no sessions, layouts, panes, buffers, clients, servers or sockets
+There are no sessions, layouts, clients, servers or sockets
 in anything a user reads. If a word isn't *window*, *tab*, *shell* or (once
 you've split) *frame*, a message must say what happened in those terms
 instead.
@@ -167,7 +167,7 @@ reset on every way out — including fatal signals.
 Inline passes the invisible test (§2). Program output goes straight to your
 terminal; its scrollback, search, selection, links, images, ligatures and
 reflow stay native. zero draws one line — the tab bar — never puts it in
-the scrollback, never clears anything, and only takes the whole window when
+the scrollback, never clears anything, and only fills your terminal screen when
 you ask (zooming a preview, fullscreen mode, frames side by side), giving it back exactly
 as it was.
 
