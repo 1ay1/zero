@@ -786,17 +786,16 @@ Canvas bar(const BarView& v, int width) {
 //  │ + Tab   + Window   › Rename   ← Detach   ? Keys      ↑↓ ↵ esc │
 //  ╰──────────────────────────────────────────────────────────────────╯
 
-// Width bands. Wide: list | preview, the preview gets every column the list
-// doesn't need. Narrow: the preview stacks; the shell picker always puts live
-// output above its list so zoom is never needed.
+// Full-width window and shell lists put the live preview above the list. Other
+// panels keep the compact side-by-side or preview-below layout.
 constexpr int kStackedPreviewMin = 6;
 constexpr int kSideBySide = 110;
 constexpr int kListMin = 46, kListMax = 80;
 
-PanelLayout panel_layout(int width, int height, int items, bool zoom, bool shell_picker) {
+PanelLayout panel_layout(int width, int height, int items, bool zoom, bool preview_above) {
     PanelLayout l;
     const int inner_w = width - 2, body_h = std::max(1, height - 3);  // borders + footer
-    if (shell_picker) {
+    if (preview_above) {
         l.list_w = inner_w;
         l.list_rows = body_h;
         const int want_list = std::min(std::max(items, 1), std::max(1, body_h / 3));
@@ -841,8 +840,8 @@ PanelLayout panel_layout(int width, int height, int items, bool zoom, bool shell
     return l;
 }
 
-int panel_height(int items, int program_rows, int width, bool shell_picker) {
-    if (shell_picker) return std::max(8, program_rows - 1);
+int panel_height(int items, int program_rows, int width, bool full_preview) {
+    if (full_preview) return std::max(8, program_rows - 1);
     const int list = items + 1;  // and the "new window" row
     const int inner_w = width - 2;
     int want = list + 3;         // borders and the footer
@@ -852,9 +851,9 @@ int panel_height(int items, int program_rows, int width, bool shell_picker) {
     return std::clamp(want, 8, std::max(1, std::min(cap, program_rows)));
 }
 
-int panel_list_rows(int height, int width, int items, bool shell_picker) {
+int panel_list_rows(int height, int width, int items, bool preview_above) {
     if (width <= 0) return std::max(1, height - 3);
-    return panel_layout(width, height, items, false, shell_picker).list_rows;
+    return panel_layout(width, height, items, false, preview_above).list_rows;
 }
 
 namespace {
@@ -1723,7 +1722,10 @@ Canvas panel(const PanelView& v, int width, int height) {
     static const std::vector<Found> no_found;
     const auto& found = v.found ? *v.found : no_found;
     const int nfound = static_cast<int>(found.size());
-    PanelLayout L = panel_layout(W, H, search ? std::max(nfound, 1) : n, zoom, v.pick_buffers);
+    const bool preview_above = v.pick_buffers || (v.mode == PanelMode::list && !v.card);
+    const int layout_items =
+        search ? std::max(nfound, 1) : n + ((v.mode == PanelMode::list && !v.pick_buffers) ? 1 : 0);
+    PanelLayout L = panel_layout(W, H, layout_items, zoom, preview_above);
     if (v.card) {  // floating over the stage: the list alone (the stage is the preview)
         L = PanelLayout{};
         L.list_w = inner_w;
@@ -2156,8 +2158,17 @@ Canvas panel(const PanelView& v, int width, int height) {
                                .build();
 
         // the preview is painted onto the canvas afterwards (paint_preview)
-        if (L.stacked) body = vstack().grow(1).bg(col(c::base))(std::move(list_col), spacer(c::base));
-        else body = hstack().grow(1).bg(col(c::base))(std::move(list_col), spacer(c::base));
+        if (L.preview_above) {
+            std::vector<Element> top_rows;
+            for (int y = 1; y < L.list_y; ++y)
+                top_rows.push_back(cell_box(list_w, c::base, {span(" ", ink(c::base, c::base))}));
+            Element top = vstack().width(m::Dimension::fixed(list_w)).bg(col(c::base))(std::move(top_rows));
+            body = vstack().grow(1).bg(col(c::base))(std::move(top), std::move(list_col), spacer(c::base));
+        } else if (L.stacked) {
+            body = vstack().grow(1).bg(col(c::base))(std::move(list_col), spacer(c::base));
+        } else {
+            body = hstack().grow(1).bg(col(c::base))(std::move(list_col), spacer(c::base));
+        }
     }
 
     // ── footer: buttons on the left, hints on the right

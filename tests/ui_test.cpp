@@ -206,7 +206,7 @@ TEST("settings navigation: narrow section controls stay reachable") {
     }
 }
 
-TEST("shell picker: inline live preview stays above a full-width responsive list") {
+TEST("window and shell panels: live preview stays above a full-width list") {
     using namespace zero::ui;
     const PanelLayout wide = panel_layout(100, 24, 4, false, true);
     CHECK(wide.stacked && wide.preview_above && wide.list_w == 98 && wide.pv_w == 96);
@@ -222,6 +222,13 @@ TEST("shell picker: inline live preview stays above a full-width responsive list
     CHECK(tight.pv_w == 0 && tight.list_rows > 0);
     CHECK(panel_height(4, 24, 80, true) == 23);
 
-    // The lower breakpoint belongs to the shell picker, not every panel.
-    CHECK(panel_layout(100, 24, 4).stacked && !panel_layout(100, 24, 4).preview_above);
+    // Panels without a live window preview keep their compact layout.
+    const PanelLayout compact_panel = panel_layout(140, 24, 4);
+    CHECK(!compact_panel.stacked && !compact_panel.preview_above && compact_panel.pv_x > compact_panel.list_w);
+    CHECK(panel_height(4, 24, 140, false) == 15);
+
+    const PanelLayout wide_window_panel = panel_layout(140, 24, 5, false, true);
+    CHECK(wide_window_panel.stacked && wide_window_panel.preview_above && wide_window_panel.list_w == 138 &&
+          wide_window_panel.pv_w == 136 && wide_window_panel.list_rows == 5);
+    CHECK(panel_height(4, 24, 140, true) == 23);
 }

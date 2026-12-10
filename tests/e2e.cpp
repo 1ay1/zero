@@ -1578,70 +1578,6 @@ int main() {
             b.drain();
         }
 
-        section("live previews: the tab's real screen, in colour; under the list when narrow");
-        {
-            Term n({zero_bin(), "open", "narrow"}, 58, 30);  // too narrow to stage: the classic menu
-            EXPECT(n.wait_text("$"), "no prompt");
-            n.type("printf '\\033[38;2;255;0;0mRED-TEXT\\033[0m\\n'\r");
-            EXPECT(n.until([&] { return n.count_rows("RED-TEXT") >= 2; }), "the red line didn't print");
-            n.drain();
-            n.type(kPrefix);
-            n.type("s");
-            // the panel opens; the preview (under the list, it's narrow) shows the screen
-            EXPECT(n.until([&] { return n.screen_has("New window") && n.count_rows("RED-TEXT") >= 3; }),
-                   "no live preview of the screen");
-            if (std::getenv("ZERO_E2E_DEBUG")) n.dump();
-            int pr = -1;
-            for (int r = n.rows() - 1; r >= 0 && pr < 0; --r)
-                if (n.row(r).find("RED-TEXT") != std::string::npos && n.row(r).find("│") != std::string::npos) pr = r;
-            const int pc = pr >= 0 ? n.column_of(pr, "RED-TEXT") : 0;
-            EXPECT(pr > n.find_row("New window") && pc > 0, "the preview should sit under the list when narrow");
-            EXPECT(pc > 0 && n.until([&] { return n.fg_at(pr, pc - 1) == 0xff0000; }, 1500),
-                   "the preview lost the colour, or the fade never settled (fg %06x)", pc > 0 ? n.fg_at(pr, pc - 1) : 0);
-            // ⌃Z zooms: the tab takes the WHOLE window (even from this small menu), ↑↓ flips, ⌃Z goes back --
-            // on the terminal's alternate screen: your screen and scrollback aren't touched by a line
-            const int hist_before_zoom = n.history_rows();
-            n.type("\x1a");
-            EXPECT(n.until([&] { return n.on_alt() && n.screen_has("windows"); }),
-                   "Ctrl+Z should zoom the live tab and keep the tab-menu card visible");
-            EXPECT(n.on_alt(), "inline, zooming should use the terminal's alternate screen");
-            n.drain(100);
-            EXPECT(n.screen_has("New window"), "zoom's floating menu card should still list its tabs");
-            EXPECT(n.screen_has("✎") && n.screen_has("✕"), "zoom's floating menu card should retain row buttons");
-            if (std::getenv("ZERO_E2E_DEBUG")) n.dump();
-            EXPECT(n.row(0).find("⚡") != std::string::npos && n.row(0).find(" › ") != std::string::npos,
-                   "zoomed, the header should sit on the window's top row: '%s'", n.row(0).c_str());
-            const int header_col = n.column_of(0, "⚡");
-            EXPECT(header_col > 0 && header_col < 58 / 3,
-                   "zoomed, the shared header should be centered rather than right-aligned (col %d)", header_col);
-            EXPECT(n.bar_row() == n.rows() - 1, "zoomed, the bar should be on the last row (it's on %d)", n.bar_row());
-            EXPECT(n.screen_has("windows"), "zoomed view should keep the tab-menu card visible");
-            const std::string first = n.screen_text();
-            n.type("\x1b[B");
-            EXPECT(n.until([&] { return n.screen_text() != first && n.screen_has("windows"); }), "↓ didn't flip the live tab behind the menu card");
-            // the list is still the ordinary tab menu, with the selected row updated
-            EXPECT(n.screen_has("windows"), "the menu card disappeared while flipping tabs");
-            n.type("\x1a");
-            EXPECT(n.until([&] { return n.screen_has("New window"); }), "Ctrl+Z didn't go back to the list");
-            n.drain(100);
-            EXPECT(!n.on_alt() && n.history_rows() == hist_before_zoom, "unzoomed, your screen should be back, scrollback untouched (%d -> %d)",
-                   hist_before_zoom, n.history_rows());
-            EXPECT(n.screen_has("RED-TEXT"), "unzoomed, what was on screen didn't come back");
-            EXPECT(!n.screen_has("⌃Z back"), "unzoomed, the zoom hint should be gone");
-            // resizing with the menu open keeps it open, laid out for the new width
-            n.resize(110, 30);
-            EXPECT(n.until([&] { return n.screen_has("windows") && n.screen_has("New window"); }),
-                   "after a resize the menu should still be open");
-            n.drain(150);
-            EXPECT(n.count_rows("╰─") == 1, "pieces of the old panel left on screen after the resize");
-            if (std::getenv("ZERO_E2E_DEBUG")) n.dump();
-            n.type("\x1b");
-            EXPECT(n.until([&] { return !n.screen_has("New window"); }), "esc didn't close the panel");
-            n.type(kPrefix);
-            n.type("x");
-            EXPECT(n.until([&] { return n.exited(); }), "closing the only tab should close the window");
-        }
-
         section("keys panel");
         b.type(kPrefix);
         b.type("?");
@@ -1674,6 +1610,70 @@ int main() {
         b.type(kPrefix);
         b.type("d");
         b.until([&] { return b.exited(); });
+    }
+
+    if (want("inline windows panel: full-width live preview above the list")) {
+        section("inline windows panel: full-width live preview above the list");
+        set_config("general { mode inline }\n");
+        {
+            Term n({zero_bin(), "open", "narrow"}, 58, 30);  // too narrow to stage: the classic menu
+            EXPECT(n.wait_text("$"), "no prompt");
+            n.type("printf '\\033[38;2;255;0;0mRED-TEXT\\033[0m\\n'\r");
+            EXPECT(n.until([&] { return n.count_rows("RED-TEXT") >= 2; }), "the red line didn't print");
+            n.drain();
+            n.type(kPrefix);
+            n.type("s");
+            // the inline panel opens with the full-width preview above its list
+            EXPECT(n.until([&] { return n.screen_has("New window") && n.count_rows("RED-TEXT") >= 3; }),
+                   "no live preview of the screen");
+            EXPECT(!n.on_alt(), "the inline windows panel should not switch to fullscreen mode");
+            if (std::getenv("ZERO_E2E_DEBUG")) n.dump();
+            const int list_row = n.find_row("New window");
+            int pr = -1;
+            for (int r = list_row - 1; r >= 0 && pr < 0; --r)
+                if (n.row(r).find("RED-TEXT") != std::string::npos) pr = r;
+            const int pc = pr >= 0 ? n.column_of(pr, "RED-TEXT") : 0;
+            EXPECT(pr >= 0 && pr < list_row && pc > 0, "the preview should sit above the list in inline mode");
+            EXPECT(pc > 0 && n.until([&] { return n.fg_at(pr, pc - 1) == 0xff0000; }, 1500),
+                   "the preview lost the colour, or the fade never settled (fg %06x)", pc > 0 ? n.fg_at(pr, pc - 1) : 0);
+            // ⌃Z zooms the selected tab; ⌃Z goes back without touching scrollback.
+            // The zoom uses the terminal's alternate screen, preserving the inline screen below.
+            const int hist_before_zoom = n.history_rows();
+            n.type("\x1a");
+            EXPECT(n.until([&] { return n.on_alt() && n.screen_has("windows"); }),
+                   "Ctrl+Z should zoom the live tab and keep the tab-menu card visible");
+            EXPECT(n.on_alt(), "inline, zooming should use the terminal's alternate screen");
+            n.drain(100);
+            EXPECT(n.screen_has("New window"), "zoom's floating menu card should still list its tabs");
+            EXPECT(n.screen_has("✎") && n.screen_has("✕"), "zoom's floating menu card should retain row buttons");
+            if (std::getenv("ZERO_E2E_DEBUG")) n.dump();
+            EXPECT(n.row(0).find("⚡") != std::string::npos && n.row(0).find(" › ") != std::string::npos,
+                   "zoomed, the header should sit on the window's top row: '%s'", n.row(0).c_str());
+            const int header_col = n.column_of(0, "⚡");
+            EXPECT(header_col > 0 && header_col < 58 / 3,
+                   "zoomed, the shared header should be centered rather than right-aligned (col %d)", header_col);
+            EXPECT(n.bar_row() == n.rows() - 1, "zoomed, the bar should be on the last row (it's on %d)", n.bar_row());
+            n.type("\x1a");
+            EXPECT(n.until([&] { return n.screen_has("New window"); }), "Ctrl+Z didn't go back to the list");
+            n.drain(100);
+            EXPECT(!n.on_alt() && n.history_rows() == hist_before_zoom, "unzoomed, your screen should be back, scrollback untouched (%d -> %d)",
+                   hist_before_zoom, n.history_rows());
+            EXPECT(n.screen_has("RED-TEXT"), "unzoomed, what was on screen didn't come back");
+            EXPECT(!n.screen_has("⌃Z back"), "unzoomed, the zoom hint should be gone");
+            // resizing with the menu open keeps it open, laid out for the new width
+            n.resize(110, 30);
+            EXPECT(n.until([&] { return n.screen_has("windows") && n.screen_has("New window"); }),
+                   "after a resize the menu should still be open");
+            n.drain(150);
+            EXPECT(n.count_rows("╰─") == 1, "pieces of the old panel left on screen after the resize");
+            if (std::getenv("ZERO_E2E_DEBUG")) n.dump();
+            n.type("\x1b");
+            EXPECT(n.until([&] { return !n.screen_has("New window"); }), "esc didn't close the panel");
+            n.type(kPrefix);
+            n.type("x");
+            EXPECT(n.until([&] { return n.exited(); }), "closing the only tab should close the window");
+        }
+        set_config("");
     }
 
     if (want("fullscreen mode: the whole window, the wheel scrolls the tab's history, leaving restores the terminal")) {

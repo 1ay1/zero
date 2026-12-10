@@ -278,13 +278,13 @@ struct PanelLayout {
     int list_w = 0, list_rows = 0, list_y = 1;   // list: columns, rows, and first panel row
     int pv_x = 0, pv_y = 0, pv_w = 0, pv_h = 0;  // the screen preview (0 x 0: none)
     bool stacked = false;            // preview and list share a column
-    bool preview_above = false;      // shell picker: live screen above the list
+    bool preview_above = false;      // full-width live screen above the list
 };
-[[nodiscard]] PanelLayout panel_layout(int width, int height, int items, bool zoom = false, bool shell_picker = false);
+[[nodiscard]] PanelLayout panel_layout(int width, int height, int items, bool zoom = false, bool preview_above = false);
 /// Rows the panel wants for this many list items, given the space.
-[[nodiscard]] int panel_height(int items, int program_rows, int width, bool shell_picker = false);
+[[nodiscard]] int panel_height(int items, int program_rows, int width, bool full_preview = false);
 /// How many list rows a panel of `width` x `height` shows.
-[[nodiscard]] int panel_list_rows(int height, int width = 0, int items = 0, bool shell_picker = false);
+[[nodiscard]] int panel_list_rows(int height, int width = 0, int items = 0, bool preview_above = false);
 [[nodiscard]] Canvas panel(const PanelView& v, int width, int height);
 
 /// How a window's tabs lay out as cards in a W x H area: `cols` per row, and

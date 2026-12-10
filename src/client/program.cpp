@@ -610,7 +610,9 @@ int list_rows(const Model& m, int nitems) {
         }
         return std::max(1, ui::stage_card(m.outer.full().cols, m.panel_h, nitems, compact).h - 3);
     }
-    return ui::panel_list_rows(m.panel_h, m.outer.full().cols, nitems, m.pick_buffers);
+    const bool preview_above = m.pick_buffers || m.mode == PanelMode::list;
+    const int visible_items = nitems + ((m.mode == PanelMode::list && !m.pick_buffers) ? 1 : 0);
+    return ui::panel_list_rows(m.panel_h, m.outer.full().cols, visible_items, preview_above);
 }
 
 void clamp_selection(Model& m) {
@@ -705,12 +707,13 @@ void draw_panel(Model& m, Fx& fx) {
     const int pr = m.outer.program_size().rows;
     const int bar = m.outer.bar_row();
     const int below = m.outer.full().rows - 1 - bar, above = bar;
-    int want = ui::panel_height(item_count(m), pr, m.outer.full().cols, m.pick_buffers);
+    const bool preview_above = m.pick_buffers || m.mode == PanelMode::list;
+    int want = ui::panel_height(item_count(m), pr, m.outer.full().cols, preview_above);
     if (m.mode == PanelMode::keys) want = std::min(std::max(want, 30), std::max(8, pr - 1));  // logo 11 + keys 8 + mouse 8 + chrome 3
     if (m.mode == PanelMode::settings) want = std::min(std::max(want, 22), std::max(8, pr - 1));  // the biggest section's cards, and the file
     if (m.mode == PanelMode::themes) want = std::min(std::max(want, 24), std::max(8, pr - 1));
     if (m.zoom && m.mode == PanelMode::list) want = std::max(8, pr - 1);  // zoomed: as big as the screen allows
-    if (m.pick_buffers) want = std::min(std::max(want, 16), std::max(8, pr - 1));  // fill zero-owned rows with live screen above the list
+    if (preview_above) want = std::min(std::max(want, 16), std::max(8, pr - 1));  // fill rows with a live preview above the list
     int top, h;
     if (m.staged || (m.zoom && m.mode == PanelMode::list)) top = 0, h = pr;  // the stage, or zoomed: every row above the bar
     else if (below >= want) top = bar + 1, h = want;
