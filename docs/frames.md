@@ -37,7 +37,7 @@ Two keys, two jobs:
 
 ![Three tabs: tests, a server and a shell. In tab 3, ⌃B b opens on this shell; typing "tes" filters to tests, ↵ shows it here, and ⌃B ] steps through the shells; ⌃V shows one beside it.](../site/demos/shells.gif)
 
-<kbd>⌃B</kbd> <kbd>b</kbd> is the quick way to put a shell in this frame. It lists this window's shells, one row each, and opens with the shell already here selected. Each shell's status, home tab, running process, and folder are labeled in the preview; a distinct terminal title appears when there is one. The selected shell plays live beside the list inline, or fills the fullscreen view behind it. In the inline picker, click the preview or press <kbd>⌃Z</kbd> to lift that same shell behind the floating list; <kbd>⌃Z</kbd> or <kbd>esc</kbd> returns. Type to filter by name, folder or program. Then:
+<kbd>⌃B</kbd> <kbd>b</kbd> is the quick way to put a shell in this frame. It lists this window's shells, one row each, and opens with the shell already here selected. Each row shows status, home tab, running process, folder, and creation age (`new 2h`); a distinct terminal title appears when there is one. Inline, the selected shell's live screen sits above the list; fullscreen, it fills the stage behind it. The inline preview is a temporary overlay: it doesn't scroll or add lines to your terminal's scrollback. There is no shell-preview zoom action. Type to filter by name, folder or program. Then:
 
 ![A tab shows vim. ⌃B b lists the window's shells: tests, in tab 1, and server, hidden. With tests picked: ↵ shows it in this frame instead of vim, ⌃V in a new frame to the right, ⌃S in a new frame below.](diagrams/show-shell.svg)
 

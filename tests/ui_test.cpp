@@ -206,20 +206,22 @@ TEST("settings navigation: narrow section controls stay reachable") {
     }
 }
 
-TEST("shell picker: list and live preview adapt cleanly to panel width") {
+TEST("shell picker: inline live preview stays above a full-width responsive list") {
     using namespace zero::ui;
     const PanelLayout wide = panel_layout(100, 24, 4, false, true);
-    CHECK(!wide.stacked && wide.list_w >= 46 && wide.pv_w >= 32);
+    CHECK(wide.stacked && wide.preview_above && wide.list_w == 98 && wide.pv_w == 96);
+    CHECK(wide.pv_y == 1 && wide.list_y > wide.pv_y + wide.pv_h && wide.list_rows == 4);
 
     const PanelLayout compact = panel_layout(92, 24, 4, false, true);
-    CHECK(!compact.stacked && compact.list_w >= 46 && compact.pv_w >= 28);
+    CHECK(compact.stacked && compact.preview_above && compact.list_w == 90 && compact.pv_w == 88);
 
     const PanelLayout narrow = panel_layout(80, 24, 4, false, true);
-    CHECK(narrow.stacked && narrow.pv_w == 76 && narrow.pv_y > 1);
+    CHECK(narrow.stacked && narrow.preview_above && narrow.pv_w == 76 && narrow.pv_y == 1);
 
     const PanelLayout tight = panel_layout(72, 8, 7, false, true);
     CHECK(tight.pv_w == 0 && tight.list_rows > 0);
+    CHECK(panel_height(4, 24, 80, true) == 23);
 
     // The lower breakpoint belongs to the shell picker, not every panel.
-    CHECK(panel_layout(100, 24, 4).stacked);
+    CHECK(panel_layout(100, 24, 4).stacked && !panel_layout(100, 24, 4).preview_above);
 }

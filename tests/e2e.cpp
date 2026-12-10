@@ -2549,11 +2549,13 @@ int main() {
         EXPECT(p.screen_has("tab 2"), "the shell row doesn't identify its home tab");
         const int shell_row = p.find_row("tab 2");
         const std::string shell_line = shell_row >= 0 ? p.row(shell_row) : "";
-        EXPECT(p.screen_has("shell prompt") &&
+        EXPECT(p.screen_has("shell prompt") && p.screen_has("new ") &&
                    (shell_line.find('/') != std::string::npos || shell_line.find('~') != std::string::npos),
-               "fullscreen shell rows hid the process or working folder");
+               "fullscreen shell rows hid the process, folder or creation age");
         const int home_column = shell_row >= 0 ? p.column_of(shell_row, "tab 2") : 0;
-        EXPECT(home_column > 100, "fullscreen shell panel did not use the full width (home tab at column %d)", home_column);
+        const int created_column = shell_row >= 0 ? p.column_of(shell_row, "new ") : 0;
+        EXPECT(home_column > 80, "fullscreen shell panel misplaced its home-tab column (%d)", home_column);
+        EXPECT(created_column > 100, "fullscreen shell panel didn't use the full width for creation age (column %d)", created_column);
         if (std::getenv("ZERO_E2E_DEBUG")) p.dump();
         EXPECT(!p.screen_has("zoom"), "fullscreen shell picker offered a redundant preview zoom");
         EXPECT(p.until([&] { return p.screen_has("PREVIEW-BETA-22") && !p.screen_has("PREVIEW-ALPHA-21"); }),
@@ -2578,44 +2580,44 @@ int main() {
         set_config("");
     }
 
-    if (want("inline shell picker zoom keeps its floating list")) {
-        section("inline shell picker zoom keeps its floating list");
-        Term p({zero_bin(), "open", "shell-zoom"}, 120, 30);
+    if (want("inline shell picker shows live above the list without changing scrollback")) {
+        section("inline shell picker shows live above the list without changing scrollback");
+        Term p({zero_bin(), "open", "shell-inline"}, 120, 30);
         EXPECT(p.wait_text("$"), "no prompt");
-        p.type("echo SHELL-ZOOM-LIVE\r");
-        EXPECT(p.until([&] { return p.screen_has("SHELL-ZOOM-LIVE"); }), "the shell didn't print its marker");
+        p.type("echo SHELL-LIVE-ABOVE\r");
+        EXPECT(p.until([&] { return p.screen_has("SHELL-LIVE-ABOVE"); }), "the shell didn't print its marker");
+        const int history_before = p.history_rows();
         p.type(kPrefix);
         p.type("b");
         const bool shell_rows_shown = p.until([&] {
             const int row = p.find_row("tab 1");
             const std::string shell_line = row >= 0 ? p.row(row) : "";
-            return p.screen_has("show here") && p.screen_has("zoom") && p.screen_has("shell prompt") &&
+            return p.screen_has("show here") && p.screen_has("shell prompt") && p.screen_has("new ") &&
                    (shell_line.find('/') != std::string::npos || shell_line.find('~') != std::string::npos) &&
                    p.screen_has("here") && p.screen_has("tab 1");
         });
-        EXPECT(shell_rows_shown, "the shell list didn't show its aligned process, folder, status and home tab:\n%s", p.screen_text().c_str());
-        EXPECT(p.until([&] { return p.count_rows("SHELL-ZOOM-LIVE") >= 2; }),
-               "the shell picker didn't show the current shell in its live preview");
+        EXPECT(shell_rows_shown, "the shell row omitted process, folder, status, home tab or creation age:\n%s", p.screen_text().c_str());
+        EXPECT(!p.on_alt(), "the inline shell picker switched to fullscreen mode");
+        const int footer_row = p.find_row("show here");
+        const std::string footer = footer_row >= 0 ? p.row(footer_row) : "";
+        EXPECT(footer.find("zoom") == std::string::npos && footer.find("⌃Z") == std::string::npos,
+               "the inline shell picker still advertises zoom: '%s'", footer.c_str());
+        EXPECT(p.screen_has("SHELL-LIVE-ABOVE"), "the live shell screen isn't visible above the list");
+        EXPECT(p.history_rows() == history_before, "opening the inline shell picker changed terminal scrollback");
         if (std::getenv("ZERO_E2E_DEBUG")) p.dump();
-        p.type("\x1a");  // ⌃Z: lift the live preview behind the floating picker
-        EXPECT(p.until([&] { return p.screen_has("back") && p.screen_has("show here") && p.screen_has("SHELL-ZOOM-LIVE"); }),
-               "zoom didn't keep the shell picker over its live preview");
-        const int header_col = p.column_of(0, "⚡");
-        EXPECT(header_col > 0 && header_col < 50, "shell zoom should use the centered tab-zoom header (col %d)", header_col);
-        p.type("\x1a");
-        EXPECT(p.until([&] { return p.screen_has("zoom") && p.screen_has("show here"); }),
-               "⌃Z didn't return to the inline shell picker");
         p.type("\x1b");
         EXPECT(p.until([&] { return !p.screen_has("show here"); }), "esc didn't close the shell picker");
+        EXPECT(p.history_rows() == history_before && p.screen_has("SHELL-LIVE-ABOVE"),
+               "closing the inline shell picker didn't restore the shell screen and scrollback");
         p.type(kPrefix);
         p.type("d");
         EXPECT(p.until([&] { return p.exited(); }), "detach should end it");
-        run_zero({"close", "shell-zoom"});
+        run_zero({"close", "shell-inline"});
     }
 
-    if (want("inline shell zoom follows live output from another tab")) {
-        section("inline shell zoom follows live output from another tab");
-        Term p({zero_bin(), "open", "shell-live-zoom"}, 100, 30);
+    if (want("inline shell preview above the list follows output from another tab")) {
+        section("inline shell preview above the list follows output from another tab");
+        Term p({zero_bin(), "open", "shell-live-preview"}, 100, 30);
         EXPECT(p.wait_text("$"), "no prompt");
         p.type(kPrefix);
         p.type("c");
@@ -2628,17 +2630,16 @@ int main() {
         p.type(kPrefix);
         p.type("b");
         EXPECT(p.until([&] { return p.screen_has("show shell here"); }), "the shell picker didn't open");
-        p.type("\x1b[A");  // the second tab's shell, before the one already here
-        p.type("\x1a");    // Ctrl+Z: zoom that shell behind the picker
-        EXPECT(p.until([&] { return p.on_alt() && p.screen_has("SHELL-STREAM-8"); }, 5000),
-               "the zoomed shell preview didn't update while its output continued");
-        p.type("\x1a");
+        p.type("\x1b[A");  // select the second tab's shell
+        EXPECT(p.until([&] { return p.screen_has("SHELL-STREAM-8"); }, 5000),
+               "the live preview above the list didn't follow output from the other tab");
+        EXPECT(!p.on_alt(), "the inline shell preview switched to fullscreen mode");
         p.type("\x1b");
         EXPECT(p.until([&] { return !p.screen_has("show shell here"); }), "the shell picker didn't close");
         p.type(kPrefix);
         p.type("d");
         EXPECT(p.until([&] { return p.exited(); }), "detach should end it");
-        run_zero({"close", "shell-live-zoom"});
+        run_zero({"close", "shell-live-preview"});
     }
 
     if (want("fullscreen map keeps its staged preview without redundant zoom")) {
@@ -2656,6 +2657,7 @@ int main() {
         const int menu_right_edge = menu_title_row >= 0 ? p.column_of(menu_title_row, "╮") : 0;
         EXPECT(menu_right_edge == 80, "fullscreen map panel stopped at column %d of 80", menu_right_edge);
         EXPECT(p.screen_has("✎") && p.screen_has("✕"), "fullscreen map hid the selected tab's row buttons");
+        EXPECT(p.screen_has("new "), "fullscreen map hid when its tab was created");
         EXPECT(p.screen_has("c Tab") && p.screen_has("? Keys") && p.screen_has("o Set"),
                "fullscreen map hid the menu action buttons instead of compacting them");
         if (std::getenv("ZERO_E2E_DEBUG")) p.dump();
@@ -2812,9 +2814,10 @@ int main() {
         p.drain(250);
         p.type(kPrefix);
         p.type("b");
-        const bool listed = p.until([&] { return p.screen_has("hidden") && p.screen_has("○"); });
+        const bool listed = p.until([&] { return p.screen_has("show shell here") && p.screen_has("hidden") && p.screen_has("○"); });
         if (!listed) p.dump();
         EXPECT(listed, "the picker doesn't list the hidden shell");
+        EXPECT(p.screen_has("new "), "the hidden shell's creation age is missing:\n%s", p.screen_text().c_str());
         p.drain(300);
         p.type("\x1b[A");  // select the hidden shell above the current one
         const auto last_tick = [&] {
@@ -2824,13 +2827,12 @@ int main() {
                 best = std::max(best, std::atoi(all.c_str() + at + 5));
             return best;
         };
-        p.type("\x1a");  // zoom the hidden shell while it is still running
-        EXPECT(p.until([&] { return p.on_alt() && last_tick() > 0; }, 5000), "the hidden shell's zoom preview stayed blank");
-        const int zoom_tick = last_tick();
-        EXPECT(p.until([&] { return last_tick() > zoom_tick; }, 5000), "the hidden shell's zoom preview stopped updating");
-        p.type("\x1a");
+        EXPECT(p.until([&] { return last_tick() > 0; }, 5000), "the hidden shell's live preview stayed blank");
+        EXPECT(!p.on_alt(), "the inline hidden-shell preview switched to fullscreen mode");
+        const int preview_tick = last_tick();
+        EXPECT(p.until([&] { return last_tick() > preview_tick; }, 5000), "the hidden shell's live preview stopped updating");
         p.type("\r");
-        EXPECT(p.until([&] { return last_tick() > zoom_tick; }), "↵ didn't show the hidden shell");
+        EXPECT(p.until([&] { return last_tick() > preview_tick; }), "↵ didn't show the hidden shell");
         const int was = last_tick();
         EXPECT(p.until([&] { return last_tick() > was; }), "the kept shell's loop didn't run on (%d)", was);
         run_zero({"close", "keeprun"});

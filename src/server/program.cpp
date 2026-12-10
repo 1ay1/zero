@@ -1438,6 +1438,7 @@ proto::BufferInfo buffer_info(const Model& m, const Tab& b, bool preview) {
     i.shown = static_cast<std::uint8_t>(std::min<std::size_t>(b.hosts.size(), 255));
     if (const auto h = m.tabs.find(b.split_of ? b.split_of : b.id); h != m.tabs.end() && shows_buffer(h->second, b.id)) ++i.shown;
     i.active_ms = b.active_ms;
+    i.created_ms = b.created_ms;
     i.running = b.term->commands.in_progress() != nullptr;
     if (preview) i.screen = term::screen_shot(*b.term, 200, 400);
     return i;

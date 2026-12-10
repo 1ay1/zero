@@ -165,6 +165,14 @@ std::string ago(std::int64_t then, std::int64_t now) {
     return std::to_string(s / 86400) + "d";
 }
 
+std::string created_label(std::int64_t created_ms, std::int64_t now_ms) {
+    return "new " + (created_ms > 0 ? ago(created_ms, now_ms) : "?");
+}
+
+std::string compact_created(std::int64_t created_ms, std::int64_t now_ms) {
+    return "new" + (created_ms > 0 ? ago(created_ms, now_ms) : "?");
+}
+
 bool is_shell(std::string_view p) {
     static constexpr std::string_view shells[] = {"bash", "zsh", "fish", "sh", "dash", "nu", "elvish", "xonsh", "ksh", "tcsh"};
     return p.empty() || std::ranges::find(shells, p) != std::end(shells);
@@ -779,16 +787,32 @@ Canvas bar(const BarView& v, int width) {
 //  ╰──────────────────────────────────────────────────────────────────╯
 
 // Width bands. Wide: list | preview, the preview gets every column the list
-// doesn't need. Narrow: the preview goes under the list. Tiny: list only.
-constexpr int kSideBySide = 110;  // inner columns for list | preview (narrower: the preview goes under the list)
-constexpr int kShellSideBySide = 90;  // at 92 terminal columns, retain a useful list and live preview
+// doesn't need. Narrow: the preview stacks; the shell picker always puts live
+// output above its list so zoom is never needed.
+constexpr int kStackedPreviewMin = 6;
+constexpr int kSideBySide = 110;
 constexpr int kListMin = 46, kListMax = 80;
-constexpr int kStackedPreviewMin = 6;  // rows a stacked preview needs to be worth it
 
 PanelLayout panel_layout(int width, int height, int items, bool zoom, bool shell_picker) {
     PanelLayout l;
     const int inner_w = width - 2, body_h = std::max(1, height - 3);  // borders + footer
-    const int side_by_side_at = shell_picker ? kShellSideBySide : kSideBySide;
+    if (shell_picker) {
+        l.list_w = inner_w;
+        l.list_rows = body_h;
+        const int want_list = std::min(std::max(items, 1), std::max(1, body_h / 3));
+        const int list_rows = std::min(want_list, body_h - kStackedPreviewMin - 1);
+        if (list_rows < 1) return l;
+        const int preview_h = body_h - list_rows - 1;
+        l.list_rows = list_rows;
+        l.list_y = 1 + preview_h + 1;
+        l.pv_x = 2;
+        l.pv_y = 1;
+        l.pv_w = width - 4;
+        l.pv_h = preview_h;
+        l.stacked = true;
+        l.preview_above = true;
+        return l;
+    }
     if (zoom) {  // the preview takes the whole body
         l.list_w = 0;
         l.list_rows = 0;
@@ -800,9 +824,8 @@ PanelLayout panel_layout(int width, int height, int items, bool zoom, bool shell
     }
     l.list_w = inner_w;
     l.list_rows = body_h;
-    if (inner_w >= side_by_side_at) {
-        const int list_share = shell_picker ? inner_w * 13 / 20 : inner_w * 11 / 20;
-        l.list_w = std::clamp(list_share, kListMin, kListMax);  // room for what each row shows, and its folder
+    if (inner_w >= kSideBySide) {
+        l.list_w = std::clamp(inner_w * 11 / 20, kListMin, kListMax);
         l.pv_x = 1 + l.list_w + 2;  // after the list, a separator and a gap
         l.pv_y = 1;
         l.pv_w = width - 2 - l.pv_x;
@@ -819,11 +842,11 @@ PanelLayout panel_layout(int width, int height, int items, bool zoom, bool shell
 }
 
 int panel_height(int items, int program_rows, int width, bool shell_picker) {
+    if (shell_picker) return std::max(8, program_rows - 1);
     const int list = items + 1;  // and the "new window" row
     const int inner_w = width - 2;
-    const int side_by_side_at = shell_picker ? kShellSideBySide : kSideBySide;
     int want = list + 3;         // borders and the footer
-    if (inner_w >= side_by_side_at) want = std::max(list, 14) + 3;            // room for a real preview
+    if (inner_w >= kSideBySide) want = std::max(list, 14) + 3;            // room for a real preview
     else want = list + 1 + 10 + 3;                                          // list, separator, preview
     const int cap = std::max(8, program_rows * 65 / 100);
     return std::clamp(want, 8, std::max(1, std::min(cap, program_rows)));
@@ -1761,14 +1784,21 @@ Canvas panel(const PanelView& v, int width, int height) {
             k.push_back(span(std::string(" ") + glyph + " ", ink(gc, rb, true)));
             const bool shell_row = v.pick_buffers && f.kind == Found::Kind::buffer;
             const int data_w = std::max(0, list_w - 4);  // the selection mark and shell glyph
-            int title_w = list_w - 6, process_w = 0, folder_w = 0, status_w = 0, home_w = 0, place_w = 0;
-            if (shell_row && list_w >= 60) {  // the floating list: stable columns like a tab row
-                title_w = std::clamp(list_w / 6, 10, 20);
-                process_w = std::clamp(list_w / 5, 10, 22);
-                status_w = std::clamp(list_w / 7, 10, 16);
-                home_w = std::clamp(list_w / 7, 10, 18);
-                folder_w = std::max(0, data_w - title_w - process_w - status_w - home_w - 4);
-            } else if (shell_row) {  // inline/narrow: give the preview the detail, keep all four row fields terse
+            int title_w = list_w - 6, process_w = 0, folder_w = 0, status_w = 0, home_w = 0, place_w = 0, created_w = 0;
+            if (shell_row && list_w >= 80) {
+                title_w = std::clamp(list_w / 7, 10, 20);
+                process_w = std::clamp(list_w / 6, 10, 22);
+                status_w = std::clamp(list_w / 9, 8, 14);
+                home_w = std::clamp(list_w / 9, 8, 16);
+                created_w = 8;
+                folder_w = std::max(0, data_w - title_w - process_w - status_w - home_w - created_w - 5);
+            } else if (shell_row && list_w >= 60) {
+                title_w = std::clamp(list_w / 7, 10, 16);
+                process_w = std::clamp(list_w / 6, 10, 16);
+                place_w = std::clamp(list_w / 6, 10, 18);
+                created_w = 8;
+                folder_w = std::max(0, data_w - title_w - process_w - place_w - created_w - 4);
+            } else if (shell_row) {  // the narrow row gives the selected shell's details the space
                 const int usable = std::max(0, data_w - 3);
                 title_w = usable / 4;
                 process_w = usable / 4;
@@ -1802,15 +1832,23 @@ Canvas panel(const PanelView& v, int width, int height) {
                 k.push_back(span(" ", ink(c::text, rb)));
                 k.push_back(cell_box(folder_w, rb, {span(fit_path(f.shell.folder, folder_w), ink(c::blue, rb))}));
                 k.push_back(span(" ", ink(c::text, rb)));
-                if (list_w >= 60) {
+                const std::string created = created_label(f.shell.created_ms, v.now_ms);
+                if (list_w >= 80) {
                     std::string status = f.shell.status;
                     if (status.starts_with("shown in ")) status = "in " + status.substr(9);
                     const std::uint32_t sc = f.shell.status == "here" ? c::green : c::overlay0;
                     k.push_back(cell_box(status_w, rb, {span(fit(status, status_w), ink(sc, rb))}));
                     k.push_back(span(" ", ink(c::text, rb)));
                     k.push_back(cell_box(home_w, rb, {span(fit(f.shell.home, home_w), ink(c::overlay0, rb))}));
-                } else {
+                    k.push_back(span(" ", ink(c::text, rb)));
+                    k.push_back(cell_box(created_w, rb, {span(fit(created, created_w), ink(c::overlay0, rb))}));
+                } else if (list_w >= 60) {
                     const std::string place = f.shell.home.empty() ? f.shell.status : f.shell.status + " · " + f.shell.home;
+                    k.push_back(cell_box(place_w, rb, {span(fit(place, place_w), ink(c::overlay0, rb))}));
+                    k.push_back(span(" ", ink(c::text, rb)));
+                    k.push_back(cell_box(created_w, rb, {span(fit(created, created_w), ink(c::overlay0, rb))}));
+                } else {
+                    const std::string place = created + " · " + (f.shell.home.empty() ? f.shell.status : f.shell.home);
                     k.push_back(cell_box(place_w, rb, {span(fit(place, place_w), ink(c::overlay0, rb))}));
                 }
             } else {
@@ -1821,10 +1859,19 @@ Canvas panel(const PanelView& v, int width, int height) {
             lrows.push_back(cell_box(list_w, rb, std::move(k), t));
         }
         Element list_col = vstack().width(m::Dimension::fixed(list_w)).bg(col(c::base))(std::move(lrows));
-        if (L.stacked) body = vstack().grow(1).bg(col(c::base))(std::move(list_col), spacer(c::base));
-        else body = hstack().grow(1).bg(col(c::base))(std::move(list_col), spacer(c::base));
+        if (L.preview_above) {
+            std::vector<Element> top_rows;
+            for (int y = 1; y < L.list_y; ++y) top_rows.push_back(cell_box(list_w, c::base, {span(" ", ink(c::base, c::base))}));
+            Element top = vstack().width(m::Dimension::fixed(list_w)).bg(col(c::base))(std::move(top_rows));
+            body = vstack().grow(1).bg(col(c::base))(std::move(top), std::move(list_col), spacer(c::base));
+        } else if (L.stacked) {
+            body = vstack().grow(1).bg(col(c::base))(std::move(list_col), spacer(c::base));
+        } else {
+            body = hstack().grow(1).bg(col(c::base))(std::move(list_col), spacer(c::base));
+        }
     } else {
         const int name_w = std::clamp(list_w / 5, list_w < 50 ? 6 : 8, 18), act_w = std::clamp(list_w / 4, 8, 26), age_w = 5;
+        const int created_w = list_w >= 60 ? 8 : 0, created_gap = created_w ? 1 : 0;
 
         std::vector<Element> lrows;
         for (int r = 0; r < L.list_rows; ++r) {
@@ -2001,9 +2048,13 @@ Canvas panel(const PanelView& v, int width, int height) {
                 k.push_back(cell_box(name_w + 1, rb, {span(fit(b.label, name_w), ink(c::subtext1, rb))}));
                 const std::string kind = b.running ? "● hidden shell, running" : "hidden shell";
                 k.push_back(cell_box(act_w + 1, rb, {span(fit(kind, act_w), ink(c::yellow, rb))}));
-                const int cwd_w = std::max(0, list_w - (7 + 3 + name_w + 1 + act_w + 1) - 2 - 5 - 1 - 7);
+                const int cwd_w = std::max(0, list_w - (7 + 3 + name_w + 1 + act_w + 1) - 2 - 5 - 1 - created_w - created_gap - 7);
                 if (cwd_w >= 8) k.push_back(cell_box(cwd_w + 2, rb, {span(fit_path(pretty_cwd(b.cwd), cwd_w), ink(c::blue, rb))}));
-                k.push_back(cell_box(5, rb, {spacer(rb), span(ago(b.active_ms, v.now_ms), ink(c::overlay0, rb))}));
+                k.push_back(cell_box(5, rb, {spacer(rb), span(created_w ? ago(b.active_ms, v.now_ms) : compact_created(b.created_ms, v.now_ms), ink(c::overlay0, rb))}));
+                if (created_w) {
+                    k.push_back(span(" ", ink(c::text, rb)));
+                    k.push_back(cell_box(created_w, rb, {span(created_label(b.created_ms, v.now_ms), ink(c::overlay0, rb))}));
+                }
                 k.push_back(spacer(rb));
                 row_end(b.id);
                 lrows.push_back(cell_box(list_w, rb, std::move(k), t));
@@ -2061,12 +2112,12 @@ Canvas panel(const PanelView& v, int width, int height) {
                 const bool cur = this_window && tab->id == v.current_tab;
                 // when it's tight, the folder matters more than the status -- but a
                 // folder cut to a few letters says nothing: then the status takes it
-                bool show_act = list_w - (7 + 3 + name_w + 1 + act_w + 1) - 2 - age_w - 1 - tools_w >= 12;
-                int cwd_w = std::max(0, list_w - (7 + 3 + name_w + 1 + (show_act ? act_w + 1 : 0)) - 2 - age_w - 1 - tools_w);
+                bool show_act = list_w - (7 + 3 + name_w + 1 + act_w + 1) - 2 - age_w - 1 - created_w - created_gap - tools_w >= 12;
+                int cwd_w = std::max(0, list_w - (7 + 3 + name_w + 1 + (show_act ? act_w + 1 : 0)) - 2 - age_w - 1 - created_w - created_gap - tools_w);
                 int my_act_w = act_w;
                 if (cwd_w < 8) {
                     show_act = true;
-                    my_act_w = std::max(4, list_w - (7 + 3 + name_w + 1) - 1 - age_w - 1 - tools_w);
+                    my_act_w = std::max(4, list_w - (7 + 3 + name_w + 1) - 1 - age_w - 1 - created_w - created_gap - tools_w);
                     cwd_w = -2;
                 }
                 // a running command: how long so far; otherwise when it last spoke
@@ -2082,7 +2133,11 @@ Canvas panel(const PanelView& v, int width, int height) {
                                           span(fit(st.text, my_act_w - text_width(st.glyph) - 1), ink(st.fg == c::overlay1 ? c::overlay1 : c::subtext1, rb))}));
                 }
                 if (cwd_w >= 0) k.push_back(cell_box(cwd_w + 2, rb, {span(fit_path(pretty_cwd(tab->cwd), cwd_w), ink(c::blue, rb))}));
-                k.push_back(cell_box(age_w, rb, {spacer(rb), span(age, ink(timing ? c::yellow : c::overlay0, rb))}));
+                k.push_back(cell_box(age_w, rb, {spacer(rb), span(created_w ? age : compact_created(tab->created_ms, v.now_ms), ink(timing ? c::yellow : c::overlay0, rb))}));
+                if (created_w) {
+                    k.push_back(span(" ", ink(c::text, rb)));
+                    k.push_back(cell_box(created_w, rb, {span(created_label(tab->created_ms, v.now_ms), ink(c::overlay0, rb))}));
+                }
                 k.push_back(spacer(rb));
             }
             if (v.pick_buffers) {  // ⌃B b: no ✎ ✕ here -- "here" on the shell this frame shows
@@ -2136,8 +2191,6 @@ Canvas panel(const PanelView& v, int width, int height) {
         const bool mine = sel_it && sel_it->window >= 0 && ws.list[static_cast<std::size_t>(sel_it->window)].id == v.current_window;
         std::vector<KeyHint> hints;
         if (v.mode == PanelMode::keys) hints = {{"esc", "back"}};
-        else if (search && v.pick_buffers && v.zoom) hints = {{"↑↓", "pick"}, {"↵", "show here"}, {"⌃Z", "back"}, {"esc", "back"}};
-        else if (search && v.pick_buffers && !v.stage) hints = {{"↑↓", "pick"}, {"↵", "show here"}, {"⌃Z", "zoom"}, {"⌃V", "beside"}, {"⌃S", "below"}, {"esc", "close"}};
         else if (search && v.pick_buffers) hints = {{"↑↓", "pick"}, {"↵", "show here"}, {"⌃V", "beside"}, {"⌃S", "below"}, {"esc", "close"}};
         else if (search) hints = {{"↑↓", "pick"}, {"↵", "go"}, {"esc", "back"}};
         else if (v.mode == PanelMode::settings) hints = {{"↑↓", "setting"}, {"←→", "change"}, {"⇥", "section"}, {"⌫", "default"}, {"esc", "back"}};
@@ -2274,9 +2327,10 @@ Canvas panel(const PanelView& v, int width, int height) {
         }
         if (L.pv_w > 0) {
             // the separator, then the live screen of what's selected
-            if (L.stacked)
-                for (int x = 1; x < W - 1; ++x) cv.text(x, L.pv_y - 1, "─", Style{c::surface0, c::base});
-            else if (!zoom)
+            if (L.stacked) {
+                const int separator = L.preview_above ? L.pv_y + L.pv_h : L.pv_y - 1;
+                for (int x = 1; x < W - 1; ++x) cv.text(x, separator, "─", Style{c::surface0, c::base});
+            } else if (!zoom)
                 for (int y = 1; y < H - 2; ++y) cv.text(1 + list_w, y, "│", Style{c::surface0, c::base});
             if (search && show == -2 && picked && picked->kind == Found::Kind::buffer) {
                 paint_shell_preview(cv, L, ws, *picked, v.here, v.here_shell);

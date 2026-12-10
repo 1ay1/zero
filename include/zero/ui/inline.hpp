@@ -203,6 +203,7 @@ enum class PanelMode : std::uint8_t { list, input_new, input_rename, confirm_clo
 /// Explicit context for a shell row; callers should not have to infer fields from a separator-packed string.
 struct ShellDetails {
     std::string status, home, title, process, folder;
+    std::int64_t created_ms = 0;
 };
 
 /// One search result: a window, a tab, an action or a setting -- with what
@@ -211,7 +212,7 @@ struct Found {
     enum class Kind : std::uint8_t { window, tab, action, setting, machine, buffer } kind = Kind::action;
     std::string title, detail;
     std::string about;                // longer, for the preview side (settings: what it does)
-    ShellDetails shell;               // buffer rows: status, home tab, process, title, folder
+    ShellDetails shell;               // shell rows: status, home, process, title, folder and creation time
     std::string glyph;                // overrides the kind's glyph (shells: ● running, ○ hidden)
     std::vector<std::uint16_t> hits;  // byte offsets in `title` that matched
     Target target;                    // what it does
@@ -272,12 +273,12 @@ struct PanelView {
     std::uint32_t here_shell = 0;              // the shell in the focused frame (its row says "here")
 };
 /// Where things go in a panel of `width` x `height`, at any width: wide,
-/// the list on the left and a live preview of the screen beside it; narrow,
-/// the preview under the list; too small, the list alone.
+/// the list on the left and a live preview beside it; narrow, the preview stacks with the list.
 struct PanelLayout {
-    int list_w = 0, list_rows = 0;   // list: columns, rows (from row 1)
+    int list_w = 0, list_rows = 0, list_y = 1;   // list: columns, rows, and first panel row
     int pv_x = 0, pv_y = 0, pv_w = 0, pv_h = 0;  // the screen preview (0 x 0: none)
-    bool stacked = false;            // preview under the list
+    bool stacked = false;            // preview and list share a column
+    bool preview_above = false;      // shell picker: live screen above the list
 };
 [[nodiscard]] PanelLayout panel_layout(int width, int height, int items, bool zoom = false, bool shell_picker = false);
 /// Rows the panel wants for this many list items, given the space.

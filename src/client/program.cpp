@@ -685,8 +685,7 @@ float shine_now(Model& m, Fx& fx) {
 }
 
 void draw_panel(Model& m, Fx& fx) {
-    const bool shell_zoom = m.pick_buffers && m.mode == PanelMode::search;
-    if (m.staged && m.zoom && !shell_zoom) {  // fullscreen tabs need no separate zoom; the shell picker uses stage as its zoom
+    if (m.staged && m.zoom) {  // the staged preview is already full size
         m.zoom = false;
         m.zoom_win = m.zoom_parent = -1;
     }
@@ -711,7 +710,7 @@ void draw_panel(Model& m, Fx& fx) {
     if (m.mode == PanelMode::settings) want = std::min(std::max(want, 22), std::max(8, pr - 1));  // the biggest section's cards, and the file
     if (m.mode == PanelMode::themes) want = std::min(std::max(want, 24), std::max(8, pr - 1));
     if (m.zoom && m.mode == PanelMode::list) want = std::max(8, pr - 1);  // zoomed: as big as the screen allows
-    if (m.pick_buffers) want = std::min(std::max(want, 16), std::max(8, pr - 1));  // ⌃B b: room for the picked shell, live
+    if (m.pick_buffers) want = std::min(std::max(want, 16), std::max(8, pr - 1));  // fill zero-owned rows with live screen above the list
     int top, h;
     if (m.staged || (m.zoom && m.mode == PanelMode::list)) top = 0, h = pr;  // the stage, or zoomed: every row above the bar
     else if (below >= want) top = bar + 1, h = want;
@@ -860,7 +859,7 @@ void open_panel(Model& m, Fx& fx, PanelMode mode) {
         // Room for it: fullscreen, the stage -- the selected tab across the
         // window, the list floating over it, the bar on the last row. Inline,
         // the menu drops below the bar and leaves the screen where it is;
-        // ⌃Z can promote its selected preview to full size.
+        // ⌃Z can promote a normal tab/window preview to full size. The shell picker instead keeps its live screen above the list inline.
         m.staged = stage_ok(m);
         if (m.staged) {
             fx.out += m.outer.adopt();  // the rows from before zero: up into your scrollback, kept
@@ -1019,8 +1018,7 @@ int window_row(const Model& m, int w) {
 /// its screen, full size. A window of several tabs: every one of them, as
 /// big cards the arrow keys walk.
 void set_zoom(Model& m, bool on, Fx& fx) {
-    const bool shell_picker = m.pick_buffers && m.mode == PanelMode::search;
-    if (on && m.mode != PanelMode::list && !shell_picker) return;
+    if (on && m.mode != PanelMode::list) return;
     if (on && m.staged) {
         m.zoom = false;
         m.zoom_win = m.zoom_parent = -1;
@@ -1031,9 +1029,7 @@ void set_zoom(Model& m, bool on, Fx& fx) {
     m.hover = {};
     if (!on && m.zoom_win >= 0) m.selected = window_row(m, m.zoom_win);  // back on the list: on the window you were looking at
     m.zoom_win = m.zoom_parent = -1;
-    if (shell_picker) {
-        m.staged = on || stage_ok(m);  // promote the shell preview and floating picker together
-    } else if (on) {
+    if (on) {
         const auto its = items(m);
         const int n = static_cast<int>(its.size());
         const bool on_window = m.selected >= 0 && m.selected < n && its[static_cast<std::size_t>(m.selected)].is_window() &&
@@ -1468,8 +1464,8 @@ void activate(Model& m, ui::Target t, Fx& fx) {
             if (t.index < 0) {  // the stage with nothing selected on it: a click there is done
                 close_panel(m, fx);
             } else if (m.pick_buffers && m.mode == PanelMode::search) {
-                if (m.zoom) set_zoom(m, false, fx);  // back to the inline shell picker
-                else if (!m.staged) set_zoom(m, true, fx);  // lift its live shell behind the floating list
+                m.selected = t.index;
+                draw(m, fx);  // clicking the live screen selects it; the preview is always visible
             } else if (m.staged) {
                 open_item(m, t.index, fx);  // already at full size: activate the staged selection
             } else if (!m.zoom) {
@@ -1528,7 +1524,7 @@ void refresh_found(Model& m) {
             std::string label, home_label, cwd, program, title;
             std::uint8_t shown;
             bool running;
-            std::int64_t active_ms;
+            std::int64_t active_ms, created_ms;
         };
         std::vector<B> bs;
         const proto::WindowInfo* w = my_window(m);
@@ -1536,7 +1532,7 @@ void refresh_found(Model& m) {
             for (int k = 0; k < static_cast<int>(w->tabs.size()); ++k) {
                 const auto& t = w->tabs[static_cast<std::size_t>(k)];
                 if (t.panes <= 1 && (t.focus_shell == 0 || t.focus_shell == t.id))  // (the tab's entry is its one shell)
-                    bs.push_back({t.id, k, t.label, t.label, t.cwd, t.program, t.title, std::max<std::uint8_t>(1, t.focus_views), t.running, t.active_ms});
+                    bs.push_back({t.id, k, t.label, t.label, t.cwd, t.program, t.title, std::max<std::uint8_t>(1, t.focus_views), t.running, t.active_ms, t.created_ms});
             }
             for (const auto& b : w->buffers) {
                 int tab = -1;
@@ -1546,7 +1542,7 @@ void refresh_found(Model& m) {
                         tab = k;
                         home_label = w->tabs[static_cast<std::size_t>(k)].label;
                     }
-                bs.push_back({b.id, tab, b.label, std::move(home_label), b.cwd, b.program, b.title, b.shown, b.running, b.active_ms});
+                bs.push_back({b.id, tab, b.label, std::move(home_label), b.cwd, b.program, b.title, b.shown, b.running, b.active_ms, b.created_ms});
             }
         }
         const proto::TabInfo* here = current_tab(m);
@@ -1573,6 +1569,7 @@ void refresh_found(Model& m) {
             if (!b.title.empty() && b.title != b.label && b.title != b.program) f.shell.title = b.title;
             f.shell.process = b.running ? (b.program.empty() ? "running" : b.program) : "shell prompt";
             f.shell.folder = b.cwd.empty() ? "unknown" : home_short(b.cwd);
+            f.shell.created_ms = b.created_ms;
             std::string d;
             const auto add = [&](std::string s) {
                 if (s.empty()) return;
@@ -1842,11 +1839,6 @@ void panel_key(Model& m, const Key& k, Fx& fx) {
     if (m.mode == PanelMode::search) {
         m.hover = {};
         const int nf = static_cast<int>(m.found.size());
-        if (m.pick_buffers && m.zoom && esc) return set_zoom(m, false, fx);
-        if (m.pick_buffers && k.ctrl && k.cp == U'z') {
-            if (m.zoom) return set_zoom(m, false, fx);
-            if (!m.staged) return set_zoom(m, true, fx);
-        }
         if (esc || (k.special == Special::backspace && m.input.empty())) return end_search(m, fx);
         if (k.special == Special::enter) return run_found(m, m.selected, fx);
         if (m.pick_buffers) {  // beside this frame: ⌃V right, ⌃S below (| and -, before you type)
@@ -4573,6 +4565,7 @@ Cmd Client::update(Model& m, FromServer f) {
                             buffer->program = c.program;
                             buffer->title = c.title;
                             buffer->active_ms = c.active_ms;
+                            buffer->created_ms = c.created_ms;
                             buffer->running = c.running;
                             if (tab == w.tabs.end()) buffer->screen = std::move(c.screen);  // hidden shells have no TabInfo row to carry their live screen
                         }

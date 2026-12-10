@@ -188,6 +188,7 @@ struct BufferInfo {
     std::int64_t active_ms = 0;  // last output
     bool running = false;        // a command is running (OSC 133)
     ScreenShot screen;           // with the window list's previews (Watch)
+    std::int64_t created_ms = 0; // when this shell was started
 };
 
 struct WindowInfo {
