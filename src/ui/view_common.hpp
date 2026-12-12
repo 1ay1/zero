@@ -1,0 +1,404 @@
+// zero's views, laid out with maya: the inline tab bar and the drop-down
+// panel. maya does the layout (flexbox rows and columns, rounded card,
+// chips) and records where every clickable box landed (`| hit(id)`); the
+// result is rasterized into a ui::Canvas -- cells plus a hit map -- which
+// zero places at whatever terminal row the bar currently sits on.
+//
+// In the theme you pick (◆ Settings → Theme); Catppuccin Mocha by default.
+//
+// What the view files share (private to src/ui): the palette, the accent,
+// the small text and element helpers, and the few painters one file draws
+// with and another defines. The views are split by what they draw --
+// bar.cpp, panel.cpp (the menu and its live preview), panel_pages.cpp
+// (keys, themes, settings), stage.cpp (stage, zoom, a window's tabs,
+// history) -- so a change to one rebuilds a quarter of them.
+
+#pragma once
+
+#include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+#include <unordered_map>
+#include <unordered_set>
+
+#include <maya/maya.hpp>
+#include <maya/render/renderer.hpp>
+
+#include "zero/client/keys.hpp"
+#include "zero/core/frame_key.hpp"
+#include "zero/core/paths.hpp"
+#include "zero/ui/inline.hpp"
+#include "zero/ui/theme.hpp"
+
+namespace zero::ui {
+
+// (A named namespace, not an anonymous one: the views share it across files.
+// Each view file says `using namespace detail;`, which is what an anonymous
+// namespace did implicitly -- lookup is unchanged.)
+namespace detail {
+
+namespace m = ::maya;
+using m::Element;
+using m::dsl::hstack;
+using m::dsl::vstack;
+
+// ── palette ───────────────────────────────────────────────────────────────
+// The live theme's colours (theme.hpp), by Catppuccin's names: each is a
+// reference into the palette in use, so a theme change -- or a frame of the
+// cross-fade between two -- is what the next draw paints with.
+namespace c {
+inline const std::uint32_t &crust = pal().crust, &mantle = pal().mantle, &base = pal().base, &surface0 = pal().surface0,
+                    &surface1 = pal().surface1, &surface2 = pal().surface2, &overlay0 = pal().overlay0,
+                    &overlay1 = pal().overlay1, &subtext0 = pal().subtext0, &subtext1 = pal().subtext1, &text = pal().text,
+                    &mauve = pal().mauve, &lavender = pal().lavender, &blue = pal().blue, &sapphire = pal().sapphire,
+                    &teal = pal().teal, &green = pal().green, &yellow = pal().yellow, &peach = pal().peach,
+                    &red = pal().red, &pink = pal().pink;
+}  // namespace c
+
+// The accent (a setting): set at the top of bar() / panel().
+inline thread_local std::uint32_t acc = c::mauve, acc2 = c::pink;
+
+inline m::Color col(std::uint32_t rgb) {
+    return m::Color::rgb(static_cast<std::uint8_t>(rgb >> 16), static_cast<std::uint8_t>(rgb >> 8),
+                         static_cast<std::uint8_t>(rgb));
+}
+
+inline m::Style ink(std::uint32_t fg, std::uint32_t bg, bool bold = false) {
+    return m::Style{}.with_fg(col(fg)).with_bg(col(bg)).with_bold(bold);
+}
+
+inline m::HitId hid(Target t) {
+    return t.hit == Hit::none ? 0 : m::hit_id(static_cast<std::uint32_t>(t.hit), static_cast<std::uint32_t>(t.index));
+}
+
+inline Target target_of(m::HitId id) {
+    return {static_cast<Hit>(m::hit_kind(id)), static_cast<int>(static_cast<std::int32_t>(m::hit_index(id)))};
+}
+
+/// One run of text in one style, optionally a click target.
+inline Element span(std::string s, m::Style st, Target t = {}) {
+    Element e = m::dsl::text(std::move(s), st, m::TextWrap::NoWrap).build();
+    if (t.hit == Hit::none) return e;
+    return (std::move(e) | m::dsl::hit(hid(t))).build();
+}
+
+/// A box of exactly `w` columns holding `kids`, on `bg`.
+inline Element cell_box(int w, std::uint32_t bg, std::vector<Element> kids, Target t = {}) {
+    Element e = hstack().width(m::Dimension::fixed(std::max(w, 0))).bg(col(bg))(std::move(kids));
+    if (t.hit == Hit::none) return e;
+    return (std::move(e) | m::dsl::hit(hid(t))).build();
+}
+
+inline Element spacer(std::uint32_t bg) { return hstack().grow(1).bg(col(bg))(); }
+
+inline std::uint32_t rgb_of(const std::optional<m::Color>& c, std::uint32_t dflt) {
+    if (!c) return dflt;
+    const auto lit = m::theme::native.resolve(*c).to_rgb();
+    return (static_cast<std::uint32_t>(lit.r()) << 16) | (static_cast<std::uint32_t>(lit.g()) << 8) | lit.b();
+}
+
+/// Lay `root` out at w x h and rasterize it, with maya's hit regions as
+/// the canvas's hit map.
+inline Canvas raster(const Element& root, int w, int h, std::uint32_t fg0, std::uint32_t bg0) {
+    Canvas cv(w, h, Style{fg0, bg0});
+    if (w <= 0 || h <= 0) return cv;
+    m::StylePool pool;
+    m::Canvas mc{w, h, &pool};
+    std::vector<m::layout::LayoutNode> nodes;
+    m::render_tree(root, mc, pool, m::theme::native, nodes, false);
+    for (int y = 0; y < h; ++y) {
+        for (int x = 0; x < w; ++x) {
+            const m::Cell cell = mc.get(x, y);
+            if (cell.width == 2) continue;  // right half of a wide glyph
+            const m::Style& st = pool.get(cell.style_id);
+            Style s{rgb_of(st.fg, fg0), rgb_of(st.bg, bg0), st.bold, st.dim, st.italic, st.underline};
+            if (st.inverse) std::swap(s.fg, s.bg);
+            const char32_t cp = cell.character == U'\0' ? U' ' : cell.character;
+            cv.put(x, y, cp, cell.width == 1 ? 2 : 1, s);
+        }
+    }
+    for (const auto& r : m::detail::hit_regions()) cv.hit_rect(r.x, r.y, r.w, r.h, target_of(r.id));
+    return cv;
+}
+
+// ── text helpers ──────────────────────────────────────────────────────────
+
+/// Cut `s` to `w` cells with an ellipsis.
+inline std::string fit(std::string_view s, int w) {
+    if (w <= 0) return {};
+    if (text_width(s) <= w) return std::string(s);
+    std::string out;
+    int used = 0;
+    for (std::size_t i = 0; i < s.size();) {
+        std::size_t n = 1;
+        const auto b = static_cast<unsigned char>(s[i]);
+        if (b >= 0xF0) n = 4;
+        else if (b >= 0xE0) n = 3;
+        else if (b >= 0xC0) n = 2;
+        n = std::min(n, s.size() - i);
+        const int cw = text_width(s.substr(i, n));
+        if (used + cw > w - 1) break;
+        out.append(s.substr(i, n));
+        used += cw;
+        i += n;
+    }
+    return out + "…";
+}
+
+inline std::string rule(int w) {
+    std::string r;
+    for (int i = 0; i < w; ++i) r += "─";
+    return r;
+}
+
+inline std::string pad(std::string s, int w) {
+    const int tw = text_width(s);
+    if (tw < w) s.append(static_cast<std::size_t>(w - tw), ' ');
+    return s;
+}
+
+inline std::string pretty_cwd(std::string cwd) {
+    if (cwd.starts_with("file://")) {
+        const auto slash = cwd.find('/', 7);
+        cwd = slash == cwd.npos ? std::string{} : cwd.substr(slash);
+    }
+    if (const char* home = std::getenv("HOME"); home && *home && cwd.starts_with(home))
+        cwd = "~" + cwd.substr(std::string_view(home).size());
+    return cwd;
+}
+
+inline std::string ago(std::int64_t then, std::int64_t now) {
+    if (then <= 0 || now <= then) return "now";
+    const auto s = (now - then) / 1000;
+    if (s < 10) return "now";
+    if (s < 60) return std::to_string(s) + "s";
+    if (s < 3600) return std::to_string(s / 60) + "m";
+    if (s < 86400) return std::to_string(s / 3600) + "h";
+    return std::to_string(s / 86400) + "d";
+}
+
+inline std::string created_label(std::int64_t created_ms, std::int64_t now_ms) {
+    return "new " + (created_ms > 0 ? ago(created_ms, now_ms) : "?");
+}
+
+inline std::string compact_created(std::int64_t created_ms, std::int64_t now_ms) {
+    return "new" + (created_ms > 0 ? ago(created_ms, now_ms) : "?");
+}
+
+inline bool is_shell(std::string_view p) {
+    static constexpr std::string_view shells[] = {"bash", "zsh", "fish", "sh", "dash", "nu", "elvish", "xonsh", "ksh", "tcsh"};
+    return p.empty() || std::ranges::find(shells, p) != std::end(shells);
+}
+
+/// "4s", "2m10s", "1h05": how long a command ran.
+inline std::string took(std::int64_t ms) {
+    const auto s = std::max<std::int64_t>(0, ms / 1000);
+    if (s < 60) return std::to_string(s) + "s";
+    if (s < 3600) return std::to_string(s / 60) + "m" + (s % 60 ? std::to_string(s % 60) + "s" : "");
+    const auto m = s / 60 % 60;
+    return std::to_string(s / 3600) + "h" + (m < 10 ? "0" : "") + std::to_string(m);
+}
+
+/// A tab's state in a glyph, a few words and a colour: what runs, or the
+/// last command and how it went.  ◌ cargo build · ✓ make · ✗ pytest
+struct Status {
+    std::string glyph, text;
+    std::uint32_t fg;
+};
+inline Status status_of(const proto::TabInfo& t) {
+    if (t.bell) return {"!", "bell", c::yellow};
+    if (t.alt_screen) return {"▣", t.program.empty() ? "full screen" : t.program, c::peach};
+    if (!t.command.empty()) {
+        if (t.running) return {"◌", t.command, c::yellow};
+        if (t.exit == 0) return {"✓", t.command, c::green};
+        if (t.exit > 0) return {"✗", t.command, c::red};
+    }
+    if (t.done == 2) return {"✗", "failed", c::red};
+    if (t.done == 1) return {"✓", "done", c::green};
+    if (!is_shell(t.program)) return {"◌", t.program, c::yellow};
+    return {"›", t.running ? "running" : "shell", c::overlay1};
+}
+
+enum class PillAlign { left, center, right };
+struct PillSegment { std::string text; Style style; int drop = -1; bool accent = false; };
+
+inline void tab_pill(Canvas& cv, int x0, int y, int width, const proto::WindowInfo& window, const proto::TabInfo& tab,
+              std::int64_t now_ms, int position = 0, int total = 0, std::string_view hint = {},
+              PillAlign align = PillAlign::left) {
+    if (width <= 0 || y < 0 || y >= cv.height()) return;
+    std::string count;
+    if (total > 1 && position > 0) count = " " + std::to_string(position) + "/" + std::to_string(total);
+    std::vector<PillSegment> parts{
+        {" ⚡" + count + " ", Style{c::crust, acc, true}, -1, true},
+        {" " + fit(window.name, 18) + " › ", Style{c::subtext0, c::surface0}},
+        {fit(tab.label, 24) + " ", Style{c::text, c::surface0, true}},
+    };
+    if (!tab.title.empty() && tab.title != tab.label)
+        parts.push_back({" " + fit(tab.title, 24) + " ", Style{c::subtext1, c::surface0}, 3});
+    const Status status = status_of(tab);
+    if (status.glyph != "›") {
+        std::string text = " " + status.glyph + " " + fit(status.text, 20);
+        if (tab.running && tab.started_ms > 0 && now_ms > tab.started_ms) text += " " + took(now_ms - tab.started_ms);
+        parts.push_back({text + " ", Style{status.fg, c::mantle}, 2});
+    }
+    if (now_ms - tab.active_ms < 2000) parts.push_back({" ● live ", Style{c::green, c::mantle}, 1});
+    parts.push_back({std::to_string(tab.size.cols) + "×" + std::to_string(tab.size.rows) + " ", Style{c::overlay0, c::mantle}, 0});
+    if (!hint.empty()) parts.push_back({" " + std::string(hint) + " ", Style{c::text, c::surface1}, 4});
+
+    const int room = std::max(0, width - 2);
+    const auto used = [&] {
+        int n = 0;
+        for (const auto& p : parts) n += text_width(p.text);
+        return n;
+    };
+    while (used() > room) {
+        int remove = -1;
+        for (int rank = 4; rank >= 0 && remove < 0; --rank)
+            for (std::size_t i = parts.size(); i-- > 0;)
+                if (parts[i].drop == rank) { remove = static_cast<int>(i); break; }
+        if (remove < 0) break;
+        parts.erase(parts.begin() + remove);
+    }
+    if (used() > room) {
+        const int brand = text_width(parts.front().text);
+        const int identity = std::max(0, room - brand);
+        if (identity < 5) {
+            parts.resize(1);
+            parts.front().text = fit(parts.front().text, room);
+        } else {
+            const int name_w = std::min(18, (identity - 5) / 2);
+            const int label_w = std::max(0, identity - name_w - 5);
+            parts[1].text = " " + fit(window.name, name_w) + " › ";
+            parts[2].text = fit(tab.label, label_w) + " ";
+            parts.front().text = fit(parts.front().text, room - text_width(parts[1].text) - text_width(parts[2].text));
+        }
+    }
+    const int width_used = std::min(used(), room);
+    int x = align == PillAlign::left ? x0 + 1
+          : align == PillAlign::right ? x0 + width - width_used - 1
+                                      : x0 + (width - width_used) / 2;
+    const int start = x;
+    for (const auto& p : parts) {
+        const int before = x;
+        x = cv.text(x, y, p.text, p.style, {}, x0 + width - 1);
+        if (p.accent && x > before) cv.tint_bg(before, y, x - before, acc, acc2);
+    }
+    if (y + 1 < cv.height()) cv.shade(start + 1, y + 1, std::min(width_used, x0 + width - start - 1), 1, c::crust, 0.4f);
+}
+
+inline std::string prefix_label(char prefix) { return std::string("⌃") + static_cast<char>(prefix - 32); }
+
+inline std::string folder_label(const proto::TabInfo& tab) {
+    if (tab.cwd.empty()) return tab.label;
+    if (paths::is_home(tab.cwd)) return "~";
+    const std::string_view path = paths::trim_seps(tab.cwd);
+    const auto sep = paths::last_sep(path);
+    const std::string_view leaf = sep == std::string::npos ? std::string_view(path) : std::string_view(path).substr(sep + 1);
+    return leaf.empty() ? tab.label : std::string(leaf);
+}
+
+inline std::vector<std::string> tab_pill_labels(const proto::WindowInfo* window, std::string_view mode) {
+    if (!window) return {};
+    const auto& tabs = window->tabs;
+    std::vector<std::string> labels(tabs.size());
+    std::vector<bool> folder(tabs.size(), false);
+    const auto use_folder = [&](std::size_t i) {
+        folder[i] = !tabs[i].cwd.empty();
+        labels[i] = folder_label(tabs[i]);
+    };
+    for (std::size_t i = 0; i < tabs.size(); ++i) {
+        const auto& tab = tabs[i];
+        if (!tab.name.empty()) labels[i] = tab.name;
+        else if (mode == "folder") use_folder(i);
+        else if (mode == "program" && !tab.program.empty()) labels[i] = tab.program;
+        else if (mode == "title" && !tab.title.empty()) labels[i] = tab.title;
+        else if (mode == "title" && !tab.program.empty()) labels[i] = tab.program;
+        else use_folder(i);
+    }
+
+    // Folder names can collide across different directories. Add just enough
+    // parent folders to keep those pills distinct, as the server does by default.
+    std::vector<std::vector<std::string>> parts(tabs.size());
+    for (std::size_t i = 0; i < tabs.size(); ++i) {
+        if (!folder[i]) continue;
+        std::string_view path = paths::trim_seps(tabs[i].cwd);
+        while (!path.empty()) {
+            const auto sep = paths::last_sep(path);
+            parts[i].emplace_back(sep == path.npos ? path : path.substr(sep + 1));
+            if (sep == path.npos) break;
+            path = paths::trim_seps(path.substr(0, sep));
+        }
+    }
+    std::unordered_map<std::string, std::vector<std::size_t>> groups;
+    for (std::size_t i = 0; i < tabs.size(); ++i)
+        if (folder[i]) groups[labels[i]].push_back(i);
+    for (const auto& [_, group] : groups) {
+        if (group.size() < 2) continue;
+        std::unordered_set<std::string_view> directories;
+        for (const auto i : group) directories.insert(tabs[i].cwd);
+        if (directories.size() < 2) continue;
+        for (std::size_t depth = 2; depth <= 4; ++depth) {
+            std::vector<std::string> candidates;
+            std::unordered_map<std::string, std::string_view> seen;
+            bool clash = false;
+            for (const auto i : group) {
+                std::string label;
+                const auto count = std::min(depth, parts[i].size());
+                for (std::size_t k = count; k > 0; --k) {
+                    if (!label.empty()) label += '/';
+                    label += parts[i][k - 1];
+                }
+                const auto [it, inserted] = seen.emplace(label, tabs[i].cwd);
+                if (!inserted && it->second != tabs[i].cwd) clash = true;
+                candidates.push_back(std::move(label));
+            }
+            if (!clash || depth == 4) {
+                for (std::size_t k = 0; k < group.size(); ++k) labels[group[k]] = std::move(candidates[k]);
+                break;
+            }
+        }
+    }
+    return labels;
+}
+
+// ── shared between the view files (each defined where it's drawn) ──────────
+
+// panel_pages.cpp: the menu's buttons, and its keys / themes / settings pages
+Element foot_button(const std::string& label, Target t, bool hovered);
+Element button(std::string label, std::uint32_t accent, Target t, bool hovered);
+/// How the keys screen lays out at this size: the logo big (a pixel a block,
+/// 7 rows), small (half blocks, 4 rows) or not at all, and the key columns.
+struct KeysPlan {
+    int logo = 0;   // 2 big, 1 small, 0 none
+    int top = 0;    // rows above the keys: the logo, the tagline, air
+    int ncols = 1;
+};
+KeysPlan keys_plan(int inner_w, int rows);
+void paint_logo(Canvas& cv, int x0, int w, int y0, int size, float shine, std::uint32_t a1, std::uint32_t a2);
+Element keys_view(const PanelView& v, int inner_w, int rows);
+Element themes_view(const PanelView& v, int inner_w, int rows);
+Element settings_view(const PanelView& v, int inner_w, int rows);
+
+// panel.cpp: the menu's live preview
+std::uint32_t blend(std::uint32_t a, std::uint32_t b, float t);
+std::size_t next_cp(std::string_view s, std::size_t i, char32_t& cp);
+extern const std::vector<Machine>* g_machines;  // set by panel() for the preview
+extern Target g_hover;                          // ...and what's under the mouse
+const proto::ScreenShot* shell_screen(const proto::Windows& ws, std::uint32_t id);
+void paint_preview(Canvas& cv, const PanelLayout& L, const proto::Windows& ws, const std::vector<Item>& items, int show,
+                   std::int64_t now_ms, bool zoom);
+
+// stage.cpp: a tab's screen as it is, a window's tabs as cards, zoom
+void paint_screen(Canvas& cv, const proto::ScreenShot& shot, int W, int H);
+void tab_grid(Canvas& cv, const proto::WindowInfo& w, const std::vector<int>& item_of, int x0, int y0, int W, int H,
+              const Target& hover, std::int64_t now_ms, bool own, std::uint32_t own_tab, const proto::ScreenShot* here,
+              int focus_item = -1);
+Canvas zoomed(const PanelView& v, int W, int H);
+
+}  // namespace detail
+
+/// The menu staged: the selected tab full size, the list floating over it (stage.cpp).
+Canvas staged(const PanelView& v, int W, int H);
+
+}  // namespace zero::ui
+
