@@ -22,7 +22,7 @@ jobs:
     steps:
       - name: toolchain
         run: pacman -Syu --noconfirm --needed base-devel gcc cmake ninja git bash
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with: { submodules: recursive }
       - name: zero -> maya -> jaal
         run: sh tools/hierarchy.sh
@@ -63,7 +63,7 @@ jobs:
           echo "CXX=$GXX" >> "$GITHUB_ENV"
           echo "CC=${GXX/g++/gcc}" >> "$GITHUB_ENV"
           "$GXX" --version | head -1
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with: { submodules: recursive }
       - name: build
         run: |
@@ -100,7 +100,7 @@ jobs:
             mingw-w64-ucrt-x86_64-gcc
             mingw-w64-ucrt-x86_64-cmake
             mingw-w64-ucrt-x86_64-ninja
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with: { submodules: recursive }
       - name: zero -> maya -> jaal
         run: sh tools/hierarchy.sh
@@ -180,7 +180,7 @@ jobs:
         run: |
           sed -i 's/^#\?DisableSandbox.*/DisableSandbox/' /etc/pacman.conf; grep -q '^DisableSandbox' /etc/pacman.conf || sed -i '/^\[options\]/a DisableSandbox' /etc/pacman.conf
           pacman -Syu --noconfirm --needed base-devel gcc cmake ninja git
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with: { submodules: recursive }
       - name: static build
         run: |
@@ -235,7 +235,7 @@ jobs:
           GXX=$(ls "$(brew --prefix)"/bin/g++-[0-9]* | sort -V | tail -1)
           echo "CXX=$GXX" >> "$GITHUB_ENV"
           echo "CC=${GXX/g++/gcc}" >> "$GITHUB_ENV"
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with: { submodules: recursive }
       - name: build
         run: |
@@ -269,7 +269,7 @@ jobs:
         runner: [macos-15, macos-latest, macos-15-intel]
     runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: no GCC runtime on this Mac
         run: brew uninstall --ignore-dependencies --force gcc || true; rm -rf "$(brew --prefix)/opt/gcc"
       - name: install.sh
@@ -324,7 +324,7 @@ jobs:
   nix:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: cachix/install-nix-action@v31
       - name: nix run
         run: nix run . -- version

@@ -38,7 +38,7 @@ jobs:
     steps:
       - name: tools
         run: pacman -Syu --noconfirm --needed base-devel git curl perl openssh
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with: { ref: main, fetch-depth: 0 }
       - name: point the packages at ${{ env.TAG }}
         run: |
