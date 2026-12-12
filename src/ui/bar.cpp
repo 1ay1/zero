@@ -126,8 +126,8 @@ Canvas bar(const BarView& v, int width) {
         rw += text_width(s);
         right.push_back(span(std::move(s), st, t));
     };
-    // Room is spent on the tabs first: secondary status, the clock and the
-    // menu word give way before any visible tab loses its name.
+    // Room is spent on the tabs first: secondary status and the menu word
+    // give way before any visible tab loses its name.
     int natural = 0;  // the tabs as they'd like to be, + the window chip, ＋, the prefix chip
     for (std::size_t i = 0; i < labels.size(); ++i)
         natural += 4 + text_width(std::to_string(i + 1)) + std::min(text_width(labels[i]), 24) + 2;
@@ -138,11 +138,10 @@ Canvas bar(const BarView& v, int width) {
             ? text_width(v.others == 1 ? "◫ also open in another terminal " : "◫ also open in " + std::to_string(v.others) + " other terminals ")
             : 0;
     const int hidden_width = v.hidden > 0 && !v.active ? text_width(" ○ " + std::to_string(v.hidden) + " hidden ") : 0;
-    const int clock_width = v.clock.empty() ? 0 : text_width("  " + std::string(v.clock) + " ");
     const int scrollback_width = v.lent && !v.active ? text_width(" ⇅ scrollback  ") : 0;
     const int nested_width = v.nested ? text_width(" inner · twice: this menu ") : 0;
     const bool tiny = width < 30;
-    const bool tight = tiny || natural + share_width + hidden_width + clock_width + scrollback_width + nested_width +
+    const bool tight = tiny || natural + share_width + hidden_width + scrollback_width + nested_width +
                        (v.toast.empty() ? 0 : text_width(v.toast) + 4) + 6 > width;
     if (!v.toast.empty() && !tiny) {
         add_right("● ", ink(acc, c::mantle, true));
@@ -189,8 +188,6 @@ Canvas bar(const BarView& v, int width) {
             else add_right(" ", ink(c::text, c::mantle), menu);
         }
     }
-    if (!v.clock.empty() && !tight) add_right("  " + std::string(v.clock) + " ", ink(c::overlay0, c::mantle));
-
     // ── left: the window (⚡ + its name), then its tabs, then ＋
     std::vector<Element> left;
     const Target logo{Hit::logo, -1};
@@ -416,19 +413,6 @@ Canvas bar(const BarView& v, int width) {
     // the logo pill: a mauve → pink sheen (brighter under the pointer)
     if (hov(logo) || v.active) cv.tint_bg(0, 0, logo_w, acc2, c::peach);
     else cv.tint_bg(0, 0, logo_w, acc, acc2);
-    if (v.shine >= 0.f && logo_w > 1) {
-        // a light crossing the chip (a window opened): a soft band, slanted
-        // by nothing but its falloff, from left to right
-        const float band = -4.f + v.shine * (static_cast<float>(logo_w) + 8.f);
-        for (int x = 0; x < logo_w; ++x) {
-            const float d = std::abs(static_cast<float>(x) - band);
-            if (d >= 4.f) continue;
-            const float k = 1.f - d / 4.f;
-            const std::uint32_t base_bg = mix(hov(logo) || v.active ? acc2 : acc, hov(logo) || v.active ? c::peach : acc2,
-                                              static_cast<float>(x) / static_cast<float>(logo_w - 1));
-            cv.recolor(x, 0, c::crust, mix(base_bg, 0xffffff, 0.7f * k * k));
-        }
-    }
     return cv;
 }
 

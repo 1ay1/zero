@@ -50,7 +50,7 @@ ssh -t box zero # the same, on another machine
 - **Frames when you need them.** A zero window owns tabs and shells; a tab contains one or more frames, and each frame shows a shell. Any frame can show any of the window's shells (<kbd>⌃B</kbd> <kbd>b</kbd>, each one previewed live), in as many frames as you like. Closing never loses a running shell by surprise: zero asks, and **Keep running** keeps it going, hidden. A split tab fills the terminal screen; back to one frame, it's inline again, and what it printed meanwhile is in your scrollback.
 - **Over ssh.** `ssh box`, then `zero`: the windows live on `box` and outlast the connection. A zero inside zero gets the prefix; press it twice for the outer one.
 - **Linux, macOS and Windows.** The same zero on all three, natively: ptys and termios on one side, ConPTY and the Windows console on the other, under one API ([maya](https://github.com/1ay1/maya) on [jaal](https://github.com/agentty-org/jaal)).
-- **No config to write.** Every setting is in a menu and applies at once. 616 themes, previewed as you browse. Save the plain-text file from your editor and every running zero applies it.
+- **No config to write.** Every setting is in a menu and applies at once. Save the plain-text file from your editor and every running zero applies it.
 
 ## Windows, tabs, frames and shells
 
@@ -77,7 +77,7 @@ Every one of these is a recording of the real zero; in the [docs](https://1ay1.g
 </tr>
 <tr>
 <td width="50%"><img src="site/demos/history.gif" alt="Ctrl+B h searches the tab's history; n and N jump between matches"><br><b>Search history:</b> <kbd>⌃B</kbd> <kbd>h</kbd>, then <kbd>n</kbd> / <kbd>N</kbd>.</td>
-<td width="50%"><img src="site/demos/themes.gif" alt="Settings, then the theme gallery: each theme worn as the selection passes it"><br><b>616 themes</b>, worn as you browse: <kbd>⌃B</kbd> <kbd>o</kbd>.</td>
+<td width="50%"></td>
 </tr>
 </table>
 

@@ -151,7 +151,6 @@ int list(bool tsv) {
     auto s = c->sync();
     if (!s) return fail(s.error());
     const auto w = sys::tty_size(1).cols;
-    ui::use_palette(ui::palette_of(client::Settings::load().theme()));  // (in your theme)
     std::fputs(ui::table(*s, sys::is_terminal(1) ? w : 100, now_ms()).c_str(), stdout);
     return 0;
 }

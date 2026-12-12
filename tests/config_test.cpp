@@ -5,10 +5,10 @@ using namespace zero::client;
 
 TEST("config: VIBE in, settings out; what isn't said keeps its default") {
     Settings::Report r;
-    const Settings s = Settings::parse("look {\n  accent teal   # a comment\n}\nbar { clock on }\ntabs { tab_pill program }\n", Settings{}, &r);
+    const Settings s = Settings::parse("look {\n  accent teal   # a comment\n}\nbar { position bottom }\ntabs { tab_pill program }\n", Settings{}, &r);
     CHECK(r.ok && r.problems.empty());
     CHECK(s.value(Opt::accent) == "teal");
-    CHECK(s.clock());
+    CHECK(s.value(Opt::bar) == "bottom");
     CHECK(s.value(Opt::tab_pill) == "program");
     CHECK(Settings{}.value(Opt::tab_pill) == "folder");
     CHECK(s.value(Opt::mode) == "inline");  // default
@@ -16,10 +16,10 @@ TEST("config: VIBE in, settings out; what isn't said keeps its default") {
 
 TEST("config: a typo is named, the rest still applies") {
     Settings::Report r;
-    const Settings s = Settings::parse("look { accent pinkk motion off }\nlooks { x y }\nbar { colck on }\n", Settings{}, &r);
+    const Settings s = Settings::parse("look { accent pinkk }\nlooks { x y }\nbar { colck on position bottom }\n", Settings{}, &r);
     CHECK(r.ok);
     CHECK(r.problems.size() == 3);
-    CHECK(!s.motion());                        // the good line applied
+    CHECK(s.value(Opt::bar) == "bottom");      // the good line applied
     CHECK(s.value(Opt::accent) == "mauve");    // the bad value didn't
     bool named = false;
     for (const auto& p : r.problems) named = named || p.find("pinkk") != std::string::npos;
@@ -74,6 +74,13 @@ TEST("config: an older file's mouse 'zero' is what auto does now -- no error") {
 
 TEST("config: booleans read as on / off") {
     Settings::Report r;
-    const Settings s = Settings::parse("bar { clock true }\n", Settings{}, &r);
-    CHECK(r.problems.empty() && s.clock());
+    const Settings s = Settings::parse("notify { desktop false }\n", Settings{}, &r);
+    CHECK(r.problems.empty() && s.value(Opt::notify) == "off");
+}
+
+TEST("config: settings zero no longer has are skipped quietly") {
+    Settings::Report r;
+    const Settings s = Settings::parse("look { theme gruvbox-dark motion off accent teal }\nbar { clock on }\n", Settings{}, &r);
+    CHECK(r.ok && r.problems.empty());
+    CHECK(s.value(Opt::accent) == "teal");
 }

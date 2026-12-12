@@ -457,8 +457,7 @@ int attach(const AttachOptions& opt) {
     }
     maya::platform::set_env("ZERO_RESUME", "");
     model.settings = Settings::load();
-    model.theme_shown = model.settings.theme();  // zero wears its theme from the first frame
-    ui::use_palette(ui::palette_of(model.theme_shown));
+    ui::use_palette(ui::zero_palette());
     model.prefix_forced = opt.prefix != 0;  // --prefix / ZERO_PREFIX beat the setting
     model.prefix = opt.prefix ? opt.prefix : model.settings.prefix();
     const std::string window = opt.window;

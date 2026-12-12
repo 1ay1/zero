@@ -39,7 +39,7 @@ irm https://raw.githubusercontent.com/1ay1/zero/main/install.ps1 | iex
 - [Mouse](mouse.md): clicks, selection, links
 - [ssh](ssh.md): zero on other machines
 - [What survives what](survives.md): detach, crash, reboot, upgrade
-- [Configuration](configuration.md): settings, the file, themes
+- [Configuration](configuration.md): settings, the file, colours
 - [Reference](reference.md): every command, key and setting
 
 ## Concepts

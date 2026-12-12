@@ -8,9 +8,7 @@
 // one named block per section, every value a word --
 //
 //     look {
-//       theme gruvbox-dark  # zero, or any of maya's schemes
 //       accent mauve        # mauve | blue | teal | ...
-//       motion on
 //     }
 //
 // The page writes it on every change (comments included: each setting says
@@ -40,7 +38,7 @@ struct Option {
 };
 
 // In the page's order: grouped by section.
-enum class Opt : int { mode, prefix, theme, accent, motion, bar, clock, mouse, wheel, new_tab, tab_pill, shell, confirm, notify, count };
+enum class Opt : int { mode, prefix, accent, bar, mouse, wheel, new_tab, tab_pill, shell, confirm, notify, count };
 
 /// Every option, in the order the page shows them.
 [[nodiscard]] const std::vector<Option>& options();
@@ -65,10 +63,8 @@ struct Settings {
     [[nodiscard]] bool fullscreen() const { return value(Opt::mode) == "fullscreen"; }
     [[nodiscard]] std::uint32_t accent() const;   // in the live palette (ui::pal())
     [[nodiscard]] std::uint32_t accent2() const;  // the gradient's other end
-    [[nodiscard]] int theme() const { return get(Opt::theme); }  // an index into ui::themes()
     [[nodiscard]] char prefix() const { return value(Opt::prefix)[0]; }
     [[nodiscard]] bool pinned() const { return value(Opt::bar) == "bottom"; }
-    [[nodiscard]] bool clock() const { return value(Opt::clock) == "on"; }
     /// Inline, zero holds the mouse (the bar answers it any time; the wheel
     /// hands it to the terminal's scrollback). False: the terminal keeps it
     /// while zero is idle, and zero takes it only while it's used.
@@ -77,7 +73,6 @@ struct Settings {
     [[nodiscard]] std::string_view confirm() const { return value(Opt::confirm); }  // busy | always | never
     [[nodiscard]] bool new_tab_home() const { return value(Opt::new_tab) == "home"; }
     [[nodiscard]] std::string_view tab_pill() const { return value(Opt::tab_pill); }  // folder | program | title
-    [[nodiscard]] bool motion() const { return value(Opt::motion) != "off"; }
     /// Inline, the wheel shows zero's own history view instead of the
     /// terminal's native scrollback.
     [[nodiscard]] bool wheel_zero() const { return value(Opt::wheel) == "zero"; }

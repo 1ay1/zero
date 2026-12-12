@@ -64,7 +64,7 @@ zero new logs wsl -- journalctl -f
 
 ## What's the same, what's different
 
-Everything in the [guide](windows-and-tabs.md) works: tabs and windows, the bar and the menu, frames, find, the mouse, themes, the inline and fullscreen modes, saved windows after a crash or a reboot.
+Everything in the [guide](windows-and-tabs.md) works: tabs and windows, the bar and the menu, frames, find, the mouse, the inline and fullscreen modes, saved windows after a crash or a reboot.
 
 Four things work differently, because Windows is different:
 

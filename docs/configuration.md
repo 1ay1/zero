@@ -1,6 +1,6 @@
 ---
 title: Configuration
-description: Settings, the zero.vibe file, live reload, themes and the prefix key.
+description: Settings, the zero.vibe file, live reload, colours and the prefix key.
 section: Guide
 order: 88
 ---
@@ -16,7 +16,7 @@ You don't need a config file. Every setting is in ◆ Settings, and applies at o
 - A page per section: General, Look, Tab bar, Mouse & scrolling, Tabs, Notifications. <kbd>⇥</kbd> or a click moves between them.
 - Click a choice, or <kbd>←</kbd> <kbd>→</kbd> / <kbd>1</kbd>–<kbd>9</kbd>. It applies and is saved.
 - A changed setting is marked ●. ↺ (or <kbd>⌫</kbd>) puts the default back.
-- <kbd>/</kbd> finds a setting: "accent pink", "clock on", "theme nord".
+- <kbd>/</kbd> finds a setting: "accent pink", "position bottom".
 - ✎ Edit zero.vibe (<kbd>e</kbd>) opens the file in your `$EDITOR` in a new tab.
 
 ## The file
@@ -30,15 +30,11 @@ general {
 }
 
 look {
-  # Theme: zero | catppuccin-latte | dracula | gruvbox-dark | nord | ...
-  theme gruvbox-dark
   accent teal
-  motion on
 }
 
 bar {
   position bottom
-  clock on
 }
 
 mouse {
@@ -73,13 +69,9 @@ look.accent: 'pinkk' isn't one of mauve | blue | ...
 
 A file that doesn't parse at all keeps the last good settings and says which line.
 
-## Themes
+## Colours
 
-![⌃B o opens settings; the theme opens a gallery, and zero wears each theme as the selection passes it; tokyo filters, ↵ keeps one](../site/demos/themes.gif)
-
-zero's own theme is Catppuccin Mocha. There are 615 more: Gruvbox, Nord, Dracula, Tokyo Night, Rosé Pine, Solarized, every Catppuccin, light ones too.
-
-Settings → Theme, <kbd>↵</kbd> opens the gallery. Type to filter. As you move through it, zero wears each theme, and a specimen shows a shell session in that scheme's colours. <kbd>↵</kbd> keeps it, <kbd>esc</kbd> puts yours back.
+zero has one look: Catppuccin Mocha. The one colour you pick is the accent (`look.accent`: mauve, blue, teal, green, peach, pink, red, lavender). Older files that still say `theme`, `motion` or `clock` are read without complaint; those keys are ignored.
 
 ## The prefix key
 

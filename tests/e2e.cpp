@@ -1375,36 +1375,35 @@ int main() {
                 const int sr = b.find_row("Tab bar");
                 b.click(b.column_of(sr, "Tab bar") + 1, sr + 1);
             }
-            EXPECT(b.until([&] { return b.screen_has("Clock") && !b.screen_has("Prefix key"); }), "clicking a section didn't show its page");
-            b.type("\x1b[<65;40;12M");  // wheel down: advance from Position to Clock
+            EXPECT(b.until([&] { return b.screen_has("Position") && !b.screen_has("Prefix key"); }), "clicking a section didn't show its page");
             b.type("l");
-            EXPECT(b.until([&] { return b.screen_has("Clock: on · saved"); }), "the wheel didn't select the next setting");
+            EXPECT(b.until([&] { return b.screen_has("Position: bottom · saved"); }), "→ didn't change the selected setting");
             {
-                const int rr = b.find_row("↺ off");
-                b.click(b.column_of(rr, "↺ off") + 1, rr + 1);
+                const int rr = b.find_row("↺ inline");
+                b.click(b.column_of(rr, "↺ inline") + 1, rr + 1);
             }
-            EXPECT(b.until([&] { return b.screen_has("Clock: off · saved"); }), "wheel setting reset failed");
+            EXPECT(b.until([&] { return b.screen_has("Position: inline · saved"); }), "setting reset failed");
             if (std::getenv("ZERO_E2E_DEBUG")) b.dump();
-            // the clock: click "on"
+            // the position: click "bottom"
             int cr = -1;
-            for (int y = b.find_row("Clock") + 1; y < b.rows() && cr < 0; ++y)
-                if (b.row(y).find(" on ") != std::string::npos) cr = y;
-            const int col = cr >= 0 ? b.column_of(cr, " on ") : -1;
-            EXPECT(col > 0, "no clock choices");
+            for (int y = b.find_row("Position") + 1; y < b.rows() && cr < 0; ++y)
+                if (b.row(y).find(" bottom ") != std::string::npos) cr = y;
+            const int col = cr >= 0 ? b.column_of(cr, " bottom ") : -1;
+            EXPECT(col > 0, "no position choices");
             b.click(col + 1, cr + 1);
-            EXPECT(b.until([&] { return b.screen_has("Clock: on · saved"); }), "change not confirmed");
+            EXPECT(b.until([&] { return b.screen_has("Position: bottom · saved"); }), "change not confirmed");
             const std::string conf = read_config();
-            EXPECT(conf.find("clock on") != std::string::npos, "settings file not written:\n%s", conf.c_str());
-            EXPECT(conf.find("# Clock: off | on") != std::string::npos, "the file doesn't say what each setting can be:\n%s", conf.c_str());
+            EXPECT(conf.find("position bottom") != std::string::npos, "settings file not written:\n%s", conf.c_str());
+            EXPECT(conf.find("# Position: inline | bottom") != std::string::npos, "the file doesn't say what each setting can be:\n%s", conf.c_str());
             // changed: it says so, in the sidebar too, and ↺ puts the default back
-            EXPECT(b.until([&] { return b.screen_has("↺ off") && b.screen_has("●1"); }), "a changed setting isn't marked, with a way back");
+            EXPECT(b.until([&] { return b.screen_has("↺ inline") && b.screen_has("●1"); }), "a changed setting isn't marked, with a way back");
             {
-                const int rr = b.find_row("↺ off");
-                b.click(b.column_of(rr, "↺ off") + 1, rr + 1);
+                const int rr = b.find_row("↺ inline");
+                b.click(b.column_of(rr, "↺ inline") + 1, rr + 1);
             }
-            EXPECT(b.until([&] { return b.screen_has("Clock: off · saved") && !b.screen_has("↺ off"); }), "↺ didn't put the default back");
-            b.type("l");  // and on again, by key
-            EXPECT(b.until([&] { return b.screen_has("Clock: on · saved"); }), "→ didn't change the setting");
+            EXPECT(b.until([&] { return b.screen_has("Position: inline · saved") && !b.screen_has("↺ inline"); }), "↺ didn't put the default back");
+            b.type("l");  // and bottom again, by key
+            EXPECT(b.until([&] { return b.screen_has("Position: bottom · saved"); }), "→ didn't change the setting");
             // ⇥ walks the sections: two on from the tab bar's, the tabs'
             for (int k = 0; k < 2; ++k) {
                 b.type("\t");
@@ -1412,12 +1411,12 @@ int main() {
             }
             EXPECT(b.until([&] { return b.screen_has("Closing a tab") && b.screen_has("New tabs open in"); }), "⇥ didn't go to the next sections");
             if (std::getenv("ZERO_E2E_DEBUG")) b.dump();
-            // keyboard too: down to "Tab bar" and flip it with →
             b.type("\x1b");  // back to windows
             EXPECT(b.until([&] { return b.screen_has("New window"); }), "esc didn't go back to the windows list");
             b.type("\x1b");
             b.drain();
-            EXPECT(b.until([&] { return b.bar().find(":") != std::string::npos; }), "no clock on the bar: '%s'", b.bar().c_str());
+            EXPECT(b.until([&] { const auto r = b.row(b.rows() - 1); return r.starts_with(" ⚡ ") || r.starts_with(" ⌃B "); }),
+                   "the bar didn't move to the bottom row: '%s'", b.bar().c_str());
         }
 
         section("find anything: / then type a setting, a window, an action");
@@ -1425,11 +1424,11 @@ int main() {
             b.type(kPrefix);
             b.type("/");
             EXPECT(b.until([&] { return b.screen_has(" find ") && b.screen_has("New tab"); }), "⌃B / didn't open find");
-            b.type("clock off");
-            EXPECT(b.until([&] { return b.screen_has("Clock: off"); }), "no setting result for 'clock off'");
+            b.type("position inline");
+            EXPECT(b.until([&] { return b.screen_has("Position: inline"); }), "no setting result for 'position inline'");
             if (std::getenv("ZERO_E2E_DEBUG")) b.dump();
             b.type("\r");
-            EXPECT(b.until([&] { return b.screen_has("Clock: off · saved"); }), "↵ didn't apply the setting");
+            EXPECT(b.until([&] { return b.screen_has("Position: inline · saved"); }), "↵ didn't apply the setting");
             b.type("\x1b");
             b.drain();
             // an action, by a few letters
@@ -1440,83 +1439,6 @@ int main() {
             EXPECT(b.until([&] { return b.screen_has("Keys & mouse"); }), "no action result");
             b.type("\r");
             EXPECT(b.until([&] { return b.screen_has("keys & mouse") && b.screen_has("every window"); }), "↵ didn't run the action");
-            b.type("\x1b");
-            b.type("\x1b");
-            b.drain();
-        }
-
-        section("✦ themes: the gallery tries each on live, ↵ keeps it, esc goes back");
-        {
-            const auto logo_bg = [&] {  // the bar's own ground, just past the window pill (▾ closed, ✕ open)
-                const int r = b.bar_row();
-                int c = b.column_of(r, "▾ ");
-                if (c <= 0) c = b.column_of(r, "✕ ");
-                return c > 0 ? b.bg_at(r, c + 1) : 0u;
-            };
-            const std::uint32_t mocha = logo_bg();
-            EXPECT(mocha == 0x181825, "the bar isn't in zero's own colours to start: %06x", mocha);
-            b.type(kPrefix);
-            b.type("o");
-            EXPECT(b.until([&] { return b.screen_has("Prefix key"); }), "no settings page");
-            b.type("\x1b[B");
-            b.type("\x1b[B");
-            EXPECT(b.until([&] { return b.screen_has("Theme") && b.screen_has("Accent"); }), "↓ didn't reach the theme");
-            b.drain(60);
-            b.type("\r");
-            EXPECT(b.until([&] { return b.screen_has(" themes ") && b.screen_has("type to filter"); }), "↵ on Theme didn't open the gallery");
-            if (std::getenv("ZERO_E2E_DEBUG")) b.dump();
-            {  // ↓ one at a time: every press tries the next theme on (the preview says which)
-                const char* names[] = {"0x96f", "12-bit Rainbow", "3024 Day", "3024 Night", "Aardvark Blue", "Aardvark Ink",
-                                       "Abernathy", "Acid Lime", "Adventure", "Adventure Time"};
-                for (const char* want : names) {
-                    b.type("\x1b[B");
-                    const bool ok = b.until([&] {
-                        for (int r = 0; r < b.rows(); ++r)
-                            if (const auto row = b.row(r); row.find(std::string(want) + "  ") != std::string::npos &&
-                                                            (row.find("● dark") != std::string::npos || row.find("○ light") != std::string::npos) &&
-                                                            b.column_of(r, want) > 40)
-                                return true;
-                        return false;
-                    }, 2000);
-                    EXPECT(ok, "↓ in the gallery: the preview didn't move to %s", want);
-                    if (!ok) {
-                        b.dump();
-                        break;
-                    }
-                }
-                for (int k = 0; k < 10; ++k) b.type("\x1b[A");  // (back to the top for what follows)
-                b.drain(300);
-            }
-            b.type("gruvbox dark");
-            EXPECT(b.until([&] { return b.screen_has("Gruvbox Dark") && b.screen_has("of "); }), "filtering didn't narrow the gallery");
-            // zero already wears it (a preview), before it's kept
-            EXPECT(b.until([&] { return logo_bg() != mocha && logo_bg() != 0; }, 3000), "trying a theme on didn't recolour zero");
-            EXPECT(read_config().find("theme gruvbox") == std::string::npos, "a theme only tried on was saved");
-            if (std::getenv("ZERO_E2E_DEBUG")) b.dump();
-            b.type("\r");
-            EXPECT(b.until([&] { return b.screen_has("Theme: Gruvbox Dark"); }), "↵ didn't keep the theme: '%s'", b.bar().c_str());
-            EXPECT(b.until([&] { return read_config().find("\n  theme gruvbox-dark\n") != std::string::npos; }), "the theme wasn't saved:\n%s",
-                   read_config().c_str());
-            b.drain(300);  // (the cross-fade lands)
-            const std::uint32_t gruv = logo_bg();
-            EXPECT(gruv != mocha, "the kept theme didn't stay");
-            // try another on, then esc: back to the kept one
-            b.type("\r");
-            EXPECT(b.until([&] { return b.screen_has(" themes "); }), "the gallery didn't open again");
-            b.type("\x1b[B");
-            b.type("\x1b[B");
-            b.type("\x1b[B");
-            EXPECT(b.until([&] { return logo_bg() != gruv; }, 3000), "↓ didn't try the next theme on");
-            b.type("\x1b");
-            EXPECT(b.until([&] { return b.screen_has("Accent") && !b.screen_has(" themes "); }), "esc didn't go back to settings");
-            EXPECT(b.until([&] { return logo_bg() == gruv; }, 3000), "esc didn't put the kept theme back: %06x", logo_bg());
-            // and home again, by name
-            b.type("\r");
-            EXPECT(b.until([&] { return b.screen_has(" themes "); }), "the gallery didn't open a third time");
-            b.type("zero");
-            b.drain(100);
-            b.type("\r");
-            EXPECT(b.until([&] { return logo_bg() == mocha; }, 3000), "back to zero's own didn't restore its colours: %06x", logo_bg());
             b.type("\x1b");
             b.type("\x1b");
             b.drain();
@@ -1835,12 +1757,12 @@ int main() {
         Term c({zero_bin(), "open", "cfg"});
         EXPECT(c.wait_text("$"), "no prompt");
         c.drain(300);
-        set_config("bar {\n  clock on   # the time, on the bar\n}\n");
-        EXPECT(c.until([&] { return c.bar().find(":") != std::string::npos && c.bar().find("applied") != std::string::npos; }, 4000),
+        set_config("bar {\n  position bottom   # the tab bar on the last row\n}\n");
+        EXPECT(c.until([&] { return c.bar_row() == c.rows() - 1 && c.bar().find("applied") != std::string::npos; }, 4000),
                "saving zero.vibe didn't apply: '%s'", c.bar().c_str());
-        set_config("bar { clock off\n");  // broken
+        set_config("bar { position inline\n");  // broken
         EXPECT(c.until([&] { return c.bar().find("kept as it was") != std::string::npos; }, 4000), "a broken file wasn't reported: '%s'", c.bar().c_str());
-        set_config("bar { colour red clock on }\n");
+        set_config("bar { colour red position bottom }\n");
         EXPECT(c.until([&] { return c.bar().find("no such setting") != std::string::npos; }, 4000),
                "an unknown key wasn't named: '%s'", c.bar().c_str());
         c.type(kPrefix);

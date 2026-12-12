@@ -199,7 +199,6 @@ std::vector<ui::SettingRow> setting_rows(const Model& m) {
                 r.swatches.push_back(probe.accent());
             }
         }
-        if (static_cast<Opt>(o) == Opt::theme) r.strip = ui::swatch_of(r.picked);
         if (static_cast<Opt>(o) == Opt::prefix && m.prefix_forced) r.help += "  (overridden by --prefix / ZERO_PREFIX)";
         out.push_back(std::move(r));
     }
@@ -262,85 +261,7 @@ bool stage_ok(const Model& m) {
     return (m.settings.fullscreen() || m.split) && ui::can_stage(m.outer.full().cols, m.outer.program_size().rows);
 }
 
-// ── the theme ─────────────────────────────────────────────────────────────
-//
-// Every colour zero draws comes from ui::pal(). A new theme isn't swapped
-// in: the palette slides from the old one to the new over a few frames, so
-// the bar and the menu change colour like a page turning, not a flash.
-
-constexpr int kThemeSteps = 8;
-constexpr auto kThemeFrame = std::chrono::milliseconds(22);
-
-/// Show theme `i` (the setting, or the gallery's preview): faded in with
-/// motion on, at once without.
-void show_theme(Model& m, int i, Fx& fx) {
-    if (i == m.theme_shown && m.theme_fade == 0) return;
-    m.theme_shown = i;
-    m.theme_to = ui::palette_of(i);
-    if (!m.settings.motion()) {
-        ui::use_palette(m.theme_to);
-        m.theme_fade = 0;
-        return draw(m, fx);
-    }
-    m.theme_from = ui::pal();  // (from wherever a fade under way had got to)
-    m.theme_fade = kThemeSteps;
-    fx.cmds.push_back(Cmd::after("theme", kThemeFrame, ThemeStep{}));
-}
-
-/// The gallery's list for what's typed: every theme whose name has it, in order.
-void filter_themes(Model& m) {
-    m.theme_list.clear();
-    const auto& all = ui::themes();
-    for (std::size_t i = 0; i < all.size(); ++i)
-        if (m.input.empty() || ui::fuzzy(all[i].name, m.input)) m.theme_list.push_back(static_cast<int>(i));
-    if (!m.input.empty())  // typed: best matches first (the order of the rest kept)
-        std::ranges::stable_sort(m.theme_list, [&](int a, int b) {
-            return ui::fuzzy(all[static_cast<std::size_t>(a)].name, m.input)->score > ui::fuzzy(all[static_cast<std::size_t>(b)].name, m.input)->score;
-        });
-}
-
-/// Gallery rows that fit (as the panel lays it out: less the filter line).
-int theme_rows(const Model& m) { return std::max(1, (m.staged ? std::min(m.panel_h - 1, 24) : m.panel_h) - 4); }
-
-void theme_select(Model& m, int sel, Fx& fx) {
-    const int n = static_cast<int>(m.theme_list.size());
-    m.selected = n ? std::clamp(sel, 0, n - 1) : 0;
-    const int rows = theme_rows(m);
-    if (m.selected < m.scroll) m.scroll = m.selected;
-    if (m.selected >= m.scroll + rows) m.scroll = m.selected - rows + 1;
-    m.scroll = std::clamp(m.scroll, 0, std::max(0, n - rows));
-    if (n) show_theme(m, m.theme_list[static_cast<std::size_t>(m.selected)], fx);  // try it on
-    draw(m, fx);
-}
-
-void open_themes(Model& m, Fx& fx) {
-    if (!m.open) open_panel(m, fx);
-    m.mode = PanelMode::themes;
-    m.input.clear();
-    m.hover = {};
-    filter_themes(m);
-    m.scroll = 0;
-    const auto it = std::ranges::find(m.theme_list, m.settings.theme());
-    theme_select(m, it == m.theme_list.end() ? 0 : static_cast<int>(it - m.theme_list.begin()), fx);
-    const int rows = theme_rows(m), n = static_cast<int>(m.theme_list.size());
-    m.scroll = std::clamp(m.selected - rows / 2, 0, std::max(0, n - rows));  // the current one in the middle
-    draw(m, fx);
-}
-
 void change_setting(Model& m, Opt o, int i, Fx& fx);
-
-/// Leave the gallery: `keep` the one tried on (saved), or go back to the saved one.
-void close_themes(Model& m, bool keep, Fx& fx) {
-    const int tried = m.theme_shown;
-    m.mode = PanelMode::settings;
-    m.input.clear();
-    m.hover = {};
-    m.selected = static_cast<int>(Opt::theme);
-    m.scroll = 0;
-    if (keep && tried != m.settings.theme()) return change_setting(m, Opt::theme, tried, fx);
-    show_theme(m, m.settings.theme(), fx);
-    draw(m, fx);
-}
 
 /// Input state that belongs to what was on screen: when that changes (the
 /// panel opens, another tab, a resize, leaving), a held prefix goes on to
@@ -371,14 +292,6 @@ void ensure_mode(Model& m, Fx& fx) {
     draw_bar(m, fx);
 }
 
-/// Wake on the next minute while the clock shows.
-void schedule_clock(const Model& m, Fx& fx) {
-    if (!m.settings.clock()) return;
-    const auto now = std::chrono::system_clock::now().time_since_epoch();
-    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(now).count();
-    fx.cmds.push_back(Cmd::after("clock", std::chrono::milliseconds(60'000 - ms % 60'000 + 20), Pulse{}));
-}
-
 /// A tab of the menu has a command running whose timer it shows.
 bool menu_timing(const Model& m) {
     for (const auto& w : m.windows.list)
@@ -395,11 +308,11 @@ void schedule_menu_tick(const Model& m, Fx& fx) {
     fx.cmds.push_back(Cmd::after("menu-tick", std::chrono::milliseconds(1000 - ms % 1000 + 5), Pulse{0, true}));
 }
 
-/// zero's theme as the server needs it (the tab-switch divider): the theme
-/// being shown at the end of any fade, and the accent setting in it.
+/// zero's look as the server needs it (the tab-switch divider): zero's
+/// palette, with the accent setting in it.
 proto::Look look(const Model& m) {
     if (ui::colors_256()) return {};  // (24-bit only: the divider takes the terminal's own colours)
-    const ui::Palette p = ui::palette_of(m.settings.theme());
+    const ui::Palette p = ui::zero_palette();
     const auto a = ui::accent_in(p, m.settings.value(Opt::accent));
     return {a.a, a.b, p.crust, p.surface1, p.overlay1};
 }
@@ -428,11 +341,6 @@ void apply_setting(Model& m, Opt o, Fx& fx) {
             }
             break;
         }
-        case Opt::clock: schedule_clock(m, fx); break;
-        case Opt::theme:
-            show_theme(m, m.settings.theme(), fx);
-            fx.send(look(m));
-            break;
         case Opt::accent: fx.send(look(m)); break;
         case Opt::mouse:
         case Opt::wheel:
@@ -457,28 +365,11 @@ void change_setting(Model& m, Opt o, int i, Fx& fx) {
     draw(m, fx);
 }
 
-/// The bar's window chip: a light crosses it when a window opens -- you
-/// attach, or switch to another -- so you see where you landed.
-constexpr std::int64_t kChipShineMs = 650;
 constexpr std::int64_t kMenuWordMs = 8000;  // how long the bar says "⌃B menu" after a window opens
 /// Focus takes a shared tab's size only once it stays this long (alt-tabbing
 /// past a terminal doesn't reflow the tab in every one); a key takes it at once.
 constexpr std::int64_t kFocusStaysMs = 600;
-constexpr auto kChipFrame = std::chrono::milliseconds(33);
 std::int64_t steady_ms();
-
-float chip_shine(Model& m, Fx& fx) {
-    if (!m.settings.motion() || m.window == 0) return -1.f;
-    const std::int64_t now = steady_ms();
-    if (m.window != m.chip_win) {
-        m.chip_win = m.window;
-        m.chip_at = now;
-        fx.cmds.push_back(Cmd::after("chip-shine", kChipFrame, BarShine{}));
-    }
-    if (m.chip_at == 0 || now - m.chip_at >= kChipShineMs) return -1.f;
-    const float f = static_cast<float>(now - m.chip_at) / static_cast<float>(kChipShineMs);
-    return f * f * (3.f - 2.f * f);
-}
 
 void draw_bar(Model& m, Fx& fx, bool relayout) {
     repin(m);  // wherever it belongs now (history shown, menu staged, ...)
@@ -499,13 +390,6 @@ void draw_bar(Model& m, Fx& fx, bool relayout) {
     v.lent = m.lent && !m.outer.captured();
     v.accent = m.settings.accent();
     v.accent2 = m.settings.accent2();
-    char clock[8] = "";
-    if (m.settings.clock()) {
-        const std::time_t now = std::time(nullptr);
-        const std::tm tm = paths::local_time(now);
-        std::strftime(clock, sizeof clock, "%H:%M", &tm);
-    }
-    v.clock = clock;
     v.armed = m.armed && !m.open;
     v.confirm = confirming(m);
     if (!v.confirm) m.confirm_tab = 0;  // (it ended by itself meanwhile: nothing to ask)
@@ -521,7 +405,6 @@ void draw_bar(Model& m, Fx& fx, bool relayout) {
         if (const auto* t = current_tab(m)) v.picking = t->panes;
     v.drag_from = m.tab_drag_active ? m.tab_drag : -1;
     v.drag_to = m.tab_drag_active ? m.tab_drop : -1;
-    v.shine = chip_shine(m, fx);
     if (!m.sizing.here && m.sizing.tab == m.tab && m.tab != 0) {
         v.other_sized = true;
         v.other_size = m.sizing.size;
@@ -537,7 +420,7 @@ void draw_bar(Model& m, Fx& fx, bool relayout) {
     // says is what it said -- its last layout, painted where it goes now:
     // the cost of a row, however many tabs there are. (Spinners of tabs out
     // of sight turn with the listings that say they're busy.)
-    const bool same = !relayout && m.bar_cv.width() == m.outer.full().cols && m.bar_cv.height() == 1 && v.shine < 0.f && !v.armed &&
+    const bool same = !relayout && m.bar_cv.width() == m.outer.full().cols && m.bar_cv.height() == 1 && !v.armed &&
                       !v.confirm && !m.open && v.toast == m.bar_toast;
     if (!same) {
         m.bar_cv = ui::bar(v, m.outer.full().cols);
@@ -590,15 +473,6 @@ void clamp_selection(Model& m) {
         m.scroll = std::clamp(m.scroll, 0, std::max(0, nf - rows));
         return;
     }
-    if (m.mode == PanelMode::themes) {  // the gallery: its own list (not the windows')
-        const int n = static_cast<int>(m.theme_list.size());
-        const int rows = theme_rows(m);
-        m.selected = std::clamp(m.selected, 0, std::max(0, n - 1));
-        if (m.selected < m.scroll) m.scroll = m.selected;
-        if (m.selected >= m.scroll + rows) m.scroll = m.selected - rows + 1;
-        m.scroll = std::clamp(m.scroll, 0, std::max(0, n - rows));
-        return;
-    }
     const int n = item_count(m);
     m.selected = std::clamp(m.selected, 0, n);  // n = the "new window" row
     const int rows = list_rows(m, item_count(m));
@@ -607,38 +481,7 @@ void clamp_selection(Model& m) {
     m.scroll = std::clamp(m.scroll, 0, std::max(0, n + 1 - rows));
 }
 
-/// The menu's fade: this many frames, one every kFadeFrame.
-constexpr int kFadeSteps = 4;
-constexpr auto kFadeFrame = std::chrono::milliseconds(16);
-
-/// Fade the menu in from the dark (the Motion setting allowing).
-void start_fade(Model& m, Fx& fx) {
-    if (!m.settings.motion()) return;
-    m.anim = kFadeSteps;
-    fx.cmds.push_back(Cmd::after("fade", kFadeFrame, Frame{}));  // (keyed: a new fade replaces one under way)
-}
-
-/// The help screen's logo: a band of light crosses it as it opens, then
-/// again every few seconds while it's up (the Motion setting allowing).
 std::int64_t steady_ms();
-constexpr std::int64_t kShineMs = 1100, kShineEvery = 5200;
-constexpr auto kShineFrame = std::chrono::milliseconds(33);
-
-float shine_now(Model& m, Fx& fx) {
-    if (m.mode != PanelMode::keys || !m.settings.motion()) {
-        m.shine_at = 0;
-        return -1.f;
-    }
-    const std::int64_t now = steady_ms();
-    if (m.shine_at == 0) {
-        m.shine_at = now;
-        fx.cmds.push_back(Cmd::after("shine", kShineFrame, Shine{}));
-    }
-    const std::int64_t t = (now - m.shine_at) % kShineEvery;
-    if (t >= kShineMs) return -1.f;
-    const float f = static_cast<float>(t) / static_cast<float>(kShineMs);
-    return f * f * (3.f - 2.f * f);  // smoothstep: eases in and out
-}
 
 void draw_panel(Model& m, Fx& fx) {
     if (m.staged && m.zoom) {  // the staged preview is already full size
@@ -665,7 +508,6 @@ void draw_panel(Model& m, Fx& fx) {
     int want = ui::panel_height(item_count(m), pr, m.outer.full().cols, preview_above);
     if (m.mode == PanelMode::keys) want = std::min(std::max(want, 30), std::max(8, pr - 1));  // logo 11 + keys 8 + mouse 8 + chrome 3
     if (m.mode == PanelMode::settings) want = std::min(std::max(want, 22), std::max(8, pr - 1));  // the biggest section's cards, and the file
-    if (m.mode == PanelMode::themes) want = std::min(std::max(want, 24), std::max(8, pr - 1));
     if (m.zoom && m.mode == PanelMode::list) want = std::max(8, pr - 1);  // zoomed: as big as the screen allows
     if (preview_above) want = std::min(std::max(want, 16), std::max(8, pr - 1));  // fill rows with a live preview above the list
     int top, h;
@@ -707,20 +549,13 @@ void draw_panel(Model& m, Fx& fx) {
     v.settings = &rows;
     const std::vector<ui::SettingSection> secs = setting_sections(m);
     v.sections = &secs;
-    v.themes = &m.theme_list;
-    v.theme_saved = m.settings.theme();
     v.settings_path = spath;
     v.settings_problem = m.config_problem;
     v.stage = m.staged;
     proto::ScreenShot here;  // the terminal's own screen, including inline shell-picker previews
     if (m.staged || m.pick_buffers) here = term::screen_shot(*m.outer.model(), m.outer.program_size().rows, m.outer.full().cols);
     v.here = &here;
-    v.shine = shine_now(m, fx);
     ui::Canvas cv = ui::panel(v, m.outer.full().cols, m.panel_h);
-    if (m.anim > 0) {  // fading in: from the dark, quickly at first, settling (ease-out)
-        const float f = static_cast<float>(m.anim) / static_cast<float>(kFadeSteps);
-        cv.shade(0, 0, cv.width(), cv.height(), ui::pal().crust, 0.8f * f * f);
-    }
     fx.out += fresh ? cv.render(m.panel_top) : cv.render_diff(m.panel_cv, m.panel_top);
     m.panel_cv = std::move(cv);
 }
@@ -818,7 +653,6 @@ void open_panel(Model& m, Fx& fx, PanelMode mode, bool shell_picker) {
         fx.send(proto::Watch{true});  // live screen previews while the panel is open
         m.watch_sent = 0;  // (draw_panel names the window it looks at)
         fx.send(proto::List{});
-        start_fade(m, fx);
     }
     m.mode = mode;
     settle_input(m, fx);
@@ -840,7 +674,6 @@ void close_panel(Model& m, Fx& fx) {
     m.input.clear();
     m.target = -1;
     m.hover = {};
-    m.anim = 0;
     m.zoom = false;
     m.zoom_win = m.zoom_parent = -1;
     if (m.outer.covered()) {  // zoomed inline: off the cover, your screen exactly as it was
@@ -963,7 +796,6 @@ void set_zoom(Model& m, bool on, Fx& fx) {
             step_tab(m, 1);  // "new window": the first tab
         }
     }
-    if (on) start_fade(m, fx);  // the tab rises out of the dark
     // the whole window, for a moment: inline, on the terminal's alternate
     // screen -- yours (and its scrollback) isn't touched by a line, and comes
     // back exactly as it was
@@ -1038,13 +870,11 @@ bool zoom_key(Model& m, const Key& k, bool esc, Fx& fx) {
                 const int dir = k.special == Special::tab ? 1 : -1;
                 m.zoom_win = (m.zoom_win + dir + nw) % nw;
                 focus_window(m, m.zoom_win);
-                start_fade(m, fx);
             }
             return draw(m, fx), true;
         }
         if (k.ctrl && k.cp == U'z') {  // closer: this tab, full size (esc comes back here)
             m.zoom_parent = std::exchange(m.zoom_win, -1);
-            start_fade(m, fx);
             return draw(m, fx), true;
         }
         if (esc) return set_zoom(m, false, fx), true;
@@ -1327,7 +1157,6 @@ void activate(Model& m, ui::Target t, Fx& fx) {
             m.selected = t.index / ui::kChoiceStride;
             change_setting(m, static_cast<Opt>(t.index / ui::kChoiceStride), t.index % ui::kChoiceStride, fx);
             break;
-        case Hit::btn_theme: open_themes(m, fx); break;
         case Hit::setting_section:
             m.selected = first_of_section(t.index);
             draw(m, fx);
@@ -1345,10 +1174,6 @@ void activate(Model& m, ui::Target t, Fx& fx) {
             fx.send(nt);
             break;
         }
-        case Hit::theme:  // a click in the gallery: that one, kept
-            theme_select(m, t.index, fx);
-            close_themes(m, true, fx);
-            break;
         case Hit::btn_close: close_panel(m, fx); break;
         case Hit::search:
             if (m.mode != PanelMode::search) begin_search(m, fx);
@@ -1764,28 +1589,6 @@ void panel_key(Model& m, const Key& k, Fx& fx) {
         return draw(m, fx);
     }
 
-    if (m.mode == PanelMode::themes) {
-        // the gallery: type to filter, ↑↓ tries each on (zero wears it at once), ↵ keeps, esc goes back
-        m.hover = {};
-        const int rows = theme_rows(m);
-        if (esc) return close_themes(m, false, fx);
-        if (k.special == Special::enter) return close_themes(m, true, fx);
-        if (k.special == Special::up || k.special == Special::backtab || (k.ctrl && (k.cp == U'p' || k.cp == U'k'))) return theme_select(m, m.selected - 1, fx);
-        if (k.special == Special::down || k.special == Special::tab || (k.ctrl && (k.cp == U'n' || k.cp == U'j'))) return theme_select(m, m.selected + 1, fx);
-        if (k.special == Special::page_up) return theme_select(m, m.selected - rows, fx);
-        if (k.special == Special::page_down) return theme_select(m, m.selected + rows, fx);
-        if (k.special == Special::home) return theme_select(m, 0, fx);
-        if (k.special == Special::end) return theme_select(m, static_cast<int>(m.theme_list.size()) - 1, fx);
-        const std::string before = m.input;
-        edit_line(m.input, k);
-        if (m.input != before) {
-            filter_themes(m);
-            m.scroll = 0;
-            return theme_select(m, 0, fx);
-        }
-        return draw(m, fx);
-    }
-
     if (m.mode == PanelMode::input_new || m.mode == PanelMode::input_rename) {
         if (esc) {
             if (std::exchange(m.rename_direct, false)) return close_panel(m, fx);
@@ -1825,7 +1628,6 @@ void panel_key(Model& m, const Key& k, Fx& fx) {
         else if (k.cp == U'e' && !k.ctrl && !k.alt) return activate(m, {Hit::btn_edit_config, -1}, fx);
         else if ((k.special == Special::backspace || k.special == Special::del || k.cp == U'r') && m.settings.get(here) != 0)
             return change_setting(m, here, 0, fx);  // back to the default
-        else if (here == Opt::theme && (k.special == Special::enter || k.cp == U' ')) return open_themes(m, fx);
         else if (k.special == Special::right || k.special == Special::enter || k.cp == U'l' || k.cp == U' ')
             return change_setting(m, here, m.settings.get(here) + 1, fx);
         else if (k.cp >= U'1' && k.cp <= U'9') {  // a number: that choice
@@ -2003,7 +1805,6 @@ void panel_mouse(Model& m, const Mouse& ev, Fx& fx) {
             m.hover = {};
             draw(m, fx);
         }
-        if (in_panel && m.mode == PanelMode::themes) return theme_select(m, m.selected + ((ev.b & 1) ? 1 : -1), fx);
         if (in_panel && m.mode == PanelMode::list) {
             const int n = item_count(m);
             if (m.zoom && m.zoom_win >= 0) grid_step(m, (ev.b & 1) ? 1 : -1, 0);
@@ -3946,64 +3747,8 @@ Cmd Client::update(Model& m, ClickEnd c) {
     return fx.done(m);
 }
 
-/// A theme's cross-fade, one frame on: the palette a step nearer the new one.
-Cmd Client::update(Model& m, ThemeStep) {
-    Fx fx;
-    if (m.theme_fade <= 0) return fx.done(m);
-    --m.theme_fade;
-    const float t = 1.f - static_cast<float>(m.theme_fade) / static_cast<float>(kThemeSteps);
-    ui::use_palette(ui::blend(m.theme_from, m.theme_to, 1.f - (1.f - t) * (1.f - t)));  // ease-out
-    if (m.theme_fade > 0) fx.cmds.push_back(Cmd::after("theme", kThemeFrame, ThemeStep{}));
-    draw(m, fx);  // (only the cells that changed go out)
-    return fx.done(m);
-}
-
-/// The menu's fade, one frame on: brighter, until it's done.
-Cmd Client::update(Model& m, Frame) {
-    Fx fx;
-    if (!m.open || m.anim <= 0) {
-        m.anim = 0;
-        return fx.done(m);
-    }
-    --m.anim;
-    if (m.anim > 0) fx.cmds.push_back(Cmd::after("fade", kFadeFrame, Frame{}));
-    fx.out += m.outer.ui_begin();
-    draw_panel(m, fx);  // (only the cells that changed colour go out)
-    fx.out += m.outer.ui_end() + "\x1b[?25l";
-    return fx.done(m);
-}
-
-/// The help screen's light, a frame on: redraw the panel (only the logo's
-/// cells change), and come back fast while it's crossing, else for the next.
-Cmd Client::update(Model& m, Shine) {
-    Fx fx;
-    if (!m.open || m.mode != PanelMode::keys || m.shine_at == 0) {
-        m.shine_at = 0;
-        return fx.done(m);
-    }
-    const std::int64_t t = (steady_ms() - m.shine_at) % kShineEvery;
-    fx.cmds.push_back(Cmd::after("shine", t < kShineMs ? kShineFrame : std::chrono::milliseconds(kShineEvery - t), Shine{}));
-    fx.out += m.outer.ui_begin();
-    Fx scratch;  // (draw_panel's own timer request: already scheduled above)
-    draw_panel(m, scratch);
-    fx.out += scratch.out;
-    fx.out += m.outer.ui_end() + "\x1b[?25l";
-    return fx.done(m);
-}
-
-/// The chip's light, a frame on; one last frame without it, then stop.
-Cmd Client::update(Model& m, BarShine) {
-    Fx fx;
-    if (m.chip_at == 0) return fx.done(m);
-    if (steady_ms() - m.chip_at < kChipShineMs) fx.cmds.push_back(Cmd::after("chip-shine", kChipFrame, BarShine{}));
-    else m.chip_at = 0;
-    draw_bar(m, fx);
-    if (m.open) fx.out += "\x1b[?25l";
-    return fx.done(m);
-}
-
-/// The clock: redraw the bar on the minute. And while the menu shows a
-/// command running, every second, so its timer counts.
+/// While the menu shows a command running, every second, so its timer
+/// counts; and the bar when output stops (its spinners stop with it).
 Cmd Client::update(Model& m, Pulse p) {
     Fx fx;
     if (p.menu) {
@@ -4016,12 +3761,6 @@ Cmd Client::update(Model& m, Pulse p) {
     if (p.bar) {  // output stopped: the spinners stop with it
         draw_bar(m, fx);
         if (m.open) fx.out += "\x1b[?25l";
-        return fx.done(m);
-    }
-    if (m.settings.clock()) {
-        draw_bar(m, fx);
-        if (m.open) fx.out += "\x1b[?25l";
-        schedule_clock(m, fx);
     }
     return fx.done(m);
 }
@@ -4114,7 +3853,6 @@ Cmd Client::update(Model& m, FromServer f) {
                 m.outer.reset_tab();
                 if (!m.clock_started) {
                     m.clock_started = true;
-                    schedule_clock(m, fx);
                     fx.cmds.push_back(Cmd::after("config", std::chrono::milliseconds(1000), ConfigCheck{}));  // zero.vibe, watched
                 }
                 if (msg.own) m.welcome = false;  // this terminal returned to a window it has seen before; keep the screen clear

@@ -4,13 +4,13 @@
 // result is rasterized into a ui::Canvas -- cells plus a hit map -- which
 // zero places at whatever terminal row the bar currently sits on.
 //
-// In the theme you pick (◆ Settings → Theme); Catppuccin Mocha by default.
+// In zero's own palette, Catppuccin Mocha, with the accent you pick.
 //
 // What the view files share (private to src/ui): the palette, the accent,
 // the small text and element helpers, and the few painters one file draws
 // with and another defines. The views are split by what they draw --
 // bar.cpp, panel.cpp (the menu and its live preview), panel_pages.cpp
-// (keys, themes, settings), stage.cpp (stage, zoom, a window's tabs,
+// (keys, settings), stage.cpp (stage, zoom, a window's tabs,
 // history) -- so a change to one rebuilds a quarter of them.
 
 #pragma once
@@ -43,9 +43,8 @@ using m::dsl::hstack;
 using m::dsl::vstack;
 
 // ── palette ───────────────────────────────────────────────────────────────
-// The live theme's colours (theme.hpp), by Catppuccin's names: each is a
-// reference into the palette in use, so a theme change -- or a frame of the
-// cross-fade between two -- is what the next draw paints with.
+// zero's colours (theme.hpp), by Catppuccin's names: each is a
+// reference into the palette in use.
 namespace c {
 inline const std::uint32_t &crust = pal().crust, &mantle = pal().mantle, &base = pal().base, &surface0 = pal().surface0,
                     &surface1 = pal().surface1, &surface2 = pal().surface2, &overlay0 = pal().overlay0,
@@ -371,7 +370,7 @@ inline std::vector<std::string> tab_pill_labels(const proto::WindowInfo* window,
 
 // ── shared between the view files (each defined where it's drawn) ──────────
 
-// panel_pages.cpp: the menu's buttons, and its keys / themes / settings pages
+// panel_pages.cpp: the menu's buttons, and its keys / settings pages
 Element foot_button(const std::string& label, Target t, bool hovered);
 Element button(std::string label, std::uint32_t accent, Target t, bool hovered);
 /// How the keys screen lays out at this size: the logo big (a pixel a block,
@@ -382,9 +381,8 @@ struct KeysPlan {
     int ncols = 1;
 };
 KeysPlan keys_plan(int inner_w, int rows);
-void paint_logo(Canvas& cv, int x0, int w, int y0, int size, float shine, std::uint32_t a1, std::uint32_t a2);
+void paint_logo(Canvas& cv, int x0, int w, int y0, int size, std::uint32_t a1, std::uint32_t a2);
 Element keys_view(const PanelView& v, int inner_w, int rows);
-Element themes_view(const PanelView& v, int inner_w, int rows);
 Element settings_view(const PanelView& v, int inner_w, int rows);
 
 // panel.cpp: the menu's live preview

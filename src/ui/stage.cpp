@@ -358,7 +358,7 @@ Canvas staged(const PanelView& v, int W, int H) {
     const int n = static_cast<int>(items.size()), nfound = static_cast<int>(found.size());
     const bool zoom = v.zoom && v.mode == PanelMode::list;
     const bool search = v.mode == PanelMode::search;
-    const bool aside = v.mode == PanelMode::keys || v.mode == PanelMode::settings || v.mode == PanelMode::themes;  // pages with nothing to preview
+    const bool aside = v.mode == PanelMode::keys || v.mode == PanelMode::settings;  // pages with nothing to preview
 
     // what's shown: the row under the mouse, else the selection
     int show = v.hover.hit == Hit::row || v.hover.hit == Hit::row_rename || v.hover.hit == Hit::row_close ? v.hover.index : v.selected;
@@ -502,8 +502,8 @@ Canvas staged(const PanelView& v, int W, int H) {
     // the same floating tab-menu card, in normal and zoomed stage views
     {
         CardRect r = stage_card(W, H, search ? nfound : n, compact_list, true);
-        if (aside) {  // keys, settings and themes: a taller card, centred
-            const int rows = v.mode == PanelMode::keys ? 29 : v.mode == PanelMode::themes ? 24 : (v.settings ? static_cast<int>(v.settings->size()) : 10) + 7;
+        if (aside) {  // keys and settings: a taller card, centred
+            const int rows = v.mode == PanelMode::keys ? 29 : (v.settings ? static_cast<int>(v.settings->size()) : 10) + 7;
             r.h = std::min(H - 1, rows);
             r.x = (W - r.w) / 2;
             r.y = std::max(0, (H - r.h) / 2 - 1);

@@ -65,7 +65,7 @@ TEST("frame focus labels: digits then letters") {
 
 namespace {
 int bar_width = 0;  // the last bar_text canvas, in cells
-std::string bar_text(int width, int current = 2, int tab_count = 6, int others = 0, int hidden = 0, std::string_view clock = {},
+std::string bar_text(int width, int current = 2, int tab_count = 6, int others = 0, int hidden = 0,
                      std::string_view toast = {}, bool other_sized = false, std::string_view tab_pill = "folder",
                      bool custom_first = false, bool duplicate_folders = false) {
     static zero::proto::WindowInfo w = [] {
@@ -98,7 +98,6 @@ std::string bar_text(int width, int current = 2, int tab_count = 6, int others =
     v.menu_word = false;
     v.others = others;
     v.hidden = hidden;
-    v.clock = clock;
     v.toast = toast;
     v.other_sized = other_sized;
     v.other_size = {80, 24};
@@ -133,19 +132,19 @@ TEST("bar: visible tabs keep readable names and scroll when they do not fit") {
     const auto w44 = bar_text(44);
     CHECK((has(w44, "‹") || has(w44, "›")) && has(w44, " 3 backend"));
 
-    // Sharing/hidden/clock indicators give up their space before tab names.
-    const auto sharing = bar_text(80, 0, 2, 2, 2, "00:41");
+    // Sharing/hidden indicators give up their space before tab names.
+    const auto sharing = bar_text(80, 0, 2, 2, 2);
     CHECK(has(sharing, " 1 zero") && has(sharing, " 2 frontend"));
     const std::string long_toast = "server recovered after a very long terminal config error";
-    const auto crowded = bar_text(80, 0, 2, 2, 2, "14:32", long_toast, true);
+    const auto crowded = bar_text(80, 0, 2, 2, 2, long_toast, true);
     CHECK(has(crowded, " 1 zero") && has(crowded, " 2 frontend") && has(crowded, "↕"));
     CHECK(has(crowded, "server recovered") && !has(crowded, long_toast));
-    CHECK(!has(crowded, "80×24") && !has(crowded, "14:32"));
+    CHECK(!has(crowded, "80×24"));
 
     // The compact/full chrome transition must not collapse the selected name.
     CHECK(has(bar_text(24), " 3 backend"));
     CHECK(has(bar_text(30), " 3 backend"));
-    const auto tiny = bar_text(16, 0, 2, 2, 2, "00:41");
+    const auto tiny = bar_text(16, 0, 2, 2, 2);
     CHECK(has(tiny, " 1 z") && has(tiny, "＋") && has(tiny, "⌃B"));
 
     // at every width the canvas stays exact and the main controls remain present
@@ -160,13 +159,13 @@ TEST("bar: visible tabs keep readable names and scroll when they do not fit") {
 TEST("bar: tab pill label modes honor folder default and explicit names") {
     const auto folder = bar_text(160);
     CHECK(has(folder, " 3 backend-service "));
-    const auto program = bar_text(160, 2, 6, 0, 0, {}, {}, false, "program");
+    const auto program = bar_text(160, 2, 6, 0, 0, {}, false, "program");
     CHECK(has(program, " 3 bash "));
-    const auto title = bar_text(160, 2, 6, 0, 0, {}, {}, false, "title");
+    const auto title = bar_text(160, 2, 6, 0, 0, {}, false, "title");
     CHECK(has(title, " 3 title-backend-service "));
-    const auto named = bar_text(160, 0, 6, 0, 0, {}, {}, false, "program", true);
+    const auto named = bar_text(160, 0, 6, 0, 0, {}, false, "program", true);
     CHECK(has(named, " 1 named "));
-    const auto duplicates = bar_text(160, 2, 6, 0, 0, {}, {}, false, "folder", false, true);
+    const auto duplicates = bar_text(160, 2, 6, 0, 0, {}, false, "folder", false, true);
     CHECK(has(duplicates, "a/zero") && has(duplicates, "b/zero"));
 }
 

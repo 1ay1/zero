@@ -69,18 +69,14 @@ KeysPlan keys_plan(int inner_w, int rows) {
 }
 
 /// The logo, centred in [x0, x0 + w), its top at y0. Each pixel column
-/// takes the accent's sheen by where it is; `shine` (0..1, < 0 none) is a
-/// band of light passing over it, left to right.
-void paint_logo(Canvas& cv, int x0, int w, int y0, int size, float shine, std::uint32_t a1, std::uint32_t a2) {
+/// takes the accent's sheen by where it is.
+void paint_logo(Canvas& cv, int x0, int w, int y0, int size, std::uint32_t a1, std::uint32_t a2) {
     const int scale = size == 2 ? 2 : 1, lw = kLogoPx * scale;
     const int lx = x0 + std::max(0, (w - lw) / 2);
-    const float band = shine < 0 ? -1e9f : -10.f + shine * (kLogoPx + 20.f);
     const auto face = [&](int px, int py) {
         const float t = static_cast<float>(px) / static_cast<float>(kLogoPx - 1);
         std::uint32_t col_ = mix(a1, a2, t);
         col_ = mix(col_, c::text, 0.18f * (1.f - static_cast<float>(py) / 6.f));  // lit from above
-        const float d = std::abs(static_cast<float>(px) + static_cast<float>(py) * 0.6f - band);
-        if (d < 4.f) col_ = mix(col_, 0xffffff, 0.75f * (1.f - d / 4.f));
         return col_;
     };
     if (size == 2) {
@@ -201,167 +197,16 @@ Element keys_view(const PanelView& v, int inner_w, int rows) {
     return vstack().grow(1).bg(col(c::base))(std::move(lines));
 }
 
-// ── the theme gallery ──────────────────────────────────────────────────────
-//
-//  ⌕ gruv▏                         3 of 616 · ● 2 dark  ○ 1 light
-//  ▌ Gruvbox Dark          ●  Aa ●●●●●●  ✓  │  Gruvbox Dark
-//    Gruvbox Light         ○  Aa ●●●●●●     │  ~/src/zero  main ❯ git status
-//                                              │  ...a shell session in its colours
-//
-// The whole of zero is already wearing the theme under the cursor (the
-// client previews it live); the specimen shows what programs will look like
-// in it -- the scheme's own terminal colours.
-
-namespace {
-
-/// The logo as rows of half-block cells (4 rows, 30 columns) for a layout
-/// that wants Elements, not a canvas: `color(t)` gives the colour at t, 0..1
-/// across it.
-template <class F>
-std::vector<Element> logo_rows(F color, std::uint32_t bg, int indent) {
-    std::vector<Element> out;
-    for (int r = 0; r < 4; ++r) {
-        std::vector<Element> k;
-        k.push_back(span(std::string(static_cast<std::size_t>(std::max(0, indent)), ' '), ink(bg, bg)));
-        for (int px = 0; px < kLogoPx; ++px) {
-            const bool top = logo_px(px, 2 * r), bot = logo_px(px, 2 * r + 1);
-            const std::uint32_t f = color(static_cast<float>(px) / static_cast<float>(kLogoPx - 1));
-            k.push_back(span(top && bot ? "█" : top ? "▀" : bot ? "▄" : " ", ink(f, bg)));
-        }
-        k.push_back(spacer(bg));
-        out.push_back(hstack().bg(col(bg))(std::move(k)));
-    }
-    return out;
-}
-
-/// A short shell session in a scheme's own colours (`sw`: swatch_of).
-std::vector<Element> specimen(const std::vector<std::uint32_t>& sw, const ThemeInfo& t, int w, int h) {
-    const std::uint32_t bg = sw[0], fg = sw[1], red = sw[2], green = sw[3], yellow = sw[4], blue = sw[5], mag = sw[6], cyan = sw[7];
-    const std::uint32_t dim = mix(bg, fg, 0.5f), faint = mix(bg, fg, 0.1f);
-    std::vector<Element> out;
-    const auto line = [&](std::vector<Element> k) {
-        if (static_cast<int>(out.size()) >= h) return;
-        k.insert(k.begin(), span(" ", ink(fg, bg)));
-        k.push_back(spacer(bg));
-        out.push_back(cell_box(w, bg, std::move(k)));
-    };
-    const auto prompt = [&](std::string cmd) {
-        line({span("~/src/zero", ink(cyan, bg, true)), span("  main", ink(mag, bg)), span(" ❯ ", ink(green, bg, true)),
-              span(std::move(cmd), ink(fg, bg))});
-    };
-    line({span(fit(t.name, w - 12), ink(fg, bg, true)), span(t.dark ? "  ● dark" : "  ○ light", ink(dim, bg))});
-    if (h >= 20 && w >= kLogoPx + 4) {
-        // zero's logo in this scheme: its blue, magenta and red, flowing --
-        // what the theme does to colour, at a glance
-        out.push_back(cell_box(w, bg, {}));
-        const auto flow = [&](float t) { return t < 0.5f ? mix(blue, mag, t * 2.f) : mix(mag, red, (t - 0.5f) * 2.f); };
-        for (auto& e : logo_rows(flow, bg, (w - kLogoPx) / 2)) out.push_back(cell_box(w, bg, {std::move(e)}));
-        out.push_back(cell_box(w, bg, {}));
-    }
-    line({span(std::string(static_cast<std::size_t>(std::max(0, w - 3)), ' '), ink(fg, faint))});
-    prompt("git status");
-    line({span("On branch ", ink(fg, bg)), span("main", ink(green, bg, true))});
-    line({span("  modified:   ", ink(red, bg)), span("src/ui/view.cpp", ink(red, bg))});
-    line({span("  new file:   ", ink(green, bg)), span("src/ui/theme.cpp", ink(green, bg))});
-    prompt("make -j");
-    line({span("[ 42%] ", ink(blue, bg, true)), span("Building CXX object theme.cpp.o", ink(fg, bg))});
-    line({span("view.cpp:812: ", ink(fg, bg, true)), span("warning: ", ink(yellow, bg, true)), span("unused 'n'", ink(fg, bg))});
-    line({span("view.cpp:907: ", ink(fg, bg, true)), span("error: ", ink(red, bg, true)), span("expected ';'", ink(fg, bg))});
-    prompt("ls");
-    line({span("build/  ", ink(blue, bg, true)), span("src/  ", ink(blue, bg, true)), span("zero*  ", ink(green, bg, true)),
-          span("README.md  ", ink(fg, bg)), span("link@ ", ink(cyan, bg))});
-    if (static_cast<int>(out.size()) < h)
-        out.push_back(cell_box(w, bg, {span(" ", ink(fg, bg)), span("~/src/zero", ink(cyan, bg, true)), span("  main", ink(mag, bg)),
-                                       span(" ❯ ", ink(green, bg, true)), span(" ", ink(bg, fg)), spacer(bg)}));
-    while (static_cast<int>(out.size()) < h) out.push_back(cell_box(w, bg, {}));
-    return out;
-}
-
-}  // namespace
-
-Element themes_view(const PanelView& v, int inner_w, int rows) {
-    static const std::vector<int> none;
-    const auto& list = v.themes ? *v.themes : none;
-    const auto& all = themes();
-    const int n = static_cast<int>(list.size());
-    const bool side = inner_w >= 84;
-    const int list_w = side ? std::clamp(inner_w * 9 / 20, 44, 58) : inner_w;
-    const int pv_w = side ? inner_w - list_w - 1 : 0;
-    const auto hov = [&](Target t) { return v.hover == t; };
-
-    // the filter, and what it leaves
-    std::vector<Element> lines;
-    {
-        int dark = 0;
-        for (const int i : list) dark += all[static_cast<std::size_t>(i)].dark;
-        std::vector<Element> k;
-        k.push_back(span(" ⌕ ", ink(acc, c::surface0, true)));
-        if (v.input.empty()) k.push_back(span("type to filter", ink(c::overlay0, c::surface0)));
-        else k.push_back(span(fit(v.input, list_w - 8), ink(c::text, c::surface0, true)));
-        k.push_back(span("▏", ink(acc, c::surface0)));
-        k.push_back(spacer(c::surface0));
-        const std::string count = std::to_string(n) + (v.input.empty() ? " themes" : " of " + std::to_string(all.size())) + " · ● " +
-                                  std::to_string(dark) + " dark  ○ " + std::to_string(n - dark) + " light ";
-        k.push_back(span(count, ink(c::overlay1, c::surface0)));
-        lines.push_back(cell_box(inner_w, c::surface0, std::move(k)));
-    }
-
-    const int body_h = rows - 1;
-    std::vector<Element> lrows;
-    for (int r = 0; r < body_h; ++r) {
-        const int i = v.scroll + r;
-        if (i >= n) {
-            if (i == 0) lrows.push_back(cell_box(list_w, c::base, {span("   no theme by that name", ink(c::overlay0, c::base))}));
-            else lrows.push_back(cell_box(list_w, c::base, {}));
-            continue;
-        }
-        const int ti = list[static_cast<std::size_t>(i)];
-        const ThemeInfo& t = all[static_cast<std::size_t>(ti)];
-        const Target tg{Hit::theme, i};
-        const bool sel = i == v.selected, h = hov(tg);
-        const std::uint32_t rb = sel ? c::surface0 : h ? c::mantle : c::base;
-        const auto sw = swatch_of(ti);
-        std::vector<Element> k;
-        k.push_back(span(sel ? "▌" : " ", ink(acc, rb)));
-        k.push_back(span(fit(t.name, list_w - 22), ink(sel ? c::text : c::subtext1, rb, sel)));
-        k.push_back(spacer(rb));
-        k.push_back(span(ti == v.theme_saved ? "✓ " : "  ", ink(c::green, rb, true)));
-        k.push_back(span(t.dark ? "● " : "○ ", ink(t.dark ? c::overlay1 : c::yellow, rb)));
-        k.push_back(span(" Aa ", ink(sw[1], sw[0], true)));
-        for (std::size_t s = 2; s < 8; ++s) k.push_back(span("●", ink(sw[s], sw[0])));
-        k.push_back(span(" ", ink(sw[1], sw[0])));
-        k.push_back(span(" ", ink(c::text, rb)));
-        lrows.push_back(cell_box(list_w, rb, std::move(k), tg));
-    }
-    Element list_col = vstack().width(m::Dimension::fixed(list_w)).bg(col(c::base))(std::move(lrows));
-    if (!side) {
-        lines.push_back(std::move(list_col));
-        return vstack().grow(1).bg(col(c::base))(std::move(lines));
-    }
-    const int show = v.hover.hit == Hit::theme ? v.hover.index : v.selected;
-    std::vector<Element> pv;
-    if (show >= 0 && show < n) {
-        const int ti = list[static_cast<std::size_t>(show)];
-        pv = specimen(swatch_of(ti), all[static_cast<std::size_t>(ti)], pv_w - 2, body_h);
-    }
-    Element pv_col = vstack().width(m::Dimension::fixed(pv_w - 2)).bg(col(c::base))(std::move(pv));
-    std::vector<Element> rule;
-    for (int r = 0; r < body_h; ++r) rule.push_back(span("│ ", ink(c::surface1, c::base)));
-    lines.push_back(hstack().bg(col(c::base))(std::move(list_col), vstack().width(m::Dimension::fixed(2))(std::move(rule)),
-                                               std::move(pv_col), spacer(c::base)));
-    return vstack().grow(1).bg(col(c::base))(std::move(lines));
-}
-
 // ── settings ────────────────────────────────────────────────────────────────────
 //
-//   ◆ General        │ ◉ Look · colours and motion
+//   ◆ General        │ ◉ Look · the accent colour
 //  ▌◉ Look        ●1  │
-//   ─ Bar            │ ▌ Theme                         ●  ↺ zero
-//   ↕ Mouse         !  │     ‹ Gruvbox Dark ›  Aa ●●●●●●  12/616   ↵ gallery
-//   ◫ Tabs           │     zero's colours: its own, or any of the 615 ...
+//   ─ Bar            │ ▌ Accent                        ●  ↺ mauve
+//   ↕ Mouse         !  │     [●] ●  ●  ●  ●  ●  ●  ●   blue
+//   ◫ Tabs           │     zero's highlight colour ...
 //   ! Notify         │
-//                     │   Accent
-//                     │     [●] ●  ●  ●  ●  ●  ●  ●   mauve
+//                     │
+//                     │
 //  ✓ ~/.config/zero/zero.vibe · read the moment you save it      ✎ Edit  e
 //
 // One section at a time, picked in the sidebar (narrow: a row of tabs).
@@ -515,24 +360,7 @@ Element settings_view(const PanelView& v, int inner_w, int rows) {
         {
             std::vector<Element> k;
             k.push_back(span(bar + "   ", ink(acc, rb)));
-            if (!r.strip.empty()) {
-                // a theme: ‹ its name › and its colours, ground first -- ←→ steps, ↵ the gallery
-                const int nc = static_cast<int>(r.choices.size());
-                const Target prev{Hit::setting_choice, i * kChoiceStride + (r.picked + nc - 1) % nc};
-                const Target next{Hit::setting_choice, i * kChoiceStride + (r.picked + 1) % nc};
-                const Target open{Hit::btn_theme, -1};
-                k.push_back(span(" ‹ ", ink(hov(prev) ? c::crust : c::overlay1, hov(prev) ? acc : c::surface0, true), prev));
-                k.push_back(span(" " + fit(r.choices[static_cast<std::size_t>(r.picked)], 22) + " ", ink(c::crust, acc, true), open));
-                k.push_back(span(" › ", ink(hov(next) ? c::crust : c::overlay1, hov(next) ? acc : c::surface0, true), next));
-                k.push_back(span("  ", ink(c::text, rb)));
-                if (r.strip.size() >= 8) {
-                    k.push_back(span(" Aa ", ink(r.strip[1], r.strip[0], true), open));
-                    for (std::size_t s = 2; s < 8; ++s) k.push_back(span("●", ink(r.strip[s], r.strip[0]), open));
-                    k.push_back(span(" ", ink(r.strip[1], r.strip[0]), open));
-                }
-                k.push_back(span("  " + std::to_string(r.picked + 1) + "/" + std::to_string(nc) + "  ", ink(c::overlay0, rb)));
-                k.push_back(span(" ▤ all ", ink(hov(open) ? c::crust : acc, hov(open) ? acc : c::surface0, true), open));
-            } else if (!r.swatches.empty()) {
+            if (!r.swatches.empty()) {
                 for (int ci = 0; ci < static_cast<int>(r.choices.size()); ++ci) {  // colours: a swatch each, ringed when chosen
                     const Target t{Hit::setting_choice, i * kChoiceStride + ci};
                     const bool on = ci == r.picked;

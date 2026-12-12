@@ -54,9 +54,7 @@ std::string settings_md() {
         for (const auto& o : options()) {
             if (std::string_view(o.section) != sec.key) continue;
             std::string ch;
-            if (std::string_view(o.key) == "theme") {
-                ch = "`zero` and " + std::to_string(ui::themes().size() - 1) + " more ([the list](#themes))";
-            } else if (std::string_view(o.key) == "shell") {
+            if (std::string_view(o.key) == "shell") {
                 ch = "`login` · or any shell in `/etc/shells` (`bash`, `zsh`, `fish`, …)";
             } else {
                 for (const auto& c : o.choices) ch += (ch.empty() ? "" : " · ") + std::string("`") + c.value + "`";
@@ -66,17 +64,6 @@ std::string settings_md() {
         s += "\n";
     }
     return s;
-}
-
-std::string themes_md() {
-    std::string dark, light;
-    int nd = 0, nl = 0;
-    for (const auto& t : ui::themes()) {
-        std::string& to = t.dark ? dark : light;
-        to += (to.empty() ? "" : " · ") + std::string("`") + t.slug + "`";
-        ++(t.dark ? nd : nl);
-    }
-    return "**Dark (" + std::to_string(nd) + "):** " + dark + "\n\n**Light (" + std::to_string(nl) + "):** " + light + "\n";
 }
 
 }  // namespace
@@ -95,8 +82,7 @@ int reference() {
     s += "\n## Settings\n\nIn `~/.config/zero/zero.vibe` (or `$XDG_CONFIG_HOME/zero/zero.vibe`), applied by every running "
          "zero the moment the file is saved. Every one is also in ◆ Settings (<kbd>⌃B</kbd> <kbd>o</kbd>).\n\n";
     s += settings_md();
-    s += "## Themes\n\n" + themes_md();
-    s += "\n## Environment\n\n"
+    s += "## Environment\n\n"
          "| variable | |\n|---|---|\n"
          "| `ZERO_PREFIX` | the prefix letter for this zero (beats the setting), as `--prefix` does |\n"
          "| `ZERO_SOCKET` | the server's socket (default `$XDG_RUNTIME_DIR/zero/default.sock`): another path is another, separate zero |\n"

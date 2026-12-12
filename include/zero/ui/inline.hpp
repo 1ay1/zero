@@ -43,8 +43,6 @@ enum class Hit : std::uint8_t {
     zoom_next,      // zoomed: the › handle (the tab after)
     zoom_to,        // zoomed tab-menu row or chip: preview/open this item
     card,           // a window's preview: one of its tabs' cards, index = item (a click opens it)
-    theme,          // the gallery: a theme's row, index = its place in the filtered list
-    btn_theme,      // settings: the theme's name -- opens the gallery
     setting_section,  // settings: a section in the sidebar, index = section
     setting_reset,    // settings: ↺ back to the default, index = row
     btn_edit_config,  // settings: open zero.vibe in your editor, in a new tab
@@ -162,7 +160,6 @@ struct BarView {
     const std::map<std::uint32_t, std::int64_t>* heard = nullptr; // tab -> when new output last came (now_ms's clock)
     std::int64_t now_ms = 0;       // for "output is arriving right now"
     char prefix = 'b';
-    std::string_view clock;        // "14:32", empty for none
     std::string_view toast;        // a passing message, shown on the right
     bool lent = false;             // the mouse is lent to the terminal (native scrollback)
     bool armed = false;            // the prefix was pressed: the bar shows what keys do
@@ -174,7 +171,6 @@ struct BarView {
     int drag_from = -1, drag_to = -1;  // a tab being dragged: from its index to a position
     bool nested = false;           // a zero runs in the current tab: the prefix is its
     bool split_only_hidden = true; // the current tab isn't split: hide pane-only keys
-    float shine = -1.f;            // a light crossing the window chip, 0..1 (< 0: none)
     bool other_sized = false;      // the tab has another terminal's size...
     proto::Size other_size{};      // ...this one
     int others = 0;                // other terminals showing this window
@@ -183,7 +179,7 @@ struct BarView {
 [[nodiscard]] Canvas bar(const BarView& v, int width);
 
 // ── the panel ─────────────────────────────────────────────────────────────
-enum class PanelMode : std::uint8_t { list, input_new, input_rename, confirm_close, keys, settings, search, themes };
+enum class PanelMode : std::uint8_t { list, input_new, input_rename, confirm_close, keys, settings, search };
 
 /// Explicit context for a shell row; callers should not have to infer fields from a separator-packed string.
 struct ShellDetails {
@@ -206,7 +202,7 @@ struct Found {
 };
 
 /// One row of the ⚙ page.
-/// A choice's target index: row * kChoiceStride + choice (the themes run to hundreds).
+/// A choice's target index: row * kChoiceStride + choice.
 inline constexpr int kChoiceStride = 1024;
 struct SettingRow {
     std::string section;  // its group's title (a header shows where it changes)
@@ -215,7 +211,6 @@ struct SettingRow {
     std::vector<std::string> choices;
     int picked = 0;       // 0 is the default
     std::vector<std::uint32_t> swatches;  // per choice, for colour options
-    std::vector<std::uint32_t> strip;     // a theme: the picked one's colours (a ramp of swatches, ‹ name ›)
 };
 /// A group of settings: a page of its own, with a place in the sidebar.
 struct SettingSection {
@@ -234,7 +229,6 @@ struct PanelView {
     std::string_view input;        // the text field
     char prefix = 'b';
     std::int64_t now_ms = 0;
-    float shine = -1.f;            // keys screen: where the light is on the logo, 0..1 (< 0: none)
     std::uint32_t accent = 0xcba6f7, accent2 = 0xf5c2e7;
     const std::vector<SettingRow>* settings = nullptr;
     const std::vector<SettingSection>* sections = nullptr;
@@ -248,9 +242,6 @@ struct PanelView {
     bool stage = false;            // the selected tab fills the window, real size; the list floats over it
     const proto::ScreenShot* here = nullptr;  // this terminal's own screen (until the server's previews arrive)
     bool card = false;             // (internal) the floating list: no preview of its own
-    // themes mode (the gallery): `input` filters, `selected` / `scroll` index `themes`
-    const std::vector<int>* themes = nullptr;  // indices into ui::themes(), as filtered
-    int theme_saved = 0;                       // the one in the file (✓)
     bool pick_buffers = false;                 // ⌃B b: show a shell in this frame (the list: this window alone)
     std::uint32_t here_shell = 0;              // the shell in the focused frame (its row says "here")
 };

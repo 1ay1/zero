@@ -50,7 +50,7 @@ By default, each tab pill shows the folder name (`api`). In Settings → Tabs �
 
 When space is tight, the bar gives up secondary details before tab names:
 
-1. the window name and status details (like the clock or “also open” notice) shrink or disappear,
+1. the window name and status details (like the “also open” notice) shrink or disappear,
 2. long tab names are shortened (`backend-service` becomes `backend…`),
 3. if the names still don't fit, distant tabs scroll out of sight; `‹2` or `3›` counts the tabs hidden on each side.
 

@@ -300,8 +300,6 @@ Canvas panel(const PanelView& v, int width, int height) {
         body = keys_view(v, inner_w, rows);
     } else if (v.mode == PanelMode::settings) {
         body = settings_view(v, inner_w, rows);
-    } else if (v.mode == PanelMode::themes) {
-        body = themes_view(v, inner_w, rows);
     } else if (zoom && !v.card) {
         body = spacer(c::base);  // the full-screen preview is painted over it; cards still show the menu rows
     } else if (search) {
@@ -691,7 +689,7 @@ Canvas panel(const PanelView& v, int width, int height) {
             Hit h;
             std::uint32_t accent;
         };
-        const bool keys_open = v.mode == PanelMode::keys, set_open = v.mode == PanelMode::settings || v.mode == PanelMode::themes;
+        const bool keys_open = v.mode == PanelMode::keys, set_open = v.mode == PanelMode::settings;
         // (symbols every coding font has, one cell each: no fallback font, no gaps)
         // each button says its key first: what you can click, you can type
         const B buttons[] = {{"c Tab", "c Tab", "c", Hit::btn_new, c::green},
@@ -717,7 +715,6 @@ Canvas panel(const PanelView& v, int width, int height) {
         else if (search && v.pick_buffers) hints = {{"↑↓", "pick"}, {"↵", "show here"}, {"⌃V", "beside"}, {"⌃S", "below"}, {"esc", "close"}};
         else if (search) hints = {{"↑↓", "pick"}, {"↵", "go"}, {"esc", "back"}};
         else if (v.mode == PanelMode::settings) hints = {{"↑↓", "setting"}, {"←→", "change"}, {"⇥", "section"}, {"⌫", "default"}, {"esc", "back"}};
-        else if (v.mode == PanelMode::themes) hints = {{"type", "filter"}, {"↑↓", "try"}, {"↵", "keep"}, {"esc", "back"}};
         else if (zoom && v.zoom_parent) hints = {{"←→", "flip"}, {"↵", "open"}, {"⌃Z", "all tabs"}};
         else if (zoom) hints = {{"←→", "flip"}, {"↵", "open"}, {"⌃Z", "back"}};
         else if (sel_it && sel_it->is_frame())
@@ -795,7 +792,7 @@ Canvas panel(const PanelView& v, int width, int height) {
         const KeysPlan plan = keys_plan(inner_w, rows);
         if (plan.logo > 0) {
             const int ly = 1 + 1;  // under the border, a row of air
-            paint_logo(cv, 1, inner_w, ly, plan.logo, v.shine, acc, acc2);
+            paint_logo(cv, 1, inner_w, ly, plan.logo, acc, acc2);
             const std::string tag = "terminal tabs that survive · scrollback that stays yours";
             const int ty = ly + (plan.logo == 2 ? 8 : 5);
             const int tw = text_width(tag);
@@ -814,7 +811,6 @@ Canvas panel(const PanelView& v, int width, int height) {
     tx = cv.text(tx, 0,
                  v.mode == PanelMode::keys       ? " keys & mouse "
                  : v.mode == PanelMode::settings ? " settings "
-                 : v.mode == PanelMode::themes   ? " themes "
                  : v.pick_buffers                ? " shells "
                  : search                        ? " find "
                                                  : " windows ",
@@ -851,7 +847,7 @@ Canvas panel(const PanelView& v, int width, int height) {
         if (show_info) cv.text(W - 2 - cw - text_width(info), 0, info, Style{c::overlay1, c::base});
         cv.text(W - 2 - cw, 0, "  ✕  ", Style{hov(close) ? c::crust : c::overlay1, hov(close) ? c::red : c::base, true}, close);
     }
-    if (v.mode != PanelMode::keys && v.mode != PanelMode::settings && v.mode != PanelMode::themes) {
+    if (v.mode != PanelMode::keys && v.mode != PanelMode::settings) {
         // scroll hints on the list's right edge
         if (!zoom) {
             const int total = search ? nfound : n + 1;

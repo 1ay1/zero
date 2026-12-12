@@ -73,18 +73,12 @@ std::vector<Choice> shell_choices() {
     return out;
 }
 
-/// Every theme, as choices: zero's own, then maya's, by name.
-std::vector<Choice> theme_choices() {
-    std::vector<Choice> out;
-    for (const auto& t : ui::themes()) out.push_back({t.name.c_str(), t.slug.c_str()});
-    return out;
-}
 }  // namespace
 
 const std::vector<Section>& sections() {
     static const std::vector<Section> s = {
         {"general", "General", "General", "◆", "how zero runs, and the key that starts everything"},
-        {"look", "Look", "Look", "◉", "colours and motion"},
+        {"look", "Look", "Look", "◉", "the accent colour"},
         {"bar", "Tab bar", "Bar", "─", "where the tab bar sits and what it shows"},
         {"mouse", "Mouse & scrolling", "Mouse", "↕", "who holds the mouse, and what the wheel scrolls"},
         {"tabs", "Tabs", "Tabs", "◫", "what a new tab is, and closing one"},
@@ -101,18 +95,11 @@ const std::vector<Option>& options() {
          {{"inline", "inline"}, {"fullscreen", "fullscreen"}}},
         {"general", "prefix", "prefix", "Prefix key", "the key that starts every shortcut (press it alone to see them all)",
          {{"⌃B", "b"}, {"⌃A", "a"}, {"⌃G", "g"}, {"⌃T", "t"}, {"⌃]", "]"}}},
-        {"look", "theme", "theme", "Theme",
-         "zero's colours: its own (Catppuccin Mocha), or any of the 615 schemes maya ships -- ↵ opens the gallery, "
-         "where each one previews live as you pass it",
-         theme_choices()},
-        {"look", "accent", "accent", "Accent", "the colour of the bar's window pill, the current tab and the menu, from the theme",
+        {"look", "accent", "accent", "Accent", "the colour of the bar's window pill, the current tab and the menu",
          {{"mauve", "mauve"}, {"blue", "blue"}, {"teal", "teal"}, {"green", "green"},
           {"peach", "peach"}, {"pink", "pink"}, {"red", "red"}, {"lavender", "lavender"}}},
-        {"look", "motion", "motion", "Motion", "a short fade as the menu opens and as you zoom · off: everything appears at once",
-         {{"on", "on"}, {"off", "off"}}},
         {"bar", "position", "bar", "Position", "inline: right under your output, like a prompt · bottom: always on the last row",
          {{"inline", "inline"}, {"bottom", "bottom"}}},
-        {"bar", "clock", "clock", "Clock", "a clock at the right end of the tab bar", {{"off", "off"}, {"on", "on"}}},
         {"mouse", "owner", "mouse", "Mouse",
          "auto: the bar answers the mouse any time; the wheel hands it to your terminal's own scrollback (natively, "
          "on any terminal) until you type, click back in or stop scrolling; shift+drag is your terminal's selection · "
@@ -147,19 +134,11 @@ std::string_view Settings::value(Opt o) const {
 }
 
 namespace {
-/// What a setting can be, for a message or the file: every value, or for a
-/// long list (the themes), some well-known ones and where to see them all.
+/// What a setting can be, for a message or the file: every value.
 std::string choices_text(const Option& o) {
     std::string can;
-    const std::size_t n = o.choices.size();
-    if (n <= 8) {
-        for (const auto& c : o.choices) can += (can.empty() ? "" : " | ") + std::string(c.value);
-        return can;
-    }
-    static constexpr std::string_view known[] = {"zero", "catppuccin-latte", "dracula", "gruvbox-dark", "nord", "tokyonight", "rose-pine"};
-    for (const auto k : known)
-        if (std::ranges::any_of(o.choices, [&](const Choice& c) { return k == c.value; })) can += (can.empty() ? "" : " | ") + std::string(k);
-    return can + " | ... (" + std::to_string(n) + " in all: ◆ Settings shows them)";
+    for (const auto& c : o.choices) can += (can.empty() ? "" : " | ") + std::string(c.value);
+    return can;
 }
 
 std::string config_dir() { return sys::config_dir(); }
@@ -178,7 +157,7 @@ std::string word_of(const VibeValue* v) {
     if (!v) return {};
     switch (v->type) {
         case VIBE_TYPE_STRING: return v->as_string ? v->as_string : "";
-        case VIBE_TYPE_BOOLEAN: return v->as_boolean ? "on" : "off";  // `clock true` reads as on
+        case VIBE_TYPE_BOOLEAN: return v->as_boolean ? "on" : "off";  // `notify true` reads as on
         case VIBE_TYPE_INTEGER: return std::to_string(v->as_integer);
         default: return {};
     }
@@ -272,6 +251,9 @@ Settings Settings::parse(std::string_view text, const Settings& base, Report* re
                 const std::string key = blk->as_object->entries[j].key;
                 const std::string val = word_of(blk->as_object->entries[j].value);
                 const auto o = std::ranges::find_if(opts, [&](const Option& x) { return sec == x.section && key == x.key; });
+                // settings zero no longer has: an older file may still say them
+                static constexpr std::string_view retired[] = {"look.motion", "look.theme", "bar.clock"};
+                if (o == opts.end() && std::ranges::find(retired, sec + "." + key) != std::end(retired)) continue;
                 if (o == opts.end()) {
                     r.problems.push_back(sec + "." + key + ": no such setting");
                     continue;

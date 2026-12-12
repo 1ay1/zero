@@ -34,14 +34,10 @@ struct ServerLost { std::string why; };
 struct EscTimeout {};
 struct Tick       { std::int64_t now_ms = 0; };
 struct Recapture  { std::uint64_t gen = 0; };  // lend-the-mouse timer ran out
-struct Pulse      { std::int64_t now_ms = 0; bool menu = false; bool bar = false; }; // the clock's minute; menu: the menu's second; bar: a spinner to stop
+struct Pulse      { std::int64_t now_ms = 0; bool menu = false; bool bar = false; }; // menu: the menu's second; bar: a spinner to stop
 struct FocusStayed {};  // this terminal came into focus a moment ago and kept it: it's the one in use
-struct Frame      {};  // the next step of the menu's fade
 struct ClickEnd   { std::uint64_t gen = 0; };  // a lone click on the history, not the start of a double one: back to live
 struct ConfigCheck {};  // look at the config file: saved since?
-struct ThemeStep {};    // the next frame of a theme's cross-fade
-struct Shine {};        // the next frame of the light across the help screen's logo
-struct BarShine {};     // the next frame of the light across the bar's window chip
 struct ProbeEnd {};     // the terminal didn't answer every attach question in time: go with what it said
 struct ReplyFlush { std::uint64_t gen = 0; };  // what looked like the start of a terminal reply never finished: it was typing
 
@@ -186,12 +182,8 @@ struct Client {
         std::string config_problem;      // what's wrong with it, shown on the settings page
         int lend_ms = 0;                 // how long the current lend lasts (grows while you keep scrolling)
         std::int64_t lend_back_ms = 0;   // when the timer last took the mouse back (steady clock), 0 = not by the timer
-        int anim = 0;                    // the menu's fade: steps still to go, 0 = done
-        std::int64_t shine_at = 0;       // help screen: when its logo's light began (steady ms), 0 = not showing
         std::uint32_t word_win = 0;      // the window the bar last said "menu" for
         std::int64_t word_until = 0;     // steady ms: until then, the bar says "⌃B menu"
-        std::uint32_t chip_win = 0;      // the window the bar's chip last shone for (a new one: it shines again)
-        std::int64_t chip_at = 0;        // when that light began (steady ms), 0 = none crossing
         int classic_down = -1;           // the classic mouse encoding: the button a release is of
         bool orphan_release = false;     // the mouse just came back: a lone release is a click cut in two
         std::int64_t orphan_until_ms = 0;  // ...until then (steady clock)
@@ -205,13 +197,7 @@ struct Client {
         // wheel-down there has nothing to scroll -- no reason to lend.
         bool view_bottom = true;
         std::int64_t bottom_down_ms = 0;  // a wheel-down ignored there (a second, quickly: lend anyway)
-        // the theme: the one shown (the gallery previews before it's kept), and
-        // the cross-fade into it -- every colour zero draws, blended frame by frame
-        int theme_shown = 0;
-        ui::Palette theme_from{}, theme_to{};
-        int theme_fade = 0;              // steps still to go
-        std::vector<int> theme_list;     // the gallery, as filtered (indices into ui::themes())
-        bool clock_started = false;
+        bool clock_started = false;      // the first welcome's timers (the config watch) started
         bool welcome = false;
         bool keys_direct = false;        // help or settings opened by itself (⌃B ?, ⌃B o, the tour): esc closes it, not back to the list
         bool rename_direct = false;      // the rename was opened by itself (⌃B ,): ↵ or esc closes the menu
@@ -232,7 +218,7 @@ struct Client {
         std::string version;             // this zero's
     };
 
-    using Msg = std::variant<Stdin, FromServer, Winch, ServerLost, EscTimeout, Tick, Recapture, Pulse, Frame, ClickEnd, ConfigCheck, ThemeStep, ProbeEnd, ReplyFlush, Shine, BarShine, FocusStayed>;
+    using Msg = std::variant<Stdin, FromServer, Winch, ServerLost, EscTimeout, Tick, Recapture, Pulse, ClickEnd, ConfigCheck, ProbeEnd, ReplyFlush, FocusStayed>;
     // jaal wants the effect row sorted by name.
     using Cmd = maya::Cmd<Msg, clipboard, farewell, open_url, write_tty /* maya::relay */, remember, to_server>;
 
@@ -245,14 +231,10 @@ struct Client {
     static Cmd update(Model&, Recapture);
     static Cmd update(Model&, Pulse);
     static Cmd update(Model&, FocusStayed);
-    static Cmd update(Model&, Frame);
     static Cmd update(Model&, ClickEnd);
     static Cmd update(Model&, ConfigCheck);
-    static Cmd update(Model&, ThemeStep);
     static Cmd update(Model&, ProbeEnd);
     static Cmd update(Model&, ReplyFlush);
-    static Cmd update(Model&, Shine);
-    static Cmd update(Model&, BarShine);
 
     template <class E>
         requires std::constructible_from<Msg, E>
