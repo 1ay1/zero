@@ -7,6 +7,12 @@ order: 115
 
 # The inline mouse: making it feel real
 
+> **Update:** the kitty / WezTerm path (§3a: zero scrolling their view after
+> you edited their config) is gone. It needed setup on two terminals only and
+> wrote into your terminal's config; lending the mouse (§3b) works on every
+> terminal with nothing to set up, so it's the one path now, and the passive
+> tracking proposal (2029) is how the last gap should close.
+
 > Inline, zero must feel like **no multiplexer is running** — your terminal,
 > its own scrollback, its own wheel, its own selection — while zero's tab bar
 > answers the mouse like any native app. This doc is the problem, the trick,

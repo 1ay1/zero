@@ -12,8 +12,7 @@ order: 130
 Check, in ◆ Settings (<kbd>⌃B</kbd> <kbd>o</kbd>):
 
 - **Mode.** In fullscreen, and in a split tab, the terminal has no scrollback of its own. zero draws history instead.
-- **Mouse & scrolling.** The page says how the wheel works in this terminal. With `wheel` set to `zero`, zero draws history over the screen instead of using the terminal's.
-- **kitty or WezTerm.** Native scrolling needs a few lines in their config. **Set up native scrolling** on that page writes them. See [scrollback](scrollback.md#kitty-and-wezterm-native-with-clicks).
+- **Mouse & scrolling.** With `wheel` set to `zero`, zero draws history over the screen instead of using the terminal's.
 
 A program that uses the mouse (vim, htop) gets the wheel. Over `less` or `man` the wheel sends arrow keys.
 

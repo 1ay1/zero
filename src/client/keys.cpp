@@ -182,6 +182,7 @@ std::vector<Key> decode(std::string_view in, std::string& rest, bool final_flush
             if (n == 0) break;
             Key key{.cp = cp, .alt = true};
             if (cp == 0x7f) key = {.special = Special::backspace, .alt = true};
+            else if (cp > 0 && cp < 0x20 && cp != '\r' && cp != '\t') key = {.cp = cp + 0x60, .ctrl = true, .alt = true};  // ESC ⌃B: Alt+⌃B
             out.push_back(key);
             i += 1 + n;
             continue;

@@ -17,25 +17,9 @@ zero doesn't repaint your programs into a box. Their output goes to your termina
 
 ## The wheel
 
-Mouse reporting is all or nothing: a program that takes clicks takes the wheel too. Every common terminal works this way. So zero does the best each terminal allows.
+Mouse reporting is all or nothing: a program that takes clicks takes the wheel too, on every common terminal. So when you turn the wheel, zero lends your terminal the mouse, and the scrolling is your terminal's own: its scrollbar, its speed, its search. zero takes the mouse back when you click in the window, press a key, or stop scrolling for a moment.
 
-### kitty and WezTerm: native, with clicks
-
-Both can be told, in band (so over ssh too), to scroll their own view. zero keeps the mouse and turns each wheel tick into that. A click, or any key, brings you back to the bottom.
-
-Each needs a few lines in its config. **◆ Settings › Set up native scrolling** (or <kbd>s</kbd> on that page) writes them for you and keeps a `.zero-backup` of the file. Over ssh, it gives you the lines to paste on your own machine.
-
-For kitty it's one line in `kitty.conf`:
-
-```
-remote_control_password "" scroll-window
-```
-
-For WezTerm it's a `user-var-changed` handler in `wezterm.lua`. zero asks the terminal once when it attaches; the settings page says what it found.
-
-### Other terminals: zero lends the mouse
-
-When you turn the wheel, zero lends your terminal the mouse, so the scrolling is your terminal's own. zero takes it back when you click in the window, press a key, or stop scrolling for a moment.
+This works the same on every terminal, with nothing to set up and nothing of the terminal's changed.
 
 Shift+drag is always your terminal's own selection.
 

@@ -213,7 +213,6 @@ public:
             return false;
         }
         raw_.append(buf, static_cast<std::size_t>(n));
-        kitty_seen();
         for (auto& c : toe::term::feed_output(model_, std::string_view(buf, static_cast<std::size_t>(n))))
             if (auto* w = std::get_if<toe::WriteChild>(&c)) {  // answer queries like a terminal
                 if (steady_clock::now() < mute_until_) held_ += w->bytes;  // (a slow one: later)
@@ -336,7 +335,6 @@ public:
     const std::string& raw() const { return raw_; }
     void clear_raw() {
         raw_.clear();
-        kitty_at_ = 0;
     }
     bool on_alt() const { return model_.screen.on_alt_screen(); }
     /// Play Contour: passive mouse tracking (DECSET 2029) is known; set
@@ -374,81 +372,6 @@ public:
         }
         std::fprintf(stderr, "    ┌ screen (%s, history %d)\n", on_alt() ? "alt" : "primary", history_rows());
         for (int r = 0; r < model_.screen.size().rows; ++r) std::fprintf(stderr, "    │%s\n", row(r).c_str());
-    }
-
-public:
-    /// Play kitty: answer remote-control commands (`allow`: as kitty.conf
-    /// permits scroll-window, or as it refuses) and keep its scroll position.
-    void be_kitty(bool allow) {
-        kitty_ = true;
-        kitty_allow_ = allow;
-    }
-    int kitty_up() const { return kitty_up_; }   // rows its view is scrolled up
-    int kitty_cmds() const { return kitty_n_; }  // commands seen
-    /// Play WezTerm, with zero's lines in wezterm.lua (`installed`) or not:
-    /// SetUserVar zero_scroll scrolls its view; "?" is answered only when installed.
-    void be_wezterm(bool installed) {
-        wez_ = true;
-        kitty_allow_ = installed;
-    }
-
-private:
-    bool kitty_ = false, kitty_allow_ = false, wez_ = false;
-    int kitty_up_ = 0, kitty_n_ = 0;
-    std::size_t kitty_at_ = 0;
-    static std::string unbase64(std::string_view in) {
-        std::string out;
-        int val = 0, bits = -8;
-        for (char ch : in) {
-            const char* tbl = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-            const char* p = std::strchr(tbl, ch);
-            if (!p || !ch) break;
-            val = (val << 6) + static_cast<int>(p - tbl);
-            bits += 6;
-            if (bits >= 0) {
-                out += static_cast<char>((val >> bits) & 0xff);
-                bits -= 8;
-            }
-        }
-        return out;
-    }
-    void kitty_seen() {
-        if (wez_) {
-            static constexpr std::string_view head = "\x1b]1337;SetUserVar=zero_scroll=";
-            for (;;) {
-                const auto at = raw_.find(head, kitty_at_);
-                if (at == std::string::npos) return;
-                const auto end = raw_.find('\a', at);
-                if (end == std::string::npos) return;
-                kitty_at_ = end + 1;
-                ++kitty_n_;
-                if (!kitty_allow_) continue;  // no lines in wezterm.lua: the var changes, nothing acts on it
-                const std::string v = unbase64(std::string_view(raw_).substr(at + head.size(), end - at - head.size()));
-                const std::string what = v.substr(0, v.find(' '));
-                if (what == "?") type("\x1bP@zero-scroll ok\x1b\\");
-                else if (what == "end") kitty_up_ = 0;
-                else kitty_up_ = std::max(0, kitty_up_ - std::atoi(what.c_str()));
-            }
-        }
-        if (!kitty_) return;
-        for (;;) {
-            const auto at = raw_.find("\x1bP@kitty-cmd", kitty_at_);
-            if (at == std::string::npos) return;
-            const auto end = raw_.find("\x1b\\", at);
-            if (end == std::string::npos) return;
-            kitty_at_ = end + 2;
-            const std::string body = raw_.substr(at, end - at);
-            ++kitty_n_;
-            if (kitty_allow_) {
-                if (body.find("\"end\"") != std::string::npos) {
-                    kitty_up_ = 0;
-                } else if (const auto a = body.find("\"amount\":["); a != std::string::npos) {
-                    kitty_up_ = std::max(0, kitty_up_ - std::atoi(body.c_str() + a + 10));
-                }
-            }
-            if (body.find("no_response") == std::string::npos)
-                type(kitty_allow_ ? "\x1bP@kitty-cmd{\"ok\": true}\x1b\\" : "\x1bP@kitty-cmd{\"ok\": false, \"error\": \"Remote control is disabled\"}\x1b\\");
-        }
     }
 
 private:
@@ -1827,82 +1750,41 @@ int main() {
         set_config("");
     }
 
-    if (want("inline in kitty: the wheel scrolls kitty's own scrollback, zero keeps the mouse, a click comes back")) {
-        section("inline in kitty: the wheel scrolls kitty's own scrollback, zero keeps the mouse, a click comes back");
-        setenv_for_terms = {"TERM=xterm-kitty"};
-        Term k({zero_bin(), "open", "kit"});
-        k.be_kitty(true);
-        setenv_for_terms.clear();
-        EXPECT(k.wait_text("$"), "no prompt");
-        EXPECT(k.until([&] { return k.kitty_cmds() >= 1; }), "zero never asked kitty whether it may scroll it");
-        k.type("for i in $(seq 1 80); do echo kit$i; done\r");
-        EXPECT(k.until([&] { return k.screen_has("kit80"); }), "no output");
-        k.drain();
-        for (int n = 0; n < 4; ++n) k.type("\x1b[<64;10;5M");  // wheel up ×4
-        EXPECT(k.until([&] { return k.kitty_up() == 12; }), "kitty wasn't scrolled 12 rows up (%d)", k.kitty_up());
-        EXPECT(k.mouse_on(), "zero should keep the mouse: clicks work while kitty is scrolled back");
-        EXPECT(!k.screen_has("lines up"), "zero's own history view shouldn't show: this is the terminal's scrollback");
-        k.type("\x1b[<65;10;5M");  // wheel down: 3 rows
-        EXPECT(k.until([&] { return k.kitty_up() == 9; }), "wheel down didn't scroll kitty down (%d)", k.kitty_up());
-        // a click: back to the bottom, and the click isn't a selection or the program's
-        k.clear_raw();
-        k.click(20, 6);
-        EXPECT(k.until([&] { return k.kitty_up() == 0 && k.kitty_cmds() >= 1; }), "a click didn't bring kitty back to the bottom");
-        k.drain(150);
-        EXPECT(k.raw().find("\x1b]52;") == std::string::npos, "the returning click copied something");
-        // the next click is a click again: double click selects
-        k.clear_raw();
-        const int r = k.find_row("kit80");
-        k.click(3, r + 1);
-        k.click(3, r + 1);
-        EXPECT(k.until([&] { return k.raw().find("\x1b]52;c;") != std::string::npos; }), "after coming back, clicks don't select");
-        k.type(kPrefix);
-        k.type("d");
-        EXPECT(k.until([&] { return k.exited(); }), "detach should end it");
-
-        // kitty that hasn't allowed it: the mouse is lent (as elsewhere), and zero says how to allow it
-        setenv_for_terms = {"TERM=xterm-kitty"};
-        Term n({zero_bin(), "open", "kit"});
-        n.be_kitty(false);
-        setenv_for_terms.clear();
-        EXPECT(n.wait_text("$"), "no prompt");
-        n.drain(300);
-        n.type("\x1b[<64;10;5M");
-        EXPECT(n.until([&] { return !n.mouse_on(); }), "refused: the wheel should lend the mouse");
-        EXPECT(n.until([&] { return n.bar().find("Set up native") != std::string::npos; }),
-               "no hint about setting it up: '%s'", n.bar().c_str());
-        // the settings page says so too, with the button; on this (fake) kitty it writes kitty.conf
-        n.type("x\x7f");
-        n.type(kPrefix);
-        n.type("o");
-        EXPECT(n.until([&] { return n.screen_has("Prefix key"); }), "no settings page");
-        for (int k = 0; k < 3; ++k) n.type("\t");  // to Mouse & scrolling
-        EXPECT(n.until([&] { return n.screen_has("Set up native scrolling") && n.mouse_on(); }), "no setup button on the settings page");
-        n.drain(300);  // (the fade, and the page settled: the click lands on what's drawn)
-        {
-            const int r = n.find_row("Set up native scrolling");
-            n.click(n.column_of(r, "Set up native") + 2, r + 1);
+    if (want("in kitty and WezTerm too, the wheel is the terminal's own scrollback: nothing to set up, nothing of theirs touched")) {
+        section("in kitty and WezTerm too, the wheel is the terminal's own scrollback: nothing to set up, nothing of theirs touched");
+        for (const char* term : {"TERM=xterm-kitty", "TERM_PROGRAM=WezTerm"}) {
+            setenv_for_terms = {term};
+            Term k({zero_bin(), "open", "kit"});
+            setenv_for_terms.clear();
+            EXPECT(k.wait_text("$"), "no prompt (%s)", term);
+            k.type("for i in $(seq 1 80); do echo kit$i; done\r");
+            EXPECT(k.until([&] { return k.screen_has("kit80"); }), "no output (%s)", term);
+            k.drain(300);
+            k.clear_raw();
+            k.type("\x1b[<64;10;5M");  // wheel up: lent, as on every terminal
+            EXPECT(k.until([&] { return !k.mouse_on(); }), "%s: the wheel didn't hand the mouse to the terminal", term);
+            EXPECT(k.raw().find("kitty-cmd") == std::string::npos && k.raw().find("SetUserVar") == std::string::npos,
+                   "%s: zero sent the terminal a command of its own", term);
+            k.type(" \x7f");  // a key: the mouse is back
+            EXPECT(k.until([&] { return k.mouse_on(); }), "%s: typing didn't take the mouse back", term);
+            k.drain(200);
+            const int r = k.find_row("kit80");  // and clicks are clicks: a double click copies
+            k.click(3, r + 1);
+            k.click(3, r + 1);
+            EXPECT(k.until([&] { return k.raw().find("\x1b]52;c;") != std::string::npos; }), "%s: after the wheel, clicks don't select", term);
+            k.type(kPrefix);
+            k.type("o");
+            EXPECT(k.until([&] { return k.screen_has("Prefix key"); }), "%s: no settings page", term);
+            for (int t = 0; t < 3; ++t) k.type("\t");
+            k.drain(300);
+            EXPECT(!k.screen_has("Set up"), "%s: settings still offers to set the terminal up", term);
+            k.type(std::string("\x1b") + kPrefix + "d");  // esc ⌃B d, typed fast: both keys count
+            EXPECT(k.until([&] { return k.exited(); }), "%s: esc ⌃B d (fast) didn't detach", term);
+            EXPECT(!std::filesystem::exists(sock_dir + "/.config/kitty/kitty.conf") && !std::filesystem::exists(sock_dir + "/.wezterm.lua") &&
+                       !std::filesystem::exists(sock_dir + "/.config/wezterm/wezterm.lua"),
+                   "zero wrote a terminal's config");
+            run_zero({"close", "kit"});
         }
-        std::string kconf;
-        for (int k = 0; k < 100 && kconf.find("scroll-window") == std::string::npos; ++k) {  // (5 s: sanitizer builds are slow)
-            n.pump(50);
-            if (FILE* f = std::fopen((sock_dir + "/.config/kitty/kitty.conf").c_str(), "r")) {
-                char buf[4096];
-                kconf.assign(buf, std::fread(buf, 1, sizeof buf, f));
-                std::fclose(f);
-            }
-        }
-        EXPECT(kconf.find("remote_control_password \"\" scroll-window") != std::string::npos, "Set up didn't write kitty.conf:\n%s", kconf.c_str());
-        if (kconf.empty()) n.dump();
-        EXPECT(n.until([&] { return n.bar().find("kitty.conf") != std::string::npos; }), "no word on what was done: '%s'", n.bar().c_str());
-        n.type("\x1b");
-        EXPECT(n.until([&] { return !n.screen_has("Set up native"); }), "esc didn't leave the settings page");
-        n.type("\x1b");
-        EXPECT(n.until([&] { return !n.screen_has("windows"); }), "esc didn't close the menu");
-        n.type(kPrefix);
-        n.type("d");
-        EXPECT(n.until([&] { return n.exited(); }), "detach should end it");
-        run_zero({"close", "kit"});
     }
 
     if (want("the first zero ever shows every key, once")) {
@@ -1926,27 +1808,6 @@ int main() {
         g.type("d");
         EXPECT(g.until([&] { return g.exited(); }), "detach should end it");
         run_zero({"close", "tour"});
-    }
-
-    if (want("inline in WezTerm: set up, the wheel scrolls its own scrollback too (zero keeps the mouse)")) {
-        section("inline in WezTerm: set up, the wheel scrolls its own scrollback too (zero keeps the mouse)");
-        setenv_for_terms = {"TERM_PROGRAM=WezTerm", "WEZTERM_PANE=1"};
-        Term z({zero_bin(), "open", "wez"});
-        z.be_wezterm(true);
-        setenv_for_terms.clear();
-        EXPECT(z.wait_text("$"), "no prompt");
-        z.type("for i in $(seq 1 60); do echo wez$i; done\r");
-        EXPECT(z.until([&] { return z.screen_has("wez60"); }), "no output");
-        z.drain(300);
-        for (int n = 0; n < 2; ++n) z.type("\x1b[<64;10;5M");
-        EXPECT(z.until([&] { return z.kitty_up() == 6; }), "WezTerm wasn't scrolled 6 rows up (%d)", z.kitty_up());
-        EXPECT(z.mouse_on(), "zero should keep the mouse in WezTerm too");
-        z.click(20, 6);
-        EXPECT(z.until([&] { return z.kitty_up() == 0; }), "a click didn't bring WezTerm to the bottom");
-        z.type(kPrefix);
-        z.type("d");
-        EXPECT(z.until([&] { return z.exited(); }), "detach should end it");
-        run_zero({"close", "wez"});
     }
 
     if (want("any other terminal: the lend ends on a click back into the window (focus), a key, or a moment")) {
@@ -1989,8 +1850,8 @@ int main() {
         set_config("");
     }
 
-    if (want("inline, Wheel = terminal (not kitty): the mouse is lent; typing, or a moment, takes it back")) {
-        section("inline, Wheel = terminal (not kitty): the mouse is lent; typing, or a moment, takes it back");
+    if (want("inline, Wheel = terminal: the mouse is lent; typing, or a moment, takes it back")) {
+        section("inline, Wheel = terminal: the mouse is lent; typing, or a moment, takes it back");
         set_config("mouse { owner zero wheel terminal }\n");
         Term w({zero_bin(), "open", "wt"});
         EXPECT(w.wait_text("$"), "no prompt");

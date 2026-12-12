@@ -43,7 +43,6 @@ enum class Hit : std::uint8_t {
     zoom_next,      // zoomed: the › handle (the tab after)
     zoom_to,        // zoomed tab-menu row or chip: preview/open this item
     card,           // a window's preview: one of its tabs' cards, index = item (a click opens it)
-    native_setup,   // settings: set up the terminal's native scrollback (or copy how)
     theme,          // the gallery: a theme's row, index = its place in the filtered list
     btn_theme,      // settings: the theme's name -- opens the gallery
     setting_section,  // settings: a section in the sidebar, index = section
@@ -242,8 +241,6 @@ struct PanelView {
     std::string_view settings_path;
     std::string_view settings_problem;  // the file didn't parse, or named something zero doesn't know
     // the terminal's native scrollback: how the wheel works here
-    std::string_view term_name;         // "kitty", "WezTerm", ... (empty: unknown)
-    int native_state = 0;               // 0 lend (no way to scroll it for us), 1 can be set up, 2 asking, 3 native
     bool zoom = false;             // the preview fills the panel
     int zoom_window = -1;          // ...a window's: every tab of it, as cards (`selected`: the card the keys are on)
     bool zoom_parent = false;      // zoomed on a tab from its window's cards (esc goes back to them)

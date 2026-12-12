@@ -34,7 +34,7 @@ struct ServerLost { std::string why; };
 struct EscTimeout {};
 struct Tick       { std::int64_t now_ms = 0; };
 struct Recapture  { std::uint64_t gen = 0; };  // lend-the-mouse timer ran out
-struct Pulse      { std::int64_t now_ms = 0; bool menu = false; bool bar = false; bool probe = false; }; // the clock's minute; menu: the menu's second; bar: a spinner to stop; probe: the terminal didn't answer
+struct Pulse      { std::int64_t now_ms = 0; bool menu = false; bool bar = false; }; // the clock's minute; menu: the menu's second; bar: a spinner to stop
 struct FocusStayed {};  // this terminal came into focus a moment ago and kept it: it's the one in use
 struct Frame      {};  // the next step of the menu's fade
 struct ClickEnd   { std::uint64_t gen = 0; };  // a lone click on the history, not the start of a double one: back to live
@@ -181,20 +181,6 @@ struct Client {
         int last_click_x = -1, last_click_y = -1, clicks = 0;
         std::uint64_t lend_gen = 0;      // which lend the Recapture timer belongs to
         bool lent = false;               // zero holds the mouse, but lent it to the terminal for the wheel
-        // Some terminals scroll their own scrollback on request, in band (so
-        // through ssh too): kitty (remote control) and WezTerm (a user var its
-        // config acts on). There zero keeps the mouse -- clicks keep working --
-        // and turns each wheel tick into a scroll of the terminal's own view.
-        enum class Native : std::uint8_t { none, kitty, wezterm } native = Native::none;
-        enum class KittyRc : std::uint8_t { none, asking, ok, no } kitty = KittyRc::none;  // (the backend's answer)
-        std::string kitty_rest;          // a reply split across reads
-        int native_up = 0;               // rows the terminal's view is scrolled up (0: live)
-        std::uint32_t native_seq = 0;    // WezTerm: each request a new value (it acts on changes only)
-        bool native_swallow = false;     // the press that returned to live: its release isn't anyone's
-        bool kitty_hint = false;         // the "your terminal can do better" note was shown
-        bool kitty_sent = false;         // the probe went out
-        std::int64_t native_asked_ms = 0;  // when the wheel last asked it again (steady clock)
-        std::string term_name;           // the terminal, as best known (for the settings page)
         // the config file, watched: saved from an editor, applied at once
         std::uint64_t config_stamp = 0;
         std::string config_problem;      // what's wrong with it, shown on the settings page

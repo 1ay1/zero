@@ -17,6 +17,15 @@ TEST("prefix: every encoding a terminal (or the program's mode) can produce") {
     CHECK(keys::match_prefix("\x1b[98;5", 'b') == 0);                     // incomplete: not yet
 }
 
+TEST("decode: ESC then a control key, in one read, is Alt+Ctrl+letter (esc ⌃B typed fast)") {
+    std::string rest;
+    const auto ks = keys::decode("\x1b\x02", rest, true);
+    CHECK(ks.size() == 1 && rest.empty());
+    CHECK(ks.size() == 1 && ks[0].cp == U'b' && ks[0].ctrl && ks[0].alt);
+    const auto enter = keys::decode("\x1b\r", rest, true);  // (Alt+Enter stays itself)
+    CHECK(enter.size() == 1 && !enter[0].ctrl);
+}
+
 TEST("decode: kitty report-all keys give what was typed, shifted") {
     std::string rest;
     // "?" is shift+/: code 47, then its shifted key (flag 4), or its text (flag 16)

@@ -409,7 +409,6 @@ Element settings_view(const PanelView& v, int inner_w, int rows) {
     Element nav;
     {
         const auto badge = [&](std::size_t s) -> std::pair<std::string, std::uint32_t> {
-            if (ss[s].key == "mouse" && v.native_state == 1) return {"!", c::yellow};  // something to set up there
             if (ss[s].changed) return {"●" + std::to_string(ss[s].changed), acc};
             return {"", c::text};
         };
@@ -488,27 +487,6 @@ Element settings_view(const PanelView& v, int inner_w, int rows) {
                                                   span(sec.title, ink(c::text, c::base, true)),
                                                   span("  " + fit(sec.about, std::max(4, page_w - text_width(sec.title) - 8)), ink(c::overlay1, c::base))}));
         head.push_back(blank(page_w, c::base));
-        if (sec.key == "mouse") {  // how the wheel scrolls in this terminal, and a button to make it native
-            const std::string term = v.term_name.empty() ? std::string("this terminal") : std::string(v.term_name);
-            std::string state, how;
-            std::uint32_t dot = c::yellow;
-            switch (v.native_state) {
-                case 3: state = "native scrollback, clicks work while scrolled"; dot = c::green; break;
-                case 2: state = "asking " + term + "…"; dot = c::overlay1; break;
-                case 1: state = "wheel lends the mouse for a moment"; how = " ✦ Set up native scrolling  s "; break;
-                default: state = "the wheel is " + term + "'s own"; dot = c::green; break;
-            }
-            const Target st{Hit::native_setup, -1};
-            std::vector<Element> k;
-            k.push_back(span(std::string(pad - 1, ' ') + "● ", ink(dot, c::mantle, true)));
-            k.push_back(span(term + "  ", ink(c::text, c::mantle, true)));
-            k.push_back(span(fit(state, std::max(8, page_w - text_width(term) - text_width(how) - 6)), ink(c::subtext0, c::mantle)));
-            k.push_back(spacer(c::mantle));
-            if (!how.empty()) k.push_back(span(how, ink(hov(st) ? c::crust : acc, hov(st) ? acc : c::surface0, true), st));
-            k.push_back(span(" ", ink(c::text, c::mantle)));
-            head.push_back(cell_box(page_w, c::mantle, std::move(k)));
-            head.push_back(blank(page_w, c::base));
-        }
     }
     for (int i = 0; i < n; ++i) {
         const auto& r = rs[static_cast<std::size_t>(i)];
