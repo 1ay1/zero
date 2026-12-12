@@ -16,7 +16,11 @@
 //   size <cols> <rows>
 //   window <name>     the window's name (default: work)
 //   history <n>       include up to n lines of scrollback above the screen
+//   snap <label>      print the screen now, too (ZERO_SHOT_TEXT=1: as text)
 //   # comment
+//
+// ZERO_SHOT_TEXT=1 prints plain text instead of HTML -- for reading what
+// zero shows (a review, a diff), not for the website.
 
 #include <pty.h>
 #include <sys/ioctl.h>
@@ -131,6 +135,24 @@ std::string html(const toe::term::Model& m, int history) {
     return o;
 }
 
+/// The screen as plain text, framed, with where the cursor is.
+std::string text(const toe::term::Model& m, const std::string& label) {
+    const auto& s = m.screen;
+    const auto cur = s.cursor();
+    std::string o = "== " + label + " (" + std::to_string(s.size().cols) + "x" + std::to_string(s.size().rows) +
+                    (s.on_alt_screen() ? ", alt" : "") + ", cursor " + std::to_string(cur.row.v) + ":" + std::to_string(cur.col.v) +
+                    (s.cursor_shown() ? "" : " hidden") + ")\n";
+    const std::int64_t top = s.viewport_to_abs(0);
+    for (std::int64_t a = top; a < top + s.size().rows; ++a) {
+        std::string line;
+        for (const auto& cell : s.abs_row_cells(a))
+            if (!cell.spacer()) toe::term::append_utf8(line, cell.cp < 0x20 ? U' ' : cell.cp);
+        while (!line.empty() && line.back() == ' ') line.pop_back();
+        o += "|" + line + "\n";
+    }
+    return o;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -206,14 +228,16 @@ int main(int argc, char** argv) {
         }
     };
     const auto send = [&](const std::string& s) { (void)!::write(master, s.data(), s.size()); };
+    const bool as_text = std::getenv("ZERO_SHOT_TEXT") && *std::getenv("ZERO_SHOT_TEXT") == '1';
     pump(1500);
     for (const auto& l : script) {
         if (l.starts_with("wait ")) pump(std::atoi(l.c_str() + 5));
         else if (l.starts_with("type ")) send(unescape(l.substr(5))), pump(60);
         else if (l.starts_with("prefix ")) send("\x02"), pump(60), send(unescape(l.substr(7))), pump(60);
+        else if (l.starts_with("snap ")) pump(400), std::fputs((as_text ? text(m, l.substr(5)) : html(m, history)).c_str(), stdout);
     }
     pump(600);
-    std::fputs(html(m, history).c_str(), stdout);
+    std::fputs((as_text ? text(m, "end") : html(m, history)).c_str(), stdout);
     ::kill(pid, SIGKILL);
     ::waitpid(pid, nullptr, 0);
     // the shot's own server: by its socket, never by name
