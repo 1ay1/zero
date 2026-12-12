@@ -39,7 +39,8 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_link_options(zero_scale PRIVATE -fuse-ld=bfd)
 endif()
 add_test(NAME zero_scale COMMAND zero_scale)
-set_tests_properties(zero_scale PROPERTIES TIMEOUT 120)
+# (alone: it measures microseconds, which mean nothing while e2e loads every core)
+set_tests_properties(zero_scale PROPERTIES TIMEOUT 120 RUN_SERIAL TRUE)
 
 # the end-to-end suite: the real zero in ptys (it finds its test servers in
 # /proc on Linux, through libproc on macOS)

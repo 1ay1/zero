@@ -1259,10 +1259,9 @@ int main() {
             const int bar0 = a.bar_row(), hist0 = a.history_rows();
             a.type(kPrefix);
             a.type("s");
-            EXPECT(a.until([&] { return a.screen_has("windows"); }), "panel not shown");
+            EXPECT(a.until([&] { return a.screen_has("windows") && a.find_row(" windows ") > bar0; }), "panel not shown under the bar");
             if (std::getenv("ZERO_E2E_DEBUG")) a.dump();
             EXPECT(a.bar_row() == bar0, "inline, the bar stays put under the prompt (%d, was %d)", a.bar_row(), bar0);
-            EXPECT(a.find_row(" windows ") > bar0, "the menu should hang under the bar");
             EXPECT(a.row(0) == before.substr(0, before.find('\n')), "inline, the menu took the window: '%s'", a.row(0).c_str());
             EXPECT(a.history_rows() == hist0, "opening the menu pushed the screen into scrollback (%d -> %d)", hist0, a.history_rows());
             a.type("\x1b");
@@ -1365,11 +1364,11 @@ int main() {
         const int hist0 = b.history_rows();
         b.type(kPrefix);
         b.type("s");
-        EXPECT(b.until([&] { return b.screen_has("windows"); }), "panel not shown");
+        EXPECT(b.until([&] { return b.screen_has("New window") && b.screen_has("2 tabs") && b.screen_has("windows"); }),
+               "panel missing its window and tabs:\n%s", b.screen_text().c_str());
         if (std::getenv("ZERO_E2E_DEBUG")) b.dump();
         EXPECT(!b.on_alt(), "the panel must be inline, not on the alternate screen");
         EXPECT(b.mouse_on(), "the panel should take the mouse while open");
-        EXPECT(b.screen_has("New window") && b.screen_has("2 tabs") && b.screen_has("windows"), "panel missing its window and tabs");
         b.type("\x1b");
         EXPECT(b.until([&] { return !b.screen_has("windows"); }), "panel didn't close");
         b.drain();
@@ -3308,7 +3307,7 @@ int main() {
         if (!d.screen_has("╭─ 12  ")) d.dump();
         // a smaller terminal: the cards stay readable, the rest are named on a "+N more" card
         d.resize(90, 24);
-        EXPECT(d.until([&] { return d.screen_has("click a tab to open it") && d.screen_has(" more"); }, 3000), "12 tabs, small: no '+N more' card");
+        EXPECT(d.until([&] { return d.screen_has("click a tab to open it") && d.screen_has(" more"); }, 8000), "12 tabs, small: no '+N more' card");
         if (!d.screen_has(" more")) d.dump();
         d.type("\x1b");
         EXPECT(d.until([&] { return !d.screen_has("windows"); }), "menu didn't close");
