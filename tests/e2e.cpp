@@ -142,8 +142,12 @@ public:
         ::fcntl(master, F_SETFD, FD_CLOEXEC);
         fd_ = Fd{master};
         pid_ = pid;
+        live().push_back(this);
     }
+    Term(const Term&) = delete;
+    Term& operator=(const Term&) = delete;
     ~Term() {
+        std::erase(live(), this);
         if (pid_ > 0) {
             ::kill(pid_, SIGKILL);
             // the pty first: on macOS a process can't finish exiting while its
@@ -172,14 +176,36 @@ public:
     /// Read whatever is there within `ms`. Like a real terminal, a frame begun
     /// with ?2026h is only "shown" once it ends: keep reading until it does.
     bool pump(int ms) {
+        pump_others();
         if (!pump_once(ms)) return false;
         for (int i = 0; i < 200 && model_.screen.sync_active(); ++i)
             if (!pump_once(50)) break;
         return true;
     }
     bool pump_once(int ms) {
-        pollfd p{fd_.get(), POLLIN, 0};
-        if (::poll(&p, 1, ms) <= 0) return false;
+        // Wait on every open terminal at once: whichever has output is read
+        // (into its own screen) at once -- this one's ends the wait.
+        const auto until_t = steady_clock::now() + milliseconds(ms);
+        for (;;) {
+            std::vector<pollfd> ps;
+            std::vector<Term*> who;
+            for (Term* t : live())
+                if (t == this || !t->exited_) {
+                    ps.push_back({t->fd_.get(), POLLIN, 0});
+                    who.push_back(t);
+                }
+            const auto left = std::max<long long>(0, duration_cast<milliseconds>(until_t - steady_clock::now()).count());
+            if (::poll(ps.data(), ps.size(), static_cast<int>(left)) <= 0) return false;
+            bool mine = false;
+            for (std::size_t k = 0; k < ps.size(); ++k) {
+                if (!(ps[k].revents & (POLLIN | POLLHUP | POLLERR))) continue;
+                if (who[k] == this) mine = true;
+                else who[k]->read_once();
+            }
+            if (mine) return read_once();
+        }
+    }
+    bool read_once() {
         char buf[65536];
         const ssize_t n = ::read(fd_.get(), buf, sizeof buf);
         if (n <= 0) {
@@ -198,6 +224,28 @@ public:
     void drain(int ms = 150) {
         while (pump(ms)) {}
     }
+
+    /// Every other open terminal reads what's there too, as a real terminal
+    /// emulator always does. Waiting on one while another goes unread would
+    /// stall that one's zero mid-write (a pty holds little -- on macOS, very
+    /// little), and keys or the wheel typed there would never be acted on.
+    static void pump_others_of(const Term* self) {
+        for (Term* t : live())
+            if (t != self && !t->exited_)
+                for (int i = 0; i < 64; ++i) {
+                    pollfd p{t->fd_.get(), POLLIN, 0};
+                    if (::poll(&p, 1, 0) <= 0 || !t->read_once()) break;
+                }
+    }
+    void pump_others() { pump_others_of(this); }
+
+private:
+    static std::vector<Term*>& live() {
+        static std::vector<Term*> all;
+        return all;
+    }
+
+public:
 
     std::string row(int r) const { return line(model_.screen.viewport_to_abs(r)); }
     std::string line(std::int64_t abs) const {
