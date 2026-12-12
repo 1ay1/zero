@@ -222,6 +222,13 @@ TEST("window and shell panels: live preview stays above a full-width list") {
     CHECK(tight.pv_w == 0 && tight.list_rows > 0);
     CHECK(panel_height(4, 24, 80, true) == 23);
 
+    // Several windows: every row shows (no scrolling the list under a
+    // preview that still has room); the preview keeps at least a third.
+    const PanelLayout many = panel_layout(100, 40, 14, false, true);
+    CHECK(many.list_rows == 14 && many.pv_h >= 37 / 3);
+    const PanelLayout lots = panel_layout(100, 40, 80, false, true);
+    CHECK(lots.list_rows > 0 && lots.pv_h >= 37 / 3 && lots.list_rows + lots.pv_h + 1 == 37);
+
     // Panels without a live window preview keep their compact layout.
     const PanelLayout compact_panel = panel_layout(140, 24, 4);
     CHECK(!compact_panel.stacked && !compact_panel.preview_above && compact_panel.pv_x > compact_panel.list_w);

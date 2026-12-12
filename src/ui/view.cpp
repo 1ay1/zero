@@ -798,8 +798,12 @@ PanelLayout panel_layout(int width, int height, int items, bool zoom, bool previ
     if (preview_above) {
         l.list_w = inner_w;
         l.list_rows = body_h;
-        const int want_list = std::min(std::max(items, 1), std::max(1, body_h / 3));
-        const int list_rows = std::min(want_list, body_h - kStackedPreviewMin - 1);
+        // The list gets every row it needs; the preview keeps at least a
+        // third of the body (never under kStackedPreviewMin). Capping the
+        // list at a third instead scrolled windows and "New window" out of
+        // sight as soon as a few windows existed.
+        const int preview_min = std::max(kStackedPreviewMin, body_h / 3);
+        const int list_rows = std::min(std::max(items, 1), body_h - preview_min - 1);
         if (list_rows < 1) return l;
         const int preview_h = body_h - list_rows - 1;
         l.list_rows = list_rows;

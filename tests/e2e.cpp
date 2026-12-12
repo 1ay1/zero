@@ -617,10 +617,18 @@ void section(const char* name) {
     std::fflush(stdout);
 }
 
-/// ZERO_E2E_ONLY=<text>: run only the sections whose name has it.
+/// ZERO_E2E_ONLY=<text>: run only the sections whose name has it; `a|b`
+/// runs those that have any of them (to reproduce what one leaves the next).
 bool want(const char* name) {
     const char* only = std::getenv("ZERO_E2E_ONLY");
-    return !only || !*only || std::string_view(name).find(only) != std::string_view::npos;
+    if (!only || !*only) return true;
+    const std::string_view n(name);
+    for (std::string_view rest(only);;) {
+        const auto bar = rest.find('|');
+        if (const auto part = rest.substr(0, bar); !part.empty() && n.find(part) != std::string_view::npos) return true;
+        if (bar == std::string_view::npos) return false;
+        rest.remove_prefix(bar + 1);
+    }
 }
 
 void start_watchdog() {
