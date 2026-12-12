@@ -59,7 +59,8 @@ try:
     check("smoke" not in ls, "zero close closes it")
     # a busy tab closed from the bar: the bar asks (not the menu); n keeps it, y closes it
     c = window([(2.0, b"sleep 30\r"), (3.0, b"\x02x"), (4.0, b"n"), (5.0, b"\x02x"), (6.0, b"y")], 7.5, "ask")
-    check(b"still running" in c and b"Keep" in c and b"Close" in c, "closing a busy tab: the bar asks")
+    # (a window's only tab: Close or Cancel -- "keep running" needs another tab to stay in)
+    check(b"is running" in c and b"Close" in c and b"Cancel" in c, "closing a busy tab: the bar asks")
     ls = subprocess.run([zero, "ls"], env=env, timeout=10, capture_output=True, text=True).stdout
     check("ask" not in ls, "and y closes it")
 finally:
