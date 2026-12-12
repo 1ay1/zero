@@ -1664,8 +1664,11 @@ FrameTitle frame_title(const Model& m, const Tab& root, const FrameRect& r) {
         if (home.id != root.id) add("from tab " + tab_ref(m, home), "from " + tab_ref(m, home).substr(0, tab_ref(m, home).find(' ')));
         else add("also in " + std::to_string(all - here) + (all - here == 1 ? " other tab" : " other tabs"), "+tab");
     }
-    // another frame sizes it: this one shows it cut to fit
-    if (const auto sz = proto::Size{static_cast<std::uint16_t>(r.w), static_cast<std::uint16_t>(r.h)}; s.size != sz && !root.zoom) {
+    // another frame sizes it and this one is smaller: this one shows it cut
+    // to fit. (Bigger isn't cut -- it shows all of it, with room to spare:
+    // nothing worth a word in the title.)
+    if (const auto sz = proto::Size{static_cast<std::uint16_t>(r.w), static_cast<std::uint16_t>(r.h)};
+        (s.size.cols > sz.cols || s.size.rows > sz.rows) && !root.zoom) {
         const std::string dims = std::to_string(s.size.cols) + "×" + std::to_string(s.size.rows);
         const std::uint32_t sizer = sizing_frame(root, s.id);
         add(sizer && sizer != r.frame ? "cropped, frame " + std::to_string(number_of(sizer)) + " sizes it" : "cropped to fit (" + dims + ")",
@@ -2422,8 +2425,9 @@ struct OnClient {
         Tab* root = current();
         if (!root || !is_split(*root)) return;
         c.numbers_on = sn.on;
-        if (!sn.on) {  // let go: the frames as they are
+        if (!sn.on) {  // let go: the frames as they are (now, or -- mid-update -- on the next tick)
             if (c.synced) resync(m, c, *root, true, fx);
+            else c.dirty = true;
             return;
         }
         fx.output(c, "\x1b[?2026h\x1b[?25l" + numbers_overlay(*root, c) + "\x1b[?2026l");
@@ -2808,7 +2812,7 @@ Cmd Server::update(Model& m, PtyData d) {
             touched(m, *root);
             m.layout_dirty = true;
             for (auto& [_, c] : m.clients)
-                if (c.attach_mode) fx.notice(c, proto::Level::warning, where(m, *t), "🔔 bell in " + where(m, *t));
+                if (c.attach_mode) fx.notice(c, proto::Level::warning, where(m, *t), "! bell in " + where(m, *t));
         }
     }
     // A shell started again after a restart: once its prompt is up (it ends

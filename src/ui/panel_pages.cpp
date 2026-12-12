@@ -618,7 +618,7 @@ Element settings_view(const PanelView& v, int inner_w, int rows) {
         if (const char* home = std::getenv("HOME"); home && *home && path.starts_with(home)) path = "~" + path.substr(std::string_view(home).size());
         std::vector<Element> k;
         if (!v.settings_problem.empty())
-            k.push_back(span(" ⚠ " + fit(std::string(v.settings_problem), inner_w - text_width(btn) - 5), ink(c::peach, c::mantle, true)));
+            k.push_back(span(" ! " + fit(std::string(v.settings_problem), inner_w - text_width(btn) - 5), ink(c::peach, c::mantle, true)));
         else
             k.push_back(span(" ✓ " + fit(path + " · every change is saved there, and it's read the moment you save it", inner_w - text_width(btn) - 5),
                              ink(c::overlay1, c::mantle)));

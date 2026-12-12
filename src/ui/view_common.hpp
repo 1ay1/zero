@@ -181,12 +181,16 @@ inline std::string ago(std::int64_t then, std::int64_t now) {
     return std::to_string(s / 86400) + "d";
 }
 
+/// When it started, for a row that has room: "new 2h". Empty while it's
+/// young (under a minute) -- next to "now" it only repeated it.
 inline std::string created_label(std::int64_t created_ms, std::int64_t now_ms) {
-    return "new " + (created_ms > 0 ? ago(created_ms, now_ms) : "?");
+    if (created_ms <= 0 || now_ms - created_ms < 60'000) return {};
+    return "new " + ago(created_ms, now_ms);
 }
 
+/// A row without room for both: how old, alone ("2h"); never "newno".
 inline std::string compact_created(std::int64_t created_ms, std::int64_t now_ms) {
-    return "new" + (created_ms > 0 ? ago(created_ms, now_ms) : "?");
+    return created_ms > 0 ? ago(created_ms, now_ms) : std::string{};
 }
 
 inline bool is_shell(std::string_view p) {

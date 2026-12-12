@@ -601,12 +601,12 @@ Canvas history(const proto::HistoryView& hv, int width, int height, std::uint32_
     }
 
     // the pill, top right: where you are, the search, how to get back
-    std::string where = hv.offset ? " ↑ " + std::to_string(hv.offset) + (hv.offset == 1 ? " line up " : " lines up ") : " the screen ";
-    std::string how = width >= 70 ? " type or click to return · / search " : " esc ";
+    std::string where = hv.offset ? " ↑ " + std::to_string(hv.offset) + (hv.offset == 1 ? " line up " : " lines up ") : " at the bottom ";
+    std::string how = width >= 70 ? " type or click to return · / search " : " esc back ";
     std::string q;
     if (typing || !query.empty()) {
         q = " / " + std::string(query) + (typing ? "▏" : "") + " ";
-        how = hv.missed ? " no more · n/N  esc " : typing ? " ↵ keep  esc " : " n older  N newer  esc ";
+        how = hv.missed ? " no more · n/N  esc back " : typing ? " ↵ find  esc back " : " n older  N newer  esc back ";
     }
     const std::string fresh = news ? " ● new output ↓ " : "";
     const int x = std::max(0, width - 1 - text_width(where) - text_width(q) - text_width(how) - text_width(fresh) - 1);

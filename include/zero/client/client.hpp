@@ -235,7 +235,8 @@ struct Client {
         bool clock_started = false;
         std::string handle_path;         // zero ssh's resume token: where to note the window shown
         bool welcome = false;
-        bool keys_direct = false;        // the help screen was opened by itself (⌃B ?, the tour): esc closes it, not back to the list
+        bool keys_direct = false;        // help or settings opened by itself (⌃B ?, ⌃B o, the tour): esc closes it, not back to the list
+        bool rename_direct = false;      // the rename was opened by itself (⌃B ,): ↵ or esc closes the menu
         std::string tour_path;           // the first zero ever: the help screen once, then this file says so ("": not this time)
         bool painted = false;            // the window's first repaint has arrived            // bare `zero`: offer the other windows on the first listing
         // The server is restarting (an upgrade): what's typed waits here, and

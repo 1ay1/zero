@@ -2557,13 +2557,12 @@ int main() {
         EXPECT(p.screen_has("tab 2"), "the shell row doesn't identify its home tab");
         const int shell_row = p.find_row("tab 2");
         const std::string shell_line = shell_row >= 0 ? p.row(shell_row) : "";
-        EXPECT(p.screen_has("shell prompt") && p.screen_has("new ") &&
+        // (process, folder, home tab; no "new now" for a shell seconds old -- the age says something only after a minute)
+        EXPECT(p.screen_has("idle") && !p.screen_has("new now") &&
                    (shell_line.find('/') != std::string::npos || shell_line.find('~') != std::string::npos),
-               "fullscreen shell rows hid the process, folder or creation age");
+               "fullscreen shell rows hid the process or folder, or printed a meaningless age");
         const int home_column = shell_row >= 0 ? p.column_of(shell_row, "tab 2") : 0;
-        const int created_column = shell_row >= 0 ? p.column_of(shell_row, "new ") : 0;
         EXPECT(home_column > 80, "fullscreen shell panel misplaced its home-tab column (%d)", home_column);
-        EXPECT(created_column > 100, "fullscreen shell panel didn't use the full width for creation age (column %d)", created_column);
         if (std::getenv("ZERO_E2E_DEBUG")) p.dump();
         EXPECT(!p.screen_has("zoom"), "fullscreen shell picker offered a redundant preview zoom");
         EXPECT(p.until([&] { return p.screen_has("PREVIEW-BETA-22") && !p.screen_has("PREVIEW-ALPHA-21"); }),
@@ -2603,11 +2602,11 @@ int main() {
         const bool shell_rows_shown = p.until([&] {
             const int row = p.find_row("tab 1");
             const std::string shell_line = row >= 0 ? p.row(row) : "";
-            return p.screen_has("show here") && p.screen_has("shell prompt") && p.screen_has("new ") &&
+            return p.screen_has("show here") && p.screen_has("idle") && !p.screen_has("new now") &&
                    (shell_line.find('/') != std::string::npos || shell_line.find('~') != std::string::npos) &&
                    p.screen_has("here") && p.screen_has("tab 1");
         });
-        EXPECT(shell_rows_shown, "the shell row omitted process, folder, status, home tab or creation age:\n%s", p.screen_text().c_str());
+        EXPECT(shell_rows_shown, "the shell row omitted process, folder, status or home tab:\n%s", p.screen_text().c_str());
         EXPECT(!p.on_alt(), "the inline shell picker switched to fullscreen mode");
         const int footer_row = p.find_row("show here");
         const std::string footer = footer_row >= 0 ? p.row(footer_row) : "";
@@ -2668,7 +2667,7 @@ int main() {
         const int menu_right_edge = menu_title_row >= 0 ? p.column_of(menu_title_row, "╮") : 0;
         EXPECT(menu_right_edge == 80, "fullscreen map panel stopped at column %d of 80", menu_right_edge);
         EXPECT(p.screen_has("✎") && p.screen_has("✕"), "fullscreen map hid the selected tab's row buttons");
-        EXPECT(p.screen_has("new "), "fullscreen map hid when its tab was created");
+        EXPECT(!p.screen_has("new now") && !p.screen_has("newno"), "the map repeats a meaningless age for a seconds-old tab");
         EXPECT(p.screen_has("c Tab") && p.screen_has("? Keys") && p.screen_has("o Set"),
                "fullscreen map hid the menu action buttons instead of compacting them");
         if (std::getenv("ZERO_E2E_DEBUG")) p.dump();
@@ -2690,6 +2689,43 @@ int main() {
         EXPECT(p.until([&] { return p.exited(); }), "detach should end it");
         run_zero({"close", "fullscreen-map"});
         set_config("");
+    }
+
+    if (want("⌃B , renames and goes back where you were; the prefix from the menu is a command, never typed")) {
+        section("⌃B , renames and goes back where you were; the prefix from the menu is a command, never typed");
+        Term p({zero_bin(), "open", "menukeys"}, 100, 26);
+        EXPECT(p.wait_text("$"), "no prompt");
+        // ⌃B , then esc: no menu left behind
+        p.type(kPrefix);
+        p.type(",");
+        EXPECT(p.until([&] { return p.screen_has("empty: automatic"); }), "⌃B , didn't ask for a name");
+        p.type("\x1b");
+        EXPECT(p.until([&] { return !p.screen_has("New window"); }), "esc from ⌃B , left the menu open");
+        // ⌃B , a name ↵: renamed, and the menu's gone
+        p.type(kPrefix);
+        p.type(",");
+        EXPECT(p.until([&] { return p.screen_has("empty: automatic"); }), "⌃B , didn't ask for a name (again)");
+        p.type("notes\r");
+        EXPECT(p.until([&] { return p.bar().find("notes") != std::string::npos && !p.screen_has("New window"); }),
+               "⌃B , ↵ didn't rename and close: '%s'", p.bar().c_str());
+        // the menu open, ⌃B o: settings -- the o is a command, not typed at the shell
+        p.type(kPrefix);
+        p.type("s");
+        EXPECT(p.until([&] { return p.screen_has("New window"); }), "no menu");
+        p.type(kPrefix);
+        p.type("o");
+        EXPECT(p.until([&] { return p.screen_has("settings") && p.screen_has("General"); }), "⌃B o from the menu didn't open settings");
+        p.type("\x1b");
+        EXPECT(p.until([&] { return !p.screen_has("General"); }), "esc didn't close settings");
+        p.drain(300);
+        p.type("echo CLEAN-$((5*5))\r");
+        EXPECT(p.until([&] { return p.screen_has("CLEAN-25"); }), "typing after the menu didn't work:\n%s", p.screen_text().c_str());
+        EXPECT(p.find_row("oecho") < 0 && p.find_row("$ o") < 0, "the prefix's key from the menu was typed at the shell:\n%s",
+               p.screen_text().c_str());
+        p.type(kPrefix);
+        p.type("d");
+        EXPECT(p.until([&] { return p.exited(); }), "detach should end it");
+        run_zero({"close", "menukeys"});
     }
 
     if (want("inline tab preview zoom uses Ctrl+Z and keeps the menu card")) {
@@ -2847,7 +2883,7 @@ int main() {
         const bool listed = p.until([&] { return p.screen_has("show shell here") && p.screen_has("hidden") && p.screen_has("○"); });
         if (!listed) p.dump();
         EXPECT(listed, "the picker doesn't list the hidden shell");
-        EXPECT(p.screen_has("new "), "the hidden shell's creation age is missing:\n%s", p.screen_text().c_str());
+        EXPECT(!p.screen_has("new now"), "a seconds-old shell shows a meaningless age:\n%s", p.screen_text().c_str());
         p.drain(300);
         p.type("\x1b[A");  // select the hidden shell above the current one
         const auto last_tick = [&] {
@@ -2879,6 +2915,18 @@ int main() {
         // the top row: each frame's key label, the focused one (2) with the keys
         EXPECT(p.until([&] { return p.row(0).find("─ 1 ") != std::string::npos && p.row(0).find("─ 2 ") != std::string::npos; }),
                "no frame titles on the top row: '%s'", p.row(0).c_str());
+        // ⌃B w, then esc -- or a key that isn't a label: never mind. The numbers
+        // go, and the key after that is typed as usual (it isn't eaten)
+        for (const char* never_mind : {"\x1b", "q"}) {
+            p.type(kPrefix);
+            p.type("w");
+            EXPECT(p.until([&] { return p.screen_has("█"); }), "⌃B w drew no numbers");
+            p.type(never_mind);
+            EXPECT(p.until([&] { return !p.screen_has("█"); }), "⌃B w then '%s': the numbers stayed", never_mind[0] == 0x1b ? "esc" : never_mind);
+            p.drain(200);
+        }
+        p.type("echo STILL-TYPING-$((2*3))\r");
+        EXPECT(p.until([&] { return p.screen_has("STILL-TYPING-6"); }), "after ⌃B w and never mind, typing didn't reach the shell");
         // ⌃B w: big labels; 1 moves the keys to the left frame
         p.type(kPrefix);
         p.type("w");

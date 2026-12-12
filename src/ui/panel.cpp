@@ -449,7 +449,8 @@ Canvas panel(const PanelView& v, int width, int height) {
                     k.push_back(span(" ", ink(c::text, rb)));
                     k.push_back(cell_box(created_w, rb, {span(fit(created, created_w), ink(c::overlay0, rb))}));
                 } else {
-                    const std::string place = created + " · " + (f.shell.home.empty() ? f.shell.status : f.shell.home);
+                    const std::string where = f.shell.home.empty() ? f.shell.status : f.shell.home;
+                    const std::string place = created.empty() ? where : created + " · " + where;
                     k.push_back(cell_box(place_w, rb, {span(fit(place, place_w), ink(c::overlay0, rb))}));
                 }
             } else {
@@ -833,9 +834,12 @@ Canvas panel(const PanelView& v, int width, int height) {
         const auto crowded = [&] {
             return hints_w(words) > inner_w - 4 || (action_floor > 0 && inner_w - hints_w(words) - 2 < action_floor);
         };
+        // Fit the width given: whole hints go first (the least needed: those
+        // in the middle), keeping ↵ and esc with their words -- a row of bare
+        // keys ("↵  ⌃Z  x  /  esc") says nothing. Only then do the words go.
         while (!hints.empty() && crowded()) {
-            if (words) words = false;
-            else if (action_floor > 0 && hints.size() > 2) hints.erase(hints.end() - 2);  // keep open and close
+            if (hints.size() > 2) hints.erase(hints.end() - 2);
+            else if (words) words = false;
             else if (hints_w(words) > inner_w - 4 && hints.size() > 1) hints.erase(hints.end() - 2);
             else break;
         }

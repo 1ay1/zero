@@ -849,7 +849,7 @@ void copy(Model& m, std::string text, Fx& fx) {
 }
 
 void open_panel(Model& m, Fx& fx, PanelMode mode, bool shell_picker) {
-    m.keys_direct = !m.open && mode == PanelMode::keys;
+    m.keys_direct = !m.open && (mode == PanelMode::keys || mode == PanelMode::settings);
     if (!m.open) {
         m.open = true;
         m.selected = current_item(m);
@@ -901,6 +901,7 @@ void close_panel(Model& m, Fx& fx) {
     m.open = false;
     m.mode = PanelMode::list;
     m.pick_buffers = false;
+    m.rename_direct = false;
     m.input.clear();
     m.target = -1;
     m.hover = {};
@@ -1289,11 +1290,13 @@ void activate(Model& m, ui::Target t, Fx& fx) {
             break;
         }
         case Hit::btn_rename: {  // this tab
-            if (!m.open) open_panel(m, fx);
+            const bool direct = !m.open;
+            if (direct) open_panel(m, fx);
             const int it = current_item(m);
             const auto r = resolve(m, it);
             m.selected = it;
             begin_input(m, PanelMode::input_rename, it, r.tab ? r.tab->name : std::string{}, fx);
+            m.rename_direct = direct;  // (⌃B ,: done or esc, and you're back where you were)
             break;
         }
         case Hit::tab_close: {  // the ✕ on a bar tab
@@ -1399,6 +1402,7 @@ void activate(Model& m, ui::Target t, Fx& fx) {
             draw(m, fx);
             break;
         case Hit::btn_settings:
+            m.keys_direct = false;  // (reached from the list: esc goes back to it)
             if (!m.open) open_panel(m, fx);
             if (m.mode == PanelMode::settings) {
                 m.mode = PanelMode::list;
@@ -1567,7 +1571,7 @@ void refresh_found(Model& m) {
                 f.shell.home = "no tab";
             }
             if (!b.title.empty() && b.title != b.label && b.title != b.program) f.shell.title = b.title;
-            f.shell.process = b.running ? (b.program.empty() ? "running" : b.program) : "shell prompt";
+            f.shell.process = b.running ? (b.program.empty() ? "running" : b.program) : "idle";
             f.shell.folder = b.cwd.empty() ? "unknown" : home_short(b.cwd);
             f.shell.created_ms = b.created_ms;
             std::string d;
@@ -1812,6 +1816,7 @@ void commit_input(Model& m, Fx& fx) {
             if (r.window->id == m.window) m.window_name = name;
         }
         fx.send(proto::List{});
+        if (std::exchange(m.rename_direct, false)) return close_panel(m, fx);
         m.mode = PanelMode::list;
         m.target = -1;
         draw(m, fx);
@@ -1834,7 +1839,14 @@ void edit_line(std::string& s, const Key& k) {
 
 void panel_key(Model& m, const Key& k, Fx& fx) {
     const bool esc = k.special == Special::escape || (k.ctrl && (k.cp == U'c' || k.cp == U'g'));
-    if (k.ctrl && k.cp == static_cast<char32_t>(m.prefix)) return close_panel(m, fx);
+    if (k.ctrl && k.cp == static_cast<char32_t>(m.prefix)) {
+        // The prefix from the menu: the menu goes, and the next key is a command
+        // (⌃B o from the map opens settings) -- not a letter typed at the shell.
+        close_panel(m, fx);
+        m.armed = true;
+        draw_bar(m, fx);
+        return;
+    }
 
     if (m.mode == PanelMode::search) {
         m.hover = {};
@@ -1892,6 +1904,7 @@ void panel_key(Model& m, const Key& k, Fx& fx) {
 
     if (m.mode == PanelMode::input_new || m.mode == PanelMode::input_rename) {
         if (esc) {
+            if (std::exchange(m.rename_direct, false)) return close_panel(m, fx);
             m.mode = PanelMode::list;
             m.target = -1;
             return draw(m, fx);
@@ -1910,7 +1923,7 @@ void panel_key(Model& m, const Key& k, Fx& fx) {
     if (k.cp == U' ' && m.mode == PanelMode::list && !k.ctrl && !k.alt) return;  // Space is not zoom
     if (esc) {
         if (m.mode == PanelMode::keys && !m.keys_direct) return activate(m, {Hit::btn_keys, -1}, fx);
-        if (m.mode == PanelMode::settings) return activate(m, {Hit::btn_settings, -1}, fx);
+        if (m.mode == PanelMode::settings && !m.keys_direct) return activate(m, {Hit::btn_settings, -1}, fx);
         return close_panel(m, fx);
     }
     if (m.mode == PanelMode::settings) {
@@ -2162,9 +2175,27 @@ void panel_input(Model& m, std::string_view in, Fx& fx) {
             std::string rest;
             // (a mouse report follows: what's before it is complete -- a lone
             // ESC there is the Esc key, not the start of something)
-            for (const Key& k : keys::decode(keys_part, rest, ms != s.npos)) {
-                panel_key(m, k, fx);
-                if (!m.open) return;
+            std::size_t taken = 0;  // bytes of keys_part the keys so far used
+            const auto step = [&] {  // past the next whole key
+                for (std::size_t len = 1; taken + len <= keys_part.size(); ++len) {
+                    std::string r2;
+                    if (keys::decode(keys_part.substr(taken, len), r2, false).size() == 1 && r2.empty()) {
+                        taken += len;
+                        return;
+                    }
+                }
+            };
+            const auto keys = keys::decode(keys_part, rest, ms != s.npos);
+            for (std::size_t n = 0; n < keys.size(); ++n) {
+                panel_key(m, keys[n], fx);
+                step();
+                if (!m.open) {
+                    // The menu closed on this key (⌃B: the next key is a
+                    // command; ↵ opened something): what came after it in the
+                    // same read is live input -- ⌃B o pressed fast is one read.
+                    if (const std::size_t at = i + taken; at < s.size()) live_input(m, s.substr(at), fx);
+                    return;
+                }
             }
             if (!rest.empty() && ms == s.npos) {
                 m.key_rest = rest;
@@ -3652,6 +3683,14 @@ void live_input(Model& m, std::string_view input, Fx& fx) {
                 draw_bar(m, fx);
                 continue;
             }
+            if (m.picking_frame) {  // ⌃B w, then: press the frame's label; anything else (esc too): never mind
+                m.picking_frame = false;
+                fx.send(proto::ShowNumbers{false});
+                const auto position = (!k.ctrl && !k.alt && k.special == Special::none) ? frame_key::position(k.cp) : 0;
+                if (position > 0) fx.send(proto::FocusFrame{0, static_cast<std::uint8_t>(position)});
+                draw_bar(m, fx);
+                continue;
+            }
             if (k.special == Special::escape) {
                 draw_bar(m, fx);
                 continue;
@@ -3666,14 +3705,6 @@ void live_input(Model& m, std::string_view input, Fx& fx) {
                 } else {        // ⌃B arrow: the next pane that way
                     fx.send(proto::FocusFrame{dir});
                 }
-                draw_bar(m, fx);
-                continue;
-            }
-            if (m.picking_frame) {  // ⌃B w, then: press the frame's label; anything else: never mind
-                m.picking_frame = false;
-                fx.send(proto::ShowNumbers{false});
-                const auto position = (!k.ctrl && !k.alt) ? frame_key::position(k.cp) : 0;
-                if (position > 0) fx.send(proto::FocusFrame{0, static_cast<std::uint8_t>(position)});
                 draw_bar(m, fx);
                 continue;
             }
@@ -4200,6 +4231,7 @@ Cmd Client::update(Model& m, EscTimeout) {
             m.key_rest.clear();
             m.armed = false;
             m.confirm_tab = 0;
+            if (std::exchange(m.picking_frame, false)) fx.send(proto::ShowNumbers{false});  // (⌃B w, then esc: the labels go)
             draw_bar(m, fx);
             return fx.done(m);
         }
