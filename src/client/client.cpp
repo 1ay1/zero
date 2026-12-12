@@ -26,7 +26,6 @@ namespace {
 namespace mp = maya::platform;
 using Registration = maya::platform::native_reactor::registration;
 constexpr std::uint64_t kSock = maya::shared_host<>::kFirstExtToken;
-constexpr std::uint64_t kProbeBase = kSock + 16;  // and up: machines being asked for their windows
 constexpr std::uint64_t kHelperBase = std::uint64_t{1} << 40;  // and up: an opener, a copier
 
 std::int64_t now_ms() {
@@ -38,29 +37,13 @@ std::int64_t now_ms() {
 
 }  // namespace
 
-std::string handle_path(const std::string& handle) {
-    if (handle.empty() || paths::next_sep(handle) != handle.npos || handle.find('/') != handle.npos || handle.starts_with(".")) return {};
-    std::string dir;
-    if (const char* s = std::getenv("ZERO_SOCKET"); s && *s) dir = std::string(s) + ".handles";
-    else dir = sys::join(sys::state_dir(), "handles");
-    return sys::join(dir, handle);
-}
-
-/// zero's part of the client's host: its server connection, the machines it
-/// asks about, and its own effects. The terminal -- raw mode, keys as typed,
+/// zero's part of the client's host: its server connection and its own
+/// effects. The terminal -- raw mode, keys as typed,
 /// resizes, every byte out, giving it back -- is maya's (maya::shared_host,
 /// which this extends): zero -> maya -> jaal.
 class Zero {
 public:
-    struct ProbeJob {
-        std::string host;
-        maya::platform::native_process proc;  // maya's (jaal's): its exit is a handle the loop watches
-        std::optional<Registration> out_reg;   // (dropped at its EOF: a closed pipe stays readable)
-        Registration exit_reg;
-        std::string out;
-    };
-
-    using events = std::variant<FromServer, ServerLost, RemoteList>;
+    using events = std::variant<FromServer, ServerLost>;
 
     explicit Zero(sys::Stream sock) : sock_{std::move(sock)} {}
     Zero(Zero&&) = default;
@@ -75,7 +58,6 @@ public:
             return std::optional<Registration>(std::move(*r));
         };
         watch_ = [this](mp::native_handle h, std::uint64_t token) { return watch_any_(h, maya::platform::interest::read, token); };
-        emit_ = [&cx](RemoteList r) { cx.emit(std::move(r)); };
         auto s = cx.watch(sock_.handle().get(), maya::platform::interest::read, kSock);
         if (!s) { cx.stop(70); return; }
         sock_reg_.emplace(std::move(*s));
@@ -85,7 +67,6 @@ public:
     void on_ready(Cx& cx, const maya::readiness& r) {
         char* const buf = buf_.get();
         if (r.token >= kHelperBase) return helper_ready(r.token);
-        if (r.token >= kProbeBase) return probe_ready(r.token);
         if (r.token != kSock) return;
         if (r.writable && !out_.empty()) flush_out();
         if (!r.readable && !r.hangup && !r.error) return;
@@ -114,72 +95,6 @@ public:
         }
     }
 
-    // ── asking other machines for their windows (zero ls --tsv over ssh) ──
-    // In the background: maya's process (jaal: fork/exec, its own session,
-    // stdin from /dev/null, its output a non-blocking pipe), batch mode (it
-    // can't prompt). Its output and its exit are both watched on the loop;
-    // the program's timer (ProbeLate) stops one that takes too long. Nothing
-    // here ever waits.
-    void handle(Probe p) {
-        if (!watch_) return;
-        for (auto it = probes_.begin(); it != probes_.end(); ++it)
-            if (it->second.host == p.host) {
-                if (p.stop) finish_probe(it, true);
-                return;  // (else: already asking)
-            }
-        if (p.stop) return;
-        maya::platform::process_spec spec;
-        spec.argv = probe_argv(p.host);
-        spec.stdin_from = maya::platform::stream_to::null;
-        spec.stdout_to = maya::platform::stream_to::pipe;
-        spec.stderr_to = maya::platform::stream_to::null;
-        spec.new_session = true;
-        auto proc = maya::platform::native_process::spawn(spec);
-        if (!proc) return emit_(RemoteList{p.host, {}, false});
-        const auto out = proc->stdout_handle();
-        const std::uint64_t token = kProbeBase + 2 * next_probe_++;
-        auto out_reg = out ? watch_(out->get(), token) : std::nullopt;
-        auto exit_reg = watch_(proc->exit_handle().get(), token + 1);
-        if (!out_reg || !exit_reg) return emit_(RemoteList{p.host, {}, false});  // (~process stops it)
-        probes_.emplace(token, ProbeJob{p.host, std::move(*proc), std::move(out_reg), std::move(*exit_reg), {}});
-    }
-
-    void probe_ready(std::uint64_t token) {
-        const bool exited = (token - kProbeBase) % 2 == 1;
-        auto it = probes_.find(exited ? token - 1 : token);
-        if (it == probes_.end()) return;
-        drain_probe(it->second);
-        if (exited) {
-            drain_probe(it->second);  // (what it wrote just before it went)
-            finish_probe(it);
-        }
-    }
-
-    void drain_probe(ProbeJob& q) {
-        const auto out = q.proc.stdout_handle();
-        if (!out || !q.out_reg) return;
-        char* const buf = buf_.get();
-        for (;;) {
-            auto n = mp::read_some_from(*out, buf, kReadBuf);  // (never waits)
-            if (n && *n > 0) {
-                if (q.out.size() < (1u << 20)) q.out.append(buf, *n);
-                continue;
-            }
-            if (n && *n == 0) q.out_reg.reset();  // its end: the exit says the rest
-            return;
-        }
-    }
-
-    /// The asking is over (it exited, or took too long: stopped, and its
-    /// process object reaps it without waiting): say what came.
-    void finish_probe(std::map<std::uint64_t, ProbeJob>::iterator it, bool late = false) {
-        bool ok = false;
-        if (!late)
-            if (auto st = it->second.proc.reap()) ok = st->ok();
-        if (late) (void)it->second.proc.stop(maya::platform::stop_mode::forceful, maya::platform::stop_scope::tree);
-        emit_(RemoteList{it->second.host, std::move(it->second.out), ok});
-        probes_.erase(it);
-    }
     // ── direct input ───────────────────────────────────────────────────────
     // A tab of one pane: keys go straight to its shell's terminal, which the
     // server hands over (proto::WantDirect / DirectInput) -- one hop instead
@@ -413,9 +328,6 @@ public:
     /// (right under the content when the program said where that is; else
     /// the last row). Every way out comes here: detach, server gone, a signal.
     std::string goodbye() {
-        for (auto& [_, q] : probes_)  // still asking somewhere: stop (each reaped by its process, never waited for)
-            (void)q.proc.stop(maya::platform::stop_mode::forceful, maya::platform::stop_scope::tree);
-        probes_.clear();
         const proto::Size sz = sys::tty_size(1);
         std::string out = !restore_.empty() ? restore_
                                             : "\x1b[?2026l\x1b[r\x1b[" + std::to_string(sz.rows) + ";1H\x1b[0m\x1b[2K";
@@ -449,14 +361,11 @@ private:
     wire::FrameReader<proto::ServerMsg> frames_;
     std::string farewell_;
     std::string restore_;  // the program's own goodbye bytes, if it sent any
-    std::map<std::uint64_t, ProbeJob> probes_;
-    std::uint64_t next_probe_ = 0;
     std::map<std::uint64_t, Helper> helpers_;  // openers and copiers, until the loop sees them exit
     std::uint64_t next_helper_ = 0;
     std::function<std::optional<Registration>(mp::native_handle, maya::platform::interest, std::uint64_t)> watch_any_;  // the loop's, once attached
     std::function<std::optional<Registration>(mp::native_handle, std::uint64_t)> watch_;  // the loop's, once attached
-    std::function<void(RemoteList)> emit_;
-    std::vector<std::string> exec_;  // run this in the terminal next (going to another machine; an upgrade)
+    std::vector<std::string> exec_;  // run this in the terminal next (the new zero: a restart, an upgrade)
     bool keep_ = false;              // ...in this terminal as it is (an upgrade in place)
 
 public:
@@ -552,17 +461,7 @@ int attach(const AttachOptions& opt) {
     ui::use_palette(ui::palette_of(model.theme_shown));
     model.prefix_forced = opt.prefix != 0;  // --prefix / ZERO_PREFIX beat the setting
     model.prefix = opt.prefix ? opt.prefix : model.settings.prefix();
-    // A resume token (zero ssh coming back after a drop): the window it last
-    // showed wins -- you may have switched since you first connected.
-    std::string window = opt.window;
-    model.handle_path = handle_path(opt.handle);
-    if (!model.handle_path.empty())
-        if (FILE* f = std::fopen(model.handle_path.c_str(), "r")) {
-            char buf[256];
-            const std::size_t n = std::fread(buf, 1, sizeof buf, f);
-            std::fclose(f);
-            if (n > 0) window.assign(buf, n);
-        }
+    const std::string window = opt.window;
     model.welcome = window.empty() && opt.command.empty();
     // The very first zero: show every key once, so ⌃B ? needn't be known.
     // A file next to zero's state remembers it was shown. ZERO_NO_TOUR=1
@@ -629,7 +528,7 @@ int attach(const AttachOptions& opt) {
     d.resume = std::move(model);
     d.resume_cmd = Client::Cmd::after("probe-end", std::chrono::milliseconds(400), ProbeEnd{});  // a terminal that doesn't answer
     const int rc = maya::run_on<Client>(host, std::move(ro), std::move(d));
-    if (!host.exec().empty()) {  // on to another machine, or the new zero, in this same terminal
+    if (!host.exec().empty()) {  // on to the new zero, in this same terminal
         if (host.keeps_terminal()) {
             // an upgrade in place: the terminal as it is (raw, its modes, its
             // screen, keys typed meanwhile still unread) goes to the new zero

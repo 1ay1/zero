@@ -18,7 +18,6 @@
 
 #include <maya/runtime.hpp>  // the runtime, through maya: zero -> maya -> jaal
 
-#include "zero/client/hosts.hpp"
 #include "zero/client/outer.hpp"
 #include "zero/client/settings.hpp"
 #include "zero/proto/protocol.hpp"
@@ -36,8 +35,6 @@ struct EscTimeout {};
 struct Tick       { std::int64_t now_ms = 0; };
 struct Recapture  { std::uint64_t gen = 0; };  // lend-the-mouse timer ran out
 struct Pulse      { std::int64_t now_ms = 0; bool menu = false; bool bar = false; bool probe = false; }; // the clock's minute; menu: the menu's second; bar: a spinner to stop; probe: the terminal didn't answer
-struct RemoteList { std::string host; std::string tsv; bool ok = false; };  // a machine answered (or didn't)
-struct ProbeLate  { std::string host; };  // a machine took too long to answer: it counts as unreachable
 struct FocusStayed {};  // this terminal came into focus a moment ago and kept it: it's the one in use
 struct Frame      {};  // the next step of the menu's fade
 struct ClickEnd   { std::uint64_t gen = 0; };  // a lone click on the history, not the start of a double one: back to live
@@ -53,11 +50,10 @@ struct ReplyFlush { std::uint64_t gen = 0; };  // what looked like the start of 
 // maya::Relay, in order -- the program's output and zero's own drawing alike.
 using WriteTty = maya::Relay;
 struct Send     { proto::ClientMsg msg; };
-// restore: bytes that give the tty back; exec: what to run in this terminal next (zero ssh host);
+// restore: bytes that give the tty back; exec: what to run in this terminal next (the new zero, on a restart);
 // keep: an upgrade in place -- the terminal goes to `exec` as it is (no restore, no reset, no word)
 struct Farewell { std::string text; std::string restore = {}; std::vector<std::string> exec = {}; bool keep = false; };
 struct Remember { std::string path; std::string text; };          // write a small file (the resume token's window)
-struct Probe    { std::string host; bool stop = false; };         // ask a machine for its windows, in the background (stop: give up)
 struct OpenUrl  { std::string url; };                             // open a link with the desktop's handler, detached
 struct Clipboard { std::string text; };                           // put text on this machine's clipboard (pbcopy), detached
 
@@ -66,7 +62,6 @@ using write_tty = maya::relay;
 using to_server = maya::pure_fx<Send, "to_server">;
 using farewell  = maya::pure_fx<Farewell, "farewell">;
 using open_url  = maya::pure_fx<OpenUrl, "open_url">;
-using probe     = maya::pure_fx<Probe, "probe">;
 using remember  = maya::pure_fx<Remember, "remember">;
 
 struct Client {
@@ -75,8 +70,6 @@ struct Client {
         Settings settings;            // ⚙: loaded at start, saved on every change
         bool prefix_forced = false;   // --prefix / ZERO_PREFIX given: the setting can't override it
         proto::Windows windows;       // every window and its tabs
-        std::vector<Known> machines;  // where zero ssh has taken you (loaded when the menu opens)
-        std::map<std::string, RemoteState> remote;  // their windows, asked for when the menu opens
         std::uint32_t window = 0;     // this terminal's window
         std::string window_name;
         std::uint32_t tab = 0;        // the tab it shows
@@ -233,7 +226,6 @@ struct Client {
         int theme_fade = 0;              // steps still to go
         std::vector<int> theme_list;     // the gallery, as filtered (indices into ui::themes())
         bool clock_started = false;
-        std::string handle_path;         // zero ssh's resume token: where to note the window shown
         bool welcome = false;
         bool keys_direct = false;        // help or settings opened by itself (⌃B ?, ⌃B o, the tour): esc closes it, not back to the list
         bool rename_direct = false;      // the rename was opened by itself (⌃B ,): ↵ or esc closes the menu
@@ -254,9 +246,9 @@ struct Client {
         std::string version;             // this zero's
     };
 
-    using Msg = std::variant<Stdin, FromServer, Winch, ServerLost, EscTimeout, Tick, Recapture, Pulse, RemoteList, Frame, ClickEnd, ConfigCheck, ThemeStep, ProbeEnd, ReplyFlush, Shine, BarShine, ProbeLate, FocusStayed>;
+    using Msg = std::variant<Stdin, FromServer, Winch, ServerLost, EscTimeout, Tick, Recapture, Pulse, Frame, ClickEnd, ConfigCheck, ThemeStep, ProbeEnd, ReplyFlush, Shine, BarShine, FocusStayed>;
     // jaal wants the effect row sorted by name.
-    using Cmd = maya::Cmd<Msg, clipboard, farewell, open_url, probe, write_tty /* maya::relay */, remember, to_server>;
+    using Cmd = maya::Cmd<Msg, clipboard, farewell, open_url, write_tty /* maya::relay */, remember, to_server>;
 
     static Cmd update(Model&, Stdin);
     static Cmd update(Model&, FromServer);
@@ -266,8 +258,6 @@ struct Client {
     static Cmd update(Model&, Tick);
     static Cmd update(Model&, Recapture);
     static Cmd update(Model&, Pulse);
-    static Cmd update(Model&, RemoteList);
-    static Cmd update(Model&, ProbeLate);
     static Cmd update(Model&, FocusStayed);
     static Cmd update(Model&, Frame);
     static Cmd update(Model&, ClickEnd);
@@ -296,12 +286,8 @@ struct AttachOptions {
     char prefix = 0;  // 0: from settings
     std::uint32_t history = 0;
     std::vector<std::string> command;
-    std::string handle;  // resume token (zero ssh)
     std::string version; // this zero's (said after an upgrade in place)
 };
-
-/// Where a resume token's window is noted.
-[[nodiscard]] std::string handle_path(const std::string& handle);
 
 /// Open a window in this terminal (starting the server if needed).
 int attach(const AttachOptions& opt);

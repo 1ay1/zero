@@ -30,7 +30,7 @@ ZERO_BIN=/usr/local/bin sh install.sh # another directory (default: ~/.local/bin
 
 Make sure the directory is on your `PATH`.
 
-Other machines don't need this: `zero ssh host` copies zero over for you. See [ssh](ssh.md).
+On another machine, install it the same way, then `ssh` there and run `zero`. See [ssh](ssh.md).
 
 ## With your package manager
 
@@ -101,7 +101,7 @@ git submodule update --init --recursive
 cmake --preset release && cmake --build --preset release
 ```
 
-The release binaries are static: they run on any Linux of the same architecture, which is what lets `zero ssh` copy zero to a machine that doesn't have it. A binary you build yourself is static only with `-DZERO_STATIC=ON`.
+The release binaries are static: they run on any Linux of the same architecture. A binary you build yourself is static only with `-DZERO_STATIC=ON`.
 
 ### macOS
 

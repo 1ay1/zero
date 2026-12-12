@@ -4,7 +4,6 @@
 #include <chrono>
 #include <cstdio>
 
-#include "zero/client/hosts.hpp"
 #include "zero/client/settings.hpp"
 #include "zero/oneshot.hpp"
 #include "zero/sys/sys.hpp"
@@ -95,15 +94,6 @@ int fail(const std::string& e) {
 
 }  // namespace
 
-/// The machines zero ssh has taken you to, and how to get back.
-void print_machines() {
-    const auto hosts = client::load_hosts();
-    for (const auto& k : hosts)
-        std::printf("\x1b[36m⇄\x1b[0m \x1b[1m%s\x1b[0m  \x1b[2m%s%s · zero ssh %s%s%s\x1b[0m\n", k.host.c_str(),
-                    k.window.empty() ? "" : (k.window + " · ").c_str(), client::ago_text(k.last_ms).c_str(), k.host.c_str(),
-                    k.window.empty() ? "" : " ", k.window.c_str());
-}
-
 namespace {
 std::string clean(std::string s) {
     for (char& ch : s)
@@ -154,7 +144,6 @@ int list(bool tsv) {
     if (!c) {
         if (c.error() == "no server running") {
             std::printf("\x1b[2mno windows\x1b[0m\n");
-            print_machines();
             return 0;
         }
         return fail(c.error());
@@ -164,7 +153,6 @@ int list(bool tsv) {
     const auto w = sys::tty_size(1).cols;
     ui::use_palette(ui::palette_of(client::Settings::load().theme()));  // (in your theme)
     std::fputs(ui::table(*s, sys::is_terminal(1) ? w : 100, now_ms()).c_str(), stdout);
-    print_machines();
     return 0;
 }
 

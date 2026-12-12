@@ -131,10 +131,8 @@ Canvas window_zoomed(const PanelView& v, int W, int H) {
     acc = v.accent;
     acc2 = v.accent2;
     static const proto::Windows empty;
-    static const std::vector<Machine> no_machines;
     const proto::Windows& ws = v.windows ? *v.windows : empty;
-    const auto& machines = v.machines ? *v.machines : no_machines;
-    const std::vector<Item> items = panel_items(ws, machines, v.pick_buffers ? v.current_window : 0);
+    const std::vector<Item> items = panel_items(ws, v.pick_buffers ? v.current_window : 0);
     Canvas cv(W, H, Style{c::text, c::crust});
     cv.hit_rect(0, 0, W, H, Target{Hit::list, -1});
     const int wi = v.zoom_window;
@@ -142,8 +140,7 @@ Canvas window_zoomed(const PanelView& v, int W, int H) {
     const auto& w = ws.list[static_cast<std::size_t>(wi)];
     std::vector<int> item_of(w.tabs.size(), -1);
     for (int i = 0; i < static_cast<int>(items.size()); ++i)
-        if (items[static_cast<std::size_t>(i)].window == wi && items[static_cast<std::size_t>(i)].is_tab() &&
-            items[static_cast<std::size_t>(i)].machine < 0)
+        if (items[static_cast<std::size_t>(i)].window == wi && items[static_cast<std::size_t>(i)].is_tab())
             item_of[static_cast<std::size_t>(items[static_cast<std::size_t>(i)].tab)] = i;
 
     // the cards
@@ -354,13 +351,10 @@ Canvas staged(const PanelView& v, int W, int H) {
     acc = v.accent;
     acc2 = v.accent2;
     static const proto::Windows empty;
-    static const std::vector<Machine> no_machines;
     static const std::vector<Found> no_found;
     const proto::Windows& ws = v.windows ? *v.windows : empty;
-    const auto& machines = v.machines ? *v.machines : no_machines;
-    g_machines = &machines;
     const auto& found = v.found ? *v.found : no_found;
-    const std::vector<Item> items = panel_items(ws, machines, v.pick_buffers ? v.current_window : 0);
+    const std::vector<Item> items = panel_items(ws, v.pick_buffers ? v.current_window : 0);
     const int n = static_cast<int>(items.size()), nfound = static_cast<int>(found.size());
     const bool zoom = v.zoom && v.mode == PanelMode::list;
     const bool search = v.mode == PanelMode::search;
@@ -379,7 +373,7 @@ Canvas staged(const PanelView& v, int W, int H) {
     const auto tab_of = [&](int i) -> std::pair<const proto::WindowInfo*, const proto::TabInfo*> {
         if (i < 0 || i >= n) return {nullptr, nullptr};
         const Item it = items[static_cast<std::size_t>(i)];
-        if (it.machine >= 0 || it.window < 0) return {nullptr, nullptr};
+        if (it.window < 0) return {nullptr, nullptr};
         const auto& w = ws.list[static_cast<std::size_t>(it.window)];
         if (it.tab >= 0) return {&w, &w.tabs[static_cast<std::size_t>(it.tab)]};
         for (const auto& t : w.tabs)
@@ -397,7 +391,7 @@ Canvas staged(const PanelView& v, int W, int H) {
     Canvas cv(W, H, Style{proto::kDefaultColor, proto::kDefaultColor});
     // a window (not one of its tabs): every tab of it, as cards, over its shown tab dimmed far back
     const bool win_row = real && !zoom && show >= 0 && show < n && items[static_cast<std::size_t>(show)].is_window() &&
-                         items[static_cast<std::size_t>(show)].machine < 0 && win && !win->tabs.empty();
+                         win && !win->tabs.empty();
     // the list's height goes by the selection (the client scrolls it the same way), not the hover
     const bool compact_list = v.mode == PanelMode::list && !zoom && v.selected >= 0 && v.selected < n &&
                               items[static_cast<std::size_t>(v.selected)].is_window();
@@ -414,8 +408,7 @@ Canvas staged(const PanelView& v, int W, int H) {
         CardRect r = stage_card(W, H, search ? nfound : n, compact_list);
         std::vector<int> item_of(win->tabs.size(), show);
         for (int i = 0; i < n; ++i)
-            if (items[static_cast<std::size_t>(i)].window == items[static_cast<std::size_t>(show)].window && items[static_cast<std::size_t>(i)].is_tab() &&
-                items[static_cast<std::size_t>(i)].machine < 0)
+            if (items[static_cast<std::size_t>(i)].window == items[static_cast<std::size_t>(show)].window && items[static_cast<std::size_t>(i)].is_tab())
                 item_of[static_cast<std::size_t>(items[static_cast<std::size_t>(i)].tab)] = i;
         const int top = 2, bottom = std::max(top + 4, r.y - 1);
         tab_grid(cv, *win, item_of, 2, top, W - 4, bottom - top, v.hover, v.now_ms, win->id == v.current_window, v.current_tab, v.here);
@@ -470,38 +463,8 @@ Canvas staged(const PanelView& v, int W, int H) {
                  v.zoom ? PillAlign::center : PillAlign::right);
     }
 
-    // a window on another machine, with its tabs' last lines: those, as cards
-    const RemoteWin* remote = nullptr;
-    std::string remote_host;
-    if (!real && !aside && !zoom && show >= 0 && show < n) {
-        const Item& it = items[static_cast<std::size_t>(show)];
-        if (it.machine >= 0 && it.remote >= 0 && it.machine < static_cast<int>(machines.size())) {
-            const Machine& mc = machines[static_cast<std::size_t>(it.machine)];
-            if (it.remote < static_cast<int>(mc.windows.size()) && !mc.windows[static_cast<std::size_t>(it.remote)].cards.empty()) {
-                remote = &mc.windows[static_cast<std::size_t>(it.remote)];
-                remote_host = mc.host;
-            }
-        }
-    }
-    if (remote) {
-        proto::WindowInfo w;
-        w.name = remote->name;
-        w.tabs = remote->cards;
-        w.active = 0;
-        const CardRect r = stage_card(W, H, search ? nfound : n, compact_list);
-        std::vector<int> item_of(w.tabs.size(), show);  // (a click on any of them opens the window there)
-        tab_grid(cv, w, item_of, 2, 2, W - 4, std::max(6, r.y - 3), v.hover, 0, false, 0, nullptr);
-        const std::string name = " ⇄ " + fit(remote->name, 20) + " ", where = " @ " + fit(remote_host, 24) + " · " + remote->detail + " ";
-        const int pw = text_width(name) + text_width(where);
-        int x = std::max(0, (W - pw) / 2);
-        const int x0 = x;
-        x = cv.text(x, 0, name, Style{c::crust, c::teal, true});
-        cv.text(x, 0, where, Style{c::subtext1, c::surface0});
-        cv.shade(x0 + 1, 1, std::min(pw, W - x0 - 1), 1, c::crust, 0.35f);
-    }
-
     // what has no screen: a box that says what ↵ will do
-    if (!real && !aside && !remote && !shell_pick) {
+    if (!real && !aside && !shell_pick) {
         const int bw = std::min(W - 8, 72), bh = std::min(12, std::max(6, H / 2 - 2));
         const int bx = (W - bw) / 2, by = std::max(1, (H - stage_card(W, H, search ? nfound : n).h) / 2 - bh / 2);
         box(cv, bx, by, bw, bh);

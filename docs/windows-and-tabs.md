@@ -95,7 +95,6 @@ In the menu:
 - Its header counts its tabs and its hidden shells (`3 tabs · 1 hidden`).
 - In the inline menu, <kbd>⌃Z</kbd> on a tab zooms it to fill the terminal; the live fullscreen menu already shows the selected tab at full size. <kbd>←</kbd> <kbd>→</kbd> flip, <kbd>↵</kbd> goes there, <kbd>⌃Z</kbd> or <kbd>esc</kbd> comes back.
 - Rename, close, new window and detach are in the menu too.
-- Machines you've `zero ssh`'d to are listed with their windows. See [ssh](ssh.md#remote-windows-in-the-menu).
 
 ## Find anything
 

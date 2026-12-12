@@ -138,29 +138,15 @@ private:
 struct Item {
     int window = -1;  // index into Windows::list
     int tab = -1;     // index into that window's tabs; -1: the window's own row
-    int machine = -1; // a machine you reach with zero ssh (index into the machines), after the windows
-    int remote = -1;  // one of that machine's windows (index), under it
     int frame = -1;   // one of the tab's frames (index into TabInfo::frames)
     int shell = -1;   // one of the window's shells no tab shows alone: hidden, or only in frames (index into WindowInfo::buffers)
-    [[nodiscard]] bool is_window() const { return machine < 0 && window >= 0 && tab < 0 && shell < 0; }
-    [[nodiscard]] bool is_tab() const { return machine < 0 && tab >= 0 && frame < 0; }
-    [[nodiscard]] bool is_frame() const { return machine < 0 && frame >= 0; }
-    [[nodiscard]] bool is_shell() const { return machine < 0 && shell >= 0; }
+    [[nodiscard]] bool is_window() const { return window >= 0 && tab < 0 && shell < 0; }
+    [[nodiscard]] bool is_tab() const { return tab >= 0 && frame < 0; }
+    [[nodiscard]] bool is_frame() const { return frame >= 0; }
+    [[nodiscard]] bool is_shell() const { return shell >= 0; }
 };
-/// The machines of the menu: where `zero ssh` has taken you, and what's
-/// running there (asked over ssh in the background when the menu opens).
-struct RemoteWin {
-    std::string name, detail;           // "far", "2 tabs · open"
-    std::vector<std::string> tabs;      // "label  ~/cwd"
-    std::vector<proto::TabInfo> cards;  // the same, as tabs with their last lines (shown as cards)
-};
-struct Machine {
-    std::string host, window, when;
-    std::string status;                 // "checking…", "unreachable", "" (answered)
-    std::vector<RemoteWin> windows;
-};
-[[nodiscard]] std::vector<Item> panel_items(const proto::Windows& w, const std::vector<Machine>& machines = {},
-                                                  std::uint32_t only_window = 0);  // non-zero: that window alone, no machines
+[[nodiscard]] std::vector<Item> panel_items(const proto::Windows& w,
+                                            std::uint32_t only_window = 0);  // non-zero: that window alone
 
 // ── the bar ───────────────────────────────────────────────────────────────
 /// A tab whose output came this recently is "streaming": its spinner turns.
@@ -209,7 +195,7 @@ struct ShellDetails {
 /// One search result: a window, a tab, an action or a setting -- with what
 /// clicking it (or ↵) does, so every kind runs through the same path.
 struct Found {
-    enum class Kind : std::uint8_t { window, tab, action, setting, machine, buffer } kind = Kind::action;
+    enum class Kind : std::uint8_t { window, tab, action, setting, buffer } kind = Kind::action;
     std::string title, detail;
     std::string about;                // longer, for the preview side (settings: what it does)
     ShellDetails shell;               // shell rows: status, home, process, title, folder and creation time
@@ -265,7 +251,6 @@ struct PanelView {
     bool stage = false;            // the selected tab fills the window, real size; the list floats over it
     const proto::ScreenShot* here = nullptr;  // this terminal's own screen (until the server's previews arrive)
     bool card = false;             // (internal) the floating list: no preview of its own
-    const std::vector<Machine>* machines = nullptr;
     // themes mode (the gallery): `input` filters, `selected` / `scroll` index `themes`
     const std::vector<int>* themes = nullptr;  // indices into ui::themes(), as filtered
     int theme_saved = 0;                       // the one in the file (✓)

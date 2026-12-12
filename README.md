@@ -37,7 +37,7 @@ Each shell is a ConPTY running PowerShell, cmd, Git Bash, WSL or anything else, 
 ```sh
 zero            # the most recently used window, from any terminal
 zero work       # the window called "work" (made if it isn't there)
-zero ssh box    # the same, on another machine (zero installs itself there)
+ssh -t box zero # the same, on another machine
 ```
 
 <kbd>⌃B</kbd> alone turns the bar into every key, clickable. <kbd>⌃B</kbd> <kbd>c</kbd> new tab · <kbd>⌃B</kbd> <kbd>s</kbd> every window · <kbd>⌃B</kbd> <kbd>|</kbd> split · <kbd>⌃B</kbd> <kbd>d</kbd> detach · <kbd>⌃B</kbd> <kbd>o</kbd> settings.
@@ -48,7 +48,7 @@ zero ssh box    # the same, on another machine (zero installs itself there)
 - **It survives.** Close the terminal or lose the network: shells keep running. After a server crash or reboot, windows, tabs, frame layouts, folders and output return, but shells start fresh. Upgrades keep the same shells on Linux/macOS; Windows restarts them in their saved folders.
 - **Mouse first, and every key too.** Click and drag tabs, middle-click to close, drag to select and copy (OSC 52, over ssh too), click links.
 - **Frames when you need them.** A zero window owns tabs and shells; a tab contains one or more frames, and each frame shows a shell. Any frame can show any of the window's shells (<kbd>⌃B</kbd> <kbd>b</kbd>, each one previewed live), in as many frames as you like. Closing never loses a running shell by surprise: zero asks, and **Keep running** keeps it going, hidden. A split tab fills the terminal screen; back to one frame, it's inline again, and what it printed meanwhile is in your scrollback.
-- **Over ssh.** `zero ssh host` installs zero there over the same connection, reconnects by itself when the network drops, and lists the remote windows next to yours.
+- **Over ssh.** `ssh box`, then `zero`: the windows live on `box` and outlast the connection. A zero inside zero gets the prefix; press it twice for the outer one.
 - **Linux, macOS and Windows.** The same zero on all three, natively: ptys and termios on one side, ConPTY and the Windows console on the other, under one API ([maya](https://github.com/1ay1/maya) on [jaal](https://github.com/agentty-org/jaal)).
 - **No config to write.** Every setting is in a menu and applies at once. 616 themes, previewed as you browse. Save the plain-text file from your editor and every running zero applies it.
 

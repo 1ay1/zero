@@ -45,17 +45,15 @@ struct Run {
                                .prefix = prefix_from(a.prefix),
                                .history = a.history,
                                .command = {},
-                               .handle = a.handle,
                                .version = ZERO_VERSION});
     }
     int operator()(const cmd::new_& n) const {
         if (n.detached) return oneshot::create_detached(n.name, n.command, cwd());
-        return client::attach({.window = n.name, .create = true, .prefix = prefix_from(n.prefix), .history = 0, .command = n.command, .handle = {}, .version = ZERO_VERSION});
+        return client::attach({.window = n.name, .create = true, .prefix = prefix_from(n.prefix), .history = 0, .command = n.command, .version = ZERO_VERSION});
     }
     int operator()(const cmd::list& l) const { return oneshot::list(l.tsv); }
     int operator()(const cmd::close& k) const { return oneshot::kill(k.name); }
     int operator()(const cmd::rename& r) const { return oneshot::rename(r.from, r.to); }
-    int operator()(const cmd::ssh& s) const { return remote::ssh(s.host, s.name, s.prefix, !s.no_install); }
     int operator()(const cmd::kill_server&) const { return oneshot::kill_server(); }
     int operator()(const cmd::server& s) const { return server::run_server(s.foreground, s.handoff); }
     int operator()(const cmd::restart_server&) const { return oneshot::restart_server(); }

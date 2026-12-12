@@ -22,7 +22,6 @@ struct [[= doc("open a window here (default: most recently used across terminals
     [[= doc("fail instead of creating the window"), = flag('x')]] bool no_create = false;
     [[= doc("prefix key: ctrl + this letter"), = flag('p')]] std::string prefix;
     [[= doc("scrollback rows to replay on attach (0 = all)")]] std::uint32_t history = 0;
-    [[= doc("resume token: come back to the window it last showed (zero ssh uses it)")]] std::string handle;
 };
 
 struct [[= doc("open a new window (-d: keep it in the background)"), = alias("n")]] new_ {
@@ -33,7 +32,7 @@ struct [[= doc("open a new window (-d: keep it in the background)"), = alias("n"
 };
 
 struct [[= doc("list windows and their tabs"), = alias("ls")]] list {
-    [[= doc("one tab-separated line per window and tab (for scripts, and zero ssh's menu)")]] bool tsv = false;
+    [[= doc("one tab-separated line per window and tab (for scripts)")]] bool tsv = false;
 };
 
 struct [[= doc("close a window and all its tabs"), = alias("kill")]] close {
@@ -43,13 +42,6 @@ struct [[= doc("close a window and all its tabs"), = alias("kill")]] close {
 struct [[= doc("rename a window")]] rename {
     [[= doc("current name"), = positional{}]] std::string from;
     [[= doc("new name"), = positional{}]] std::string to;
-};
-
-struct [[= doc("open a window on another machine over ssh (installs zero there if needed)")]] ssh {
-    [[= doc("[user@]host"), = positional{}]] std::string host;
-    [[= doc("window name"), = positional{}]] std::string name;
-    [[= doc("prefix key on the remote end"), = flag('p')]] std::string prefix;
-    [[= doc("don't copy this zero binary over if the host lacks one")]] bool no_install = false;
 };
 
 struct [[= doc("close every window and stop the server")]] kill_server {};
@@ -66,6 +58,6 @@ struct [[= doc("print every command, key and setting as Markdown (the manual's r
 struct [[= doc("show the version")]] version {};
 struct [[= doc("show this help"), = alias("-h"), = alias("--help")]] help {};
 
-using Command = std::variant<open, new_, list, close, rename, ssh, kill_server, restart_server, server, reference, version, help>;
+using Command = std::variant<open, new_, list, close, rename, kill_server, restart_server, server, reference, version, help>;
 
 }  // namespace zero::commands

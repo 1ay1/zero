@@ -17,7 +17,6 @@ All four keep programs running after you close the terminal. They differ in what
 | Zero windows restored after a server crash or reboot | yes, with tabs, frame layouts and output; shells restart in saved folders | no | partly (session resurrection) | no |
 | Upgrade keeps running programs | yes (Linux/macOS; Windows restarts shells in saved folders) | no | no | no |
 | Config reloads live on save | yes | no, `source-file` | yes | no |
-| Installs itself on an ssh host | `zero ssh` | no | no | no |
 | Runs natively on Windows | yes (ConPTY: PowerShell, cmd, WSL...) | no (WSL, Cygwin or MSYS2) | no | no (Cygwin) |
 | `cat` of 64 MB ([measured](performance.md)) | 0.44 s, all of it to your terminal | 2.70 s | 0.54 s, 0.4 MB of it to your terminal | not measured |
 | Keystroke echo, median ([measured](performance.md)) | 107 µs | 109 µs | 287 µs | not measured |

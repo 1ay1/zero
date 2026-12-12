@@ -220,10 +220,9 @@ program, folder or title, an action, a setting. In the inline menu, ⌃Z zooms a
 **Leaving.** Close the terminal, or ⌃B d. Nothing stops. Your terminal is
 as it was.
 
-**Coming back.** Anywhere: `zero` locally, `zero ssh host` remotely (zero
-installs itself there if needed; `zero ssh` alone picks from where you've
-been). You land in the same window and the same tab. A dropped connection
-reconnects by itself, into the tab you were in.
+**Coming back.** Anywhere: `zero` here, `ssh host` then `zero` there. You
+land in the same window and the same tab. zero doesn't reimplement ssh:
+any client works, and mosh covers a link that keeps dropping.
 
 **Disaster.** zero's server crashes → your terminal restarts it and you're
 back in the same window. The machine reboots → `zero` brings every window

@@ -11,8 +11,3 @@ int kill_server();
 int restart_server();
 int reference();
 }  // namespace zero::oneshot
-
-namespace zero::remote {
-/// `zero ssh host [name]`: attach over ssh, installing zero remotely if needed.
-int ssh(const std::string& host, const std::string& name, const std::string& prefix, bool install);
-}  // namespace zero::remote

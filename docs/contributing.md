@@ -42,7 +42,6 @@ ctest --preset release
 - `src/server/`: the server.
 - `src/client/`: the client, settings.
 - `src/ui/`: the UI, on maya.
-- `src/remote.cpp`: `zero ssh`.
 - `tests/`, `tools/`.
 
 ## The layering rule

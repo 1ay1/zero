@@ -27,10 +27,9 @@ if(ZERO_MOLD AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
 endif()
 
 option(ZERO_BUILD_TESTS "Build zero's tests" ${PROJECT_IS_TOP_LEVEL})
-option(ZERO_STATIC "Link a fully static binary (for copying to remote hosts)" OFF)
+option(ZERO_STATIC "Link a fully static binary (the releases: runs on any distro)" OFF)
 
-# A static build is the one that ships (releases, packages, `zero ssh` copies
-# it to other machines): it must run on any CPU of its architecture, so no
+# A static build is the one that ships (releases, packages): it must run on any CPU of its architecture, so no
 # -march=native in maya. (v0.4.2 had it: the build machine's AVX-512 in
 # memcpy, SIGILL on CPUs without it.) A local build keeps the tuning.
 if(ZERO_STATIC)

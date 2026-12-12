@@ -159,7 +159,7 @@ struct TabInfo {
     std::int64_t quiet_ms = -1;  // how long since output nobody was watching came (an age: no clocks to agree); -1 never
     bool bell = false;           // rang while nobody was looking
     std::uint8_t done = 0;       // a command finished while nobody was looking: 1 ok, 2 failed
-    bool nested = false;         // a zero runs in it (zero ssh box): its keys go there
+    bool nested = false;         // a zero runs in it (you ssh'd to a machine with zero): its keys go there
     std::uint8_t panes = 1;      // its frames
     bool zoomed = false;         // ...one of them filling the tab
     std::uint32_t shows = 0;     // one frame, showing another tab's buffer (that tab's id; its label in `label`)

@@ -44,14 +44,12 @@ The tests that pin these down run on Windows too: jaal's platform suite, and `ze
 |---|---|---|
 | `Client` (a window in your terminal) | zero's own host: stdin, the server socket, signals | maya elements, rasterised and placed at any row (inline, sharing the terminal with the program) |
 | `Server` (windows, tabs, ptys) | zero's own host: the listening socket, clients, ptys | -- |
-| `zero ssh` host picker | maya's terminal host (`maya::run`, inline) | maya |
-| `zero ssh` reconnect screen | maya's terminal host (`maya::run`, inline) | maya |
 
 Each one has a model, a set of messages, `update` as the only place state changes, effects as values (`Cmd`), and timers and streams as subscriptions (`Sub`). Even the client's start-up is in the loop: it asks the terminal its questions, and the answers arrive as ordinary input, settled by `update` (`attach_settle`). Nothing blocks before the loop runs.
 
 Why the client and server have hosts of their own rather than `maya::run`: the client passes a program's output to the terminal byte for byte and draws zero's UI at any row of a terminal it shares with that program, under a scroll region; the server is a daemon with no terminal at all. Both run the same jaal kernel through `maya::run_on`.
 
-What stays outside the loop is one-shot command-line work with no interaction (`zero list`, `zero version`, the ssh copy step): plain output, then exit.
+What stays outside the loop is one-shot command-line work with no interaction (`zero list`, `zero version`): plain output, then exit.
 
 ## Speed
 

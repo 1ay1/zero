@@ -73,10 +73,11 @@ A frame can show any of the window's shells, too: <kbd>⌃B</kbd> <kbd>b</kbd>, 
 ## Another machine
 
 ```sh
-zero ssh box
+ssh box
+zero
 ```
 
-That opens your window on `box`, and copies zero there first if it isn't installed. See [ssh](ssh.md).
+zero runs on `box` like it does here, so its windows live on `box` and survive a dropped connection. See [ssh](ssh.md).
 
 ## Next
 

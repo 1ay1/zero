@@ -36,7 +36,7 @@ int cp_width(char32_t cp) {
 
 }  // namespace
 
-std::vector<Item> panel_items(const proto::Windows& ws, const std::vector<Machine>& machines, std::uint32_t only_window) {
+std::vector<Item> panel_items(const proto::Windows& ws, std::uint32_t only_window) {
     std::vector<Item> out;
     for (int w = 0; w < static_cast<int>(ws.list.size()); ++w) {
         const auto& win = ws.list[static_cast<std::size_t>(w)];
@@ -46,17 +46,12 @@ std::vector<Item> panel_items(const proto::Windows& ws, const std::vector<Machin
             out.push_back({w, t});
             const auto& fr = win.tabs[static_cast<std::size_t>(t)].frames;
             if (fr.size() > 1)
-                for (int f = 0; f < static_cast<int>(fr.size()); ++f) out.push_back({w, t, -1, -1, f});
+                for (int f = 0; f < static_cast<int>(fr.size()); ++f) out.push_back({w, t, f});
         }
         // its hidden shells (running, in no frame): every other shell is a
         // tab, or a frame under one
         for (int s = 0; s < static_cast<int>(win.buffers.size()); ++s)
-            if (win.buffers[static_cast<std::size_t>(s)].shown == 0) out.push_back({w, -1, -1, -1, -1, s});
-    }
-    if (only_window) return out;
-    for (int k = 0; k < static_cast<int>(machines.size()); ++k) {
-        out.push_back({-1, -1, k});
-        for (int j = 0; j < static_cast<int>(machines[static_cast<std::size_t>(k)].windows.size()); ++j) out.push_back({-1, -1, k, j});
+            if (win.buffers[static_cast<std::size_t>(s)].shown == 0) out.push_back({w, -1, -1, s});
     }
     return out;
 }

@@ -37,7 +37,7 @@ irm https://raw.githubusercontent.com/1ay1/zero/main/install.ps1 | iex
 - [Frames](frames.md): a window's shells, and the frames that show them
 - [Scrollback](scrollback.md): native scrolling and zero's view
 - [Mouse](mouse.md): clicks, selection, links
-- [ssh](ssh.md): windows on other machines
+- [ssh](ssh.md): zero on other machines
 - [What survives what](survives.md): detach, crash, reboot, upgrade
 - [Configuration](configuration.md): settings, the file, themes
 - [Reference](reference.md): every command, key and setting
