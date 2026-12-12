@@ -391,6 +391,18 @@ bool reconnect(const std::string& label, const std::string& host, std::vector<st
     return maya::run<Reconnect>({.mode = maya::Mode::Inline}, {}, Reconnect::Flags{label, host, std::move(ping)}) == 0;
 }
 
+/// Where ssh's shared connections live: our private runtime directory, not
+/// the world-writable /tmp. None (no sharing, a little slower) if it can't be
+/// made private or the socket path would be too long for AF_UNIX: ssh adds
+/// a 40-character hash and, while binding, 17 more (macOS allows 104 bytes).
+std::vector<std::string> mux_args() {
+    if (MAYA_OS_WINDOWS) return {};  // (the Windows OpenSSH has no connection sharing)
+    const std::string dir = mp::runtime_dir("zero");
+    if (dir.empty() || !mp::ensure_private_dir(dir)) return {};
+    if (dir.size() + std::string_view("/ssh-").size() + 40 + 17 >= 104) return {};
+    return {"-oControlMaster=auto", "-oControlPath=" + dir + "/ssh-%C", "-oControlPersist=60"};
+}
+
 }  // namespace
 
 int ssh(const std::string& host_arg, const std::string& name_arg, const std::string& prefix, bool install) {
@@ -405,11 +417,8 @@ int ssh(const std::string& host_arg, const std::string& name_arg, const std::str
         host = k->host;
         if (name.empty()) name = k->window;
     }
-    // Reuse one connection for the probe and the copy (where ssh can: the
-    // Windows OpenSSH has no connection sharing).
-    const std::vector<std::string> mux = MAYA_OS_WINDOWS
-        ? std::vector<std::string>{}
-        : std::vector<std::string>{"-oControlMaster=auto", "-oControlPath=/tmp/zero-ssh-%C", "-oControlPersist=60"};
+    // Reuse one connection for the probe and the copy.
+    const std::vector<std::string> mux = mux_args();
     // The session itself gets its own connection, with keepalives so a dead
     // network is noticed in seconds instead of minutes.
     const std::vector<std::string> live = {"-oServerAliveInterval=5", "-oServerAliveCountMax=3", "-oConnectTimeout=8"};
@@ -444,8 +453,14 @@ int ssh(const std::string& host_arg, const std::string& name_arg, const std::str
             const std::string self{std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>()};
             if (self.empty()) return std::fprintf(stderr, "zero: can't read my own binary\n"), 1;
             auto copy = mux;
-            copy.insert(copy.end(), {host, "mkdir -p ~/.local/bin && cat > ~/.local/bin/zero.tmp && chmod +x ~/.local/bin/zero.tmp && "
-                                           "mv ~/.local/bin/zero.tmp ~/.local/bin/zero && ~/.local/bin/zero version >/dev/null"});
+            // Only a whole copy that runs, and is this zero, replaces what's
+            // there: a dropped connection mid-copy must not leave a broken zero.
+            const std::string size = std::to_string(self.size());
+            copy.insert(copy.end(), {host, "mkdir -p ~/.local/bin && cat > ~/.local/bin/zero.tmp && "
+                                           "test \"$(wc -c < ~/.local/bin/zero.tmp | tr -d ' ')\" = " + size + " && "
+                                           "chmod +x ~/.local/bin/zero.tmp && "
+                                           "test \"$(~/.local/bin/zero.tmp version)\" = " + quote("zero " ZERO_VERSION) + " && "
+                                           "mv ~/.local/bin/zero.tmp ~/.local/bin/zero"});
             rc = run_ssh(copy, nullptr, false, self);
         }
         if (rc != 0) {
