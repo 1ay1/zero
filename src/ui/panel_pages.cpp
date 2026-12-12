@@ -60,8 +60,11 @@ KeysPlan keys_plan(int inner_w, int rows) {
     KeysPlan p;
     p.ncols = inner_w >= 76 ? 3 : inner_w >= 50 ? 2 : 1;
     const int keys_rows = p.ncols == 3 ? 8 : p.ncols == 2 ? 13 : 22;  // the tallest column
-    if (inner_w >= 2 * kLogoPx + 8 && rows - keys_rows >= 11) p.logo = 2, p.top = 11;
-    else if (inner_w >= kLogoPx + 4 && rows - keys_rows >= 8) p.logo = 1, p.top = 8;
+    // The mouse section is real help (its heading, a gap and five lines);
+    // the logo is only a welcome -- it takes rows the help doesn't need.
+    const int mouse_rows = 7, spare = rows - keys_rows - mouse_rows;
+    if (inner_w >= 2 * kLogoPx + 8 && spare >= 11) p.logo = 2, p.top = 11;
+    else if (inner_w >= kLogoPx + 4 && spare >= 8) p.logo = 1, p.top = 8;
     return p;
 }
 

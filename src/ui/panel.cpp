@@ -862,9 +862,12 @@ Canvas panel(const PanelView& v, int width, int height) {
         }
         const int room = inner_w - hints_w(words) - 2;
         const int tier = width_of(full) <= room ? 0 : width_of(mid) <= room ? 1 : 2;
+        // bare letters only as the whole set (the stage's toolbar); a few of
+        // them -- "c   w" -- say nothing, and the keys say it better
+        const bool show_buttons = !v.pick_buffers && (tier < 2 || (v.stage && icons_w <= room));
         int used = 0;
         for (const auto& b : buttons) {
-            if (v.pick_buffers) break;  // (showing a shell here: the keys are what matter)
+            if (!show_buttons) break;  // (showing a shell here: the keys are what matter)
             const Target t{b.h, -1};
             const std::string& label = tier == 0 ? b.label : tier == 1 ? b.mid : b.icon;
             if (used + text_width(label) + 3 > room) break;  // (the keys first: buttons only where they fit)
