@@ -194,8 +194,11 @@ Canvas bar(const BarView& v, int width) {
     // ── left: the window (⚡ + its name), then its tabs, then ＋
     std::vector<Element> left;
     const Target logo{Hit::logo, -1};
-    // tight: the window's name shrinks, then goes (a name of 1-2 letters is noise)
-    const int wcap = tight ? width / 12 : 16;
+    // tight: the window's name shrinks, then goes (a name of 1-2 letters is
+    // noise). What the tabs leave counts: a phone's 44 columns hold "work".
+    int tabs_need = 0;
+    for (const auto& l : labels) tabs_need += 4 + std::min(text_width(l), 6);
+    const int wcap = tight ? std::clamp(width - tabs_need - 12, std::min(width / 12, 10), 10) : 16;
     const std::string wname = !v.window ? std::string("zero")
                                 : tight && wcap < 4 ? std::string{}
                                                     : fit(v.window->name, wcap);

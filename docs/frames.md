@@ -91,7 +91,7 @@ So nothing ever ends while you can still see it, and nothing keeps running out o
 
 The line above each frame is its title: its one-key label (`1`–`9`, then `a`–`z` through frame 35), `●` if something runs in it, the shell's name, and what it runs. The frame with the keys is lit. The title also says when it matters:
 
-- `also in frame 2`: the same shell is in another frame of this tab
+- `same shell as frame 2`: the same shell is in another frame of this tab
 - `from tab 2 build`: it's another tab's shell, shown here too
 - `cropped, frame 1 sizes it`: another frame sizes the shell, so this one shows it cut to fit, or with a dotted margin where it ends
 

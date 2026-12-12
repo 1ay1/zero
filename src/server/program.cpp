@@ -1658,17 +1658,19 @@ FrameTitle frame_title(const Model& m, const Tab& root, const FrameRect& r) {
     for (const auto f : order)
         if (f != r.frame)
             if (const int li = leaf_index(root.layout, f); li >= 0 && root.layout[static_cast<std::size_t>(li)].buffer == s.id) twin = twin ? twin : number_of(f);
-    if (here > 1 && twin) add("also in frame " + std::to_string(twin), "in " + std::to_string(twin) + " too");
+    if (here > 1 && twin) add("same shell as frame " + std::to_string(twin), "= " + std::to_string(twin));
     else if (all > here) {
         const Tab& home = s.split_of ? (m.tabs.contains(s.split_of) ? m.tabs.at(s.split_of) : s) : s;
         if (home.id != root.id) add("from tab " + tab_ref(m, home), "from " + tab_ref(m, home).substr(0, tab_ref(m, home).find(' ')));
         else add("also in " + std::to_string(all - here) + (all - here == 1 ? " other tab" : " other tabs"), "+tab");
     }
     // another frame sizes it and this one is smaller: this one shows it cut
-    // to fit. (Bigger isn't cut -- it shows all of it, with room to spare:
-    // nothing worth a word in the title.)
+    // to fit. (Bigger isn't cut -- it shows all of it, with room to spare.
+    // Nor is a column or two -- side by side, the divider takes one: two
+    // frames of the same shell are never quite the same width, and a word
+    // of warning on every plain split would be noise.)
     if (const auto sz = proto::Size{static_cast<std::uint16_t>(r.w), static_cast<std::uint16_t>(r.h)};
-        (s.size.cols > sz.cols || s.size.rows > sz.rows) && !root.zoom) {
+        (s.size.cols > sz.cols + 2 || s.size.rows > sz.rows + 1) && !root.zoom) {
         const std::string dims = std::to_string(s.size.cols) + "×" + std::to_string(s.size.rows);
         const std::uint32_t sizer = sizing_frame(root, s.id);
         add(sizer && sizer != r.frame ? "cropped, frame " + std::to_string(number_of(sizer)) + " sizes it" : "cropped to fit (" + dims + ")",

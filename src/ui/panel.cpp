@@ -612,8 +612,12 @@ Canvas panel(const PanelView& v, int width, int height) {
                 const bool keys_here = it.frame == tb.focus_frame;
                 bool running = false;
                 const std::string name = shell_named(tb.frames[static_cast<std::size_t>(it.frame)], running);
-                int views = 0;
-                for (const auto f : tb.frames) views += f == tb.frames[static_cast<std::size_t>(it.frame)];
+                int views = 0, twin = 0;  // frames showing this shell; the first other one
+                for (std::size_t f = 0; f < tb.frames.size(); ++f)
+                    if (tb.frames[f] == tb.frames[static_cast<std::size_t>(it.frame)]) {
+                        ++views;
+                        if (!twin && static_cast<int>(f) != it.frame) twin = static_cast<int>(f) + 1;
+                    }
                 if (v.mode == PanelMode::confirm_close && v.target == i) {
                     shell_confirm(name, true);
                     continue;
@@ -627,7 +631,7 @@ Canvas panel(const PanelView& v, int width, int height) {
                 k.push_back(span("frame " + std::to_string(it.frame + 1) + "  ", ink(keys_here ? acc : c::overlay1, rb, keys_here)));
                 k.push_back(span(fit(name, name_w), ink(keys_here ? c::text : c::subtext1, rb, keys_here)));
                 std::string note = running ? "  ● running" : "";
-                if (views > 1) note += "  · same shell as another frame";
+                if (views > 1) note += "  · same shell as frame " + std::to_string(twin);
                 if (keys_here) note += "  · has the keys";
                 k.push_back(span(fit(note, std::max(0, list_w - name_w - 26)), ink(running ? c::green : c::overlay0, rb)));
                 k.push_back(spacer(rb));
@@ -734,7 +738,16 @@ Canvas panel(const PanelView& v, int width, int height) {
                                          {span(st.glyph + " ", ink(st.fg, rb, true)),
                                           span(fit(st.text, my_act_w - text_width(st.glyph) - 1), ink(st.fg == c::overlay1 ? c::overlay1 : c::subtext1, rb))}));
                 }
-                if (cwd_w >= 0) k.push_back(cell_box(cwd_w + 2, rb, {span(fit_path(pretty_cwd(tab->cwd), cwd_w), ink(c::blue, rb))}));
+                if (cwd_w >= 0) {
+                    // a tab named for its folder ("~", "zero"): the folder column
+                    // would only say it again -- a quiet dot instead
+                    const std::string cwd = pretty_cwd(tab->cwd);
+                    const std::string_view trimmed = paths::trim_seps(cwd);
+                    const std::size_t sep = paths::last_sep(trimmed);
+                    const std::string_view leaf = sep == std::string_view::npos ? trimmed : trimmed.substr(sep + 1);
+                    const bool same = cwd == tab->label || (!leaf.empty() && leaf == tab->label);
+                    k.push_back(cell_box(cwd_w + 2, rb, {span(same ? std::string("·") : fit_path(cwd, cwd_w), ink(same ? c::surface2 : c::blue, rb))}));
+                }
                 k.push_back(cell_box(age_w, rb, {spacer(rb), span(created_w ? age : compact_created(tab->created_ms, v.now_ms), ink(timing ? c::yellow : c::overlay0, rb))}));
                 if (created_w) {
                     k.push_back(span(" ", ink(c::text, rb)));
@@ -828,9 +841,13 @@ Canvas panel(const PanelView& v, int width, int height) {
             return w;
         };
         bool words = true;
-        const int action_floor = v.stage && !v.pick_buffers
-                                     ? (inner_w >= width_of(mid) + 16 ? width_of(mid) : width_of([](const B& b) -> const std::string& { return b.icon; }))
-                                     : 0;
+        // The buttons keep a word each ("c Tab  w Win…") where the panel is
+        // wide enough for them and ↵/esc: bare letters say nothing. The keys
+        // in between (⌃Z, x, /) are the ones that give way.
+        const int icons_w = width_of([](const B& b) -> const std::string& { return b.icon; });
+        const int action_floor = v.pick_buffers ? 0
+                                 : v.stage ? (inner_w >= width_of(mid) + 16 ? width_of(mid) : icons_w)
+                                 : inner_w >= width_of(mid) + 30 ? width_of(mid) : 0;
         const auto crowded = [&] {
             return hints_w(words) > inner_w - 4 || (action_floor > 0 && inner_w - hints_w(words) - 2 < action_floor);
         };
