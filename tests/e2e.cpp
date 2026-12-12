@@ -3508,6 +3508,12 @@ int main() {
                         o.type(k);
                     }
                     EXPECT(d.until([&] { return followed() > before; }), "the burst of switches wasn't followed");
+                    if (followed() == before) {
+                        std::fprintf(stderr, "    this terminal (bar '%s'):\n", d.bar().c_str());
+                        d.dump();
+                        std::fprintf(stderr, "    the other (bar '%s'):\n", o.bar().c_str());
+                        o.dump();
+                    }
                     d.drain(1500);
                     EXPECT(followed() == before + 1, "3 switches in another terminal wrote %d dividers here, not 1", followed() - before);
                 }

@@ -3276,6 +3276,12 @@ void live_mouse(Model& m, const Mouse& ev, std::string& out, Fx& fx) {
     const int cols = m.outer.full().cols, rows = m.outer.program_size().rows;
     const bool program = m.outer.program_wants_mouse() && !ev.shift();
 
+    // A wheel anywhere in this terminal is activity here (the shared tab takes
+    // its size) -- said first, before any gesture or region below returns:
+    // below an inline bar, over kitty's history, mid-selection. (Over the bar
+    // it flips tabs instead, and Cycle counts as use itself.)
+    if (ev.wheel() && y0 != m.outer.bar_row()) fx.send(proto::Use{});
+
     // kitty's view scrolled back: the pointer is over history, not the live
     // screen. A press (any button) brings it back to live -- as typing does --
     // and is spent on that; motion means nothing until then.
@@ -3465,7 +3471,6 @@ void live_mouse(Model& m, const Mouse& ev, std::string& out, Fx& fx) {
         return;
     }
 
-    if (ev.wheel()) fx.send(proto::Use{});  // native scrollback is still activity on this terminal
     if (ev.wheel()) {
         if (m.outer.grabbed_passive() && !program) return;  // (passive: the terminal scrolled already)
         if (program) {

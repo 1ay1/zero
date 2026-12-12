@@ -55,8 +55,12 @@ inline const std::uint32_t &crust = pal().crust, &mantle = pal().mantle, &base =
                     &red = pal().red, &pink = pal().pink;
 }  // namespace c
 
-// The accent (a setting): set at the top of bar() / panel().
-inline thread_local std::uint32_t acc = c::mauve, acc2 = c::pink;
+// The accent (a setting): set at the top of bar() / panel() / staged() /
+// history_frame(), before anything reads it. Its first value is a constant
+// on purpose: an inline thread_local with a dynamic initializer (c::mauve
+// reads the palette) makes MinGW emit a TLS init function in every view
+// file, and the Windows link fails on the duplicates.
+inline thread_local std::uint32_t acc = 0, acc2 = 0;
 
 inline m::Color col(std::uint32_t rgb) {
     return m::Color::rgb(static_cast<std::uint8_t>(rgb >> 16), static_cast<std::uint8_t>(rgb >> 8),
