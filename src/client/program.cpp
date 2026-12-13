@@ -665,7 +665,6 @@ int target_item(const Model& m) {
 }
 
 /// Close a panel row's tab or window (after the confirm).
-std::string prefix_label(char prefix);
 void close_item(Model& m, int item, Fx& fx) {
     const auto r = resolve(m, item);
     m.mode = PanelMode::list;
@@ -695,9 +694,6 @@ bool tab_is_busy(const proto::TabInfo& t) {
     const bool shell = t.program.empty() || std::ranges::find(shells, t.program) != std::end(shells);
     return t.running || t.alt_screen || !shell;
 }
-
-/// "⌃B", as the bar writes this terminal's prefix.
-std::string prefix_label(char prefix) { return std::string("⌃") + static_cast<char>(prefix - 32); }
 
 /// Act on a clicked (or Enter-ed) target.
 void run_action(Model& m, keys::Action a, Fx& fx);

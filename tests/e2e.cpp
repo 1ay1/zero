@@ -598,6 +598,9 @@ int main() {
         ::unsetenv(v);
     char tmpl[] = "/tmp/zero-e2e-XXXXXX";
     sock_dir = ::mkdtemp(tmpl);
+    // the tabs' shells start where this runs: here, never in the source tree
+    // (sections mkdir and cd as a user would)
+    if (::chdir(sock_dir.c_str()) != 0) std::fprintf(stderr, "e2e: can't enter %s\n", sock_dir.c_str());
     // tabs run login shells, and macOS's /etc/profile sets its own PS1
     // ("host:dir user$ "): ~/.profile, read after it, puts "$ " back
     if (FILE* f = std::fopen((sock_dir + "/.profile").c_str(), "w")) {
@@ -2677,7 +2680,7 @@ int main() {
                        return false;
                    }),
                    "no divider naming the window and tab 1, and why (from tab 2), after switching back");
-            EXPECT(line.find(':') != std::string::npos && line.find("── ", 20) != std::string::npos, "the divider: '%s'", line.c_str());
+            EXPECT(line.ends_with("─"), "the divider doesn't run the full width: '%s'", line.c_str());
             {  // a second terminal on the window switches: this one follows, and its divider says so
                 Term o({zero_bin(), "open", "direct"});  // (the same size: both stream, inline)
                 EXPECT(o.wait_text("$"), "no prompt in the second terminal");

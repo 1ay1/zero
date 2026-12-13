@@ -19,7 +19,7 @@ namespace {
 
 struct Term {
     mp::native_pty pty;
-    std::string seen;
+    std::string seen = {};
 
     void pump(std::chrono::milliseconds for_) {
         const auto end = std::chrono::steady_clock::now() + for_;

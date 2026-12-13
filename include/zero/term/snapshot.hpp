@@ -52,9 +52,9 @@ struct SnapshotOptions {
     bool resume = false;
     /// A line first, between what was there and this tab (a switch): terminal
     /// bytes, styled by the caller.
-    std::string divider;
+    std::string divider = {};
     /// Prefix for the window title ("[name] "), empty for none.
-    std::string title_prefix;
+    std::string title_prefix = {};
 };
 
 /// Full resync: history + screen + modes + cursor. Wrapped in synchronized
