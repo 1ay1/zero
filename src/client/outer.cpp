@@ -164,7 +164,12 @@ std::string Outer::set_fullscreen(bool on) {
     const int pr = program_size().rows;
     std::string out;
     if (on) {
-        out = R::enter_alt_screen();  // onto the alternate screen (the terminal keeps what was there)
+        // Off the inline screen: the bar comes off it first, and the cursor
+        // waits on its row -- the terminal keeps that screen, and gives it
+        // back when zero leaves fullscreen (a detach from a split tab, say):
+        // your prompt then goes right under the output, no bar left behind.
+        if (bar_ >= 0 && !m_->screen.on_alt_screen()) out = R::no_region() + cup(bar_ + 1, 1) + "\x1b[0m\x1b[2K";
+        out += R::enter_alt_screen();  // onto the alternate screen (the terminal keeps what was there)
     } else if (!m_->screen.on_alt_screen()) {
         out = R::leave_alt_screen();  // back to the normal screen and its scrollback
     }
