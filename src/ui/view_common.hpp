@@ -240,7 +240,12 @@ inline void tab_pill(Canvas& cv, int x0, int y, int width, const proto::WindowIn
         {" " + fit(window.name, 18) + " › ", Style{c::subtext0, c::surface0}},
         {fit(tab.label, 24) + " ", Style{c::text, c::surface0, true}},
     };
-    if (!tab.title.empty() && tab.title != tab.label)
+    // where it is (unless its name already says it), and the terminal title a
+    // program set -- not a shell's own "user@host:~/dir", which only says it again
+    if (const std::string cwd = pretty_cwd(tab.cwd); !cwd.empty() && cwd != tab.label)
+        parts.push_back({" " + fit_path(cwd, 28) + " ", Style{c::blue, c::surface0}, 3});
+    if (!tab.title.empty() && tab.title != tab.label && tab.title.find('@') == std::string::npos &&
+        tab.title.find(pretty_cwd(tab.cwd)) == std::string::npos)
         parts.push_back({" " + fit(tab.title, 24) + " ", Style{c::subtext1, c::surface0}, 3});
     const Status status = status_of(tab);
     if (status.glyph != "›") {
@@ -249,7 +254,6 @@ inline void tab_pill(Canvas& cv, int x0, int y, int width, const proto::WindowIn
         parts.push_back({text + " ", Style{status.fg, c::mantle}, 2});
     }
     if (now_ms - tab.active_ms < 2000) parts.push_back({" ● live ", Style{c::green, c::mantle}, 1});
-    parts.push_back({std::to_string(tab.size.cols) + "×" + std::to_string(tab.size.rows) + " ", Style{c::overlay0, c::mantle}, 0});
     if (!hint.empty()) parts.push_back({" " + std::string(hint) + " ", Style{c::text, c::surface1}, 4});
 
     const int room = std::max(0, width - 2);

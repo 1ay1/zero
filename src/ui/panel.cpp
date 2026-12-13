@@ -263,14 +263,56 @@ void tab_grid(Canvas& cv, const proto::WindowInfo& w, const std::vector<int>& it
 }
 
 
+/// What a row that isn't a screen previews (a new window, an action, a
+/// setting): a card in the middle of the preview -- its glyph in the accent's
+/// sheen, what it is, what it does, and the key that does it.
+void preview_card(Canvas& cv, int x0, int y0, int pw, int ph, std::string_view glyph, std::uint32_t tint, std::string_view title,
+                  std::string about, std::string_view key, std::string_view does, Target click = {}) {
+    if (pw < 16 || ph < 3) return;
+    const int cw = std::min(pw - 4, std::clamp(text_width(title) + 14, 48, 64));
+    // the words, wrapped to the card
+    std::vector<std::string> lines;
+    while (!about.empty() && static_cast<int>(lines.size()) < 6) {
+        std::string line = fit(about, cw - 11);
+        if (text_width(about) > cw - 11) {
+            line = line.substr(0, line.size() - 3);  // (drop the ellipsis: break at a space)
+            if (const auto sp = line.rfind(' '); sp != line.npos && sp > 8) line.resize(sp);
+        }
+        lines.push_back(line);
+        about.erase(0, line.size());
+        while (!about.empty() && about.front() == ' ') about.erase(0, 1);
+    }
+    const int ch = std::min(ph - 1, 5 + static_cast<int>(lines.size()) + (key.empty() ? 0 : 2));
+    const int x = x0 + (pw - cw) / 2, y = y0 + std::max(0, (ph - ch) / 2);
+    cv.shade(x + 1, y + ch, cw, 1, c::crust, 0.35f);
+    cv.shade(x + cw, y + 1, 1, ch, c::crust, 0.35f);
+    for (int r = y; r < y + ch; ++r) cv.fill(x, r, cw, Style{c::text, c::mantle});
+    const Style b{c::surface1, c::mantle};
+    for (int k = x + 1; k < x + cw - 1; ++k) cv.text(k, y, "─", b), cv.text(k, y + ch - 1, "─", b);
+    for (int r = y + 1; r < y + ch - 1; ++r) cv.text(x, r, "│", b), cv.text(x + cw - 1, r, "│", b);
+    cv.text(x, y, "╭", b), cv.text(x + cw - 1, y, "╮", b), cv.text(x, y + ch - 1, "╰", b), cv.text(x + cw - 1, y + ch - 1, "╯", b);
+    int yy = y + 2;
+    const std::string chip = " " + std::string(glyph) + " ";
+    const int gx = cv.text(x + 3, yy, chip, Style{c::crust, tint, true});
+    cv.tint_bg(x + 3, yy, gx - x - 3, tint, mix(tint, acc2, 0.5f));
+    cv.text(gx + 1, yy, title, Style{c::text, c::mantle, true}, {}, x + cw - 2);
+    yy += 2;
+    for (const auto& l : lines) cv.text(gx + 1, yy++, l, Style{c::subtext0, c::mantle}, {}, x + cw - 2);
+    if (!key.empty() && yy + 1 < y + ch) {
+        const int kx = cv.text(gx, yy + 1, " " + std::string(key) + " ", Style{c::text, c::surface1, true});
+        cv.text(kx + 1, yy + 1, does, Style{c::overlay1, c::mantle}, {}, x + cw - 2);
+    }
+    if (click.hit != Hit::none) cv.hit_rect(x, y, cw, ch, click);  // (what it says it does, a click does)
+}
+
 void paint_preview(Canvas& cv, const PanelLayout& L, const proto::Windows& ws, const std::vector<Item>& items, int show,
                    std::int64_t now_ms) {
     const int n = static_cast<int>(items.size());
     const int x0 = L.pv_x, y0 = L.pv_y, pw = L.pv_w, ph = L.pv_h;
     if (show < 0 || show >= n) {  // the "new window" row
-        cv.text(x0, y0, "a new window", Style{c::text, c::base, true});
-        cv.text(x0, y0 + 1, "one tab, in this directory; it keeps running", Style{c::overlay1, c::base}, {}, x0 + pw);
-        cv.text(x0, y0 + 2, "when you leave. open it with a click or `zero <name>`", Style{c::overlay0, c::base}, {}, x0 + pw);
+        preview_card(cv, x0, y0, pw, ph, "＋", c::green, "New window",
+                     "One tab, in this folder. It keeps running when you leave; open it again from here or with `zero <name>`.",
+                     "↵", "name it");
         return;
     }
     const Item it = items[static_cast<std::size_t>(show)];
@@ -284,8 +326,10 @@ void paint_preview(Canvas& cv, const PanelLayout& L, const proto::Windows& ws, c
     if (!t && !w.tabs.empty()) t = &w.tabs.front();
     if (!t) return;
     if (it.is_window() && w.tabs.size() > 1 && pw >= 20 && ph >= 6) {  // a window: all its tabs, as cards
-        int x = cv.text(x0, y0, w.name, Style{c::lavender, c::base, true}, {}, x0 + pw);
-        cv.text(x, y0, "  " + std::to_string(w.tabs.size()) + " tabs · click one to open it", Style{c::overlay0, c::base}, {}, x0 + pw);
+        int x = cv.text(x0 + 1, y0, " ⚡ ", Style{c::crust, acc, true});
+        cv.tint_bg(x0 + 1, y0, x - x0 - 1, acc, acc2);
+        x = cv.text(x, y0, " " + w.name + " ", Style{c::text, c::surface0, true}, {}, x0 + pw);
+        cv.text(x + 1, y0, std::to_string(w.tabs.size()) + " tabs · click one to open it", Style{c::overlay0, c::base}, {}, x0 + pw);
         std::vector<int> item_of(w.tabs.size(), show);
         for (int i = 0; i < n; ++i)
             if (items[static_cast<std::size_t>(i)].window == it.window && items[static_cast<std::size_t>(i)].is_tab())
@@ -341,7 +385,7 @@ Canvas panel(const PanelView& v, int width, int height) {
     static const std::vector<Found> no_found;
     const auto& found = v.found ? *v.found : no_found;
     const int nfound = static_cast<int>(found.size());
-    const bool preview_above = v.mode == PanelMode::list;
+    const bool preview_above = v.mode == PanelMode::list || search;  // (find keeps the map's shape)
     const int layout_items =
         search ? std::max(nfound, 1) : n + (v.mode == PanelMode::list ? 1 : 0);
     PanelLayout L = panel_layout(W, H, layout_items, preview_above);
@@ -431,7 +475,13 @@ Canvas panel(const PanelView& v, int width, int height) {
             body = hstack().grow(1).bg(col(c::base))(std::move(list_col), spacer(c::base));
         }
     } else {
-        const int name_w = std::clamp(list_w / 5, list_w < 50 ? 6 : 8, 18), act_w = std::clamp(list_w / 4, 8, 26), age_w = 5;
+        const int name_w = std::clamp(list_w / 5, list_w < 50 ? 6 : 8, 18), age_w = 5;
+        // the status column takes room only when some tab has something to say
+        // (shells at their prompt everywhere: the folders sit by the names)
+        bool any_status = false;
+        for (const auto& w_ : ws.list)
+            for (const auto& t_ : w_.tabs) any_status = any_status || status_of(t_).glyph != "›";
+        const int act_w = any_status ? std::clamp(list_w / 4, 8, 26) : 0;
         const int created_w = list_w >= 60 ? 8 : 0, created_gap = created_w ? 1 : 0;
 
         std::vector<Element> lrows;
@@ -555,8 +605,8 @@ Canvas panel(const PanelView& v, int width, int height) {
                 k.push_back(span(this_window ? "▣" : "▢", ink(this_window ? c::green : shown ? c::teal : c::overlay1, rb, true)));
                 k.push_back(span(" ", ink(c::text, rb)));
                 k.push_back(span(fit(w.name, name_w), ink(this_window ? c::green : c::text, rb, true)));
-                std::string info = "  window · " + std::to_string(w.tabs.size()) + (w.tabs.size() == 1 ? " tab" : " tabs");
-                info += this_window ? " · this window" : shown ? " · open elsewhere" : "";
+                std::string info = "  " + std::to_string(w.tabs.size()) + (w.tabs.size() == 1 ? " tab" : " tabs");
+                info += this_window ? " · here" : shown ? " · open in another terminal" : "";
                 k.push_back(span(fit(info, std::max(0, list_w - name_w - 6 - tools_w)), ink(c::overlay1, rb)));
                 k.push_back(spacer(rb));
             } else {
@@ -564,35 +614,43 @@ Canvas panel(const PanelView& v, int width, int height) {
                 const bool cur = this_window && tab->id == v.current_tab;
                 // when it's tight, the folder matters more than the status -- but a
                 // folder cut to a few letters says nothing: then the status takes it
-                bool show_act = list_w - (7 + 3 + name_w + 1 + act_w + 1) - 2 - age_w - 1 - created_w - created_gap - tools_w >= 12;
+                bool show_act = act_w > 0 && list_w - (7 + 3 + name_w + 1 + act_w + 1) - 2 - age_w - 1 - created_w - created_gap - tools_w >= 12;
                 int cwd_w = std::max(0, list_w - (7 + 3 + name_w + 1 + (show_act ? act_w + 1 : 0)) - 2 - age_w - 1 - created_w - created_gap - tools_w);
                 int my_act_w = act_w;
-                if (cwd_w < 8) {
+                if (cwd_w < 8 && act_w > 0) {
                     show_act = true;
                     my_act_w = std::max(4, list_w - (7 + 3 + name_w + 1) - 1 - age_w - 1 - created_w - created_gap - tools_w);
                     cwd_w = -2;
                 }
                 // a running command: how long so far; otherwise when it last spoke
                 const bool timing = tab->running && tab->started_ms > 0 && v.now_ms > tab->started_ms;
-                const std::string age = timing ? took(v.now_ms - tab->started_ms) : ago(tab->active_ms, v.now_ms);
+                // (under a minute everything says "now": nothing worth a column)
+                const bool quiet = !timing && v.now_ms - tab->active_ms < 60'000;
+                const std::string age = timing ? took(v.now_ms - tab->started_ms) : quiet ? std::string{} : ago(tab->active_ms, v.now_ms);
                 k.push_back(span(last ? "   ╰ " : "   │ ", ink(c::surface2, rb)));
                 k.push_back(span(std::to_string(it.tab + 1) + " ", ink(cur ? acc : c::overlay0, rb, true)));
                 k.push_back(cell_box(name_w + 1, rb, {span(fit(tab->label, name_w), ink(cur ? c::green : c::text, rb, cur))}));
                 if (show_act) {
                     const Status st = status_of(*tab);
-                    k.push_back(cell_box(my_act_w + 1, rb,
-                                         {span(st.glyph + " ", ink(st.fg, rb, true)),
-                                          span(fit(st.text, my_act_w - text_width(st.glyph) - 1), ink(st.fg == c::overlay1 ? c::overlay1 : c::subtext1, rb))}));
+                    if (st.glyph == "›")  // a shell at its prompt: nothing to say
+                        k.push_back(cell_box(my_act_w + 1, rb, {}));
+                    else
+                        k.push_back(cell_box(my_act_w + 1, rb,
+                                             {span(st.glyph + " ", ink(st.fg, rb, true)),
+                                              span(fit(st.text, my_act_w - text_width(st.glyph) - 1), ink(c::subtext1, rb))}));
                 }
                 if (cwd_w >= 0) {
-                    // a tab named for its folder ("~", "zero"): the folder column
-                    // would only say it again -- a quiet dot instead
+                    // the folder: where it is dim, the folder itself bright ("~/src/" "api");
+                    // nothing at all when the tab's name already is the whole of it ("~")
                     const std::string cwd = pretty_cwd(tab->cwd);
-                    const std::string_view trimmed = paths::trim_seps(cwd);
-                    const std::size_t sep = paths::last_sep(trimmed);
-                    const std::string_view leaf = sep == std::string_view::npos ? trimmed : trimmed.substr(sep + 1);
-                    const bool same = cwd == tab->label || (!leaf.empty() && leaf == tab->label);
-                    k.push_back(cell_box(cwd_w + 2, rb, {span(same ? std::string("·") : fit_path(cwd, cwd_w), ink(same ? c::surface2 : c::blue, rb))}));
+                    if (cwd == tab->label) {
+                        k.push_back(cell_box(cwd_w + 2, rb, {}));
+                    } else {
+                        const std::string shown = fit_path(cwd, cwd_w);
+                        const std::size_t sep = paths::last_sep(paths::trim_seps(shown));
+                        const std::string head = sep == std::string::npos ? std::string{} : shown.substr(0, sep + 1);
+                        k.push_back(cell_box(cwd_w + 2, rb, {span(head, ink(c::overlay0, rb)), span(shown.substr(head.size()), ink(c::blue, rb))}));
+                    }
                 }
                 k.push_back(cell_box(age_w, rb, {spacer(rb), span(created_w ? age : compact_created(tab->created_ms, v.now_ms), ink(timing ? c::yellow : c::overlay0, rb))}));
                 if (created_w) {
@@ -767,8 +825,8 @@ Canvas panel(const PanelView& v, int width, int height) {
                 x = cv.text(x, 0, fit(v.input, field_w - 5), Style{c::text, fb, true}, st, fx0 + field_w - 1);
                 cv.text(x, 0, "▏", Style{acc, fb}, st);
             } else {
-                cv.text(x, 0, "find anything", Style{c::overlay0, fb}, st, fx0 + field_w - 3);
-                cv.text(fx0 + field_w - 2, 0, "/", Style{c::overlay1, fb, true}, st);
+                x = cv.text(x, 0, "find anything ", Style{c::overlay0, fb}, st, fx0 + field_w - 3);
+                cv.text(x, 0, " / ", Style{c::subtext0, c::surface1, true}, st, fx0 + field_w);
             }
         }
     }
@@ -795,25 +853,14 @@ Canvas panel(const PanelView& v, int width, int height) {
             if (search && show == -2) {
                 // an action or a setting: say what ↵ will do
                 if (picked) {
-                    cv.text(L.pv_x, L.pv_y, picked->title, Style{c::lavender, c::base, true}, {}, L.pv_x + L.pv_w);
-                    // what it does, wrapped to the box
-                    std::string about = picked->about.empty() ? picked->detail : picked->about;
-                    int y = L.pv_y + 2;
-                    while (!about.empty() && y < L.pv_y + L.pv_h - 2) {
-                        std::string line = fit(about, L.pv_w);
-                        if (text_width(about) > L.pv_w) {
-                            line = line.substr(0, line.size() - 3);  // drop the ellipsis
-                            if (const auto sp = line.rfind(' '); sp != line.npos && sp > 8) line.resize(sp);
-                        }
-                        cv.text(L.pv_x, y++, line, Style{c::subtext0, c::base}, {}, L.pv_x + L.pv_w);
-                        about.erase(0, line.size());
-                        while (!about.empty() && about.front() == ' ') about.erase(0, 1);
-                    }
-                    cv.text(L.pv_x, y + 1, "↵  to do it", Style{c::overlay0, c::base}, {}, L.pv_x + L.pv_w);
+                    const int f = v.hover.hit == Hit::found ? v.hover.index : v.selected;
+                    const bool setting = picked->kind == Found::Kind::setting;
+                    preview_card(cv, L.pv_x, L.pv_y, L.pv_w, L.pv_h, setting ? "✦" : "⚡", setting ? c::yellow : acc, picked->title,
+                                 picked->about.empty() ? picked->detail : picked->about, "↵", setting ? "set it" : "do it", Target{Hit::found, f});
                 } else if (!v.input.empty()) {
-                    cv.text(L.pv_x, L.pv_y, "＋ a new window named “" + std::string(v.input) + "”", Style{c::green, c::base, true}, {},
-                            L.pv_x + L.pv_w);
-                    cv.text(L.pv_x, L.pv_y + 2, "↵  to open it", Style{c::overlay0, c::base}, {}, L.pv_x + L.pv_w);
+                    preview_card(cv, L.pv_x, L.pv_y, L.pv_w, L.pv_h, "＋", c::green, "New window “" + std::string(v.input) + "”",
+                                 "Nothing here is called that. ↵ opens a new window by that name, one tab, in this folder.", "↵",
+                                 "open it");
                 }
             } else {
                 cv.hit_rect(L.pv_x, L.pv_y + 1, L.pv_w, L.pv_h - 1, Target{Hit::preview, show});  // (a window's cards hit over it)

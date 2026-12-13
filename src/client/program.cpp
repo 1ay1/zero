@@ -390,7 +390,7 @@ void refresh_found(Model& m);
 
 /// How many list rows the menu shows, for `items` rows of it.
 int list_rows(const Model& m, int nitems) {
-    const bool preview_above = m.mode == PanelMode::list;
+    const bool preview_above = m.mode == PanelMode::list || m.mode == PanelMode::search;
     const int visible_items = nitems + (m.mode == PanelMode::list ? 1 : 0);
     return ui::panel_list_rows(m.panel_h, m.outer.full().cols, visible_items, preview_above);
 }
@@ -441,7 +441,7 @@ void draw_panel(Model& m, Fx& fx) {
     const int pr = m.outer.program_size().rows;
     const int bar = m.outer.bar_row();
     const int below = m.outer.full().rows - 1 - bar, above = bar;
-    const bool preview_above = m.mode == PanelMode::list;
+    const bool preview_above = m.mode == PanelMode::list || m.mode == PanelMode::search;  // (find keeps the map's shape)
     int want = ui::panel_height(item_count(m), pr, m.outer.full().cols, preview_above);
     if (m.mode == PanelMode::keys) want = std::min(std::max(want, 30), std::max(8, pr - 1));  // logo 11 + keys 8 + mouse 8 + chrome 3
     if (m.mode == PanelMode::settings) want = std::min(std::max(want, 22), std::max(8, pr - 1));  // the biggest section's cards, and the file
@@ -995,7 +995,7 @@ void refresh_found(Model& m) {
                 f.kind = K::setting;
                 f.title = std::string(opts[o].label) + ": " + opts[o].choices[c].label;
                 const bool now = m.settings.get(static_cast<Opt>(o)) == static_cast<int>(c);
-                f.detail = now ? "✓ now" : "setting";
+                f.detail = now ? "✓ current" : "setting";
                 f.about = opts[o].help;
                 f.target = {Hit::setting_choice, static_cast<int>(o) * ui::kChoiceStride + static_cast<int>(c)};
                 best_of(std::move(f), {opts[o].key, opts[o].choices[c].value});
@@ -1003,6 +1003,10 @@ void refresh_found(Model& m) {
     }
 
     std::ranges::stable_sort(out, [](const ui::Found& a, const ui::Found& b) { return a.score > b.score; });
+    // A strong match (the words you typed, together or at word starts) makes
+    // the scattered ones noise: "web" finds ~/src/web, not "When Busy".
+    if (!out.empty() && out.front().score > 0)
+        std::erase_if(out, [best = out.front().score](const ui::Found& f) { return f.score * 2 < best; });
     if (out.size() > 60) out.resize(60);
     m.found = std::move(out);
 }

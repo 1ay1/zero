@@ -676,10 +676,10 @@ int main() {
         t.drain(200);
         t.type(kPrefix);
         t.type("s");
-        EXPECT(t.until([&] { return t.screen_has("this window"); }), "the menu didn't open");
+        EXPECT(t.until([&] { return t.screen_has("New window"); }), "the menu didn't open");
         t.drain(200);
         t.type("\x1b");
-        EXPECT(t.until([&] { return !t.screen_has("this window"); }, 3000), "the menu left itself behind on screen");
+        EXPECT(t.until([&] { return !t.screen_has("New window"); }, 3000), "the menu left itself behind on screen");
         t.drain(200);
         for (int r = t.bar_row() + 1; r < t.rows(); ++r)
             EXPECT(t.row(r).find_first_not_of(' ') == std::string::npos, "row %d under the bar kept the menu: '%s'", r, t.row(r).c_str());
@@ -750,7 +750,7 @@ int main() {
         int row = -1;
         for (int r = 0; r < o.rows(); ++r) {
             const std::string line = o.row(r);
-            if (line.find(" 2 ") != std::string::npos && line.find("› shell") != std::string::npos) { row = r; break; }
+            if (line.find("╰ 2 ") != std::string::npos || line.find("│ 2 ") != std::string::npos) { row = r; break; }
         }
         EXPECT(row >= 0, "the second tab row isn't in the map: %s", o.screen_text().c_str());
         if (row >= 0) o.click(o.column_of(row, "2 ") + 1, row + 1);
@@ -1302,6 +1302,7 @@ int main() {
         {
             // a tab row in the panel: click tab 1 of this window
             int r = -1, col = 0;
+            b.until([&] { return b.screen_has("│ 1 ") || b.screen_has("╰ 1 "); });
             for (int y = 0; y < b.rows() - 1 && r < 0; ++y)
                 if (int c = b.column_of(y, "│ 1 "); c > 2) { r = y; col = c + 3; }
             EXPECT(r >= 0, "no tab 1 row in the panel");
