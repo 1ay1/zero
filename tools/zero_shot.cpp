@@ -191,7 +191,7 @@ int main(int argc, char** argv) {
         std::ofstream(home + "/.bashrc") << "PS1='\\[\\e[38;2;137;180;250m\\]\\w\\[\\e[0m\\] \\[\\e[38;2;203;166;247m\\]❯\\[\\e[0m\\] '\n"
                                              "PROMPT_COMMAND=\nalias ls='ls --color=auto'\nexport HISTFILE=/dev/null\n";
         std::ofstream(home + "/.bash_profile") << ". ~/.bashrc\n";
-        std::ofstream(home + "/.config/zero/zero.vibe") << "tabs {\n  shell bash\n}\n";
+        std::ofstream(home + "/.config/zero/zero.vibe") << "tabs {\n  shell " + std::string(std::getenv("ZERO_SHOT_SHELL") ? std::getenv("ZERO_SHOT_SHELL") : "bash") + "\n}\n";
     }
     for (const auto& l : script)  // setup first, in the shot's HOME
         if (l.starts_with("sh ")) std::system(("cd \"$HOME\" && " + l.substr(3)).c_str());
