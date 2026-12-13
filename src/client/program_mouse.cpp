@@ -66,10 +66,13 @@ void run_action(Model& m, keys::Action a, Fx& fx) {
             close_panel(m, fx);
             begin_find(m, fx);
             break;
-        case A::find:
+        case A::find: {
+            const bool direct = !m.open;  // (⌃B /: esc takes you back where you were, not to the map)
             open_panel(m, fx);
             begin_search(m, fx);
+            m.search_direct = direct;
             break;
+        }
         case A::settings:
             open_panel(m, fx, PanelMode::settings);
             m.selected = 0;

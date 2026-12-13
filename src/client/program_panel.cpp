@@ -86,6 +86,7 @@ void close_panel(Model& m, Fx& fx) {
     m.open = false;
     m.mode = PanelMode::list;
     m.rename_direct = false;
+    m.search_direct = false;
     m.input.clear();
     m.target = -1;
     m.hover = {};
@@ -510,6 +511,7 @@ void refresh_found(Model& m) {
 
 void begin_search(Model& m, Fx& fx) {
     m.mode = PanelMode::search;
+    m.search_direct = false;  // (from the map: esc goes back to it; ⌃B / says otherwise)
     m.input.clear();
     m.selected = m.scroll = 0;
     m.hover = {};
@@ -517,6 +519,7 @@ void begin_search(Model& m, Fx& fx) {
 }
 
 void end_search(Model& m, Fx& fx) {
+    if (std::exchange(m.search_direct, false)) return close_panel(m, fx);  // (opened by itself: back where you were)
     m.mode = PanelMode::list;
     m.input.clear();
     m.found.clear();

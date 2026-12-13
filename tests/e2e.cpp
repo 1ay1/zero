@@ -1716,6 +1716,15 @@ int main() {
             b.type("\x1b");
             b.type("\x1b");
             b.drain();
+            // ⌃B / and esc: back where you were -- not left in the map (Law 4.1)
+            b.type(kPrefix);
+            b.type("/");
+            EXPECT(b.until([&] { return b.screen_has(" find "); }), "find didn't open a third time");
+            b.type("zz");
+            b.drain(200);
+            b.type("\x1b");
+            EXPECT(b.until([&] { return !b.screen_has("New window") && !b.screen_has(" find "); }), "esc from ⌃B / left the map open");
+            b.drain();
         }
 
         section("keys panel");
