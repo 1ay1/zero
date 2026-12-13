@@ -109,7 +109,7 @@ def main():
             "PS1": "$ ", "ENV": "", "LANG": "C.UTF-8"}
     tools = {
         "plain": (["/bin/sh"], base),
-        "zero": ([ZERO, "open", "bench"], dict(base, **{k: v for k, v in os.environ.items() if k.startswith("ZERO_") and k != "ZERO_BIN"},
+        "zero": ([ZERO, "open", "bench"], dict(base, **{k: v for k, v in os.environ.items() if k.startswith("ZERO_") and k not in ("ZERO_BIN", "ZERO_WINDOW", "ZERO_SOCKET", "ZERO_PREFIX")},
                                                ZERO_SOCKET=os.path.join(tmp, "zsock"), ZERO_STATE="", ZERO_NO_TOUR="1")),
         "tmux": (["tmux", "-L", "zero-bench-" + str(os.getpid()), "-f", "/dev/null", "new-session", "/bin/sh"], base),
     }
