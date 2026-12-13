@@ -67,7 +67,7 @@ PanelLayout panel_layout(int width, int height, int items, bool preview_above) {
 }
 
 int panel_height(int items, int program_rows, int width, bool full_preview) {
-    if (full_preview) return std::max(8, program_rows - 1);
+    if (full_preview) return std::max(8, program_rows);  // (every row but the bar's)
     const int list = items + 1;  // and the "new window" row
     const int inner_w = width - 2;
     int want = list + 3;         // borders and the footer
@@ -546,13 +546,14 @@ Canvas panel(const PanelView& v, int width, int height) {
             const auto shell_confirm = [&](const std::string& what) {
                 const Target yes{Hit::confirm_yes, i}, no{Hit::confirm_no, i};
                 k.push_back(span("▌", ink(c::red, c::surface0)));
-                k.push_back(span(" Close ", ink(c::red, c::surface0, true)));
-                k.push_back(span(fit(what, name_w + 8), ink(c::text, c::surface0, true)));
-                k.push_back(span("?  ", ink(c::red, c::surface0, true)));
-                k.push_back(button("Close", c::red, yes, hov(yes)));
-                k.push_back(span(" ", ink(c::text, c::surface0)));
-                k.push_back(button("Cancel", c::text, no, hov(no)));
+                k.push_back(span("        ✕ ", ink(c::red, c::surface0, true)));
+                k.push_back(span("Close this frame? ", ink(c::text, c::surface0, true)));
+                if (const int left = list_w - 9 - 18 - 13 - 14 - 2; left >= 10) k.push_back(span(fit(what + " is running", left), ink(c::peach, c::surface0)));
                 k.push_back(spacer(c::surface0));
+                k.push_back(choice("↵", "Close it", true, yes, hov(yes)));
+                k.push_back(span(" ", ink(c::text, c::surface0)));
+                k.push_back(choice("esc", "Keep it", false, no, hov(no)));
+                k.push_back(span(" ", ink(c::text, c::surface0)));
                 lrows.push_back(cell_box(list_w, c::surface0, std::move(k)));
             };
             // the end of a frame row: its ✕ when hovered or selected
@@ -591,17 +592,23 @@ Canvas panel(const PanelView& v, int width, int height) {
             const int indent = is_tab ? 3 : 0;
 
             if (v.mode == PanelMode::confirm_close && v.target == i) {
+                // the question, on the row it's about: what ends, then the two choices with their keys
                 const Target yes{Hit::confirm_yes, i}, no{Hit::confirm_no, i};
                 k.push_back(span("▌", ink(c::red, c::surface0)));
-                k.push_back(span(std::string(static_cast<std::size_t>(indent), ' ') + " Close ", ink(c::red, c::surface0, true)));
-                k.push_back(span(fit(what, name_w + 8), ink(c::text, c::surface0, true)));
-                if (!is_tab && w.tabs.size() > 1)
-                    k.push_back(span(" and its " + std::to_string(w.tabs.size()) + " tabs", ink(c::subtext0, c::surface0)));
-                k.push_back(span("?  ", ink(c::red, c::surface0, true)));
-                k.push_back(button("Close", c::red, yes, hov(yes)));
-                k.push_back(span(" ", ink(c::text, c::surface0)));
-                k.push_back(button(is_tab ? "Cancel" : "Keep", c::text, no, hov(no)));
+                k.push_back(span(std::string(static_cast<std::size_t>(indent), ' ') + " ✕ ", ink(c::red, c::surface0, true)));
+                const std::string yes_l = is_tab ? "Close tab" : "Close window";
+                const int room = list_w - indent - 4 - (3 + text_width(yes_l) + 2) - 1 - (5 + 9) - 2;  // (after ▌ ✕ and the two choices)
+                const std::string q = "Close " + what + "?";
+                k.push_back(span(fit(q, room), ink(c::text, c::surface0, true)));
+                std::string why;
+                if (!is_tab && w.tabs.size() > 1) why = "its " + std::to_string(w.tabs.size()) + " tabs end";
+                else if (is_tab && tab->any_busy) why = tab->running && !tab->command.empty() ? tab->command + " is running" : "something is running";
+                if (const int left = room - text_width(q) - 2; !why.empty() && left >= 10) k.push_back(span("  " + fit(why, left), ink(c::peach, c::surface0)));
                 k.push_back(spacer(c::surface0));
+                k.push_back(choice("↵", yes_l, true, yes, hov(yes)));
+                k.push_back(span(" ", ink(c::text, c::surface0)));
+                k.push_back(choice("esc", "Keep it", false, no, hov(no)));
+                k.push_back(span(" ", ink(c::text, c::surface0)));
                 lrows.push_back(cell_box(list_w, c::surface0, std::move(k)));
                 continue;
             }

@@ -23,23 +23,23 @@ Canvas bar(const BarView& v, int width) {
         std::vector<Element> row;
         row.push_back(span(" ✕ ", ink(c::crust, c::red, true)));
         std::string name = fit(frame && !doing.empty() ? doing : t.label, std::max(8, width / 4));
-        row.push_back(span(" Close ", ink(c::red, c::mantle, true)));
-        row.push_back(span(name, ink(c::text, c::mantle, true)));
-        row.push_back(span("?", ink(c::red, c::mantle, true)));
-        const std::string a = " Close ";
-        const std::string keys = "  ↵ esc ";
-        const int tail = text_width(a) + 1 + 8 + text_width(keys);
-        const int room = width - 3 - 7 - text_width(name) - 1 - tail - 2;
+        row.push_back(span(frame ? " Close this frame?" : " Close tab ", ink(c::text, c::mantle, true)));
+        if (!frame) row.push_back(span(name + "?", ink(c::text, c::mantle, true)));
+        const bool narrow = width < 60;
+        const std::string yes_l = narrow ? "Close" : frame ? "Close it" : "Close tab", no_l = narrow ? "Keep" : "Keep it open";
+        const int tail = 3 + text_width(yes_l) + 2 + 1 + 5 + text_width(no_l) + 2 + 1;  // the two choices, keycaps and all
+        const int room = width - 3 - (frame ? 18 : 11 + text_width(name)) - tail - 2;
         std::string why;
         if (!frame && t.panes > 1) why = std::to_string(t.panes) + " frames end";
-        else if (!doing.empty() && doing != name && doing != t.label) why = fit(doing, std::max(4, room - 14)) + " is running";
+        else if (!doing.empty() && (frame || (doing != name && doing != t.label))) why = fit(doing, std::max(4, room - 14)) + " is running";
         else why = "it's running";
-        if (room > 12) row.push_back(span("  " + fit(why, room - 2), ink(c::subtext0, c::mantle)));
+        if (room > 12) row.push_back(span("  " + fit(why, room - 2), ink(c::peach, c::mantle)));
         row.push_back(spacer(c::mantle));
-        row.push_back(span(a, ink(hov(yes) ? c::crust : c::red, hov(yes) ? c::red : c::surface0, true), yes));
+        // each choice says its key: ↵ ends it, esc doesn't (narrow: the keys say it alone)
+        row.push_back(choice("↵", yes_l, true, yes, hov(yes)));
         row.push_back(span(" ", ink(c::text, c::mantle)));
-        row.push_back(span(" Cancel ", ink(hov(no) ? c::crust : c::text, hov(no) ? c::text : c::surface0, true), no));
-        row.push_back(span(keys, ink(c::overlay0, c::mantle)));
+        row.push_back(choice("esc", no_l, false, no, hov(no)));
+        row.push_back(span(" ", ink(c::text, c::mantle)));
         const Element root = hstack().width(m::Dimension::fixed(width)).height(m::Dimension::fixed(1)).bg(col(c::mantle))(std::move(row));
         return raster(root, width, 1, c::subtext0, c::mantle);
     }

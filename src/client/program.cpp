@@ -444,9 +444,9 @@ void draw_panel(Model& m, Fx& fx) {
     const int below = m.outer.full().rows - 1 - bar, above = bar;
     const bool preview_above = m.mode == PanelMode::list || m.mode == PanelMode::search;  // (find keeps the map's shape)
     int want = ui::panel_height(item_count(m), pr, m.outer.full().cols, preview_above);
-    if (m.mode == PanelMode::keys) want = std::min(std::max(want, 30), std::max(8, pr - 1));  // logo 11 + keys 8 + mouse 8 + chrome 3
-    if (m.mode == PanelMode::settings) want = std::min(std::max(want, 22), std::max(8, pr - 1));  // the biggest section's cards, and the file
-    if (preview_above) want = std::min(std::max(want, 16), std::max(8, pr - 1));  // fill rows with a live preview above the list
+    if (m.mode == PanelMode::keys) want = std::min(std::max(want, 30), std::max(8, pr));  // logo 11 + keys 8 + mouse 8 + chrome 3
+    if (m.mode == PanelMode::settings) want = std::min(std::max(want, 22), std::max(8, pr));  // the biggest section's cards, and the file
+    if (preview_above) want = std::min(std::max(want, 16), std::max(8, pr));  // every row the bar doesn't take: the stage above the list
     int top, h;
     if (below >= want) top = bar + 1, h = want;
     else if (above >= want || above >= below) h = std::min(want, above), top = bar - h;

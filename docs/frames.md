@@ -27,10 +27,10 @@ The new frame starts a new shell in the folder of the frame you were in.
 zero asks first when something is running (the `tabs.confirm_close` setting: `busy` by default, or `always`, or `never`). The question is on the bar:
 
 ```
-✕ Close make?  it's running            Close   Cancel   ↵ esc
+✕  Close tab build?  make is running            ↵ Close tab   esc Keep it open
 ```
 
-<kbd>↵</kbd> (or <kbd>y</kbd>) closes; <kbd>esc</kbd> (or <kbd>n</kbd>) leaves everything as it was.
+Each choice carries its key: <kbd>↵</kbd> (or <kbd>y</kbd>) closes, <kbd>esc</kbd> (or <kbd>n</kbd>) keeps it. A click on either does the same.
 
 ## Every frame says what it shows
 

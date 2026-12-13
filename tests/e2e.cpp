@@ -2305,9 +2305,10 @@ int main() {
         p.drain(1500);  // (zero looks at what runs in each shell every 600 ms)
         p.type(kPrefix);
         p.type("x");
-        EXPECT(p.until([&] { return p.bar().find("Close") != std::string::npos && p.bar().find("Cancel") != std::string::npos; }),
+        // the question: each choice with its key on it -- ↵ closes, esc keeps
+        EXPECT(p.until([&] { return p.bar().find("↵  Close") != std::string::npos && p.bar().find("esc  Keep") != std::string::npos; }),
                "⌃B x on a busy frame didn't ask: '%s'", p.bar().c_str());
-        EXPECT(p.bar().find("Keep") == std::string::npos, "the question still offers to keep the shell: '%s'", p.bar().c_str());
+        EXPECT(p.bar().find("sleep is running") != std::string::npos, "the question doesn't say what would end: '%s'", p.bar().c_str());
         p.type("y");
         EXPECT(p.until([&] { return !p.on_alt() && p.bar().find("⊞") == std::string::npos; }), "y didn't close the frame (back inline)");
         std::string out;

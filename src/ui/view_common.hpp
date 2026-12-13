@@ -297,6 +297,21 @@ inline void tab_pill(Canvas& cv, int x0, int y, int width, const proto::WindowIn
     if (y + 1 < cv.height()) cv.shade(start + 1, y + 1, std::min(width_used, x0 + width - start - 1), 1, c::crust, 0.4f);
 }
 
+/// A choice in a question ("Close api?"): its key on a keycap, then what it
+/// does -- `↵ Close`, `esc Cancel` -- so which key does what is never a
+/// puzzle. `danger`: the one that ends something, filled red; it's the default
+/// (↵). Under the pointer, each lights up; a click does the same as its key.
+inline Element choice(std::string_view key, std::string_view label, bool danger, Target t, bool hovered) {
+    const std::uint32_t bg = danger ? (hovered ? mix(c::red, c::text, 0.25f) : c::red) : (hovered ? c::surface2 : c::surface1);
+    const std::uint32_t fg = danger ? c::crust : c::text;
+    const std::uint32_t cap = danger ? mix(c::red, c::crust, 0.45f) : c::surface0;
+    std::vector<Element> kids;
+    kids.push_back(span(" " + std::string(key) + " ", ink(danger ? c::text : c::subtext1, cap, true)));
+    kids.push_back(span(" " + std::string(label) + " ", ink(fg, bg, true)));
+    Element e = hstack().bg(col(bg))(std::move(kids));
+    return (std::move(e) | m::dsl::hit(hid(t))).build();
+}
+
 inline std::string prefix_label(char prefix) { return std::string("⌃") + static_cast<char>(prefix - 32); }
 
 inline std::string folder_label(const proto::TabInfo& tab) {
