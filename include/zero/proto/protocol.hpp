@@ -74,7 +74,10 @@ struct Typed   {};
 /// The server is restarting (Restarting): this terminal sent all it had and
 /// stopped; it's ready to go.
 struct RestartReady {};
-struct Resize  { Size size{}; };
+struct Resize  {
+    Size size{};
+    std::int16_t moved = 0;  // inline: how the terminal's own reflow moved its screen: rows pushed into its scrollback (> 0), pulled down (< 0)
+};
 struct SelectTab { std::uint32_t tab = 0; };            // a tab of my window
 struct NewTab    { std::string cwd; std::vector<std::string> command; };  // in my window; empty cwd: the current tab's
 struct NewWindow { std::string name; std::string cwd; std::vector<std::string> command; };  // detached; empty name: auto

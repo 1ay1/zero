@@ -1784,7 +1784,26 @@ struct OnClient {
         Tab* t = current();
         if (!t) return;
         if (c.synced && in_use(m, t->window) == &c) {  // it has the size: the tab follows it
+            Tab& b = *shown_of(m, *t);
+            const std::int64_t top = term::screen_top(*b.term);
             resize_tab(m, *t, r.size, fx);
+            // Inline, the terminal reflowed too, its bar with it (as wide as
+            // the window: narrower, it wraps): its screen moved against its
+            // scrollback by `r.moved` rows, the tab's copy by `mine`. Where the
+            // terminal pushed more, push as many here -- else the repaint draws
+            // a line its scrollback has already.
+            const int mine = term::rows_moved_by_resize(*b.term, top);
+            if (!is_split(*t) && !fullscreen_now(c, *t) && !b.term->screen.on_alt_screen() && r.moved > mine) {
+                const int k = std::min<int>(r.moved - mine, b.size.rows - 1);
+                std::string up = "\x1b" "7" "\x1b[" + std::to_string(b.size.rows) + ";1H" + std::string(static_cast<std::size_t>(k), '\n') + "\x1b" "8";
+                if (k > 0) up += "\x1b[" + std::to_string(k) + "A";
+                (void)toe::term::feed_output(*b.term, up);
+                mark_stale(m, b);
+            }
+            // ...and where it pushed fewer (or pulled more down), those rows go
+            // up into its scrollback before the repaint (Redraw), not under it
+            if (!is_split(*t) && !fullscreen_now(c, *t) && !b.term->screen.on_alt_screen() && r.moved < mine)
+                c.lead_scroll = std::min<int>(mine - r.moved, b.size.rows);
         } else if (r.size == tab_size(m, *t)) {
             resync(m, c, *t, true, fx);
         } else {
@@ -2280,7 +2299,12 @@ struct OnClient {
     void operator()(const proto::Redraw&) {
         if (Tab* t = current()) {
             if (is_split(*t)) fx.output(c, composed(m, *t, c));
-            else fx.output(c, term::render_viewport(*shown_of(m, *t)->term, c.size));
+            else {
+                std::string lead;
+                if (const int k = std::exchange(c.lead_scroll, 0); k > 0)  // (at the region's foot: it scrolls, up into the scrollback)
+                    lead = "\x1b[" + std::to_string(c.size.rows) + ";1H" + std::string(static_cast<std::size_t>(k), '\n');
+                fx.output(c, lead + term::render_viewport(*shown_of(m, *t)->term, c.size));
+            }
         }
     }
 

@@ -139,6 +139,13 @@ public:
     /// Rows the program's output has scrolled off the top so far: what was
     /// on row r is on row r - (now - then) after it.
     [[nodiscard]] std::uint64_t pushed_rows() const;
+    /// How the last resize moved the terminal's screen against its scrollback,
+    /// as the mirror reflowed with it, the bar's own wrap included: rows
+    /// pushed up (> 0) or pulled down (< 0). See term::rows_moved_by_resize.
+    [[nodiscard]] int resize_moved() const noexcept { return resize_moved_; }
+    /// The cursor's row right after the last resize, as the mirror reflowed:
+    /// what the terminal should answer, asked before zero moves it.
+    [[nodiscard]] int resize_row() const noexcept { return resize_row_; }
 
     /// A link under (row, col): an OSC 8 hyperlink, else a URL in the text.
     struct Link {
@@ -191,6 +198,13 @@ public:
     /// wheel tick away -- and the program's rows are painted where they
     /// belong. Empty if there's nothing to adopt.
     [[nodiscard]] std::string adopt();
+    /// The terminal has `rows` more rows over the program's than the mirror
+    /// (a resize pulled your older scrollback down): up into the scrollback
+    /// again, in order, inside the region -- the bar never goes with them.
+    [[nodiscard]] std::string push_up(int rows);
+    /// Clear the terminal's rows under `row` (what a resize's reflow left of
+    /// the bar there): the program has nothing there.
+    [[nodiscard]] std::string erase_under(int row);
     /// Inline, zero needs the whole window for a moment (its history
     /// view): onto the terminal's alternate screen, where it
     /// paints over nothing of yours -- your screen and scrollback aren't
@@ -233,6 +247,8 @@ private:
     int cover_bar_ = -1;  // where the bar was on your screen, under the cover
     int foreign_ = 0;                 // foreign rows when last counted
     std::uint64_t foreign_pushed_ = 0;  // the mirror's pushed_rows() then
+    int resize_moved_ = 0;
+    int resize_row_ = 0;
 };
 
 }  // namespace zero::client

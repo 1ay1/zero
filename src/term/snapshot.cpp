@@ -655,4 +655,12 @@ void PassFilter::feed(std::string_view in, std::string& out) {
     }
 }
 
+std::int64_t screen_top(const toe::term::Model& m) { return m.screen.viewport_to_abs(0); }
+
+int rows_moved_by_resize(const toe::term::Model& m, std::int64_t old_top) {
+    const std::int64_t was = m.screen.remap_abs_after_resize(old_top);
+    if (was < 0) return 0;  // (it fell out of a full history: nothing to tell)
+    return static_cast<int>(std::clamp<std::int64_t>(m.screen.viewport_to_abs(0) - was, -4096, 4096));
+}
+
 }  // namespace zero::term

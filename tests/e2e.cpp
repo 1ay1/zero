@@ -1173,7 +1173,12 @@ int main() {
         EXPECT(a.history_has("line1") && a.history_has("line150"), "scrollback missing early lines (history %d)",
                a.history_rows());
         EXPECT(a.history_rows() >= 270, "history only %d rows", a.history_rows());
-        EXPECT(!a.history_has("⚡ work"), "the bar leaked into scrollback");
+        {  // (the dividers zero writes there say "── ⚡ work › 1 …": the bar is the line with its ⌃B)
+            bool leaked = false;
+            for (std::int64_t k = 0; k < a.model_top(); ++k)
+                leaked = leaked || (a.line(k).find("⚡ work") != std::string::npos && a.line(k).find("⌃B") != std::string::npos);
+            EXPECT(!leaked, "the bar leaked into scrollback");
+        }
         EXPECT(a.bar().find("work") != std::string::npos, "bar gone after output: '%s'", a.bar().c_str());
         EXPECT(a.bar_row() == a.rows() - 1, "a full screen should pin the bar to the last row");
         EXPECT(a.count_rows("⚡ work") == 1, "stale bar copies left on screen");
@@ -2515,6 +2520,236 @@ int main() {
         k.type("d");
         EXPECT(k.until([&] { return k.exited(); }), "detach should end it");
         run_zero({"close", "native"});
+    }
+
+    // ── inline, the hard cases: what real programs do on the main screen ──
+    // Every line of the terminal, scrollback and screen, top to bottom.
+    const auto every_line = [](const Term& t) {
+        std::vector<std::string> out;
+        for (std::int64_t a = 0; a < t.model_top() + t.rows(); ++a) out.push_back(t.line(a));
+        return out;
+    };
+    // The bar is zero's: one on screen, never in the scrollback.
+    const auto one_bar = [&](const Term& t, const char* when) {
+        int bars = 0;
+        for (int r = 0; r < t.rows(); ++r) bars += t.row(r).find("⌃B") != std::string::npos && t.row(r).find("⚡") != std::string::npos;
+        EXPECT(bars == 1, "%s: %d bars on screen:\n%s", when, bars, t.screen_text().c_str());
+        for (std::int64_t a = 0; a < t.model_top(); ++a)
+            if (const auto l = t.line(a); l.find("⚡") != std::string::npos && l.find("⌃B") != std::string::npos) {
+                EXPECT(false, "%s: the bar went into the scrollback: '%s'", when, l.c_str());
+                break;
+            }
+    };
+
+    if (want("inline, a program's own scroll region (apt's progress line): the bar stays, every line reaches the scrollback once")) {
+        section("inline, a program's own scroll region (apt's progress line): the bar stays, every line reaches the scrollback once");
+        Term t({zero_bin(), "open", "region"}, 80, 24);
+        EXPECT(t.wait_text("$"), "no prompt");
+        t.drain(200);
+        // as apt does: a region above its last row, a status line there, lines scrolling inside
+        t.type("printf '\\033[1;22r\\033[23;1H[progress]\\033[22;1H'; for i in $(seq 10 69); do echo APT$i; done; printf '\\033[r\\033[23;1H\\033[K'; echo REGION-DONE\r");
+        EXPECT(t.until([&] { return t.find_row("REGION-DONE") >= 0 && t.row(t.find_row("REGION-DONE")).starts_with("REGION"); }, 6000), "the program didn't finish");
+        t.drain(300);
+        one_bar(t, "after a scroll region");
+        const auto all = every_line(t);
+        int seen = 0;
+        for (int i = 10; i < 70; ++i) {
+            const int n = static_cast<int>(std::ranges::count(all, "APT" + std::to_string(i)));
+            seen += n == 1;
+            if (n != 1) EXPECT(false, "APT%d is in the terminal %d times", i, n);
+            if (n != 1) break;
+        }
+        EXPECT(seen == 60, "%d of 60 lines once each", seen);
+        EXPECT(!t.screen_has("[progress]"), "the program's status line outlived it");
+        t.type(kPrefix);
+        t.type("d");
+        EXPECT(t.until([&] { return t.exited(); }), "detach should end it");
+        run_zero({"close", "region"});
+    }
+
+    if (want("inline, a program asks where its cursor is (zsh, fish, readline): the answer is its own screen's")) {
+        section("inline, a program asks where its cursor is (zsh, fish, readline): the answer is its own screen's");
+        Term t({zero_bin(), "open", "cpr"}, 80, 24);
+        EXPECT(t.wait_text("$"), "no prompt");
+        t.drain(200);
+        t.type("clear; bash -c 'printf abc\\\\033[6n; IFS=\\; read -rs -d R row col; echo; echo CPR-AT=${row#*[},$col'\r");
+        int r = -1;
+        EXPECT(t.until([&] {
+                   for (int k = 0; k < t.rows(); ++k)
+                       if (t.row(k).starts_with("CPR-AT=")) return (r = k) >= 0;
+                   return false;
+               }, 4000), "the program got no answer:\n%s", t.screen_text().c_str());
+        const std::string at = r >= 0 ? t.row(r).substr(7) : "";
+        const int asked_on = t.find_row("abc");  // (the row it asked from: where "abc" is)
+        EXPECT(at == std::to_string(asked_on + 1) + ",4", "the cursor reply was '%s', not '%d,4'", at.c_str(), asked_on + 1);
+        EXPECT(!t.screen_has("[") || t.find_row("AT=") >= 0, "a reply leaked onto the screen");
+        one_bar(t, "after a cursor query");
+        t.type(kPrefix);
+        t.type("d");
+        EXPECT(t.until([&] { return t.exited(); }), "detach should end it");
+        run_zero({"close", "cpr"});
+    }
+
+    if (want("inline, the last column, wide characters and a resize mid-stream: lines wrap as the terminal's, nothing doubles, one bar")) {
+        section("inline, the last column, wide characters and a resize mid-stream: lines wrap as the terminal's, nothing doubles, one bar");
+        Term t({zero_bin(), "open", "edges"}, 80, 24);
+        EXPECT(t.wait_text("$"), "no prompt");
+        t.drain(200);
+        // exactly as wide as the terminal, then a character (the pending wrap), then wide ones at the edge
+        t.type("printf '%080d' 0; printf 'X\\n'; printf '%079d世界\\n' 0; echo EDGE-DONE\r");
+        EXPECT(t.until([&] { return t.count_rows("EDGE-DONE") >= 2; }), "no output");
+        if (std::getenv("ZERO_E2E_DEBUG")) t.dump();
+        {
+            const int r = t.find_row(std::string(80, '0'));
+            EXPECT(r >= 0 && t.row(r + 1) == "X", "a full-width line didn't wrap as the terminal's: '%s' / '%s'", r >= 0 ? t.row(r).c_str() : "?",
+                   r >= 0 ? t.row(r + 1).c_str() : "?");
+            int w = -1;
+            for (int k = 0; k < t.rows(); ++k)
+                if (t.row(k) == std::string(79, '0')) w = k;
+            EXPECT(w >= 0 && t.row(w + 1).starts_with("世界"), "a wide character at the last column didn't wrap whole: '%s'", w >= 0 ? t.row(w + 1).c_str() : "?");
+        }
+        one_bar(t, "after the edges");
+        // idle: the window resized while nothing prints (the usual case)
+        t.type("clear; for i in $(seq 1 100); do echo I$i; done\r");
+        EXPECT(t.until([&] { return t.screen_has("I100"); }), "no output");
+        t.drain(300);
+        for (const auto& [c, r] : {std::pair{60, 20}, {100, 30}, {80, 24}, {80, 14}, {80, 24}}) {
+            t.resize(c, r);
+            t.drain(400);
+            if (std::getenv("ZERO_E2E_DEBUG")) {
+                const auto all = every_line(t);
+                int dup = 0, miss = 0;
+                for (int i = 1; i <= 100; ++i) {
+                    const auto n = std::ranges::count(all, "I" + std::to_string(i));
+                    dup += n > 1, miss += n == 0;
+                }
+                std::fprintf(stderr, "    after %dx%d: %d doubled, %d missing, history %d, cursor row %d, bar row %d\n", c, r, dup, miss, t.history_rows(),
+                             t.model_cursor_row(), t.bar_row());
+            }
+        }
+        {
+            const auto all = every_line(t);
+            int dup = 0;
+            for (int i = 1; i <= 100; ++i) dup += std::ranges::count(all, "I" + std::to_string(i)) > 1;
+            EXPECT(dup == 0, "idle resizes doubled %d lines", dup);
+            one_bar(t, "after idle resizes");
+        }
+        // a stream, and the terminal resized three times while it runs
+        t.type("for i in $(seq 1 600); do echo R$i; done; echo STREAM-DONE\r");
+        t.drain(30);
+        t.resize(60, 20);
+        t.drain(40);
+        t.resize(100, 30);
+        t.drain(40);
+        t.resize(80, 24);
+        EXPECT(t.until([&] { return t.find_row("STREAM-DONE") >= 0 && t.row(t.find_row("STREAM-DONE")).starts_with("STREAM"); }, 8000), "the stream didn't finish");
+        t.drain(400);
+        one_bar(t, "after resizes mid-stream");
+        const auto all = every_line(t);
+        int last = 0, doubled = 0, missing = 0;
+        for (const auto& l : all)
+            if (l.size() > 1 && l[0] == 'R' && std::isdigit(static_cast<unsigned char>(l[1])) && l.find_first_not_of("0123456789", 1) == std::string::npos) {
+                const int i = std::atoi(l.c_str() + 1);
+                if (i <= last) ++doubled;
+                else missing += i - last - 1;
+                last = std::max(last, i);
+            }
+        EXPECT(doubled == 0 && missing == 0 && last == 600, "the stream through resizes: %d doubled, %d missing, last R%d", doubled, missing, last);
+        if (doubled) {
+            int prev = 0;
+            for (std::size_t k = 0; k < all.size(); ++k) {
+                const auto& l = all[k];
+                if (l.size() > 1 && l[0] == 'R' && std::isdigit(static_cast<unsigned char>(l[1])) && l.find_first_not_of("0123456789", 1) == std::string::npos) {
+                    const int i = std::atoi(l.c_str() + 1);
+                    if (i <= prev) std::fprintf(stderr, "    doubled R%d at line %zu (history %d): around: '%s' '%s' '%s'\n", i, k, t.history_rows(),
+                                                k ? all[k - 1].c_str() : "", l.c_str(), k + 1 < all.size() ? all[k + 1].c_str() : "");
+                    prev = std::max(prev, i);
+                }
+            }
+        }
+        t.type(kPrefix);
+        t.type("d");
+        EXPECT(t.until([&] { return t.exited(); }), "detach should end it");
+        run_zero({"close", "edges"});
+    }
+
+    if (want("inline, a fresh tab over a long scrollback, resized smaller and bigger: not a line of the scrollback lost or doubled")) {
+        section("inline, a fresh tab over a long scrollback, resized smaller and bigger: not a line of the scrollback lost or doubled");
+        Term t({"/bin/sh", "-c", "for i in $(seq 1 120); do echo old$i; done; exec " + std::string(zero_bin()) + " open resized"}, 80, 24);
+        EXPECT(t.until([&] { return t.screen_has("$"); }, 20000), "no prompt");
+        t.drain(300);
+        one_bar(t, "started over a long scrollback");
+        if (std::getenv("ZERO_E2E_DEBUG"))
+            for (std::int64_t a = std::max<std::int64_t>(0, t.model_top() - 4); a < t.model_top() + t.rows(); ++a) std::fprintf(stderr, "    %3lld|%s\n", static_cast<long long>(a), t.line(a).c_str());
+        for (const auto& [c, r] : {std::pair{80, 14}, {80, 30}, {60, 18}, {120, 34}, {80, 24}}) {
+            t.resize(c, r);
+            t.drain(500);
+            const auto all = every_line(t);
+            int lost = 0, twice = 0;
+            for (int i = 1; i <= 120; ++i) {
+                const auto n = std::ranges::count(all, "old" + std::to_string(i));
+                lost += n == 0, twice += n > 1;
+            }
+            EXPECT(lost == 0 && twice == 0, "after resizing to %dx%d: %d lines of the scrollback lost, %d doubled", c, r, lost, twice);
+            if (std::getenv("ZERO_E2E_DEBUG"))
+                for (std::int64_t a = std::max<std::int64_t>(0, t.model_top() - 4); a < t.model_top() + 3; ++a) std::fprintf(stderr, "    %3lld|%s\n", static_cast<long long>(a), t.line(a).c_str());
+            one_bar(t, "after a resize over a long scrollback");
+        }
+        t.type(kPrefix);
+        t.type("d");
+        EXPECT(t.until([&] { return t.exited(); }), "detach should end it");
+        run_zero({"close", "resized"});
+    }
+
+    if (want("inline, the wheel in a flood: lent at once, no mouse report ever reaches the shell, a key brings it back")) {
+        section("inline, the wheel in a flood: lent at once, no mouse report ever reaches the shell, a key brings it back");
+        Term t({zero_bin(), "open", "flood"}, 100, 30);
+        EXPECT(t.wait_text("$"), "no prompt");
+        t.drain(200);
+        t.type("seq 1 200000 | tail -c 999999; echo FLOOD-DONE\r");
+        t.drain(20);
+        const auto t0 = steady_clock::now();
+        t.type("\x1b[<64;10;5M");
+        EXPECT(t.until([&] { return !t.mouse_on(); }, 2000), "the wheel in a flood didn't hand the terminal its mouse");
+        const auto lent_ms = duration_cast<milliseconds>(steady_clock::now() - t0).count();
+        EXPECT(lent_ms < 250, "the wheel took %lld ms to hand the mouse over in a flood", static_cast<long long>(lent_ms));
+        // what a terminal sends while zero hands the mouse over: more ticks, a click, a release
+        t.type("\x1b[<64;10;5M\x1b[<65;10;5M\x1b[<0;10;5M\x1b[<0;10;5m");
+        EXPECT(t.until([&] { return t.find_row("FLOOD-DONE") >= 0 && t.row(t.find_row("FLOOD-DONE")).starts_with("FLOOD"); }, 15000), "the flood didn't finish");
+        t.type("echo AFTER-$((20+22))\r");
+        EXPECT(t.until([&] { return t.screen_has("AFTER-42") && t.mouse_on(); }), "a key after the flood didn't type, or didn't take the mouse back");
+        for (const auto& l : every_line(t))
+            if (l.find("<64;") != std::string::npos || l.find("<0;10") != std::string::npos || l.find("[M") != std::string::npos) {
+                EXPECT(false, "a mouse report reached the shell: '%s'", l.c_str());
+                break;
+            }
+        one_bar(t, "after the flood");
+        t.type(kPrefix);
+        t.type("d");
+        EXPECT(t.until([&] { return t.exited(); }), "detach should end it");
+        run_zero({"close", "flood"});
+    }
+
+    if (want("inline, a program's clear: its screen clears, your scrollback stays")) {
+        section("inline, a program's clear: its screen clears, your scrollback stays");
+        Term t({zero_bin(), "open", "clearing"}, 80, 24);
+        EXPECT(t.wait_text("$"), "no prompt");
+        t.type("for i in $(seq 1 60); do echo KEEP$i; done\r");
+        EXPECT(t.until([&] { return t.screen_has("KEEP60"); }), "no output");
+        t.drain(200);
+        t.clear_raw();
+        t.type("printf '\\033[H\\033[2J\\033[3J'; echo CLEARED\r");  // what `clear` sends on most systems
+        EXPECT(t.until([&] { return t.screen_has("CLEARED") && !t.screen_has("KEEP60"); }), "the program's clear didn't clear its screen");
+        t.drain(200);
+        // (what was on its screen is erased, as \e[2J does; what scrolled off before stays)
+        EXPECT(t.history_has("KEEP1") && t.history_has("KEEP30"), "a program's clear wiped the terminal's scrollback (other tabs' history too)");
+        EXPECT(t.raw().find("\x1b[3J") == std::string::npos, "zero passed a program's ED 3 to the terminal");
+        if (std::getenv("ZERO_E2E_DEBUG")) std::fprintf(stderr, "    history %d, has KEEP1 %d KEEP60 %d\n", t.history_rows(), t.history_has("KEEP1"), t.history_has("KEEP60"));
+        one_bar(t, "after a clear");
+        t.type(kPrefix);
+        t.type("d");
+        EXPECT(t.until([&] { return t.exited(); }), "detach should end it");
+        run_zero({"close", "clearing"});
     }
 
     if (want("a phone over ssh (40 columns): the bar, the menu, and settings all fit and work")) {

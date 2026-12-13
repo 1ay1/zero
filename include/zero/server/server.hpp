@@ -202,6 +202,7 @@ struct Client {
     bool resume_exact = false;   // came back after a restart: its terminal shows the tab already, byte for byte
     bool resume_in_use = true;   // ...and it was the terminal in use then (else it mirrors, as it did)
     int keep_rows = 0;           // ...the top rows that are the terminal's own (never painted)
+    int lead_scroll = 0;         // inline, after a resize: rows its terminal must push up before the repaint
     std::int64_t input_ms = 0;   // when it was last used (typed, focused, attached): the busiest takes the size
     bool own = false;            // a bare `zero` here brought back this terminal's own window (Attached says so once)
     // Following another terminal's tab switches: they settle a moment before

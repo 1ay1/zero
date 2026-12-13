@@ -78,7 +78,14 @@ std::string Outer::attach(proto::Size full, int cursor_row, bool fullscreen, boo
     full_ = full;
     fullscreen_ = fullscreen;
     toe::term::Config cfg;
-    cfg.scrollback_lines = 0;          // the mirror needs the screen, not history
+    // A little history: as the terminal does, a resize pushes rows up into it
+    // and pulls them back down -- the mirror needs them to know where the
+    // terminal's screen now starts (resize_moved()).
+    cfg.scrollback_lines = 512;
+    // ...but it never pulls them back down: inline, a bigger window is more
+    // room under your prompt, and any rows the terminal itself pulled down
+    // go up again (push_up) -- so the scrollback stays exactly as it was.
+    cfg.pull_history_on_resize = false;
     cfg.allow_resize_requests = false;
     m_ = std::make_unique<toe::term::Model>(cfg, toe::Extent{full.cols, full.rows});
     carry_.clear();
@@ -109,7 +116,31 @@ std::string Outer::attach(proto::Size full, int cursor_row, bool fullscreen, boo
 std::string Outer::resize(proto::Size full) {
     full_ = full;
     if (!m_) return attach(full, full.rows - 1);
+    // The terminal reflows with the bar on its row -- as wide as the window:
+    // narrower, it wraps, and pushes the program's lines a row further up into
+    // the scrollback. The mirror holds only the program's rows; so it reflows
+    // the same, the bar goes in first (blanks on a ground, as wide as it is:
+    // what wraps is how wide it is, not what it says), and the region goes:
+    // a terminal reflows its whole screen (the region is set again after). How far the screen moved against the scrollback goes to the server
+    // with the new size, so its copy of the tab moves as far (Resize::moved).
+    resize_moved_ = 0;
+    const bool inline_bar = !fullscreen_ && !m_->screen.on_alt_screen() && bar_ >= 0 && bar_ < m_->screen.size().rows;  // (the old size)
+    if (inline_bar)
+        feed("\x1b" "7\x1b[r" + cup(bar_ + 1, 1) + "\x1b[0;48;5;0m" + std::string(static_cast<std::size_t>(m_->screen.size().cols), ' ') + "\x1b[0m\x1b" "8");
+    const std::int64_t top = term::screen_top(*m_);
     toe::term::resize(*m_, toe::Extent{full.cols, full.rows});
+    resize_row_ = m_->screen.cursor().row.get();  // (where the terminal's cursor should be now, before zero moves it)
+    if (inline_bar) {
+        resize_moved_ = term::rows_moved_by_resize(*m_, top);
+        // rows from before zero the reflow pushed up are in the scrollback now
+        if (resize_moved_ > 0 && foreign() > 0) set_foreign(foreign() - resize_moved_);
+        // what's under the cursor now is the bar, rewrapped: gone from the
+        // mirror (the terminal's goes once it said where its cursor is:
+        // erase_under, and the server's repaint brings back any program row)
+        const auto cur = m_->screen.cursor();
+        if (cur.row.get() + 1 < full.rows)
+            feed("\x1b[0m" + cup(cur.row.get() + 2, 1) + "\x1b[J" + cup(cur.row.get() + 1, cur.col.get() + 1));
+    }
     const std::string region = R::region(0, program_size().rows - 1);
     feed(region);
     bar_ver_ = ~0ull;
@@ -356,10 +387,12 @@ void Outer::program_into(std::string& out, std::string_view bytes) {
                     continue;
                 }
             }
-            if (fullscreen_ && !c.marker && c.intermediates.empty() && c.final == 'J' && arg(c.params, 0, 0) == 3) {
-                // ED 3 would empty the terminal's scrollback -- yours, from
-                // before zero: not the program's to clear. (Its own history
-                // is zero's, and stays.)
+            if (!c.marker && c.intermediates.empty() && c.final == 'J' && arg(c.params, 0, 0) == 3) {
+                // ED 3 would empty the terminal's scrollback: yours from before
+                // zero, and -- inline -- every tab's journal, not this one's to
+                // clear (`clear` sends it on most systems). Its screen clears
+                // (ED 2, sent with it); the history stays. Fullscreen, the tab's
+                // own history is zero's and stays too.
                 flush(esc);
                 flushed = esc + len;
                 i = esc + len;
@@ -515,6 +548,19 @@ int Outer::foreign() const {
     if (!m_ || foreign_ <= 0) return 0;
     const std::uint64_t gone = m_->screen.pushed_rows() - foreign_pushed_;  // scrolled up into the scrollback since
     return gone >= static_cast<std::uint64_t>(foreign_) ? 0 : foreign_ - static_cast<int>(gone);
+}
+
+std::string Outer::erase_under(int row) {
+    if (!m_ || fullscreen_ || covered_ || row + 1 >= full_.rows) return {};
+    return ui_begin() + "\x1b[0m" + cup(row + 2, 1) + "\x1b[J" + ui_end();
+}
+
+std::string Outer::push_up(int rows) {
+    if (rows <= 0 || !m_ || fullscreen_ || covered_) return {};
+    // At the region's last row, line feeds: the region scrolls (top-anchored:
+    // into the scrollback), the bar under it stays. Then back where it was.
+    const int pr = program_size().rows;
+    return ui_begin() + cup(pr, 1) + std::string(static_cast<std::size_t>(std::min(rows, pr)), '\n') + ui_end();
 }
 
 std::string Outer::adopt() {

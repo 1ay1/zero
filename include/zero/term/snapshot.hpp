@@ -26,6 +26,15 @@ struct Model;
 
 namespace zero::term {
 
+/// The first screen row's absolute line, before a resize (pass it to
+/// rows_moved_by_resize after).
+[[nodiscard]] std::int64_t screen_top(const toe::term::Model& m);
+/// How a resize moved the screen against its history: > 0, that many of the
+/// screen's rows went up into the scrollback; < 0, that many scrollback rows
+/// were pulled down onto the screen. (Reflow included: lines rewrapped
+/// narrower take more rows.)
+[[nodiscard]] int rows_moved_by_resize(const toe::term::Model& m, std::int64_t old_top);
+
 struct SnapshotOptions {
     /// Wipe the terminal's screen AND scrollback first. Only for zero's own
     /// alternate screen (fullscreen mode): inline, the terminal's scrollback

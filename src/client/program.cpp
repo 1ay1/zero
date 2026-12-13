@@ -329,6 +329,7 @@ constexpr std::int64_t kFocusStaysMs = 600;
 std::int64_t steady_ms();
 
 void draw_bar(Model& m, Fx& fx, bool relayout) {
+    if (m.resize_wait.queries > 0) return;  // (a resize is being measured: after the answer)
     repin(m);  // wherever it belongs now (history shown, ...)
     sync_mouse(m, fx);
     ui::BarView v;
@@ -488,6 +489,7 @@ void draw_panel(Model& m, Fx& fx) {
 
 /// Redraw everything zero owns on screen.
 void draw(Model& m, Fx& fx) {
+    if (m.resize_wait.queries > 0) return;  // (a resize is being measured: after the answer)
     if (m.open) {
         repin(m);  // the bar goes where that wants it, before the panel lays out around it
         if (m.outer.bar_row() != m.outer.want_bar_row()) fx.out += m.outer.ui_begin() + m.outer.place_bar() + m.outer.ui_end();
@@ -2953,6 +2955,7 @@ void attach_settle(Model& m, Fx& fx) {
         if (said.kind == K::cursor) {
             row = said.row;
             m.late_cpr_until = 0;
+            m.answers_cursor = true;  // (a resize asks it again: resize_told)
         }
         if (said.kind == K::other) g.append(got, i, n);  // (someone else's answer: strip_replies below)
         i += n;
@@ -3000,6 +3003,10 @@ void attach_settle(Model& m, Fx& fx) {
 /// Program output, live: pass it through the outer terminal, redraw the bar
 /// if the program wrote over it.
 void program_output(Model& m, std::string_view bytes, Fx& fx) {
+    if (m.resize_wait.queries > 0) {  // a resize is being measured: after the answer (a moment)
+        m.held_output.append(bytes);
+        return;
+    }
     // Mid-frame (the program began a synchronized update and hasn't ended
     // it): let it finish, or the terminal would sit frozen behind the menu.
     if ((m.open || m.history) && m.outer.screen().sync_active() && !m.outer.covered()) {
@@ -3058,10 +3065,26 @@ Cmd Client::update(Model& m, ReplyFlush r) {
     return fx.done(m);
 }
 
+void resize_told(Model& m, int row, Fx& fx);
+
 Cmd Client::update(Model& m, Stdin s) {
     sys::lat("c.key");
     m.now_ms = s.now_ms;
     Fx fx;
+    // After an inline resize, the terminal's answer to "where's the cursor?"
+    // (ESC [ row ; col R): zero's, not typing. The last one counts.
+    for (std::size_t at = 0; m.resize_wait.queries > 0 && (at = s.bytes.find("\x1b[", at)) != std::string::npos;) {
+        std::size_t j = at + 2, semi = 0;
+        while (j < s.bytes.size() && (std::isdigit(static_cast<unsigned char>(s.bytes[j])) || s.bytes[j] == ';')) semi += s.bytes[j++] == ';';
+        if (j >= s.bytes.size() || s.bytes[j] != 'R' || semi != 1 || j == at + 2) {
+            at += 2;
+            continue;
+        }
+        m.resize_wait.answered_row = std::atoi(s.bytes.c_str() + at + 2) - 1;
+        s.bytes.erase(at, j + 1 - at);
+        if (--m.resize_wait.queries == 0) resize_told(m, m.resize_wait.answered_row, fx);
+    }
+    if (s.bytes.empty()) return fx.done(m);
     if (!m.restarting.empty()) {  // the server's restarting: the new zero here takes these
         m.typed_hold += s.bytes;
         return fx.done(m);
@@ -3505,14 +3528,36 @@ Cmd Client::update(Model& m, Winch w) {
     m.link.reset();  // (the terminal reflowed: the repaint covers it)
     m.bar_hover = {};
     m.hover = {};
-    fx.out += m.outer.adopt();  // (before the repaint covers them: up into the scrollback, kept)
+    const bool inline_now = !m.outer.fullscreen() && !m.outer.screen().on_alt_screen();
+    // (asked before anything of zero's moves the cursor: where the reflow left
+    // it; a terminal that didn't answer at the start isn't asked, nor waited for)
+    if (inline_now && m.answers_cursor) fx.out += "\x1b[6n";
     fx.out += m.outer.resize(w.size);
-    if (!m.held_output.empty() && !was_open) {
-        fx.out += m.outer.program(m.held_output);
-        m.held_output.clear();
+    if (inline_now) {
+        // How far the terminal's screen moved against its scrollback: the
+        // mirror's measure, checked against where the terminal says its cursor
+        // is (resize_told). Output waits for the answer -- a moment.
+        m.resize_wait.moved += m.outer.resize_moved();
+        m.resize_wait.expect_row = m.outer.resize_row();
+        if (!m.answers_cursor) {  // (no answer to wait for: the mirror's measure stands)
+            resize_told(m, -1, fx);
+            return fx.done(m);
+        }
+        ++m.resize_wait.queries;
+        fx.cmds.push_back(Cmd::after("resize-cpr", std::chrono::milliseconds(300), ResizeAnswer{++m.resize_wait.gen}));
+        // nothing of zero's is drawn until the terminal answers: the rows it
+        // pulled down are still on screen, and are your scrollback's
+        if (was_open) m.panel_cv = {};
+        return fx.done(m);
+    } else {
+        fx.out += m.outer.adopt();  // (before the repaint covers them: up into the scrollback, kept)
+        if (!m.held_output.empty() && !was_open) {
+            fx.out += m.outer.program(m.held_output);
+            m.held_output.clear();
+        }
+        fx.send(proto::Resize{m.outer.program_size(), 0});
+        fx.send(proto::Redraw{});
     }
-    fx.send(proto::Resize{m.outer.program_size()});
-    fx.send(proto::Redraw{});
     if (was_open) {
         // The menu stays: settle the bar for the new size, then lay the
         // panel out again (its layout follows the width). The program's
@@ -3526,6 +3571,45 @@ Cmd Client::update(Model& m, Winch w) {
     } else {
         draw_bar(m, fx);
     }
+    return fx.done(m);
+}
+
+/// After an inline resize: the terminal said where its cursor went (`row`,
+/// 0-based; -1: it didn't say). Rows it has over the program's beyond what
+/// the mirror counted are your older scrollback, pulled down by the resize:
+/// up again. Then what waited, and the server told how far the screen moved
+/// -- so its copy moves as far, and its repaint continues your scrollback
+/// exactly: not a line lost, not one twice.
+void resize_told(Model& m, int row, Fx& fx) {
+    auto& rw = m.resize_wait;
+    int moved = std::exchange(rw.moved, 0);
+    rw.queries = 0;
+    const int extra = row < 0 ? 0 : row - rw.expect_row;
+    if (extra > 0) fx.out += m.outer.push_up(extra);  // (older lines, pulled down: back up, in order)
+    else moved -= extra;                               // (it pushed more than the mirror did)
+    fx.out += m.outer.erase_under(extra < 0 ? row : rw.expect_row);  // (the old bar, rewrapped, under the cursor)
+    fx.out += m.outer.adopt();  // (rows from before zero: up into the scrollback, before the repaint covers them)
+    if (!m.held_output.empty() && !m.open && !m.history) {
+        fx.out += m.outer.program(m.held_output);
+        m.held_output.clear();
+    }
+    fx.send(proto::Resize{m.outer.program_size(), static_cast<std::int16_t>(std::clamp(moved, -4096, 4096))});
+    fx.send(proto::Redraw{});
+    if (m.open) {  // the menu stays: laid out for the new size, over the program's rows as they are
+        m.panel_cv = {};
+        repin(m);
+        fx.out += m.outer.ui_begin() + m.outer.restore_rows(0, m.outer.full().rows - 1) + m.outer.place_bar() + m.outer.ui_end();
+        draw(m, fx);
+    } else {
+        draw_bar(m, fx);
+    }
+}
+
+Cmd Client::update(Model& m, ResizeAnswer a) {
+    if (m.resize_wait.queries == 0 || a.gen != m.resize_wait.gen) return Cmd::none();
+    Fx fx;
+    m.late_cpr_until = m.now_ms + 3000;  // (should it come after all: not typing)
+    resize_told(m, -1, fx);
     return fx.done(m);
 }
 

@@ -30,6 +30,7 @@ namespace zero::client {
 struct Stdin      { std::string bytes; std::int64_t now_ms = 0; };
 struct FromServer { proto::ServerMsg msg; std::int64_t now_ms = 0; };
 struct Winch      { proto::Size size; };
+struct ResizeAnswer { std::uint64_t gen = 0; };  // the terminal didn't say where its cursor went after a resize: go on without
 struct ServerLost { std::string why; };
 struct EscTimeout {};
 struct Tick       { std::int64_t now_ms = 0; };
@@ -95,6 +96,18 @@ struct Client {
         int history_x = 0, history_y = 0, history_w = 0, history_h = 0;
         proto::Sizing sizing{};          // the tab's size: this terminal's, or another one's (Sizing)
         std::int64_t late_cpr_until = 0;    // the attach-time cursor reply may still arrive (not typing)
+        // Inline, after the terminal resized: where its cursor went (CPR) says
+        // how many rows it really pushed or pulled -- the mirror only knows
+        // the program's lines, not your scrollback from before zero. Output
+        // waits meanwhile, so the answer and the mirror describe one moment.
+        bool answers_cursor = false;  // the terminal answered "where's the cursor?" when zero started
+        struct ResizeWait {
+            int queries = 0;          // cursor questions asked, not answered yet
+            std::uint64_t gen = 0;
+            int moved = 0;            // the mirror's measure, every resize since the last told
+            int answered_row = -1;    // the terminal's cursor row, as it said last
+            int expect_row = 0;       // ...and where the mirror's reflow put it
+        } resize_wait;
         // Attaching: zero asked the terminal where the cursor is and what it
         // can do (XTVERSION, DECRQM); until the answers are in, input is
         // collected here and the window isn't asked for yet.
@@ -212,7 +225,7 @@ struct Client {
         std::string version;             // this zero's
     };
 
-    using Msg = std::variant<Stdin, FromServer, Winch, ServerLost, EscTimeout, Tick, Recapture, Pulse, ClickEnd, ConfigCheck, ProbeEnd, ReplyFlush, FocusStayed>;
+    using Msg = std::variant<Stdin, FromServer, Winch, ServerLost, EscTimeout, Tick, Recapture, Pulse, ClickEnd, ConfigCheck, ProbeEnd, ReplyFlush, FocusStayed, ResizeAnswer>;
     // jaal wants the effect row sorted by name.
     using Cmd = maya::Cmd<Msg, clipboard, farewell, open_url, write_tty /* maya::relay */, remember, to_server>;
 
@@ -228,6 +241,7 @@ struct Client {
     static Cmd update(Model&, ClickEnd);
     static Cmd update(Model&, ConfigCheck);
     static Cmd update(Model&, ProbeEnd);
+    static Cmd update(Model&, ResizeAnswer);
     static Cmd update(Model&, ReplyFlush);
 
     template <class E>

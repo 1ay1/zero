@@ -23,6 +23,12 @@ This works the same on every terminal, with nothing to set up and nothing of the
 
 Shift+drag is always your terminal's own selection.
 
+## Resizing, and `clear`
+
+Resize the window as often as you like, even while output streams: every line stays in your scrollback exactly once, in order. Narrower, your terminal rewraps lines (and zero's bar, as wide as the window); zero follows what it did, row for row, and asks your terminal where its cursor went to be sure. Wider or taller, the extra room goes under your prompt: lines your terminal pulled down from its scrollback go back up, so nothing is painted over.
+
+A program's `clear` clears its screen. It doesn't empty your terminal's scrollback: with zero, that scrollback holds every tab's history, not only this one's.
+
 ## zero's own view
 
 Set `mouse.wheel` to `zero`, or use fullscreen mode. The wheel (or Shift+PgUp) scrolls back in place, drawn by zero. In a split tab, the wheel scrolls the shell in the frame under the pointer; the other frames stay visible. There is no copy mode.
