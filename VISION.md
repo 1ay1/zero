@@ -106,18 +106,17 @@ never a fallback, and nothing in inline mode may get worse to serve it.
 
 - A **window** is what you see in one terminal. Run `zero` in another
   terminal and you get another window — like a browser's "new window".
-- A window has **shells** (what runs) and **tabs** (what you see). A new
-  tab is a new shell, shown in it; a window has at least one tab.
-- A tab contains one or more **frames**; a frame is a view of one of the
-  window's shells. One frame is all most tabs ever have -- it never needs
+- A window has **tabs**; a window has at least one tab.
+- A tab contains one or more **frames**, and each frame runs its own
+  shell. One frame is all most tabs ever have -- it never needs
   explaining until you split.
 - Windows and shells **outlive the terminal**. Closing the terminal is the
-  same as detaching: nothing stops. A shell ends when you close the last
-  frame showing it (or hide it first, ⌃B q, to keep it running unseen).
+  same as detaching: nothing stops. Closing a frame ends its shell;
+  closing a tab ends its shells.
 
 There are no sessions, layouts, clients, servers or sockets
-in anything a user reads. If a word isn't *window*, *tab*, *shell* or (once
-you've split) *frame*, a message must say what happened in those terms
+in anything a user reads. If a word isn't *window*, *tab* or (once you've
+split) *frame*, a message must say what happened in those terms
 instead.
 
 ---

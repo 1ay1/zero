@@ -17,7 +17,7 @@ Bare `zero` opens the most recently used zero window, even if another terminal i
 
 A zero window is a named workspace—not the window of your terminal app. It contains tabs, and each new tab starts a shell.
 
-Splitting adds a frame, a view of a shell. At first, both frames show the same shell, not separate ones. See [Windows and tabs](windows-and-tabs.md) for the full model.
+Splitting adds a frame, and every frame runs its own shell. See [Windows and tabs](windows-and-tabs.md) for the full model.
 
 On a fresh run, the bar appears under your prompt and your terminal's scrollback still works. When you return later, zero restores the active tab; a split tab fills the terminal screen.
 
@@ -38,7 +38,7 @@ You never need to learn the keys: everything is on the bar and in the menu.
 - <kbd>⌃B</kbd> <kbd>c</kbd>, or click **＋** on the bar: a new tab with a new shell
 - <kbd>⌃B</kbd> <kbd>n</kbd> / <kbd>p</kbd>, or click a tab: switch
 - <kbd>⌃B</kbd> <kbd>1</kbd>–<kbd>9</kbd>: go to that tab
-- <kbd>⌃B</kbd> <kbd>x</kbd>, or hover a tab and click ✕: close it. If something is running in it, the bar asks first, and <kbd>k</kbd> **Keep running** closes the tab but keeps the program going, hidden (<kbd>⌃B</kbd> <kbd>b</kbd> brings it back)
+- <kbd>⌃B</kbd> <kbd>x</kbd>, or hover a tab and click ✕: close it. If something is running in it, the bar asks first: <kbd>↵</kbd> closes, <kbd>esc</kbd> keeps it
 
 ## Leave and come back
 
@@ -66,9 +66,7 @@ zero work     # in both terminals
 - <kbd>⌃B</kbd> <kbd>|</kbd>: a frame to the right
 - <kbd>⌃B</kbd> <kbd>-</kbd>: a frame below
 
-Click a frame to type in it. A split tab fills your terminal screen until it's back to one frame. Both frames initially show the same shell; press <kbd>⌃B</kbd> <kbd>q</kbd> in the new frame to start a separate shell.
-
-A frame can show any of the window's shells, too: <kbd>⌃B</kbd> <kbd>b</kbd>, pick one, <kbd>⌃V</kbd> -- tab 2's build, live, next to your editor. See [frames](frames.md).
+Each new frame starts its own shell in the same folder. Click a frame to type in it. A split tab fills your terminal screen until it's back to one frame. <kbd>⌃B</kbd> <kbd>x</kbd> closes the frame you're in and ends its shell. See [frames](frames.md).
 
 ## Another machine
 

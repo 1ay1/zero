@@ -17,38 +17,27 @@ Canvas bar(const BarView& v, int width) {
         // a busy tab closed from the bar: the bar itself asks, and goes back
         // after (the panel keeps its own question for closes made there)
         const proto::TabInfo& t = *v.confirm;
-        const Target yes{Hit::bar_close_yes, -1}, no{Hit::bar_close_no, -1}, keep{Hit::bar_close_keep, -1};
+        const Target yes{Hit::bar_close_yes, -1}, no{Hit::bar_close_no, -1};
         const std::string doing = t.running && !t.command.empty() ? t.command : t.program;
         const bool frame = v.confirm_frame;
-        const bool offer_keep = frame || v.confirm_keep;
         std::vector<Element> row;
         row.push_back(span(" ✕ ", ink(c::crust, c::red, true)));
-        std::string name;
-        if (frame) {
-            row.push_back(span(" Close this frame", ink(c::red, c::mantle, true)));
-        } else {
-            row.push_back(span(" Close ", ink(c::red, c::mantle, true)));
-            name = fit(t.label, std::max(8, width / 4));
-            row.push_back(span(name, ink(c::text, c::mantle, true)));
-        }
+        std::string name = fit(frame && !doing.empty() ? doing : t.label, std::max(8, width / 4));
+        row.push_back(span(" Close ", ink(c::red, c::mantle, true)));
+        row.push_back(span(name, ink(c::text, c::mantle, true)));
         row.push_back(span("?", ink(c::red, c::mantle, true)));
-        const std::string a = frame ? " End it " : " Close ";
-        const std::string b = " Keep running ";
-        const std::string keys = offer_keep ? "  ↵ k esc " : "  ↵ esc ";
-        const int tail = text_width(a) + 1 + (offer_keep ? text_width(b) + 1 : 0) + 8 + text_width(keys);
-        const int room = width - 3 - (frame ? 17 : 7 + text_width(name)) - 1 - tail - 2;
+        const std::string a = " Close ";
+        const std::string keys = "  ↵ esc ";
+        const int tail = text_width(a) + 1 + 8 + text_width(keys);
+        const int room = width - 3 - 7 - text_width(name) - 1 - tail - 2;
         std::string why;
-        if (!frame && t.panes > 1 && t.ends > 1) why = std::to_string(t.ends) + " shells end";
-        else if (!doing.empty() && doing != t.label) why = fit(doing, std::max(4, room - 14)) + " is running";
-        else why = "its shell is running";
+        if (!frame && t.panes > 1) why = std::to_string(t.panes) + " frames end";
+        else if (!doing.empty() && doing != name && doing != t.label) why = fit(doing, std::max(4, room - 14)) + " is running";
+        else why = "it's running";
         if (room > 12) row.push_back(span("  " + fit(why, room - 2), ink(c::subtext0, c::mantle)));
         row.push_back(spacer(c::mantle));
         row.push_back(span(a, ink(hov(yes) ? c::crust : c::red, hov(yes) ? c::red : c::surface0, true), yes));
         row.push_back(span(" ", ink(c::text, c::mantle)));
-        if (offer_keep) {
-            row.push_back(span(b, ink(hov(keep) ? c::crust : c::green, hov(keep) ? c::green : c::surface0, true), keep));
-            row.push_back(span(" ", ink(c::text, c::mantle)));
-        }
         row.push_back(span(" Cancel ", ink(hov(no) ? c::crust : c::text, hov(no) ? c::text : c::surface0, true), no));
         row.push_back(span(keys, ink(c::overlay0, c::mantle)));
         const Element root = hstack().width(m::Dimension::fixed(width)).height(m::Dimension::fixed(1)).bg(col(c::mantle))(std::move(row));
@@ -137,11 +126,10 @@ Canvas bar(const BarView& v, int width) {
         : v.others > 0 && !v.active
             ? text_width(v.others == 1 ? "◫ also open in another terminal " : "◫ also open in " + std::to_string(v.others) + " other terminals ")
             : 0;
-    const int hidden_width = v.hidden > 0 && !v.active ? text_width(" ○ " + std::to_string(v.hidden) + " hidden ") : 0;
     const int scrollback_width = v.lent && !v.active ? text_width(" ⇅ scrollback  ") : 0;
     const int nested_width = v.nested ? text_width(" inner · twice: this menu ") : 0;
     const bool tiny = width < 30;
-    const bool tight = tiny || natural + share_width + hidden_width + scrollback_width + nested_width +
+    const bool tight = tiny || natural + share_width + scrollback_width + nested_width +
                        (v.toast.empty() ? 0 : text_width(v.toast) + 4) + 6 > width;
     if (!v.toast.empty() && !tiny) {
         add_right("● ", ink(acc, c::mantle, true));
@@ -164,12 +152,6 @@ Canvas bar(const BarView& v, int width) {
         add_right(v.others == 1 ? "◫ also open in another terminal " : "◫ also open in " + std::to_string(v.others) + " other terminals ", ink(c::overlay1, c::mantle));
     }
     const Target menu{Hit::logo, -1};
-    if (v.hidden > 0 && !v.active && !tiny && !tight) {  // shells running hidden: a click shows the picker
-        const Target pick{Hit::action, static_cast<int>(keys::Action::buffers)};
-        const bool h = hov(pick);
-        add_right(" ○ " + std::to_string(v.hidden) + " hidden ", ink(h ? c::crust : c::overlay1, h ? acc : c::mantle, h), pick);
-        add_right(" ", ink(c::text, c::mantle));
-    }
     if (v.active) {
         if (!tiny && !tight) {
             add_right("esc", ink(c::subtext1, c::mantle, true));

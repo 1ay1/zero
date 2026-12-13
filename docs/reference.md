@@ -95,7 +95,7 @@ Press the prefix (<kbd>⌃B</kbd> unless you changed it), then the key. The pref
 
 | keys (after the prefix) | does |
 |---|---|
-| <kbd>s</kbd> | windows: the map -- every window, tab, frame and hidden shell, previewed |
+| <kbd>s</kbd> | windows: the map -- every window, tab and frame, previewed |
 | <kbd>/</kbd> <kbd>f</kbd> | find: any window, tab, action or setting |
 | <kbd>d</kbd> | detach: the window keeps running |
 | <kbd>c</kbd> <kbd>t</kbd> | new tab (here, or home: ✦) |
@@ -103,15 +103,11 @@ Press the prefix (<kbd>⌃B</kbd> unless you changed it), then the key. The pref
 | <kbd>p</kbd> <kbd>(</kbd> | previous tab |
 | <kbd>l</kbd> | last tab you were in |
 | <kbd>,</kbd> | rename this tab |
-| <kbd>x</kbd> | close this frame: its shell ends unless shown elsewhere; a busy one asks (end it, or keep it running) |
-| <kbd>\|</kbd> <kbd>%</kbd> | split right: a new frame beside this one |
-| <kbd>-</kbd> <kbd>"</kbd> | split below: a new frame under this one |
+| <kbd>x</kbd> | close this frame (its shell ends; asks if busy). The last frame closes the tab |
+| <kbd>\|</kbd> <kbd>%</kbd> | split right: a new frame beside this one, a new shell in the same folder |
+| <kbd>-</kbd> <kbd>"</kbd> | split below: a new frame under this one, a new shell in the same folder |
 | <kbd>z</kbd> | zoom: this frame fills the tab (again: back) |
 | <kbd>w</kbd> | go to frame: each shows a key label (1–9, then a–z); press it |
-| <kbd>b</kbd> | shells: pick one of this window's shells for this frame (↵ here, ⌃V beside, ⌃S below) |
-| <kbd>]</kbd> | next shell: this frame shows the window's next one |
-| <kbd>[</kbd> | previous shell: this frame shows the one before |
-| <kbd>q</kbd> | new shell here: this shell keeps running; ⌃B b can show it again |
 | <kbd>h</kbd> | search this tab's history: every match lit, n/N |
 | <kbd>o</kbd> | settings: colours, prefix, bar, mouse, … |
 | <kbd>r</kbd> | redraw the screen |

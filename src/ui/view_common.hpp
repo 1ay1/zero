@@ -389,7 +389,6 @@ Element settings_view(const PanelView& v, int inner_w, int rows);
 std::uint32_t blend(std::uint32_t a, std::uint32_t b, float t);
 std::size_t next_cp(std::string_view s, std::size_t i, char32_t& cp);
 extern Target g_hover;                          // ...and what's under the mouse
-const proto::ScreenShot* shell_screen(const proto::Windows& ws, std::uint32_t id);
 void paint_preview(Canvas& cv, const PanelLayout& L, const proto::Windows& ws, const std::vector<Item>& items, int show,
                    std::int64_t now_ms);
 

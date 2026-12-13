@@ -48,10 +48,6 @@ std::vector<Item> panel_items(const proto::Windows& ws, std::uint32_t only_windo
             if (fr.size() > 1)
                 for (int f = 0; f < static_cast<int>(fr.size()); ++f) out.push_back({w, t, f});
         }
-        // its hidden shells (running, in no frame): every other shell is a
-        // tab, or a frame under one
-        for (int s = 0; s < static_cast<int>(win.buffers.size()); ++s)
-            if (win.buffers[static_cast<std::size_t>(s)].shown == 0) out.push_back({w, -1, -1, s});
     }
     return out;
 }

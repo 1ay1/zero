@@ -87,7 +87,6 @@ const proto::TabInfo* confirming(const Model& m) {
 
 /// The panel's rows: each window, its tabs under it.
 std::vector<ui::Item> items(const Model& m) {
-    if (m.pick_buffers) return ui::panel_items(m.windows, m.window);  // ⌃B b: this window's shells alone
     return ui::panel_items(m.windows);
 }
 int item_count(const Model& m) { return static_cast<int>(items(m).size()); }
@@ -119,7 +118,6 @@ struct Resolved {
     const proto::WindowInfo* window = nullptr;
     const proto::TabInfo* tab = nullptr;  // null: the window's own row
     int frame = -1;                       // a frame of `tab` (its place, 0-based)
-    const proto::BufferInfo* shell = nullptr;  // a shell no tab shows on its own
 };
 Resolved resolve(const Model& m, int item) {
     const auto its = items(m);
@@ -128,47 +126,12 @@ Resolved resolve(const Model& m, int item) {
     const auto* w = &m.windows.list[static_cast<std::size_t>(it.window)];
     Resolved r{w, it.tab >= 0 ? &w->tabs[static_cast<std::size_t>(it.tab)] : nullptr};
     r.frame = it.frame;
-    if (it.shell >= 0) r.shell = &w->buffers[static_cast<std::size_t>(it.shell)];
     return r;
 }
 
-/// The shell a row of this window shows (0: none -- a window, another
-/// window's row): a tab's shown shell, a frame's, a hidden one.
-std::uint32_t shell_of(const Model& m, int item) {
-    const auto r = resolve(m, item);
-    if (!r.window || r.window->id != m.window) return 0;
-    if (r.shell) return r.shell->id;
-    if (r.tab && r.frame >= 0 && r.frame < static_cast<int>(r.tab->frames.size())) return r.tab->frames[static_cast<std::size_t>(r.frame)];
-    if (r.tab) return r.tab->focus_shell ? r.tab->focus_shell : r.tab->id;
-    return 0;
-}
-
-/// The shell in the focused frame of this terminal's tab.
-std::uint32_t here_shell(const Model& m) {
-    const proto::TabInfo* t = current_tab(m);
-    return t ? (t->focus_shell ? t->focus_shell : t->id) : 0;
-}
-
-/// Is that shell of this window busy (a program running in it)?
-bool shell_running(const Model& m, std::uint32_t id) {
-    if (const auto* w = my_window(m)) {
-        for (const auto& b : w->buffers)
-            if (b.id == id) return b.running;
-        for (const auto& t : w->tabs)
-            if (t.id == id) return t.running;
-    }
-    return false;
-}
-
-/// How many frames of this window show that shell.
-int shell_views(const Model& m, std::uint32_t id) {
-    int n = 0;
-    if (const auto* w = my_window(m))
-        for (const auto& t : w->tabs) {
-            if (t.frames.size() > 1) n += static_cast<int>(std::ranges::count(t.frames, id));
-            else n += (t.focus_shell ? t.focus_shell : t.id) == id;
-        }
-    return n;
+/// Is frame `f` (0-based) of that tab running something (closing it asks)?
+bool frame_busy(const proto::TabInfo& t, int f) {
+    return f >= 0 && f < static_cast<int>(t.frame_running.size()) && t.frame_running[static_cast<std::size_t>(f)];
 }
 
 std::string osc_notify(const Model& m, std::string_view title, std::string_view body) {
@@ -389,10 +352,6 @@ void draw_bar(Model& m, Fx& fx, bool relayout) {
     if (!v.confirm) m.confirm_tab = 0;  // (it ended by itself meanwhile: nothing to ask)
     if (v.confirm) v.armed = false;
     v.confirm_frame = m.confirm_frame;
-    if (const auto* w = my_window(m)) {
-        v.confirm_keep = w->tabs.size() > 1;
-        for (const auto& b : w->buffers) v.hidden += b.shown == 0;
-    }
     v.nested = current_tab(m) && current_tab(m)->nested;
     v.split_only_hidden = !m.split;
     if (m.picking_frame)
@@ -431,8 +390,8 @@ void refresh_found(Model& m);
 
 /// How many list rows the menu shows, for `items` rows of it.
 int list_rows(const Model& m, int nitems) {
-    const bool preview_above = m.pick_buffers || m.mode == PanelMode::list;
-    const int visible_items = nitems + ((m.mode == PanelMode::list && !m.pick_buffers) ? 1 : 0);
+    const bool preview_above = m.mode == PanelMode::list;
+    const int visible_items = nitems + (m.mode == PanelMode::list ? 1 : 0);
     return ui::panel_list_rows(m.panel_h, m.outer.full().cols, visible_items, preview_above);
 }
 
@@ -471,8 +430,7 @@ void draw_panel(Model& m, Fx& fx) {
     // Live previews come for one window: the selected row's.
     {
         std::uint32_t want = m.window;
-        if (m.pick_buffers) want = m.window;  // the shell picker: this window's shells
-        else if (const auto r = resolve(m, m.selected); r.window) want = r.window->id;
+        if (const auto r = resolve(m, m.selected); r.window) want = r.window->id;
         if (want != m.watch_sent) {
             m.watch_sent = want;
             fx.send(proto::Watch{true, want});
@@ -483,7 +441,7 @@ void draw_panel(Model& m, Fx& fx) {
     const int pr = m.outer.program_size().rows;
     const int bar = m.outer.bar_row();
     const int below = m.outer.full().rows - 1 - bar, above = bar;
-    const bool preview_above = m.pick_buffers || m.mode == PanelMode::list;
+    const bool preview_above = m.mode == PanelMode::list;
     int want = ui::panel_height(item_count(m), pr, m.outer.full().cols, preview_above);
     if (m.mode == PanelMode::keys) want = std::min(std::max(want, 30), std::max(8, pr - 1));  // logo 11 + keys 8 + mouse 8 + chrome 3
     if (m.mode == PanelMode::settings) want = std::min(std::max(want, 22), std::max(8, pr - 1));  // the biggest section's cards, and the file
@@ -514,8 +472,6 @@ void draw_panel(Model& m, Fx& fx) {
     v.prefix = m.prefix;
     v.now_ms = m.now_ms;
     v.found = &m.found;
-    v.pick_buffers = m.pick_buffers;
-    v.here_shell = here_shell(m);
     v.accent = m.settings.accent();
     v.accent2 = m.settings.accent2();
     const std::vector<ui::SettingRow> rows = setting_rows(m);
@@ -525,9 +481,6 @@ void draw_panel(Model& m, Fx& fx) {
     v.sections = &secs;
     v.settings_path = spath;
     v.settings_problem = m.config_problem;
-    proto::ScreenShot here;  // the terminal's own screen, including inline shell-picker previews
-    if (m.pick_buffers) here = term::screen_shot(*m.outer.model(), m.outer.program_size().rows, m.outer.full().cols);
-    v.here = &here;
     ui::Canvas cv = ui::panel(v, m.outer.full().cols, m.panel_h);
     fx.out += fresh ? cv.render(m.panel_top) : cv.render_diff(m.panel_cv, m.panel_top);
     m.panel_cv = std::move(cv);
@@ -636,7 +589,6 @@ void close_panel(Model& m, Fx& fx) {
     if (!m.open) return;
     m.open = false;
     m.mode = PanelMode::list;
-    m.pick_buffers = false;
     m.rename_direct = false;
     m.input.clear();
     m.target = -1;
@@ -687,20 +639,17 @@ void open_item(Model& m, int item, Fx& fx) {
     if (r.window->id != m.window) fx.send(proto::Open{r.window->name});
     if (r.tab && r.tab->id != m.tab) fx.send(proto::SelectTab{r.tab->id});
     if (r.frame >= 0) fx.send(proto::FocusFrame{0, static_cast<std::uint8_t>(r.frame + 1)});  // a frame: that tab, keys to it
-    if (r.shell && r.window->id == m.window) fx.send(proto::ShowBuffer{r.shell->id, 0});  // a shell: here, in this frame
 }
 
-/// Remember what row `item` is (a tab, a window, a shell), so the
+/// Remember what row `item` is (a window, a tab, a frame), so the
 /// confirm or rename that follows acts on it even if rows move meanwhile.
 void note_target(Model& m, int item) {
     m.target = item;
     m.target_tab = 0;
     m.target_frame = -1;
-    m.target_shell = 0;
     m.target_window.clear();
     const auto r = resolve(m, item);
-    if (r.shell) m.target_shell = r.shell->id;
-    else if (r.tab) m.target_tab = r.tab->id, m.target_frame = r.frame;
+    if (r.tab) m.target_tab = r.tab->id, m.target_frame = r.frame;
     else if (r.window) m.target_window = r.window->name;
 }
 
@@ -709,7 +658,6 @@ int target_item(const Model& m) {
     const auto its = items(m);
     for (int i = 0; i < static_cast<int>(its.size()); ++i) {
         const auto r = resolve(m, i);
-        if (m.target_shell && r.shell && r.shell->id == m.target_shell) return i;
         if (m.target_tab && r.tab && r.tab->id == m.target_tab && r.frame == m.target_frame) return i;
         if (!m.target_window.empty() && r.window && !r.tab && r.window->name == m.target_window) return i;
     }
@@ -718,26 +666,19 @@ int target_item(const Model& m) {
 
 /// Close a panel row's tab or window (after the confirm).
 std::string prefix_label(char prefix);
-void close_item(Model& m, int item, Fx& fx, bool keep = false) {
+void close_item(Model& m, int item, Fx& fx) {
     const auto r = resolve(m, item);
     m.mode = PanelMode::list;
     m.target = -1;
     if (!r.window) return;
-    if (r.shell) {  // ✕ on a hidden shell: it ends
-        fx.send(proto::EndShell{r.shell->id});
-        toast(m, "ended " + r.shell->label, fx);
-        return draw(m, fx);
-    }
-    if (r.tab && r.frame >= 0) {  // ✕ on a frame: that frame goes
-        fx.send(proto::CloseFrame{keep, r.tab->id, static_cast<std::uint8_t>(r.frame + 1)});
-        toast(m, keep ? "closed the frame · its shell runs on, hidden" : "closed the frame", fx);
+    if (r.tab && r.frame >= 0) {  // ✕ on a frame: that frame, and its shell, go
+        fx.send(proto::CloseFrame{r.tab->id, static_cast<std::uint8_t>(r.frame + 1)});
+        toast(m, "closed the frame", fx);
         return draw(m, fx);
     }
     if (r.tab) {
-        const std::string what = r.tab->label;
-        keep = keep && r.tab->ends > 0 && r.window->tabs.size() > 1;
-        fx.send(proto::Close{r.tab->id, {}, keep});
-        toast(m, keep ? "closed tab " + what + " · its shell runs on, hidden · " + prefix_label(m.prefix) + " b shows it" : "closed tab " + what, fx);
+        fx.send(proto::Close{r.tab->id, {}});
+        toast(m, "closed tab " + r.tab->label, fx);
     } else {
         const std::string what = r.window->name;
         if (r.window->id == m.window) close_panel(m, fx);
@@ -757,19 +698,6 @@ bool tab_is_busy(const proto::TabInfo& t) {
 
 /// "⌃B", as the bar writes this terminal's prefix.
 std::string prefix_label(char prefix) { return std::string("⌃") + static_cast<char>(prefix - 32); }
-
-/// After a close that ended nothing: where its shell is still shown.
-std::string lives_where(const Model& m, const proto::TabInfo& tab) {
-    if (const auto* w = my_window(m))
-        for (std::size_t i = 0; i < w->tabs.size(); ++i) {
-            const auto& o = w->tabs[i];
-            if (o.id != tab.id && (o.shows == tab.id || o.focus_shell == tab.focus_shell ||
-                                   std::ranges::find(o.frames, tab.focus_shell ? tab.focus_shell : tab.id) != o.frames.end()))
-                return tab.label + " lives on in tab " + std::to_string(i + 1);
-        }
-    if (tab.lives_on > 0) return tab.label + " lives on in another tab";
-    return tab.label + " lives on, hidden · " + prefix_label(m.prefix) + " b";
-}
 
 /// Act on a clicked (or Enter-ed) target.
 void run_action(Model& m, keys::Action a, Fx& fx);
@@ -792,13 +720,6 @@ void activate(Model& m, ui::Target t, Fx& fx) {
             break;
         case Hit::tab: select_tab(m, t.index, fx); break;
         case Hit::row:
-            if (m.pick_buffers) {  // ⌃B b: show that shell in this frame
-                if (const std::uint32_t id = shell_of(m, t.index)) {
-                    close_panel(m, fx);
-                    fx.send(proto::ShowBuffer{id, 0});
-                }
-                break;
-            }
             open_item(m, t.index, fx);
             break;
         case Hit::add:
@@ -814,7 +735,7 @@ void activate(Model& m, ui::Target t, Fx& fx) {
         case Hit::new_row: begin_input(m, PanelMode::input_new, -1, "", fx); break;
         case Hit::row_rename: {
             const auto r = resolve(m, t.index);
-            if (r.shell || r.frame >= 0) break;  // (frames and shells: no names of their own here)
+            if (r.frame >= 0) break;  // (frames: no names of their own here)
             if (r.tab) begin_input(m, PanelMode::input_rename, t.index, r.tab->name, fx);
             else if (r.window) begin_input(m, PanelMode::input_rename, t.index, r.window->name, fx);
             break;
@@ -833,8 +754,7 @@ void activate(Model& m, ui::Target t, Fx& fx) {
             const auto* tab = tab_at(m, t.index);
             if (!tab) break;
             const auto policy = m.settings.confirm();
-            if (tab->ends == 0 || policy == "never" || (policy == "busy" && !tab->ends_busy && !(tab->panes <= 1 && tab_is_busy(*tab)))) {
-                if (tab->ends == 0) toast(m, "closed " + tab->label + " · " + lives_where(m, *tab), fx);
+            if (policy == "never" || (policy == "busy" && !tab->any_busy && !(tab->panes <= 1 && tab_is_busy(*tab)))) {
                 fx.send(proto::Close{tab->id, {}});
                 fx.send(proto::List{});
                 m.bar_hover = {};
@@ -858,20 +778,9 @@ void activate(Model& m, ui::Target t, Fx& fx) {
             break;
         }
         case Hit::bar_close_yes:
-        case Hit::bar_close_keep:
             if (const auto* tab = confirming(m)) {
-                const bool keep = t.hit == Hit::bar_close_keep;
-                if (m.confirm_frame) {
-                    fx.send(proto::CloseFrame{keep});
-                    if (keep) toast(m, "frame closed · its shell runs on, hidden · " + prefix_label(m.prefix) + " b shows it", fx);
-                } else {
-                    const auto* w = my_window(m);
-                    const bool can_keep = keep && w && w->tabs.size() > 1;
-                    fx.send(proto::Close{tab->id, {}, can_keep});
-                    if (can_keep)
-                        toast(m, "closed " + tab->label + " · " + (tab->ends > 1 ? std::to_string(tab->ends) + " shells run" : std::string("its shell runs")) +
-                                     " on, hidden · " + prefix_label(m.prefix) + " b shows it", fx);
-                }
+                if (m.confirm_frame) fx.send(proto::CloseFrame{});
+                else fx.send(proto::Close{tab->id, {}});
                 fx.send(proto::List{});
             }
             m.confirm_tab = 0;
@@ -886,14 +795,11 @@ void activate(Model& m, ui::Target t, Fx& fx) {
             draw_bar(m, fx);
             break;
         case Hit::row_close: {
-            if (m.pick_buffers) break;
             const auto r = resolve(m, t.index);
-            if (r.shell || (r.tab && r.frame >= 0)) {  // a frame, a hidden shell: ask only if something running would end
+            if (r.tab && r.frame >= 0) {  // a frame: ask only if something runs in it
                 if (r.window->id != m.window) break;  // (another window's: from that window)
-                const std::uint32_t id = shell_of(m, t.index);
                 const auto policy = m.settings.confirm();
-                const bool ends = r.shell || shell_views(m, id) <= 1;
-                const bool ask = policy == "always" || (policy != "never" && ends && shell_running(m, id));
+                const bool ask = policy == "always" || (policy != "never" && frame_busy(*r.tab, r.frame));
                 if (!ask) {
                     m.selected = t.index;
                     close_item(m, t.index, fx);
@@ -906,10 +812,9 @@ void activate(Model& m, ui::Target t, Fx& fx) {
             draw(m, fx);
             break;
         }
-        case Hit::confirm_yes:
-        case Hit::confirm_keep: {
+        case Hit::confirm_yes: {
             const int now_at = target_item(m);  // (rows may have moved since the ✕)
-            if (now_at >= 0) close_item(m, now_at, fx, t.hit == Hit::confirm_keep);
+            if (now_at >= 0) close_item(m, now_at, fx);
             else {
                 m.mode = PanelMode::list;
                 m.target = -1;
@@ -974,17 +879,10 @@ void activate(Model& m, ui::Target t, Fx& fx) {
             if (m.mode != PanelMode::search) begin_search(m, fx);
             break;
         case Hit::found: run_found(m, t.index, fx); break;
-        case Hit::buffer:
-            close_panel(m, fx);
-            fx.send(proto::ShowBuffer{static_cast<std::uint32_t>(t.index), 0});
-            break;
         case Hit::card: open_item(m, t.index, fx); break;  // a tab of the window shown: go there
         case Hit::preview:
             if (t.index < 0) {  // nothing selected: a click there is done
                 close_panel(m, fx);
-            } else if (m.pick_buffers && m.mode == PanelMode::search) {
-                m.selected = t.index;
-                draw(m, fx);  // clicking the live screen selects it; the preview is always visible
             } else {
                 open_item(m, t.index, fx);  // a click on the live screen goes there
             }
@@ -1029,91 +927,6 @@ void refresh_found(Model& m) {
         f.hits = std::move(hits);
         out.push_back(std::move(f));
     };
-
-    if (m.pick_buffers) {
-        // ⌃B b: this window's shells (a frame shows only its own window's):
-        // hidden ones first, then the busiest; the one already here goes last
-        struct B {
-            std::uint32_t id;
-            int tab;  // the tab that owns this shell (its number - 1), -1: none
-            std::string label, home_label, cwd, program, title;
-            std::uint8_t shown;
-            bool running;
-            std::int64_t active_ms, created_ms;
-        };
-        std::vector<B> bs;
-        const proto::WindowInfo* w = my_window(m);
-        if (w) {
-            for (int k = 0; k < static_cast<int>(w->tabs.size()); ++k) {
-                const auto& t = w->tabs[static_cast<std::size_t>(k)];
-                if (t.panes <= 1 && (t.focus_shell == 0 || t.focus_shell == t.id))  // (the tab's entry is its one shell)
-                    bs.push_back({t.id, k, t.label, t.label, t.cwd, t.program, t.title, std::max<std::uint8_t>(1, t.focus_views), t.running, t.active_ms, t.created_ms});
-            }
-            for (const auto& b : w->buffers) {
-                int tab = -1;
-                std::string home_label;
-                for (int k = 0; k < static_cast<int>(w->tabs.size()); ++k)
-                    if (w->tabs[static_cast<std::size_t>(k)].id == b.home) {
-                        tab = k;
-                        home_label = w->tabs[static_cast<std::size_t>(k)].label;
-                    }
-                bs.push_back({b.id, tab, b.label, std::move(home_label), b.cwd, b.program, b.title, b.shown, b.running, b.active_ms, b.created_ms});
-            }
-        }
-        const proto::TabInfo* here = current_tab(m);
-        const auto in_here = [&](const B& b) {
-            return here && b.id == (here->focus_shell ? here->focus_shell : here->id);  // (the frame with the keys)
-        };
-        std::ranges::stable_sort(bs, [&](const B& a, const B& b) {
-            const auto key = [&](const B& x) { return std::tuple{in_here(x), x.shown != 0, -x.active_ms}; };
-            return key(a) < key(b);
-        });
-        for (const B& b : bs) {
-            ui::Found f;
-            f.kind = K::buffer;
-            f.title = b.label;
-            const bool here = in_here(b);
-            f.shell.status = here ? "here" : b.shown == 0 ? "hidden"
-                                                          : "shown in " + std::to_string(b.shown) + (b.shown == 1 ? " frame" : " frames");
-            if (b.tab >= 0) {
-                f.shell.home = "tab " + std::to_string(b.tab + 1);
-                if (!b.home_label.empty() && b.home_label != b.label) f.shell.home += " · " + b.home_label;
-            } else {
-                f.shell.home = "no tab";
-            }
-            if (!b.title.empty() && b.title != b.label && b.title != b.program) f.shell.title = b.title;
-            f.shell.process = b.running ? (b.program.empty() ? "running" : b.program) : "idle";
-            f.shell.folder = b.cwd.empty() ? "unknown" : home_short(b.cwd);
-            f.shell.created_ms = b.created_ms;
-            std::string d;
-            const auto add = [&](std::string s) {
-                if (s.empty()) return;
-                if (!d.empty()) d += " · ";
-                d += std::move(s);
-            };
-            add("Status: " + f.shell.status);
-            add("Home: " + f.shell.home);
-            if (!f.shell.title.empty()) add("Title: " + f.shell.title);
-            add((b.running ? "Running: " : "Process: ") + f.shell.process);
-            add("Folder: " + f.shell.folder);
-            f.glyph = b.running ? "●" : b.shown == 0 ? "○" : "◫";
-            f.detail = std::move(d);
-            f.target = {Hit::buffer, static_cast<int>(b.id)};
-            best_of(std::move(f), {b.program, b.cwd, b.title});
-        }
-        if (!q.empty()) std::ranges::stable_sort(out, [](const ui::Found& a, const ui::Found& b) { return a.score > b.score; });
-        if (out.size() > 200) {
-            // The current shell is last by design; don't trim it off the picker.
-            const int current = static_cast<int>(here_shell(m));
-            const auto here = std::ranges::find_if(out, [&](const ui::Found& f) {
-                return f.kind == K::buffer && f.target.index == current;
-            });
-            if (here != out.end() && here >= out.begin() + 200) out[199] = std::move(*here);
-            out.resize(200);
-        }
-        m.found = std::move(out);
-        return;
-    }
 
     // tabs: this window's first, then the rest
     for (int pass = 0; pass < 2; ++pass)
@@ -1171,9 +984,6 @@ void refresh_found(Model& m) {
     act("Split right", "a new frame beside this one", key(A::split_right));
     act("Split down", "a new frame below this one", key(A::split_down));
     if (m.split) act("Zoom this frame", "fill the tab with it; again: back", key(A::zoom_frame));
-    act("Show a shell here", "any of this window's, in this frame", key(A::buffers));
-    act("Next shell", "this frame shows the window's next shell", key(A::next_buffer));
-    act("New shell here", "the current shell keeps running; ⌃B b can show it again", key(A::put_away));
     act("Detach", "leave; this window keeps running", {Hit::btn_detach, -1});
     act("Search this tab's history", "every match lit, n/N to jump", key(A::history));
     act("Keys & mouse", "what everything does", {Hit::btn_keys, -1});
@@ -1203,50 +1013,14 @@ void refresh_found(Model& m) {
 
 void begin_search(Model& m, Fx& fx) {
     m.mode = PanelMode::search;
-    m.pick_buffers = false;
     m.input.clear();
     m.selected = m.scroll = 0;
     m.hover = {};
     draw(m, fx);
 }
 
-/// The pick list's first choice: a hidden shell, else the first row whose
-/// shell isn't the one already here.
-int pick_first(const Model& m) {
-    const auto its = items(m);
-    const std::uint32_t here = here_shell(m);
-    for (int i = 0; i < static_cast<int>(its.size()); ++i)
-        if (its[static_cast<std::size_t>(i)].is_shell()) return i;
-    for (int i = 0; i < static_cast<int>(its.size()); ++i)
-        if (const auto id = shell_of(m, i); id && id != here) return i;
-    return its.size() > 1 ? 1 : 0;
-}
-
-/// ⌃B b: a quick picker -- this window's shells, one row each, flat (no
-/// windows, no tabs: that's ⌃B s), the picked one live beside. ↵ shows it
-/// in this frame, ⌃V beside it, ⌃S below; typing filters.
-void begin_buffers(Model& m, Fx& fx) {
-    m.mode = PanelMode::search;
-    m.pick_buffers = true;
-    m.input.clear();
-    m.found.clear();
-    m.hover = {};
-    refresh_found(m);
-    m.selected = 0;
-    const int current = static_cast<int>(here_shell(m));
-    for (int i = 0; i < static_cast<int>(m.found.size()); ++i)
-        if (m.found[static_cast<std::size_t>(i)].target.index == current) {
-            m.selected = i;
-            break;
-        }
-    m.scroll = m.selected;
-    draw(m, fx);
-}
-
 void end_search(Model& m, Fx& fx) {
-    if (m.pick_buffers) return close_panel(m, fx);  // (the picker is all there is: esc is done)
     m.mode = PanelMode::list;
-    m.pick_buffers = false;
     m.input.clear();
     m.found.clear();
     m.selected = current_item(m);
@@ -1258,7 +1032,7 @@ void end_search(Model& m, Fx& fx) {
 void run_found(Model& m, int i, Fx& fx) {
     refresh_found(m);
     if (i < 0 || i >= static_cast<int>(m.found.size())) {
-        if (m.input.empty() || m.pick_buffers) return;
+        if (m.input.empty()) return;
         // nothing matched: a new window called that
         const std::string name = m.input;
         close_panel(m, fx);
@@ -1268,7 +1042,6 @@ void run_found(Model& m, int i, Fx& fx) {
     const ui::Found f = m.found[static_cast<std::size_t>(i)];
     // leave search first, so actions that change the panel's mode win
     m.mode = PanelMode::list;
-    m.pick_buffers = false;
     m.input.clear();
     m.found.clear();
     if (f.target.hit == Hit::setting_choice) m.selected = f.target.index / ui::kChoiceStride;
@@ -1341,18 +1114,6 @@ void panel_key(Model& m, const Key& k, Fx& fx) {
         const int nf = static_cast<int>(m.found.size());
         if (esc || (k.special == Special::backspace && m.input.empty())) return end_search(m, fx);
         if (k.special == Special::enter) return run_found(m, m.selected, fx);
-        if (m.pick_buffers) {  // beside this frame: ⌃V right, ⌃S below (| and -, before you type)
-            const bool right = (k.ctrl && k.cp == U'v') || (m.input.empty() && !k.ctrl && !k.alt && k.cp == U'|');
-            const bool below = (k.ctrl && k.cp == U's') || (m.input.empty() && !k.ctrl && !k.alt && k.cp == U'-');
-            if (right || below) {
-                refresh_found(m);
-                if (m.selected < 0 || m.selected >= nf) return;
-                const ui::Found f = m.found[static_cast<std::size_t>(m.selected)];
-                close_panel(m, fx);
-                fx.send(proto::Split{below, {}, static_cast<std::uint32_t>(f.target.index)});
-                return;
-            }
-        }
         if (k.special == Special::up || k.special == Special::backtab || (k.ctrl && (k.cp == U'p' || k.cp == U'k'))) {
             m.selected = nf ? (m.selected + nf - 1) % nf : 0;
         } else if (k.special == Special::down || k.special == Special::tab || (k.ctrl && (k.cp == U'n' || k.cp == U'j'))) {
@@ -1381,7 +1142,6 @@ void panel_key(Model& m, const Key& k, Fx& fx) {
     }
     if (m.mode == PanelMode::confirm_close) {
         if (k.cp == U'y' || k.special == Special::enter) return activate(m, {Hit::confirm_yes, m.target}, fx);
-        if (k.cp == U'k' && !k.ctrl && !k.alt) return activate(m, {Hit::confirm_keep, m.target}, fx);
         return activate(m, {Hit::confirm_no, m.target}, fx);
     }
     if (esc) {
@@ -1416,35 +1176,6 @@ void panel_key(Model& m, const Key& k, Fx& fx) {
     const int n = item_count(m);
     const int rows = list_rows(m, item_count(m));
     m.hover = {};
-    // ⌃V / ⌃S on a row of this window that has a shell: it, in a new frame beside / below this one
-    if (k.ctrl && (k.cp == U'v' || k.cp == U's')) {
-        if (const std::uint32_t id = shell_of(m, m.selected)) {
-            close_panel(m, fx);
-            return fx.send(proto::Split{k.cp == U's', {}, id});
-        }
-        return draw(m, fx);
-    }
-    if (m.pick_buffers) {  // ⌃B b: ↑↓ over the rows with a shell, ↵ shows it here, typing filters
-        if (esc) return close_panel(m, fx);
-        const auto step = [&](int d) {
-            for (int s = 1; s <= n; ++s) {
-                const int i = ((m.selected + d * s) % n + n) % n;
-                if (shell_of(m, i)) return void(m.selected = i);
-            }
-        };
-        if (k.special == Special::up || k.special == Special::backtab || (k.ctrl && (k.cp == U'p' || k.cp == U'k'))) step(-1);
-        else if (k.special == Special::down || k.special == Special::tab || (k.ctrl && (k.cp == U'n' || k.cp == U'j'))) step(1);
-        else if (k.special == Special::home) m.selected = n - 1, step(1);
-        else if (k.special == Special::end) m.selected = 0, step(-1);
-        else if (k.special == Special::enter) return activate(m, {Hit::row, m.selected}, fx);
-        else if (!k.ctrl && !k.alt && k.special == Special::none && k.cp > 0x20) {  // type to filter: the find view, only shells
-            m.mode = PanelMode::search;
-            m.input.clear();
-            edit_line(m.input, k);
-            m.selected = m.scroll = 0;
-        }
-        return draw(m, fx);
-    }
     if (k.special == Special::up || k.special == Special::backtab || (k.ctrl && (k.cp == U'p' || k.cp == U'k')) || k.cp == U'k') {
         m.selected = (m.selected + n) % (n + 1);
     } else if (k.special == Special::down || k.special == Special::tab || (k.ctrl && (k.cp == U'n' || k.cp == U'j')) || k.cp == U'j') {
@@ -1703,7 +1434,7 @@ void run_action(Model& m, keys::Action a, Fx& fx) {
         case A::split_right:
         case A::split_down:
             close_panel(m, fx);
-            fx.send(proto::Split{a == A::split_down, {}, 0});
+            fx.send(proto::Split{a == A::split_down, {}});
             break;
         case A::zoom_frame:
             if (m.split) fx.send(proto::ZoomFrame{});
@@ -1716,19 +1447,6 @@ void run_action(Model& m, keys::Action a, Fx& fx) {
             fx.send(proto::ShowNumbers{true});
             draw_bar(m, fx);
             break;
-        case A::buffers:
-            open_panel(m, fx, PanelMode::list);
-            begin_buffers(m, fx);
-            break;
-        case A::next_buffer:
-        case A::prev_buffer:
-            close_panel(m, fx);
-            fx.send(proto::ShowBuffer{0, static_cast<std::int8_t>(a == A::next_buffer ? 1 : -1)});
-            break;
-        case A::put_away:
-            close_panel(m, fx);
-            fx.send(proto::PutAway{m.settings.shell_command()});
-            break;
         case A::kill: {
             if (m.split) {  // split: just this frame
                 const proto::TabInfo* tab = nullptr;
@@ -1736,17 +1454,7 @@ void run_action(Model& m, keys::Action a, Fx& fx) {
                     for (const auto& x : w->tabs)
                         if (x.id == m.tab) tab = &x;
                 const auto policy = m.settings.confirm();
-                if (tab && tab->focus_views > 1) {
-                    std::string where = "in another tab";
-                    if (const auto* w = my_window(m))
-                        for (std::size_t i = 0; i < w->tabs.size(); ++i)
-                            if (w->tabs[i].id != tab->id && w->tabs[i].focus_shell == tab->focus_shell) where = "in tab " + std::to_string(i + 1);
-                    if (where == "in another tab" && tab->panes > 1) where = "in this tab";
-                    toast(m, "frame closed · its shell still shown " + where, fx);
-                    fx.send(proto::CloseFrame{});
-                    break;
-                }
-                const bool busy = tab && tab_is_busy(*tab);
+                const bool busy = tab && frame_busy(*tab, tab->focus_frame);  // (the focused frame's shell: the one that ends)
                 if (tab && !m.open && (policy == "always" || (policy == "busy" && busy))) {
                     m.armed = false;
                     m.confirm_tab = tab->id;
@@ -2847,9 +2555,7 @@ void live_input(Model& m, std::string_view input, Fx& fx) {
             const Key k = ks.front();
             const bool yes = (k.cp == U'y' || k.cp == U'Y' || k.special == Special::enter) && !k.ctrl && !k.alt;
             const bool no = k.special == Special::escape || ((k.cp == U'n' || k.cp == U'N') && !k.ctrl && !k.alt);
-            const auto* cw = my_window(m);
-            const bool keep = !k.ctrl && !k.alt && (k.cp == U'k' || k.cp == U'K') && (m.confirm_frame || (cw && cw->tabs.size() > 1));
-            if (yes || no || keep) {
+            if (yes || no) {
                 std::size_t used = in.size() - i - rest.size();
                 for (std::size_t len = 1; len <= in.size() - i; ++len) {
                     std::string r2;
@@ -2860,7 +2566,7 @@ void live_input(Model& m, std::string_view input, Fx& fx) {
                 }
                 i += used;
                 keystroke();
-                activate(m, {keep ? Hit::bar_close_keep : yes ? Hit::bar_close_yes : Hit::bar_close_no, -1}, fx);
+                activate(m, {yes ? Hit::bar_close_yes : Hit::bar_close_no, -1}, fx);
                 continue;
             }
             m.confirm_tab = 0;  // something else: never mind, and it goes on as typed
@@ -3675,23 +3381,13 @@ Cmd Client::update(Model& m, FromServer f) {
                 for (auto& c : msg.tabs) {
                     for (auto& w : m.windows.list) {
                         const auto tab = std::ranges::find(w.tabs, c.id, &proto::TabInfo::id);
-                        const auto buffer = std::ranges::find(w.buffers, c.id, &proto::BufferInfo::id);
-                        if (tab == w.tabs.end() && buffer == w.buffers.end()) continue;
+                        if (tab == w.tabs.end()) continue;
                         if (c.running && !c.command.empty() && c.took_ms > 0) c.started_ms = now - c.took_ms;
                         if (c.quiet_ms >= 0 && c.id != m.tab) {
                             m.heard[c.id] = now - c.quiet_ms;
                             live = live || c.quiet_ms < ui::kLiveMs;
                         }
-                        if (buffer != w.buffers.end()) {
-                            buffer->cwd = c.cwd;
-                            buffer->program = c.program;
-                            buffer->title = c.title;
-                            buffer->active_ms = c.active_ms;
-                            buffer->created_ms = c.created_ms;
-                            buffer->running = c.running;
-                            if (tab == w.tabs.end()) buffer->screen = std::move(c.screen);  // hidden shells have no TabInfo row to carry their live screen
-                        }
-                        if (tab != w.tabs.end()) {
+                        {
                             c.label = std::move(tab->label);  // (disambiguated with the window's others: kept)
                             if (c.screen.rows.empty() && !m.open) c.screen = {};
                             else if (c.screen.rows.empty()) c.screen = std::move(tab->screen);

@@ -47,16 +47,14 @@ ssh -t box zero # the same, on another machine
 - **Your scrollback stays yours.** Inline by default: output lands in your terminal's own scrollback. No copy mode, no second scrollbar. Switching tabs writes a line saying where you went, so your history reads like a log.
 - **It survives.** Close the terminal or lose the network: shells keep running. After a server crash or reboot, windows, tabs, frame layouts, folders and output return, but shells start fresh. Upgrades keep the same shells on Linux/macOS; Windows restarts them in their saved folders.
 - **Mouse first, and every key too.** Click and drag tabs, middle-click to close, drag to select and copy (OSC 52, over ssh too), click links.
-- **Frames when you need them.** A zero window owns tabs and shells; a tab contains one or more frames, and each frame shows a shell. Any frame can show any of the window's shells (<kbd>⌃B</kbd> <kbd>b</kbd>, each one previewed live), in as many frames as you like. Closing never loses a running shell by surprise: zero asks, and **Keep running** keeps it going, hidden. A split tab fills the terminal screen; back to one frame, it's inline again, and what it printed meanwhile is in your scrollback.
+- **Frames when you need them.** A tab holds one or more frames, and each frame runs its own shell: <kbd>⌃B</kbd> <kbd>|</kbd> or <kbd>⌃B</kbd> <kbd>-</kbd> starts one in the same folder. <kbd>⌃B</kbd> <kbd>x</kbd> closes a frame, and asks first if something is running in it. A split tab fills the terminal screen; back to one frame, it's inline again, and what it printed meanwhile is in your scrollback.
 - **Over ssh.** `ssh box`, then `zero`: the windows live on `box` and outlast the connection. A zero inside zero gets the prefix; press it twice for the outer one.
 - **Linux, macOS and Windows.** The same zero on all three, natively: ptys and termios on one side, ConPTY and the Windows console on the other, under one API ([maya](https://github.com/1ay1/maya) on [jaal](https://github.com/agentty-org/jaal)).
 - **No config to write.** Every setting is in a menu and applies at once. Save the plain-text file from your editor and every running zero applies it.
 
 ## Windows, tabs, frames and shells
 
-<p align="center"><img src="docs/diagrams/model.svg" alt="A zero window called work has three shells: tests, vim and server. Tab 1 has one frame showing tests; tab 2 has two frames, showing tests and vim. tests is live in both; server is in no frame, hidden and still running." width="760"></p>
-
-A **zero window** is a named workspace, not a window of your terminal app. It owns tabs and shells. A tab contains one or more frames; each frame is a live view of a shell. One frame stays inline, several fill the terminal screen. [Frames](https://1ay1.github.io/zero/docs/frames/) explains the keys.
+A **zero window** is a named workspace, not a window of your terminal app. It holds tabs. A tab holds one or more frames; each frame runs its own shell. One frame stays inline, several fill the terminal screen. [Frames](https://1ay1.github.io/zero/docs/frames/) explains the keys.
 
 ## See each part
 
@@ -69,10 +67,10 @@ Every one of these is a recording of the real zero; in the [docs](https://1ay1.g
 </tr>
 <tr>
 <td width="50%"><img src="site/demos/frames.gif" alt="Three frames, each titled with what it shows; Ctrl+B w labels frames 1–9, then a–z for direct focus; Ctrl+B z zooms one"><br><b>Frames</b> say what they show. <kbd>⌃B</kbd> <kbd>|</kbd> <kbd>-</kbd> split, <kbd>w</kbd> jumps, <kbd>z</kbd> zooms.</td>
-<td width="50%"><img src="site/demos/shells.gif" alt="Ctrl+B b shows another tab's shell in this frame, Ctrl+B ] steps through shells, Ctrl+V shows one beside"><br><b>Any shell, any frame.</b> <kbd>⌃B</kbd> <kbd>b</kbd>, <kbd>⌃B</kbd> <kbd>]</kbd>.</td>
+<td width="50%"></td>
 </tr>
 <tr>
-<td width="50%"><img src="site/demos/panel.gif" alt="Ctrl+B s: one panel with the tabs, a split tab's frames under it and the hidden shells, each previewed live"><br><b>The map:</b> tabs, frames, hidden shells, all live. <kbd>⌃B</kbd> <kbd>s</kbd>.</td>
+<td width="50%"><img src="site/demos/panel.gif" alt="Ctrl+B s: one panel with the tabs and a split tab's frames under it, each previewed live"><br><b>The map:</b> windows, tabs, frames, all live. <kbd>⌃B</kbd> <kbd>s</kbd>.</td>
 <td width="50%"><img src="site/demos/find.gif" alt="Ctrl+B /: find a window, tab, action or setting by typing"><br><b>Find anything:</b> <kbd>⌃B</kbd> <kbd>/</kbd>.</td>
 </tr>
 <tr>

@@ -85,7 +85,7 @@ std::string bar_text(int width, int current = 2, int tab_count = 6, int others =
     v.tab_pill = tab_pill;
     v.menu_word = false;
     v.others = others;
-    v.hidden = hidden;
+    (void)hidden;  // (no hidden shells any more: the parameter stays for the call sites)
     v.toast = toast;
     v.other_sized = other_sized;
     v.other_size = {80, 24};
@@ -120,7 +120,7 @@ TEST("bar: visible tabs keep readable names and scroll when they do not fit") {
     const auto w44 = bar_text(44);
     CHECK((has(w44, "‹") || has(w44, "›")) && has(w44, " 3 backend"));
 
-    // Sharing/hidden indicators give up their space before tab names.
+    // The sharing indicator gives up its space before tab names.
     const auto sharing = bar_text(80, 0, 2, 2, 2);
     CHECK(has(sharing, " 1 zero") && has(sharing, " 2 frontend"));
     const std::string long_toast = "server recovered after a very long terminal config error";

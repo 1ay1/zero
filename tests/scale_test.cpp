@@ -196,6 +196,47 @@ int main(int argc, char** argv) {
     const int many = argc > 1 ? std::max(2, std::atoi(argv[1])) : 200;
     const int kHistory = argc > 2 ? std::atoi(argv[2]) : 10'500;  // past the 10000 a tab keeps
 
+    // State from a zero that let frames share shells: one shell in two frames,
+    // a frame showing another tab's shell, a frame's shell shown nowhere
+    // (hidden). Read back, every frame runs its own shell, and nothing is lost:
+    // the hidden one is a tab of its own.
+    {
+        proto::Saved old;
+        auto& w = old.windows.emplace_back();
+        w.name = "old";
+        const auto tab = [](std::int32_t pane_of, std::string layout) {
+            proto::SavedTab t;
+            t.pane_of = pane_of;
+            t.layout = std::move(layout);
+            t.cwd = "/";
+            t.size = {80, 24};
+            return t;
+        };
+        w.tabs.push_back(tab(-1, "|50(#0,|50(#0,#1))"));  // #0 twice, and #1 (tab 2's own)
+        w.tabs.push_back(tab(-1, ""));                     // tab 2
+        w.tabs.push_back(tab(0, ""));                      // a frame of tab 1's, shown nowhere
+        auto [back, cmd] = Server::from_saved(old, {}, now_ms);
+        (void)cmd;
+        std::size_t frames = 0, listed = 0;
+        bool shared = false;
+        for (const auto& [wid, win] : back.windows) listed += win.tabs.size();
+        for (const auto& [id, t] : back.tabs) {
+            if (t.layout.empty()) continue;
+            std::vector<zero::TabId> seen;
+            for (const auto& n : t.layout) {
+                if (!n.buffer) continue;
+                ++frames;
+                const auto* b = back.tabs.contains(n.buffer) ? &back.tabs.at(n.buffer) : nullptr;
+                shared = shared || !b || (b->id != t.id && b->split_of != t.id) || std::ranges::find(seen, n.buffer) != seen.end();
+                seen.push_back(n.buffer);
+            }
+        }
+        EXPECT(!shared, "an old saved state still shows a shell twice, or another tab's");
+        EXPECT(back.tabs.size() == 3, "an old saved state lost or made shells: %zu, not 3", back.tabs.size());
+        EXPECT(listed == 3, "the shell no frame showed isn't a tab of its own (%zu tabs listed)", listed);
+        (void)frames;
+    }
+
     std::printf("zero scale: each operation's cost, 1 tab vs %d tabs (histories full)\n", many);
     const auto t0 = clk::now();
     World one{2, kHistory};

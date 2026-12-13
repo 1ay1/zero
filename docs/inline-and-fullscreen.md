@@ -37,7 +37,7 @@ Frames side by side need the full terminal screen. So in inline mode:
 - when it's one frame again, it comes back inline
 - what was printed while it was split is then added to your terminal's scrollback, each line once
 
-A tab with one frame stays inline whatever shell that frame shows ([frames](frames.md)). Showing another shell adds it under a dim `── name ──` line, like switching tabs.
+A tab with one frame stays inline ([frames](frames.md)).
 
 In fullscreen mode every tab is fullscreen, split or not.
 

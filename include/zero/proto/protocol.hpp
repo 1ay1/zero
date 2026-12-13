@@ -80,7 +80,7 @@ struct NewTab    { std::string cwd; std::vector<std::string> command; };  // in 
 struct NewWindow { std::string name; std::string cwd; std::vector<std::string> command; };  // detached; empty name: auto
 struct Open      { std::string window; };               // show that window in this terminal instead
 struct Rename    { std::uint32_t tab = 0; std::string window; std::string to; };  // tab: that tab, else window (empty: mine)
-struct Close     { std::uint32_t tab = 0; std::string window; bool keep = false; };  // keep: shells that would end run on, hidden; tab: that tab, else the whole window (empty: mine)
+struct Close     { std::uint32_t tab = 0; std::string window; };  // tab: that tab, else the whole window (empty: mine); its shells end
 struct Cycle     { std::int8_t dir = 1; };              // tabs: +1 next, -1 previous, 0 last-used
 struct Detach  {};
 struct List    {};
@@ -91,20 +91,11 @@ inline constexpr std::uint32_t kWatchAll = 0xffffffffu;
 struct MoveTab { std::uint32_t tab = 0; std::uint32_t to = 0; };  // reorder: tab to position `to` in its window
 struct SetMode  { bool fullscreen = false; };          // the Mode setting changed (see shows_fullscreen)
 // Frames (fullscreen while a tab has more than one): in my tab, the focused frame.
-struct Split { bool down = false; std::vector<std::string> command; std::uint32_t buffer = 0; };  // new frame: focused shell by default, `command` starts one, or show `buffer`
+struct Split { bool down = false; std::vector<std::string> command; };  // new frame, a new shell in the focused frame's folder (`command`: that instead)
 struct FocusFrame { std::int8_t dir = 0; std::uint8_t number = 0; };  // 0 left, 1 right, 2 up, 3 down; number: 1-based layout position instead
-struct CloseFrame { bool keep = false; std::uint32_t tab = 0; std::uint8_t number = 0; };  // tab: that tab's frame `number` (1-based, layout order) instead of the focused one  // keep: its shell runs on, hidden. Else the frame goes; the buffer it shows with it, unless it's another tab's (then it's only no longer shown here)
+struct CloseFrame { std::uint32_t tab = 0; std::uint8_t number = 0; };  // tab: that tab's frame `number` (1-based, layout order) instead of the focused one; the frame's shell ends
 struct ZoomFrame  {};                                     // the focused frame fills the tab (again: back)
 struct ResizeFrame { std::int8_t dir = 0; };             // the focused frame's border that way moves that way (0 ← 1 → 2 ↑ 3 ↓)
-/// Buffers: the focused frame shows `buffer` instead (any buffer: this tab's,
-/// another tab's, any window's). `step` instead: the next (+1) or previous
-/// (-1) buffer, in the buffer list's order.
-struct ShowBuffer { std::uint32_t buffer = 0; std::int8_t step = 0; };
-/// Put the focused frame's shell away: it keeps running, and the frame gets
-/// a fresh shell in the same folder (⌃B b can show the old one again).
-struct PutAway { std::vector<std::string> command; };
-/// End a shell of my window (the menu's ✕ on a hidden shell).
-struct EndShell { std::uint32_t shell = 0; };
 struct FrameMouse { std::int32_t b = 0, x = 0, y = 0; bool release = false; std::uint32_t seq = 0; };  // SGR, 1-based, in my tab's area; seq: the press's (echoed in FrameSelect)
 /// Scroll a split tab's history from the frame under the pointer, even while history is already open.
 struct FrameWheel { std::int32_t x = 0, y = 0, delta = 0; };
@@ -122,8 +113,8 @@ struct Scroll  { std::int32_t offset = 0; std::uint16_t rows = 0; std::string fi
 
 using ClientMsg = std::variant<Hello, Input, Resize, SelectTab, NewTab, NewWindow, Open, Rename, Close, Cycle,
                                Detach, List, Redraw, Shutdown, Watch, MoveTab, SetMode, Scroll, Split, FocusFrame,
-                               CloseFrame, ZoomFrame, FrameMouse, ResizeFrame, WantDirect, Typed, Look, RestartReady, ShowBuffer, PutAway,
-                               ShowNumbers, EndShell, FrameWheel, Use>;
+                               CloseFrame, ZoomFrame, FrameMouse, ResizeFrame, WantDirect, Typed, Look, RestartReady,
+                               ShowNumbers, FrameWheel, Use>;
 
 // ── server → client ───────────────────────────────────────────────────────
 
@@ -162,7 +153,6 @@ struct TabInfo {
     bool nested = false;         // a zero runs in it (you ssh'd to a machine with zero): its keys go there
     std::uint8_t panes = 1;      // its frames
     bool zoomed = false;         // ...one of them filling the tab
-    std::uint32_t shows = 0;     // one frame, showing another tab's buffer (that tab's id; its label in `label`)
     bool alt_screen = false;     // a full-screen program is running
     bool running = false;        // a command is running (OSC 133)
     std::string command;         // the last (or running) command line, when the shell marks them
@@ -171,28 +161,11 @@ struct TabInfo {
     std::int64_t took_ms = 0;    // how long it ran -- so far, while running
     std::string program;         // the pty's foreground process ("vim", "cargo")
     ScreenShot screen;           // empty unless this terminal is watching
-    std::uint32_t focus_shell = 0;  // the focused frame's shell
-    std::uint8_t focus_views = 0;   // frames anywhere showing it
-    std::uint8_t ends = 0;          // shells closing this tab would end (shown only here)
-    bool ends_busy = false;         // ...and one of them is busy
-    std::uint8_t lives_on = 0;      // shells of this tab shown in another tab too
-    std::vector<std::uint32_t> frames;  // several frames: the shell each shows, in layout order (the menu lists them)
+    bool any_busy = false;          // something runs in one of its frames (closing it asks)
+    std::vector<std::uint32_t> frames;  // several frames: each one's shell id, in layout order (the menu lists them)
+    std::vector<std::string> frame_labels;  // ...and what each is called, as the bar names a tab
+    std::vector<std::uint8_t> frame_running;  // ...and whether something runs in it (1: closing it asks)
     std::uint8_t focus_frame = 0;   // ...which one has the keys (its place, 0-based)
-};
-
-/// A buffer: a shell or a program, with its screen. Every one, shown or not
-/// -- what ⌃B b picks from.
-struct BufferInfo {
-    std::uint32_t id = 0;
-    std::uint32_t home = 0;      // the tab it lives in (its own id: it IS that tab's buffer)
-    std::uint32_t window = 0;    // ...in this window
-    std::string label;           // what it is ("cargo", "~/src/zero", its name)
-    std::string cwd, program, title;
-    std::uint8_t shown = 0;      // frames showing it, everywhere (0: put away, still running)
-    std::int64_t active_ms = 0;  // last output
-    bool running = false;        // a command is running (OSC 133)
-    ScreenShot screen;           // with the window list's previews (Watch)
-    std::int64_t created_ms = 0; // when this shell was started
 };
 
 struct WindowInfo {
@@ -203,7 +176,6 @@ struct WindowInfo {
     std::int64_t active_ms = 0;  // last output in any of its tabs
     std::uint32_t active = 0;    // the tab it shows
     std::vector<TabInfo> tabs;   // in order
-    std::vector<BufferInfo> buffers;  // the buffers its tabs own besides their own (frames, and put away)
 };
 
 struct Attached {

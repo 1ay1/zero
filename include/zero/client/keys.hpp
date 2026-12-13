@@ -53,7 +53,7 @@ struct bind {
 };
 
 enum class Action : std::uint8_t {
-    switcher  [[= bind("s", "windows: the map -- every window, tab, frame and hidden shell, previewed")]],
+    switcher  [[= bind("s", "windows: the map -- every window, tab and frame, previewed")]],
     find      [[= bind("/ f", "find: any window, tab, action or setting")]],
     detach    [[= bind("d", "detach: the window keeps running")]],
     create    [[= bind("c t", "new tab (here, or home: ✦)")]],
@@ -61,15 +61,11 @@ enum class Action : std::uint8_t {
     previous  [[= bind("p (", "previous tab")]],
     last      [[= bind("l", "last tab you were in")]],
     rename    [[= bind(",", "rename this tab")]],
-    kill      [[= bind("x", "close this frame: its shell ends unless shown elsewhere; a busy one asks (end it, or keep it running)")]],
-    split_right [[= bind("| %", "split right: a new frame beside this one")]],
-    split_down  [[= bind("- \"", "split below: a new frame under this one")]],
+    kill      [[= bind("x", "close this frame (its shell ends; asks if busy). The last frame closes the tab")]],
+    split_right [[= bind("| %", "split right: a new frame beside this one, a new shell in the same folder")]],
+    split_down  [[= bind("- \"", "split below: a new frame under this one, a new shell in the same folder")]],
     zoom_frame  [[= bind("z", "zoom: this frame fills the tab (again: back)")]],
     pick_frame  [[= bind("w", "go to frame: each shows a key label (1–9, then a–z); press it")]],
-    buffers   [[= bind("b", "shells: pick one of this window's shells for this frame (↵ here, ⌃V beside, ⌃S below)")]],
-    next_buffer [[= bind("]", "next shell: this frame shows the window's next one")]],
-    prev_buffer [[= bind("[", "previous shell: this frame shows the one before")]],
-    put_away  [[= bind("q", "new shell here: this shell keeps running; ⌃B b can show it again")]],
     history   [[= bind("h", "search this tab's history: every match lit, n/N")]],
     settings  [[= bind("o", "settings: colours, prefix, bar, mouse, …")]],
     redraw    [[= bind("r", "redraw the screen")]],

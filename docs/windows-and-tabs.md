@@ -7,14 +7,11 @@ order: 30
 
 # Windows and tabs
 
-Tabs organize views; shells run work.
+- A **zero window** is a named workspace, not a window of your terminal app. It holds tabs.
+- A **tab** holds one or more **frames**. A new tab starts with one frame.
+- Every **frame** runs its own **shell**: usually your command-line shell, but it can be another program.
 
-- A **zero window** is a named workspace, not a window of your terminal app. It owns tabs and running shells.
-- A **tab** contains one or more **frames**. A new tab starts with a new shell.
-- A **frame** is a view that shows one of the window's shells.
-- A **shell** is what runs: usually your command-line shell, but it can be another program.
-
-For splitting frames and switching shells, see [Frames](frames.md).
+For splitting frames, see [Frames](frames.md).
 
 ## Open, return to, or name a window
 
@@ -64,23 +61,22 @@ A tab shown in the bar always keeps a name. Your current tab gets room first; us
 
 ## The windows menu
 
-![⌃B s: the window's tabs, a split tab's frames under it, a hidden shell at the end, each previewed live as you move](../site/demos/panel.gif)
+![⌃B s: the window's tabs, a split tab's frames under it, each previewed live as you move](../site/demos/panel.gif)
 
-<kbd>⌃B</kbd> <kbd>s</kbd>, or click the ⚡ window name. It's the map of everything: whatever you select plays live beside the list. (To put a shell in the frame you're in, <kbd>⌃B</kbd> <kbd>b</kbd> is quicker: see [frames](frames.md#show-another-shell).)
+<kbd>⌃B</kbd> <kbd>s</kbd>, or click the ⚡ window name. It's the map of everything: whatever you select plays live beside the list.
 
 ```
-▣ app  3 tabs · 1 hidden · this window
+▣ app  3 tabs · this window
   │ 1 tests       ~/src/app        now
   │   ├ ◫ 1 vim                            a split tab's frames, under it
   │   └ ◫ 2 tests  · has the keys
   │ 2 serve       ~/src/app        now
   ╰ 3 vim         ~/src/app        now
-  ○ sleep         hidden  → ↵ shows it here    a hidden shell
 ```
 
-<kbd>↵</kbd> does what the row is: goes to the tab, to the frame (it gets the keys), or shows the hidden shell in your frame. The footer says which.
+<kbd>↵</kbd> goes to the tab, or to the frame (it gets the keys).
 
-On any row of this window with a shell (a tab, a frame, a hidden shell), <kbd>⌃V</kbd> shows that shell in a new frame beside yours, <kbd>⌃S</kbd> below. A frame row's ✕ (or <kbd>x</kbd>) closes that frame; a hidden shell's ✕ ends it. If something running would end, it asks first: **End it**, **Keep running** (the frame goes, the shell runs on, hidden), or **Cancel**.
+A frame row's ✕ (or <kbd>x</kbd>) closes that frame and its shell. If something is running there, it asks first: **Close** or **Cancel**.
 
 Each tab row says what the tab last ran and how it went, and its folder:
 
@@ -92,7 +88,7 @@ Each tab row says what the tab last ran and how it went, and its folder:
 In the menu:
 
 - Select a **window** and all its tabs show as live cards. Click one to go there.
-- Its header counts its tabs and its hidden shells (`3 tabs · 1 hidden`).
+- Its header counts its tabs (`3 tabs`).
 - Inline, fullscreen or split, the menu is the same panel: the selected row's live screen above the list. <kbd>↵</kbd> goes there, <kbd>esc</kbd> comes back.
 - Rename, close, new window and detach are in the menu too.
 
@@ -109,7 +105,7 @@ In the menu:
 
 ## Close
 
-- A tab: <kbd>⌃B</kbd> <kbd>x</kbd>, its ✕ on the bar, or a middle click on it. zero asks only when a running shell would end (the `tabs.confirm_close` setting: `busy` by default). The bar asks right where you are: <kbd>↵</kbd> closes, <kbd>k</kbd> **Keep running** closes the tab but keeps its shell running, hidden (<kbd>⌃B</kbd> <kbd>b</kbd> shows it again), <kbd>esc</kbd> keeps the tab; anything else keeps it and goes to the tab as typed. Closed from the menu, the menu asks the same. A shell another tab also shows never ends with this one: the bar says where it lives on. See [frames](frames.md#close).
+- A tab: <kbd>⌃B</kbd> <kbd>x</kbd> in its last frame, its ✕ on the bar, or a middle click on it. Closing a tab ends its shells. zero asks only when something is running (the `tabs.confirm_close` setting: `busy` by default). The bar asks right where you are: `✕ Close make?  it's running   Close   Cancel`. <kbd>↵</kbd> or <kbd>y</kbd> closes, <kbd>esc</kbd> or <kbd>n</kbd> keeps the tab. Closed from the menu, the menu asks the same. See [frames](frames.md#close).
 - A window and all its tabs: `zero close work`, or from the menu.
 
 ## One window, several terminals

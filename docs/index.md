@@ -34,7 +34,7 @@ irm https://raw.githubusercontent.com/1ay1/zero/main/install.ps1 | iex
 
 - [Windows and tabs](windows-and-tabs.md): the bar, the menu, find
 - [Inline and fullscreen](inline-and-fullscreen.md): the two modes
-- [Frames](frames.md): a window's shells, and the frames that show them
+- [Frames](frames.md): split a tab; every frame runs its own shell
 - [Scrollback](scrollback.md): native scrolling and zero's view
 - [Mouse](mouse.md): clicks, selection, links
 - [ssh](ssh.md): zero on other machines

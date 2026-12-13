@@ -240,30 +240,17 @@ Tab* focused(Model& m, Tab& root) {
 template <class M, class T>
 proto::Size tab_size(M& m, T& t) { return is_split(t) ? t.area : shown_of(m, t)->size; }
 
-// ── frames and buffers ──
+// ── frames and their shells ──
 //
-// Every buffer has a home tab (`split_of`, else it is one); a frame may show
-// a buffer of another tab, any window's -- its `hosts` say which tabs, so
-// its output reaches every frame that shows it, and only those.
+// Every shell has a home tab (`split_of`, else it is one) and is shown in
+// exactly one of its frames.
 
-/// The tabs that must hear when buffer `b` prints: its home (it shows its
-/// own buffer, or has it in a frame) and every tab showing it in a frame.
+/// The tab that must hear when shell `b` prints: its home.
 template <class F>
 void each_host(Model& m, Tab& b, F&& f) {
     Tab* home = b.split_of ? find_tab(m, b.split_of) : &b;
     if (home) f(*home);
-    for (const TabId h : b.hosts)
-        if (h != (home ? home->id : TabId{}))
-            if (Tab* t = find_tab(m, h)) f(*t);
 }
-
-/// Tab `host`'s frames now (also) show buffer `b` / no longer do: the
-/// reverse index, kept so a buffer's output reaches its frames in O(frames).
-void add_host(Tab& b, const Tab& host) {
-    if (host.id == b.id || host.id == b.split_of) return;
-    if (std::ranges::find(b.hosts, host.id) == b.hosts.end()) b.hosts.push_back(host.id);
-}
-void drop_host(Tab& b, const Tab& host) { std::erase(b.hosts, host.id); }
 
 /// Is `t` (a tab) showing buffer `b` in one of its frames?
 bool shows_buffer(const Tab& t, TabId b) {
@@ -305,24 +292,6 @@ int leaf_index(const std::vector<FrameNode>& L, std::uint32_t frame) {
 void ensure_frame_ids(Tab& t) {
     for (auto& n : t.layout)
         if (n.buffer && !n.frame) n.frame = t.next_frame++;
-}
-
-/// The leaf showing buffer `b` that sizes it: the focused frame when it
-/// shows `b`, else the first in layout order (0: none).
-std::uint32_t sizing_frame(const Tab& root, TabId b) {
-    if (const int li = leaf_index(root.layout, root.focus_frame); li >= 0 && root.layout[static_cast<std::size_t>(li)].buffer == b)
-        return root.focus_frame;
-    std::vector<std::uint32_t> ids;
-    leaf_ids(root.layout, 0, ids);
-    for (const std::uint32_t f : ids)
-        if (root.layout[static_cast<std::size_t>(leaf_index(root.layout, f))].buffer == b) return f;
-    return 0;
-}
-
-/// How many of tab `t`'s frames show buffer `b`.
-int frames_showing(const Tab& t, TabId b) {
-    if (t.layout.empty()) return t.id == b ? 1 : 0;
-    return static_cast<int>(std::ranges::count_if(t.layout, [&](const FrameNode& n) { return n.buffer && n.buffer == b; }));
 }
 
 /// The tree again, without the nodes nothing points at.
@@ -425,55 +394,9 @@ int crop_top(const Tab& b, int h) {
     return std::max(0, std::min(rows - h, static_cast<int>(b.term->screen.cursor().row.v)));
 }
 
-/// The part of frame `r` its shell covers: all of it, or -- another frame
-/// sizing the shell smaller -- its top-left, as wide and tall as the shell.
-std::pair<int, int> covered(const Tab& b, const FrameRect& r) {
-    return {std::min(r.w, static_cast<int>(b.term->screen.size().cols)), std::min(r.h, static_cast<int>(b.term->screen.size().rows))};
-}
-
-/// Past the shell, in a frame bigger than it: a sparse dotted margin (dim),
-/// so the frame reads "the shell ends here", not "the program printed
-/// nothing". Painted with the whole tab; row updates stay inside the shell.
-std::string margin(const Tab& b, const FrameRect& r, const Client& c) {
-    const auto [w, h] = covered(b, r);
-    if (w >= r.w && h >= r.h) return {};
-    std::string out = c.look.dim ? "\x1b[0;38;2;" + std::to_string(c.look.dim >> 16) + ";" + std::to_string((c.look.dim >> 8) & 255) + ";" +
-                                       std::to_string(c.look.dim & 255) + "m"
-                                 : std::string("\x1b[0;90m");
-    for (int y = 0; y < r.h; ++y) {
-        const int from = y < h ? w : 0;
-        if (from >= r.w) continue;
-        out += "\x1b[" + std::to_string(r.y + y + 1) + ";" + std::to_string(r.x + from + 1) + "H";
-        for (int x = from; x < r.w; ++x) out += ((x + y) % 2 == 0 && y % 2 == 0) ? "·" : " ";
-    }
-    int label_x = w < r.w ? w : 0, label_y = 0, label_w = r.w - label_x;
-    if (label_w < 7 && h < r.h) label_x = 0, label_y = h, label_w = r.w;
-    if (label_w >= 7) {
-        out += "\x1b[" + std::to_string(r.y + label_y + 1) + ";" + std::to_string(r.x + label_x + 1) + "H";
-        out += " empty ";
-    }
-    return out + "\x1b[0m";
-}
-
-/// Tab `t`'s frames changed: which buffers it shows that live in other tabs
-/// (its guests) -- each buffer's `hosts` follow, so its output reaches this
-/// tab. O(frames).
-void sync_hosts(Model& m, Tab& t) {
-    std::vector<TabId> now;
-    for (const auto& n : t.layout)
-        if (n.buffer && n.buffer != t.id)
-            if (const Tab* b = find_tab(m, n.buffer); b && b->split_of != t.id) now.push_back(n.buffer);
-    for (const TabId g : t.guests)
-        if (std::ranges::find(now, g) == now.end())
-            if (Tab* b = find_tab(m, g)) drop_host(*b, t);
-    for (const TabId g : now)
-        if (Tab* b = find_tab(m, g)) add_host(*b, t);
-    t.guests = std::move(now);
-}
-
 /// Its frames as they should be: one frame showing its own buffer is no
 /// layout at all; the focus is on a frame it has.
-void normalize(Model& m, Tab& t) {
+void normalize(Model&, Tab& t) {
     if (t.layout.size() == 1 && t.layout.front().buffer == t.id) t.layout.clear();
     if (t.layout.size() <= 1) t.zoom = false;
     ensure_frame_ids(t);
@@ -483,7 +406,6 @@ void normalize(Model& m, Tab& t) {
         t.focus_frame = f.empty() ? 0 : f.front();
     }
     if (t.layout.empty()) t.focus_frame = 0;
-    sync_hosts(m, t);
 }
 
 /// Buffer `b` takes `size`: its program is told, and every frame showing it
@@ -511,7 +433,6 @@ void buffer_resized(Model& m, Tab& b, proto::Size size, Fx& fx) {
 void apply_layout(Model& m, Tab& root, Fx& fx) {
     if (root.area.cols < 2 || root.area.rows < 2) return;  // no terminal has shown it yet: sizes come then
     for (const auto& r : lay(root).frames) {
-        if (!root.zoom && r.frame != sizing_frame(root, r.buffer)) continue;
         Tab* p = find_tab(m, r.buffer);
         const proto::Size size{static_cast<std::uint16_t>(r.w), static_cast<std::uint16_t>(r.h)};
         if (!p || p->size == size) continue;
@@ -764,11 +685,8 @@ std::string composed(Model& m, Tab& root, Client& c) {
     c.titles_painted = titles(m, root, l, c);
     out += c.titles_painted;
     for (const auto& r : l.frames)
-        if (Tab* p = find_tab(m, r.buffer)) {
-            const auto [w, h] = covered(*p, r);
-            out += term::paint_region(*p->term, r.x, r.y, w, h, &c.frame_rows[r.frame], crop_top(*p, r.h));
-            out += margin(*p, r, c);
-        }
+        if (Tab* p = find_tab(m, r.buffer))
+            out += term::paint_region(*p->term, r.x, r.y, r.w, r.h, &c.frame_rows[r.frame], crop_top(*p, r.h));
     Tab* f = focused(m, root);
     if (const FrameRect* fr = rect_of(l, root.focus_frame)) out += term::frame_focus(*f->term, fr->x, fr->y - crop_top(*f, fr->h), title_prefix(m, root));
     out += "\x1b[?2026l";
@@ -781,11 +699,10 @@ std::string frame_update(Model& m, Tab& root, Tab& pane, Client& c) {
     const Laid l = lay(root);
     std::string body;
     bool any = false;
-    for (const auto& r : l.frames)  // (every frame showing it: one shell may be in several)
+    for (const auto& r : l.frames)
         if (r.buffer == pane.id) {
             any = true;
-            const auto [w, h] = covered(pane, r);
-            body += term::paint_region(*pane.term, r.x, r.y, w, h, &c.frame_rows[r.frame], crop_top(pane, r.h));
+            body += term::paint_region(*pane.term, r.x, r.y, r.w, r.h, &c.frame_rows[r.frame], crop_top(pane, r.h));
         }
     if (!any) return {};  // hidden (another pane is zoomed)
     // a title changes with what runs in it (a command starts, ends): only then
@@ -1345,7 +1262,6 @@ const proto::ScreenShot& preview_of(const Model& m, const Tab& t, const Tab& lea
 
 /// What the bar and the menu show of one tab: the buffer it shows speaks
 /// for it (several frames: the focused one's). `preview`: with its live screen.
-int views_of(const Model& m, const Tab& b);
 /// Busy, as the bar's close question means it: a command running (OSC 133),
 /// a full-screen program, or a foreground program that isn't a shell.
 bool busy(const Tab& b) {
@@ -1368,10 +1284,6 @@ proto::TabInfo tab_info(const Model& m, const Tab& t, bool preview) {
     i.size = tab_size(m, t);
     i.panes = static_cast<std::uint8_t>(std::min<std::size_t>(frames_of(t).size(), 255));
     // one frame, showing another tab's buffer: say whose (the bar marks it ↪)
-    if (const Tab* s = shown_of(m, t); s != &t) {
-        const Tab* home = s->split_of ? (m.tabs.contains(s->split_of) ? &m.tabs.at(s->split_of) : s) : s;
-        if (home != &t) i.shows = home->id.v;
-    }
     i.zoomed = t.zoom;
     i.created_ms = t.created_ms;
     i.active_ms = t.active_ms;
@@ -1398,55 +1310,23 @@ proto::TabInfo tab_info(const Model& m, const Tab& t, bool preview) {
     }
     i.program = lead->program;
     if (preview) i.screen = preview_of(m, t, *lead);
-    // what closing it would do: which of its shells end, which live on
-    i.focus_shell = lead->id.v;
-    i.focus_views = static_cast<std::uint8_t>(std::min(views_of(m, *lead), 255));
-    {
-        const std::vector<TabId> framed = t.layout.empty() ? std::vector<TabId>{t.id} : frames_of(t);
-        std::vector<TabId> seen;
-        for (const TabId s : framed) {
-            if (std::ranges::find(seen, s) != seen.end()) continue;
-            seen.push_back(s);
-            const auto bit = m.tabs.find(s);
-            if (bit == m.tabs.end()) continue;
-            const Tab* b = &bit->second;
-            const bool mine = b->id == t.id || b->split_of == t.id;
-            const bool elsewhere = !mine || std::ranges::any_of(b->hosts, [&](TabId h) { return h != t.id; });
-            if (elsewhere) {
-                if (i.lives_on < 255) ++i.lives_on;
-            } else {
-                if (i.ends < 255) ++i.ends;
-                if (busy(*b)) i.ends_busy = true;
-            }
-        }
-    }
+    // closing it ends all its shells: it asks when one is busy
+    for (const TabId s : t.layout.empty() ? std::vector<TabId>{t.id} : frames_of(t))
+        if (const auto bit = m.tabs.find(s); bit != m.tabs.end() && busy(bit->second)) i.any_busy = true;
     if (is_split(t)) {  // its frames, for the menu: the shell each shows, and which has the keys
         std::vector<std::uint32_t> ids;
         leaf_ids(t.layout, 0, ids);
         for (std::size_t k = 0; k < ids.size(); ++k) {
-            if (const int li = leaf_index(t.layout, ids[k]); li >= 0) i.frames.push_back(t.layout[static_cast<std::size_t>(li)].buffer.v);
+            if (const int li = leaf_index(t.layout, ids[k]); li >= 0) {
+                const TabId b = t.layout[static_cast<std::size_t>(li)].buffer;
+                i.frames.push_back(b.v);
+                const auto bit = m.tabs.find(b);
+                i.frame_labels.push_back(bit == m.tabs.end() ? std::string("shell") : label_of(bit->second));
+                i.frame_running.push_back(bit != m.tabs.end() && busy(bit->second) ? 1 : 0);  // (a command, a program: closing it asks)
+            }
             if (ids[k] == t.focus_frame) i.focus_frame = static_cast<std::uint8_t>(std::min<std::size_t>(k, 255));
         }
     }
-    return i;
-}
-
-/// One buffer, for the picker: what it is, where it lives, how often it's shown.
-proto::BufferInfo buffer_info(const Model& m, const Tab& b, bool preview) {
-    proto::BufferInfo i;
-    i.id = b.id.v;
-    i.home = (b.split_of ? b.split_of : b.id).v;
-    i.window = b.window.v;
-    i.label = label_of(b);
-    i.cwd = tab_cwd(b);
-    i.program = b.program;
-    i.title = b.term->title;
-    i.shown = static_cast<std::uint8_t>(std::min<std::size_t>(b.hosts.size(), 255));
-    if (const auto h = m.tabs.find(b.split_of ? b.split_of : b.id); h != m.tabs.end() && shows_buffer(h->second, b.id)) ++i.shown;
-    i.active_ms = b.active_ms;
-    i.created_ms = b.created_ms;
-    i.running = b.term->commands.in_progress() != nullptr;
-    if (preview) i.screen = term::screen_shot(*b.term, 200, 400);
     return i;
 }
 
@@ -1469,15 +1349,7 @@ proto::Windows listing(const Model& m, bool previews, WindowId watch = {}) {
             proto::TabInfo i = tab_info(m, t, previews && (wid == watch || watch.v == proto::kWatchAll));
             wi.active_ms = std::max(wi.active_ms, t.active_ms);
             from_folder.push_back(t.name.empty() && is_shell(i.program));
-            const bool speaks = !is_split(t) && shown_of(m, t) == &t;  // (the tab's entry is its own shell's: else that one is listed as a shell of its own)
             wi.tabs.push_back(std::move(i));
-            // the buffers it owns besides its own: in its frames, or put away
-            // -- and its own, when its entry speaks for another (frames, or
-            // one frame showing another tab's)
-            if (!speaks) wi.buffers.push_back(buffer_info(m, t, previews && (wid == watch || watch.v == proto::kWatchAll)));
-            for (const TabId o : t.owned)
-                if (const auto bit = m.tabs.find(o); bit != m.tabs.end())
-                    wi.buffers.push_back(buffer_info(m, bit->second, previews && (wid == watch || watch.v == proto::kWatchAll)));
         }
         disambiguate(wi.tabs, from_folder);
         from_folder.clear();
@@ -1495,20 +1367,9 @@ proto::TabsChanged changed_tabs(const Model& m, const Client& c) {
     const WindowId watch = watched_window(c);
     for (const TabId id : m.changed) {
         const auto it = m.tabs.find(id);
-        if (it == m.tabs.end()) continue;
+        if (it == m.tabs.end() || it->second.split_of) continue;
         const bool preview = c.watching && (it->second.window == watch || watch.v == proto::kWatchAll);
-        proto::TabInfo info = tab_info(m, it->second, preview);
-        if (preview && it->second.split_of) {  // its tab's preview is composite; the shell list needs this shell alone
-            proto::BufferInfo shell = buffer_info(m, it->second, true);
-            info.label = std::move(shell.label);
-            info.title = std::move(shell.title);
-            info.cwd = std::move(shell.cwd);
-            info.program = std::move(shell.program);
-            info.active_ms = shell.active_ms;
-            info.running = shell.running;
-            info.screen = std::move(shell.screen);
-        }
-        out.tabs.push_back(std::move(info));
+        out.tabs.push_back(tab_info(m, it->second, preview));
     }
     return out;
 }
@@ -1589,7 +1450,7 @@ void drop_frame(Model& m, Tab& t, std::uint32_t frame, Fx& fx) {
     m.dirty = m.layout_dirty = true;
 }
 
-/// Every frame of tab `t` showing buffer `b` goes (a tab may show it twice).
+/// The frame of tab `t` showing shell `b` goes.
 void drop_frames_of(Model& m, Tab& t, TabId b, Fx& fx) {
     for (;;) {
         std::uint32_t f = 0;
@@ -1600,27 +1461,8 @@ void drop_frames_of(Model& m, Tab& t, TabId b, Fx& fx) {
     }
 }
 
-/// Buffer `b` is ending (its program exited, or it was closed): every frame
-/// showing it, in every tab, goes first.
-void unshow_everywhere(Model& m, Tab& b, Fx& fx) {
-    const std::vector<TabId> hosts = b.hosts;  // (drop_frame changes them)
-    for (const TabId h : hosts)
-        if (Tab* t = find_tab(m, h)) drop_frames_of(m, *t, b.id, fx);
-}
-
 void end_tab(Model& m, TabId tid, std::string_view why, Fx& fx);
 void left_window(Model& m, WindowId wid, TabId tid, const std::string& ref, std::string_view why, Fx& fx);
-
-/// How many frames show shell `b` (its home's, and every other tab's;
-/// several in one tab count each).
-int views_of(const Model& m, const Tab& b) {
-    int n = 0;
-    for (const TabId h : b.hosts)
-        if (const auto it = m.tabs.find(h); it != m.tabs.end()) n += frames_showing(it->second, b.id);
-    if (const auto h = m.tabs.find(b.split_of ? b.split_of : b.id); h != m.tabs.end() && std::ranges::find(b.hosts, h->first) == b.hosts.end())
-        n += frames_showing(h->second, b.id);
-    return n;
-}
 
 FrameTitle frame_title(const Model& m, const Tab& root, const FrameRect& r) {
     FrameTitle t;
@@ -1652,140 +1494,32 @@ FrameTitle frame_title(const Model& m, const Tab& root, const FrameRect& r) {
     if (root.zoom && order.size() > 1)
         add("zoomed, " + std::to_string(number_of(r.frame)) + " of " + std::to_string(order.size()) + " · ⌃B z: all",
             std::to_string(number_of(r.frame)) + " of " + std::to_string(order.size()));
-    // the same shell in another frame of this tab, or in another tab
-    const int here = frames_showing(root, s.id), all = views_of(m, s);
-    int twin = 0;  // another frame of this tab showing it
-    for (const auto f : order)
-        if (f != r.frame)
-            if (const int li = leaf_index(root.layout, f); li >= 0 && root.layout[static_cast<std::size_t>(li)].buffer == s.id) twin = twin ? twin : number_of(f);
-    if (here > 1 && twin) add("same shell as frame " + std::to_string(twin), "= " + std::to_string(twin));
-    else if (all > here) {
-        const Tab& home = s.split_of ? (m.tabs.contains(s.split_of) ? m.tabs.at(s.split_of) : s) : s;
-        if (home.id != root.id) add("from tab " + tab_ref(m, home), "from " + tab_ref(m, home).substr(0, tab_ref(m, home).find(' ')));
-        else add("also in " + std::to_string(all - here) + (all - here == 1 ? " other tab" : " other tabs"), "+tab");
-    }
-    // another frame sizes it and this one is smaller: this one shows it cut
-    // to fit. (Bigger isn't cut -- it shows all of it, with room to spare.
-    // Nor is a column or two -- side by side, the divider takes one: two
-    // frames of the same shell are never quite the same width, and a word
-    // of warning on every plain split would be noise.)
-    if (const auto sz = proto::Size{static_cast<std::uint16_t>(r.w), static_cast<std::uint16_t>(r.h)};
-        (s.size.cols > sz.cols + 2 || s.size.rows > sz.rows + 1) && !root.zoom) {
-        const std::string dims = std::to_string(s.size.cols) + "×" + std::to_string(s.size.rows);
-        const std::uint32_t sizer = sizing_frame(root, s.id);
-        add(sizer && sizer != r.frame ? "cropped, frame " + std::to_string(number_of(sizer)) + " sizes it" : "cropped to fit (" + dims + ")",
-            "cropped");
-    }
     return t;
 }
 
-/// Shell `s` (not a tab's first) is kept by tab `home` from now on -- where
-/// it lives is bookkeeping: to you it's one of the window's shells.
-void adopt(Model& m, Tab& s, Tab& home) {
-    Tab* old = s.split_of ? find_tab(m, s.split_of) : nullptr;
-    if (old) std::erase(old->owned, s.id);
-    s.split_of = home.id;
-    s.window = home.window;
-    if (std::ranges::find(home.owned, s.id) == home.owned.end()) home.owned.push_back(s.id);
-    drop_host(s, home);  // (home shows it as its own now, not as a guest)
-    sync_hosts(m, home);
-    if (old && old != &home) sync_hosts(m, *old);  // (a frame of the old one showing it: a guest there now)
-}
-
-/// Close tab `r`: its frames go. A shell they showed ends -- unless a frame
-/// in another tab shows it too; a hidden shell (⌃B q) keeps running. The
-/// window keeps what survives; with no tab left to keep it in, it ends too.
-void close_tab(Model& m, Tab& r, std::string_view why, Fx& fx, bool keep = false) {
+/// Close tab `r`: its frames go, and every shell in them ends.
+void close_tab(Model& m, Tab& r, std::string_view why, Fx& fx) {
     const TabId rid = r.id;
-    const WindowId wid = r.window;
-    const std::vector<TabId> framed = r.layout.empty() ? std::vector<TabId>{rid} : frames_of(r);
-    for (const TabId g : r.guests)
-        if (Tab* gb = find_tab(m, g)) drop_host(*gb, r);
-    r.guests.clear();
+    for (const TabId p : std::vector<TabId>(r.owned)) {
+        fx.cmds.emplace_back(Hangup{p});
+        m.tabs.erase(p);
+        for (auto& [_, c] : m.clients) c.shown.erase(p.v);
+    }
+    r.owned.clear();
     r.layout.clear();
     r.focus_frame = 0;
     r.zoom = false;
-    // where a survivor goes: a tab showing it, else another tab of the window
-    const auto home_for = [&](const Tab& s) -> Tab* {
-        for (const TabId h : s.hosts)
-            if (h != rid)
-                if (Tab* t = find_tab(m, h)) return t;
-        if (Window* w = find_window(m, wid))
-            for (const TabId t : w->tabs)
-                if (t != rid)
-                    if (Tab* tp = find_tab(m, t)) return tp;
-        return nullptr;
-    };
-    const auto survives = [&](const Tab& s) {
-        const bool in_frames = std::ranges::find(framed, s.id) != framed.end();
-        const bool elsewhere = std::ranges::any_of(s.hosts, [&](TabId h) { return h != rid; });
-        return (keep || elsewhere || !in_frames) && home_for(s) != nullptr;
-    };
-    const std::vector<TabId> owned = r.owned;
-    std::vector<TabId> homes;  // tabs that took a survivor: their frames size it now
-    for (const TabId p : owned) {
-        Tab* s = find_tab(m, p);
-        if (!s) continue;
-        if (survives(*s)) {
-            Tab* h = home_for(*s);
-            adopt(m, *s, *h);
-            homes.push_back(h->id);
-        } else {
-            fx.cmds.emplace_back(Hangup{p});
-            end_tab(m, p, why, fx);
-        }
-    }
-    // a shell shown in another tab's frames was sized by this tab's: those
-    // frames size it now (its program hears the new size)
-    const auto resize_homes = [&] {
-        for (const TabId h : homes)
-            if (Tab* t = find_tab(m, h); t && is_split(*t)) {
-                apply_layout(m, *t, fx);
-                repaint(m, *t, fx);
-            }
-    };
-    Tab* rp = find_tab(m, rid);
-    if (!rp) return;
-    rp->owned.clear();
-    if (!survives(*rp)) {
-        fx.cmds.emplace_back(Hangup{rid});
-        end_tab(m, rid, why, fx);
-        resize_homes();
-        return;
-    }
-    // its first shell lives on: it stops being a tab, and is kept by another
-    Tab& home = *home_for(*rp);
-    homes.push_back(home.id);
-    const std::string ref = tab_ref(m, *rp);
-    rp->name.clear();
-    for (auto& [_, c] : m.clients)
-        if (c.tab == rid) c.frame_rows.clear();
-    adopt(m, *rp, home);
-    left_window(m, wid, rid, ref, why, fx);
-    resize_homes();
-    m.dirty = m.layout_dirty = true;
+    fx.cmds.emplace_back(Hangup{rid});
+    end_tab(m, rid, why, fx);
 }
 
 void end_tab(Model& m, TabId tid, std::string_view why, Fx& fx) {
     auto it = m.tabs.find(tid);
     if (it == m.tabs.end()) return;
-    unshow_everywhere(m, it->second, fx);  // (frames elsewhere showing it go first)
-    it = m.tabs.find(tid);
-    if (it == m.tabs.end()) return;
-    // what it showed of other tabs' buffers: those tabs don't need to tell it
-    // any more -- but a shell it still shows that isn't another tab's first
-    // can carry the tab on (it becomes this tab's: below)
-    if (!it->second.split_of)
-        for (const TabId g : std::vector<TabId>(it->second.guests))
-            if (Tab* gb = find_tab(m, g); gb && gb->split_of && gb->split_of != tid) adopt(m, *gb, it->second);
-    it = m.tabs.find(tid);
-    for (const TabId g : it->second.guests)
-        if (Tab* gb = find_tab(m, g)) drop_host(*gb, it->second);
-    it->second.guests.clear();
-    if (it->second.split_of) {  // a buffer of a tab ended: out of its frames, out of its home
+    if (it->second.split_of) {  // a frame's shell ended: its frame goes, out of its home
         Tab* root = find_tab(m, it->second.split_of);
         if (root) std::erase(root->owned, tid);
-        if (root && frames_showing(*root, tid) > 0 && !root->layout.empty()) {
+        if (root && !root->layout.empty()) {
             drop_frames_of(m, *root, tid, fx);
             it = m.tabs.find(tid);
         }
@@ -1795,8 +1529,8 @@ void end_tab(Model& m, TabId tid, std::string_view why, Fx& fx) {
         return;
     }
     if (!it->second.owned.empty()) {
-        // the tab's own buffer ended, but it owns others: the tab lives on,
-        // one of them its own now (the first shown, else the first)
+        // the tab's own shell ended, but it has other frames: the tab lives
+        // on, the first of them its own now
         Tab& t = it->second;
         TabId heir{};
         for (const TabId p : frames_of(t))
@@ -1806,14 +1540,13 @@ void end_tab(Model& m, TabId tid, std::string_view why, Fx& fx) {
             h->layout = t.layout;
             h->next_frame = t.next_frame;
             std::uint32_t focus = t.focus_frame;
-            for (;;) {  // (every frame that showed the ended shell)
+            for (;;) {
                 std::uint32_t f = 0;
                 for (const auto& n : h->layout)
                     if (n.buffer == tid) f = n.frame;
                 if (!f) break;
                 remove_leaf(h->layout, f);
             }
-            if (h->layout.empty() && !t.layout.empty() && frames_showing(t, heir) == 0) h->layout = {FrameNode{heir}};
             ensure_frame_ids(*h);
             if (leaf_index(h->layout, focus) < 0) {
                 focus = 0;
@@ -1829,7 +1562,6 @@ void end_tab(Model& m, TabId tid, std::string_view why, Fx& fx) {
             std::erase(h->owned, heir);
             for (const TabId p : h->owned)
                 if (Tab* o = find_tab(m, p)) o->split_of = heir;
-            // tabs showing the heir in a frame: it's a tab's own buffer now, nothing else changes
             if (Window* w = find_window(m, t.window)) {
                 std::ranges::replace(w->tabs, tid, heir);
                 if (w->active == tid) w->active = heir;
@@ -1842,7 +1574,6 @@ void end_tab(Model& m, TabId tid, std::string_view why, Fx& fx) {
             if (h->layout.size() <= 1) unsplit(m, *h, fx);
             else apply_layout(m, *h, fx);
             normalize(m, *h);
-            // its terminals are told after: the heir as it is now (one frame: inline)
             for (auto& [_, c] : m.clients)
                 if (c.attach_mode && c.tab == heir) attached(c, *h, wname, fx);
             repaint(m, *h, fx);
@@ -1952,22 +1683,14 @@ std::string welcome_back(const Model& m, const Window& w) {
     return s;
 }
 
-/// The tab itself is about to go: the buffers it owns go with it (each out
-/// of every frame showing it, anywhere); the ones it only showed, of other
-/// tabs, run on in their homes.
+/// The tab itself is about to go: the shells of its other frames go with it.
 void drop_frames(Model& m, Tab& root, Fx& fx) {
-    for (const TabId g : root.guests)
-        if (Tab* gb = find_tab(m, g)) drop_host(*gb, root);
-    root.guests.clear();
     root.layout.clear();
     const std::vector<TabId> owned = root.owned;
     root.owned.clear();
     for (const TabId p : owned)
-        if (Tab* b = find_tab(m, p)) {
-            unshow_everywhere(m, *b, fx);
+        if (find_tab(m, p)) {
             fx.cmds.emplace_back(Hangup{p});
-            for (const TabId g : b->guests)
-                if (Tab* gb = find_tab(m, g)) drop_host(*gb, *b);
             m.tabs.erase(p);
             for (auto& [_, c] : m.clients) c.shown.erase(p.v);
         }
@@ -2161,7 +1884,7 @@ struct OnClient {
         if (cl.tab) {
             Tab* t = find_tab(m, TabId{cl.tab});
             if (!t) return fx.notice(c, proto::Level::error, "", "no such tab");
-            close_tab(m, *t, "was closed", fx, cl.keep);  // (a shell shown in another tab, or hidden, runs on)
+            close_tab(m, *t, "was closed", fx);
             return;
         }
         Window* w = cl.window.empty() ? window() : find_window(m, cl.window);
@@ -2307,30 +2030,13 @@ struct OnClient {
         return t;
     }
 
-    /// The window's shells, in the order ⌃B b and ⌃B ] [ go: each tab's,
-    /// then the ones it keeps.
-    std::vector<TabId> window_shells(const Tab& root) {
-        std::vector<TabId> order;
-        if (const Window* w = find_window(m, root.window))
-            for (const TabId tid : w->tabs)
-                if (const Tab* t = find_tab(m, tid)) {
-                    order.push_back(t->id);
-                    for (const TabId o : t->owned) order.push_back(o);
-                }
-        return order;
-    }
-
     void operator()(const proto::Split& sp) {
         Tab* root = current();
         Window* w = window();
         if (!root || !w) return;
         Tab* f = focused(m, *root);
         if (!f) return;
-        // A split is another live view of this shell by default. The picker can
-        // choose an existing shell; an explicit command starts a fresh one.
-        Tab* shown = sp.buffer ? showable(*root, TabId{sp.buffer})
-                               : (sp.command.empty() ? f : nullptr);
-        if (sp.buffer && !shown) return fx.notice(c, proto::Level::info, "", "that shell isn't one of this window's");
+        // A new frame runs a new shell, in the focused frame's folder.
         if (!is_split(*root)) {
             each_viewer(m, root->id, [&](Client& o) { leaving_inline(m, o, *root); });  // (before it reflows into a frame)
             root->area = c.size;
@@ -2338,12 +2044,10 @@ struct OnClient {
         auto& L = frames(*root);
         const int li = leaf_index(L, root->focus_frame);
         if (li < 0) return;
-        if (!shown) {
-            Tab& p = create_tab(m, *w, f->size, tab_cwd(*f), sp.command, c, now, fx, false);
-            p.split_of = root->id;
-            root->owned.push_back(p.id);
-            shown = &p;
-        }
+        Tab& p = create_tab(m, *w, f->size, tab_cwd(*f), sp.command, c, now, fx, false);
+        p.split_of = root->id;
+        root->owned.push_back(p.id);
+        Tab* shown = &p;
         const FrameNode old = L[static_cast<std::size_t>(li)];
         L.push_back(old);
         FrameNode leaf{shown->id};
@@ -2355,73 +2059,6 @@ struct OnClient {
         frames_changed(*root);
     }
 
-    /// The focused frame shows buffer `b` instead. What it showed before runs
-    /// on: its tab's own buffer put away in the tab (⌃B b, ⌃B [ ] bring it
-    /// back), another tab's back in its home.
-    void show_in_focused(Tab& root, Tab& b) {
-        if (!is_split(root)) {
-            each_viewer(m, root.id, [&](Client& o) { leaving_inline(m, o, root); });  // (the inline screen moves on to another buffer)
-            // the space the shell now shown gets: the tab's, as it is now (the
-            // terminal in use's) -- `area` is only kept while split
-            const Client* u = in_use(m, root.window);
-            root.area = u && u->tab == root.id ? u->size : tab_size(m, root);
-        }
-        auto& L = frames(root);
-        const int li = leaf_index(L, root.focus_frame);
-        if (li < 0) return;
-        L[static_cast<std::size_t>(li)].buffer = b.id;
-        for (auto& [_, o] : m.clients)
-            if (o.tab == root.id) o.why = "showing " + label_of(b);
-        frames_changed(root);
-    }
-
-    void operator()(const proto::ShowBuffer& sb) {
-        Tab* root = current();
-        if (!root) return;
-        Tab* b = nullptr;
-        if (sb.step != 0) {
-            // the next / previous buffer not shown in this tab: the window's
-            // buffers in the order the list shows them (its tabs', each
-            // followed by the ones it owns), round from the focused one
-            const std::vector<TabId> order = window_shells(*root);
-            const TabId here = focused(m, *root)->id;
-            const auto at = std::ranges::find(order, here);
-            const std::size_t n = order.size(), from = at == order.end() ? 0 : static_cast<std::size_t>(at - order.begin());
-            for (std::size_t k = 1; k < n && !b; ++k) {
-                const std::size_t i = sb.step > 0 ? (from + k) % n : (from + n - k) % n;
-                if (order[i] != here) b = showable(*root, order[i]);
-            }
-            if (!b) return fx.notice(c, proto::Level::info, "", "no other shell to show (⌃B c: a new tab)");
-        } else {
-            b = showable(*root, TabId{sb.buffer});
-            if (!b) return;
-        }
-        show_in_focused(*root, *b);
-    }
-
-    void operator()(const proto::EndShell& es) {  // the menu's ✕ on a hidden shell: end it
-        Tab* root = current();
-        if (!root) return;
-        Tab* b = showable(*root, TabId{es.shell});
-        if (!b) return;
-        const TabId id = b->id;
-        fx.cmds.emplace_back(Hangup{id});
-        end_tab(m, id, "was closed", fx);
-    }
-    /// ⌃B q: replace the focused frame's shell with a fresh shell in the same
-    /// folder. The old shell keeps running; it is hidden unless shown elsewhere.
-    void operator()(const proto::PutAway& pa) {
-        Tab* root = current();
-        if (!root) return;
-        Tab* b = focused(m, *root);
-        Window* w = window();
-        if (!w) return;
-        // Create before retargeting the frame: an open window is never shell-less.
-        Tab& fresh = create_tab(m, *w, b->size, tab_cwd(*b), pa.command, c, now, fx, false);
-        fresh.split_of = root->id;
-        root->owned.push_back(fresh.id);
-        show_in_focused(*root, fresh);
-    }
 
     void operator()(const proto::ShowNumbers& sn) {
         Tab* root = current();
@@ -2471,15 +2108,14 @@ struct OnClient {
         m.dirty = true;
     }
 
-    /// ⌃B x: this frame closes. Its shell ends with it -- unless another
-    /// frame shows it too. The last frame closes the tab.
+    /// ⌃B x: this frame closes, and its shell ends. The last frame closes the tab.
     void operator()(const proto::CloseFrame& cf) {
         Tab* root = current();
         if (!root) return;
         if (cf.tab) {  // the menu's ✕ on a frame row: that tab's frame `number`
             Tab* t = showable(*root, TabId{cf.tab});
             if (!t || t->layout.empty()) return;
-            if (!is_split(*t)) return close_tab(m, *t, "was closed", fx, cf.keep);
+            if (!is_split(*t)) return close_tab(m, *t, "was closed", fx);
             std::vector<std::uint32_t> ids;
             leaf_ids(t->layout, 0, ids);
             if (cf.number < 1 || cf.number > ids.size()) return;
@@ -2487,14 +2123,13 @@ struct OnClient {
             const int li = leaf_index(t->layout, fid);
             if (li < 0) return;
             Tab* b = find_tab(m, t->layout[static_cast<std::size_t>(li)].buffer);
-            if (!b || cf.keep || views_of(m, *b) > 1) return drop_frame(m, *t, fid, fx);
+            if (!b) return drop_frame(m, *t, fid, fx);
             fx.cmds.emplace_back(Hangup{b->id});
             end_tab(m, b->id, "was closed", fx);
             return;
         }
-        if (!is_split(*root)) return close_tab(m, *root, "was closed", fx, cf.keep);
+        if (!is_split(*root)) return close_tab(m, *root, "was closed", fx);
         Tab* b = focused(m, *root);
-        if (cf.keep || views_of(m, *b) > 1) return drop_frame(m, *root, root->focus_frame, fx);  // shown elsewhere (or kept, hidden): it runs on
         fx.cmds.emplace_back(Hangup{b->id});
         end_tab(m, b->id, "was closed", fx);
     }
@@ -2622,7 +2257,7 @@ struct OnClient {
             return;
         }
         std::string bytes;
-        if (root->zoom || r->frame == sizing_frame(*root, r->buffer)) {  // (a cropped view of it: the program isn't told)
+        {
             toe::MouseBuf mb;
             const auto enc = toe::encode_mouse({pm.b, x0 - r->x + 1, y0 - r->y + 1, pm.release}, p->term->screen.mouse_context(), mb);
             bytes.assign(enc.data(), enc.size());
@@ -3500,8 +3135,25 @@ std::pair<Server::Model, Server::Cmd> Server::from_saved(const proto::Saved& st,
             };
             parse(parse);
             std::vector<TabId> leaves = ok ? frames_of(*root) : std::vector<TabId>{};
-            ok = ok && !leaves.empty();  // (a shell may be in several frames)
+            ok = ok && !leaves.empty();
             for (const TabId p : leaves) ok = ok && find_tab(m, p);
+            if (ok) {
+                // A zero from before frames each owned their shell could show one
+                // shell in two frames, or another tab's: keep the first frame of
+                // each of this tab's own shells, drop the rest.
+                std::vector<TabId> seen;
+                std::vector<std::uint32_t> drop;
+                ensure_frame_ids(*root);
+                for (const auto& n : root->layout) {
+                    if (!n.buffer) continue;
+                    const Tab* b = find_tab(m, n.buffer);
+                    const bool own = b && (b->id == root->id || b->split_of == root->id);
+                    if (!own || std::ranges::find(seen, n.buffer) != seen.end()) drop.push_back(n.frame);
+                    else seen.push_back(n.buffer);
+                }
+                for (const auto f : drop) remove_leaf(root->layout, f);
+                ok = !frames_of(*root).empty();
+            }
             if (!ok) {
                 root->layout.clear();
                 continue;
@@ -3512,6 +3164,16 @@ std::pair<Server::Model, Server::Cmd> Server::from_saved(const proto::Saved& st,
             normalize(m, *root);
         }
         ++wi;
+    }
+    // A frame's shell no frame shows any more (a hidden one, kept running by a
+    // zero from before): not ended -- a tab of its own, at the end of its window.
+    for (auto& [id, t] : m.tabs) {
+        if (!t.split_of) continue;
+        Tab* home = find_tab(m, t.split_of);
+        if (home && shows_buffer(*home, id)) continue;
+        if (home) std::erase(home->owned, id);
+        t.split_of = {};
+        if (Window* w = find_window(m, t.window)) w->tabs.push_back(id);
     }
     // where you left off: which window was used last, and in which terminals
     for (const auto& [wid, r] : recency)

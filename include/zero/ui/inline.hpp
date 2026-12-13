@@ -28,7 +28,7 @@ enum class Hit : std::uint8_t {
     row_close,   // the ✕ on a row
     new_row,     // "＋ New window" row
     btn_new, btn_rename, btn_detach, btn_keys, btn_close,
-    confirm_yes, confirm_no, confirm_keep,
+    confirm_yes, confirm_no,
     input,       // the text field
     list,        // background of the list (for the wheel)
     action,      // a key-binding chip on the armed bar, index = keys::Action
@@ -45,9 +45,7 @@ enum class Hit : std::uint8_t {
     btn_edit_config,  // settings: open zero.vibe in your editor, in a new tab
     bar_close_yes,    // the bar asking to close a tab: Close
     bar_close_no,     //   ...and Keep
-    bar_close_keep,   //   ...or Keep running (hidden)
     fit,              // "↕ 80×24": the tab has another terminal's size; click: this one's
-    buffer,           // the buffer picker: show buffer `index` (its id) in the focused frame
 };
 struct Target {
     Hit hit = Hit::none;
@@ -127,17 +125,14 @@ private:
 [[nodiscard]] std::string fit_path(std::string_view path, int w);
 
 // ── windows and tabs, as the panel lists them ─────────────────────────────
-// One row per window; under it its tabs, a split tab's frames under the
-// tab, then -- when it has any no tab shows on its own -- its shells.
+// One row per window; under it its tabs, a split tab's frames under the tab.
 struct Item {
     int window = -1;  // index into Windows::list
     int tab = -1;     // index into that window's tabs; -1: the window's own row
     int frame = -1;   // one of the tab's frames (index into TabInfo::frames)
-    int shell = -1;   // one of the window's shells no tab shows alone: hidden, or only in frames (index into WindowInfo::buffers)
-    [[nodiscard]] bool is_window() const { return window >= 0 && tab < 0 && shell < 0; }
+    [[nodiscard]] bool is_window() const { return window >= 0 && tab < 0; }
     [[nodiscard]] bool is_tab() const { return tab >= 0 && frame < 0; }
     [[nodiscard]] bool is_frame() const { return frame >= 0; }
-    [[nodiscard]] bool is_shell() const { return shell >= 0; }
 };
 [[nodiscard]] std::vector<Item> panel_items(const proto::Windows& w,
                                             std::uint32_t only_window = 0);  // non-zero: that window alone
@@ -162,9 +157,7 @@ struct BarView {
     bool armed = false;            // the prefix was pressed: the bar shows what keys do
     int picking = 0;               // ⌃B w: the frames' key labels show; the bar says what to press
     const proto::TabInfo* confirm = nullptr;  // closing this busy tab: the bar asks
-    bool confirm_frame = false;    // ...only its focused frame (End it / Hide it)
-    bool confirm_keep = false;     // ...offering Keep running (the window has another tab)
-    int hidden = 0;                // the window's hidden shells (the ◫ chip; 0: none)
+    bool confirm_frame = false;    // ...only its focused frame
     int drag_from = -1, drag_to = -1;  // a tab being dragged: from its index to a position
     bool nested = false;           // a zero runs in the current tab: the prefix is its
     bool split_only_hidden = true; // the current tab isn't split: hide pane-only keys
@@ -178,20 +171,13 @@ struct BarView {
 // ── the panel ─────────────────────────────────────────────────────────────
 enum class PanelMode : std::uint8_t { list, input_new, input_rename, confirm_close, keys, settings, search };
 
-/// Explicit context for a shell row; callers should not have to infer fields from a separator-packed string.
-struct ShellDetails {
-    std::string status, home, title, process, folder;
-    std::int64_t created_ms = 0;
-};
-
 /// One search result: a window, a tab, an action or a setting -- with what
 /// clicking it (or ↵) does, so every kind runs through the same path.
 struct Found {
-    enum class Kind : std::uint8_t { window, tab, action, setting, buffer } kind = Kind::action;
+    enum class Kind : std::uint8_t { window, tab, action, setting } kind = Kind::action;
     std::string title, detail;
     std::string about;                // longer, for the preview side (settings: what it does)
-    ShellDetails shell;               // shell rows: status, home, process, title, folder and creation time
-    std::string glyph;                // overrides the kind's glyph (shells: ● running, ○ hidden)
+    std::string glyph;                // overrides the kind's glyph
     std::vector<std::uint16_t> hits;  // byte offsets in `title` that matched
     Target target;                    // what it does
     int item = -1;                    // windows and tabs: their panel row (for the preview)
@@ -234,8 +220,6 @@ struct PanelView {
     // the terminal's native scrollback: how the wheel works here
     const std::vector<Found>* found = nullptr;  // search mode: the results
     const proto::ScreenShot* here = nullptr;  // this terminal's own screen (until the server's previews arrive)
-    bool pick_buffers = false;                 // ⌃B b: show a shell in this frame (the list: this window alone)
-    std::uint32_t here_shell = 0;              // the shell in the focused frame (its row says "here")
 };
 /// Where things go in a panel of `width` x `height`, at any width: wide,
 /// the list on the left and a live preview beside it; narrow, the preview stacks with the list.

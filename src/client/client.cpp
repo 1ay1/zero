@@ -118,10 +118,9 @@ public:
                 return;
             }
         }
-        // what the frame shows is about to change: keys after this go through
-        // the server, behind it, until the new buffer's terminal is granted
-        if (std::holds_alternative<proto::ShowBuffer>(s.msg) || std::holds_alternative<proto::PutAway>(s.msg) ||
-            std::holds_alternative<proto::Split>(s.msg) || std::holds_alternative<proto::CloseFrame>(s.msg))
+        // the tab's shape is about to change: keys after this go through the
+        // server, behind it, until a one-frame tab's terminal is granted again
+        if (std::holds_alternative<proto::Split>(s.msg) || std::holds_alternative<proto::CloseFrame>(s.msg))
             direct_.reset();
         send(s.msg);
     }

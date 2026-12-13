@@ -120,8 +120,6 @@ struct Tab {
     bool zoom = false;               // the focused frame fills the tab
     proto::Size area{};              // its frames' space (when it has a layout)
     std::vector<TabId> owned;        // a home tab: the buffers it owns besides its own (split_of == this)
-    std::vector<TabId> hosts;        // a buffer: the tabs whose frames show it, besides its home -- each told when it prints
-    std::vector<TabId> guests;       // a tab: the buffers of other tabs its frames show (their `hosts` name it)
     WindowId window;
     std::string name;                // set by the user; empty: automatic label
     std::shared_ptr<toe::term::Model> term;  // shared_ptr: Model copies stay cheap
