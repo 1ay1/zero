@@ -73,7 +73,10 @@ What that means, precisely:
    terminal's history with the other tab's screen under a quiet divider
    (`── api ──`), so scrolling up is a faithful journal of what you saw, in
    the order you saw it — and the tab you came from is still there to
-   scroll back to, natively.
+   scroll back to, natively. (One seam, on purpose: a tab whose history is
+   megabytes of a full-screen program's redraws comes in as its newest
+   ~2 MB, under a line saying the rest is in zero's history view. Making
+   you wait minutes for every byte would break the promise worse.)
 6. **Leaving looks like you were never in anything.** Detach, and the
    prompt of your own shell appears right under the last output, the bar
    gone, the scrollback intact. Come back, and the tab's screen is there
@@ -104,8 +107,11 @@ never a fallback, and nothing in inline mode may get worse to serve it.
 
 ## 3. The model: windows and tabs. That's all.
 
-- A **window** is what you see in one terminal. Run `zero` in another
-  terminal and you get another window — like a browser's "new window".
+- A **window** is a named workspace you come back to. `zero` in any
+  terminal opens the window you used last — even one another terminal
+  shows too; both see it live, and the tab keeps the size of the one you
+  used last. `zero work` opens the window called *work*; the map makes new
+  ones.
 - A window has **tabs**; a window has at least one tab.
 - A tab contains one or more **frames**, and each frame runs its own
   shell. One frame is all most tabs ever have -- it never needs
@@ -194,23 +200,27 @@ hot-reloaded, and a mistake in it never costs you your settings.
 
 ### Law 6 — Fast enough to forget
 
-Keystroke round trip well under a frame (~60 µs measured). Opening the menu,
-switching tabs and resuming a window are instant on a local machine and one
-round trip over ssh. zero never makes you wait for it.
+Keystroke round trip around a tenth of a millisecond, well under a frame.
+Opening the menu, switching tabs and resuming a window are instant on a
+local machine and one round trip over ssh; a tab with a huge history opens
+as fast as a small one. A restart of zero itself has you typing again in
+tens of milliseconds. zero never makes you wait for it.
 
 ---
 
 ## 5. The experience, moment by moment
 
-**Starting.** `zero` → the window you last used here, or a new one. `zero
-work` → the window called *work* (made if needed). A bare `zero` with other
-windows waiting offers them.
+**Starting.** `zero` → the window you used last, from any terminal, or a
+new one. `zero work` → the window called *work* (made if needed). A bare
+`zero` with other windows waiting offers them.
 
 **Working.** You are in your terminal — the same one, scrolling and
 selecting and searching as it always has — with a one-line bar under your
 prompt: `⚡ work ▾  1 api  2 logs •  ＋`. Tabs say what they run and how it
 went (✓ ✗ ◌ !). Click, drag, middle-click like a browser. Scroll up and
-you are in your terminal's own history, not zero's.
+you are in your terminal's own history, not zero's. Tabs say how a command
+went in bash, zsh and fish with nothing set up: zero adds the hooks to the
+shells it starts, and your dotfiles stay yours.
 
 **Finding.** ⌃B s (or a click on ⚡) drops the menu from the bar: every
 window, tab and frame, the selected one previewed live. `/` finds anything —
