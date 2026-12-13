@@ -103,6 +103,8 @@ Press the prefix (<kbd>⌃B</kbd> unless you changed it), then the key. The pref
 | <kbd>p</kbd> <kbd>(</kbd> | previous tab |
 | <kbd>l</kbd> | last tab you were in |
 | <kbd>,</kbd> | rename this tab |
+| <kbd><</kbd> | move this tab left (as dragging it does) |
+| <kbd>></kbd> | move this tab right |
 | <kbd>x</kbd> | close this frame (its shell ends; asks if busy). The last frame closes the tab |
 | <kbd>\|</kbd> <kbd>%</kbd> | split right: a new frame beside this one, a new shell in the same folder |
 | <kbd>-</kbd> <kbd>"</kbd> | split below: a new frame under this one, a new shell in the same folder |

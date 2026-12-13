@@ -25,9 +25,9 @@ Canvas bar(const BarView& v, int width) {
         std::vector<Element> row;
         row.push_back(span(" ✕ ", ink(c::crust, c::red, true)));
         std::string name = fit(frame && !doing.empty() ? doing : t.label, std::max(8, width / 4));
-        row.push_back(span(frame ? " Close this frame?" : " Close tab ", ink(c::text, c::mantle, true)));
-        if (!frame) row.push_back(span(name + "?", ink(c::text, c::mantle, true)));
         const bool narrow = width < 60;
+        // (narrow: "Close tmp?" -- the word "tab" gives way before the name or the "?")
+        row.push_back(span(frame ? " Close this frame?" : (narrow ? " Close " : " Close tab ") + name + "?", ink(c::text, c::mantle, true)));
         const std::string yes_l = narrow ? "Close" : frame ? "Close it" : "Close tab", no_l = narrow ? "Keep" : "Keep it open";
         const int tail = 3 + text_width(yes_l) + 2 + 1 + 5 + text_width(no_l) + 2 + 1;  // the two choices, keycaps and all
         const int room = width - 3 - (frame ? 18 : 11 + text_width(name)) - tail - 2;

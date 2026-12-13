@@ -346,6 +346,7 @@ int list_rows(const Model& m, int nitems) {
 }
 
 void clamp_selection(Model& m) {
+    if (m.mode == PanelMode::keys) return;  // (its scroll is the page's own: the view clamps it)
     if (m.mode == PanelMode::settings) {  // the page scrolls so the selected setting (and its help line) shows
         const int n = static_cast<int>(options().size());
         m.selected = std::clamp(m.selected, 0, n - 1);

@@ -54,6 +54,7 @@ void copy(Model& m, std::string text, Fx& fx) {
 
 void open_panel(Model& m, Fx& fx, PanelMode mode) {
     m.keys_direct = !m.open && (mode == PanelMode::keys || mode == PanelMode::settings);
+    if (mode == PanelMode::keys) m.scroll = 0;  // (the keys page from its top)
     if (!m.open) {
         m.open = true;
         m.selected = current_item(m);
@@ -322,6 +323,8 @@ void activate(Model& m, ui::Target t, Fx& fx) {
         case Hit::btn_keys:
             m.keys_direct = false;  // (reached from the list: esc goes back to it)
             m.mode = m.mode == PanelMode::keys ? PanelMode::list : PanelMode::keys;
+            if (m.mode == PanelMode::keys) m.scroll = 0;  // (its top)
+            else clamp_selection(m);
             draw(m, fx);
             break;
         case Hit::btn_settings:
@@ -472,6 +475,8 @@ void refresh_found(Model& m) {
     act("Next tab", "", key(A::next));
     act("Previous tab", "", key(A::previous));
     act("Last tab", "the one you were in before", key(A::last));
+    act("Move this tab left", "", key(A::move_left));
+    act("Move this tab right", "", key(A::move_right));
     act("Rename this tab", "", {Hit::btn_rename, -1});
     if (here >= 0) act("Rename this window", m.window_name, {Hit::row_rename, here});
     act("Close this tab", "", key(A::kill));
@@ -649,6 +654,14 @@ void panel_key(Model& m, const Key& k, Fx& fx) {
         if (m.mode == PanelMode::settings && !m.keys_direct) return activate(m, {Hit::btn_settings, -1}, fx);
         return close_panel(m, fx);
     }
+    if (m.mode == PanelMode::keys) {  // (the page scrolls where it doesn't fit: the view clamps it)
+        if (k.special == Special::up) m.scroll = std::max(0, m.scroll - 1);
+        else if (k.special == Special::down) m.scroll = std::min(m.scroll + 1, 200);
+        else if (k.special == Special::page_up) m.scroll = std::max(0, m.scroll - 8);
+        else if (k.special == Special::page_down) m.scroll = std::min(m.scroll + 8, 200);
+        else return;
+        return draw(m, fx);
+    }
     if (m.mode == PanelMode::settings) {
         const int n = static_cast<int>(options().size());
         const Opt here = static_cast<Opt>(m.selected);
@@ -775,6 +788,10 @@ void panel_mouse(Model& m, const Mouse& ev, Fx& fx) {
     const bool on_bar = y == m.outer.bar_row();
     const ui::Target t = hit_at(m, ev.x, ev.y);
     if (ev.wheel()) {
+        if (in_panel && m.mode == PanelMode::keys) {  // (the keys page, where it doesn't fit)
+            m.scroll = std::clamp(m.scroll + ((ev.b & 1) ? 2 : -2), 0, 200);
+            return draw(m, fx);
+        }
         if (in_panel && m.mode == PanelMode::settings) {
             const int step = (ev.b & 1) ? 1 : -1;
             if (t.hit == Hit::setting_section && t.index >= 0)

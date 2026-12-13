@@ -16,6 +16,20 @@ void run_action(Model& m, keys::Action a, Fx& fx) {
         case A::previous: fx.send(proto::Cycle{-1}); break;
         case A::last: fx.send(proto::Cycle{0}); break;
         case A::rename: activate(m, {Hit::btn_rename, -1}, fx); break;
+        case A::move_left:
+        case A::move_right: {  // (the keys for dragging a tab)
+            const auto* w = my_window(m);
+            if (!w) break;
+            const int n = static_cast<int>(w->tabs.size());
+            int at = -1;
+            for (int i = 0; i < n; ++i)
+                if (w->tabs[static_cast<std::size_t>(i)].id == m.tab) at = i;
+            const int to = at + (a == A::move_left ? -1 : 1);
+            if (at < 0 || to < 0 || to >= n) break;
+            fx.send(proto::MoveTab{m.tab, static_cast<std::uint32_t>(to)});
+            fx.send(proto::List{});
+            break;
+        }
         case A::split_right:
         case A::split_down:
             close_panel(m, fx);

@@ -59,7 +59,7 @@ bool logo_px(int px, int py) {
 KeysPlan keys_plan(int inner_w, int rows) {
     KeysPlan p;
     p.ncols = inner_w >= 76 ? 3 : inner_w >= 50 ? 2 : 1;
-    const int keys_rows = p.ncols == 3 ? 7 : p.ncols == 2 ? 15 : 23;  // the tallest column
+    const int keys_rows = p.ncols == 3 ? 8 : p.ncols == 2 ? 16 : 24;  // the tallest column
     // The mouse section is real help (its heading, a gap and five lines);
     // the logo is only a welcome -- it takes rows the help doesn't need.
     const int mouse_rows = 7, spare = rows - keys_rows - mouse_rows;
@@ -123,7 +123,7 @@ Element keys_view(const PanelView& v, int inner_w, int rows) {
     struct Group { std::string title; std::vector<K> keys; };
     const std::vector<Group> groups = {
         {"tabs", {pick("create", "new tab"), pick("next", "next"), pick("previous", "previous"), pick("last", "the last one"),
-                  pick("rename", "rename"), K{"1-9", "go to tab n", {}}}},
+                  pick("rename", "rename"), K{"< >", "move it left / right", {}}, K{"1-9", "go to tab n", {}}}},
         {"frames", {pick("split_right", "split right"), pick("split_down", "split below"), pick("zoom_frame", "zoom one"),
                     pick("pick_frame", "go to frame"), pick("kill", "close frame/tab"), pick("history", "search history")}},
         {"windows", {pick("switcher", "every window"), pick("find", "find anything"), pick("detach", "detach"),
@@ -160,9 +160,13 @@ Element keys_view(const PanelView& v, int inner_w, int rows) {
             for (const auto& k : groups[static_cast<std::size_t>(g)].keys) col_rows.push_back(key_row(k, col_w));
         }
         tallest = std::max(tallest, static_cast<int>(col_rows.size()));
+        if (plan.ncols == 1) {  // (one column, a phone: a line each, so the page can scroll through them)
+            for (auto& r : col_rows) lines.push_back(hstack().bg(col(c::base))(span("   ", ink(c::text, c::base)), std::move(r), spacer(c::base)));
+            continue;
+        }
         cols_.push_back(vstack().width(m::Dimension::fixed(col_w)).bg(col(c::base))(std::move(col_rows)));
     }
-    {
+    if (!cols_.empty()) {
         std::vector<Element> row;
         row.push_back(span("   ", ink(c::text, c::base)));
         for (std::size_t i = 0; i < cols_.size(); ++i) {
@@ -179,17 +183,43 @@ Element keys_view(const PanelView& v, int inner_w, int rows) {
     const std::vector<Ml> mouse = {
         {"click", "a tab to switch · ＋ for a new one · ⚡ for every window"},
         {"a tab", "drag to reorder · middle-click to close · double-click to rename"},
-        {"wheel", "your terminal's own scrollback · over the bar: switch tabs"},
+        {"wheel", "the terminal's scrollback · over the bar: switch tabs"},
         {"select", "drag · 2× a word · 3× a line: copied · with shift: the terminal's"},
         {"frames", "click to type in one · 2× to zoom · drag a border to resize"},
     };
-    if (const int room = rows - used - 2; room >= 1) {
+    // (one column scrolls: all of it; else as much as fits beside the keys)
+    if (const int room = plan.ncols == 1 ? static_cast<int>(mouse.size()) : rows - used - 2; room >= 1) {
         lines.push_back(blank(inner_w, c::base));
         lines.push_back(hstack().bg(col(c::base))(span("   ", ink(c::text, c::base)), heading("mouse", inner_w - 6), spacer(c::base)));
-        for (int i = 0; i < std::min(room, static_cast<int>(mouse.size())); ++i)
-            lines.push_back(hstack().bg(col(c::base))(span("   " + pad(mouse[static_cast<std::size_t>(i)].what, 8), ink(acc, c::base, true)),
-                                                      span(fit(mouse[static_cast<std::size_t>(i)].text, std::max(0, inner_w - 13)), ink(c::subtext0, c::base)),
-                                                      spacer(c::base)));
+        for (int i = 0; i < std::min(room, static_cast<int>(mouse.size())); ++i) {
+            const auto& ml = mouse[static_cast<std::size_t>(i)];
+            // (narrow: a phrase a line -- "·"-separated -- instead of one cut short)
+            std::vector<std::string> parts{ml.text};
+            if (text_width(ml.text) > inner_w - 13 && plan.ncols == 1) {
+                parts.clear();
+                std::string_view rest = ml.text;
+                for (std::size_t at; (at = rest.find(" · ")) != std::string_view::npos; rest.remove_prefix(at + std::string_view(" · ").size()))
+                    parts.emplace_back(rest.substr(0, at));
+                parts.emplace_back(rest);
+            }
+            for (std::size_t p = 0; p < parts.size(); ++p)
+                lines.push_back(hstack().bg(col(c::base))(span("   " + pad(p == 0 ? ml.what : "", 8), ink(acc, c::base, true)),
+                                                          span(fit(parts[p], std::max(0, inner_w - 13)), ink(c::subtext0, c::base)),
+                                                          spacer(c::base)));
+        }
+    }
+    // Shorter than it all (a phone's terminal): it scrolls, ↑↓ or the wheel,
+    // and the edges say there's more -- never a key cut off without a word.
+    if (static_cast<int>(lines.size()) > rows && rows >= 3) {
+        const int over = static_cast<int>(lines.size()) - rows;
+        const int off = std::clamp(v.scroll, 0, over);
+        std::vector<Element> shown(std::make_move_iterator(lines.begin() + off), std::make_move_iterator(lines.begin() + off + rows));
+        const auto edge = [&](std::string_view s) {
+            return cell_box(inner_w, c::base, {spacer(c::base), span(std::string(s), ink(c::overlay1, c::base)), span("  ", ink(c::base, c::base))});
+        };
+        if (off > 0) shown.front() = edge("↑ more above");
+        if (off < over) shown.back() = edge("↓ more below · ↑↓ or the wheel");
+        return vstack().grow(1).bg(col(c::base))(std::move(shown));
     }
     while (static_cast<int>(lines.size()) < rows) lines.push_back(spacer(c::base));
     return vstack().grow(1).bg(col(c::base))(std::move(lines));

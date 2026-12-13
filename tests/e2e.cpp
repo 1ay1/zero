@@ -954,6 +954,58 @@ int main() {
         std::remove((sock_dir + "/.zshrc").c_str());
     }
 
+    if (want("every mouse gesture has a key: ⌃B > and ⌃B < move the tab as dragging it does")) {
+        section("every mouse gesture has a key: ⌃B > and ⌃B < move the tab as dragging it does");
+        Term t({zero_bin(), "open", "moves"}, 100, 20);
+        EXPECT(t.wait_text("$"), "no prompt");
+        t.type("cd /tmp\r");
+        t.drain(300);
+        t.type(kPrefix);
+        t.type("c");
+        t.drain(300);
+        t.type("mkdir -p /tmp/zmove && cd /tmp/zmove\r");
+        EXPECT(t.until([&] { return t.bar().find("2 zmove") != std::string::npos; }, 4000), "the second tab isn't zmove: '%s'", t.bar().c_str());
+        t.type(kPrefix);
+        t.type("<");
+        EXPECT(t.until([&] { return t.bar().find("1 zmove") != std::string::npos; }), "⌃B < didn't move the tab left: '%s'", t.bar().c_str());
+        t.type(kPrefix);
+        t.type("<");
+        t.drain(300);
+        EXPECT(t.bar().find("1 zmove") != std::string::npos, "⌃B < at the left end moved it anyway: '%s'", t.bar().c_str());
+        t.type(kPrefix);
+        t.type(">");
+        EXPECT(t.until([&] { return t.bar().find("2 zmove") != std::string::npos; }), "⌃B > didn't move it back: '%s'", t.bar().c_str());
+        t.type(kPrefix);
+        t.type("d");
+        EXPECT(t.until([&] { return t.exited(); }), "detach should end it");
+        run_zero({"close", "moves"});
+    }
+
+    if (want("on a phone (40x20), the keys page scrolls to every key, and says there's more")) {
+        section("on a phone (40x20), the keys page scrolls to every key, and says there's more");
+        Term t({zero_bin(), "open", "phone"}, 40, 20);
+        EXPECT(t.wait_text("$"), "no prompt");
+        t.type(kPrefix);
+        t.type("?");
+        EXPECT(t.until([&] { return t.screen_has("more below"); }), "the keys page doesn't say there's more");
+        for (int k = 0; k < 40; ++k) t.type("\x1b[B");
+        EXPECT(t.until([&] { return t.screen_has("drag a border to resize") && t.screen_has("more above") && !t.screen_has("more below"); }),
+               "↓ didn't reach the end of the page (the mouse help, whole)");
+        bool seen = false;
+        for (int k = 0; k < 30 && !seen; ++k) {
+            t.type("\x1b[A");
+            t.drain(30);
+            seen = t.screen_has("type ⌃B itself");
+        }
+        EXPECT(seen, "scrolling back up never showed the last key (⌃B ⌃B)");
+        t.type("\x1b");
+        EXPECT(t.until([&] { return !t.screen_has("keys & mouse"); }), "esc didn't close the keys");
+        t.type(kPrefix);
+        t.type("d");
+        EXPECT(t.until([&] { return t.exited(); }), "detach should end it");
+        run_zero({"close", "phone"});
+    }
+
     if (want("out of the box, inline: the bar answers the mouse any time; the wheel is the terminal's own scrollback; the mouse always comes back")) {
         section("out of the box, inline: the bar answers the mouse any time; the wheel is the terminal's own scrollback; the mouse always comes back");
         std::remove((sock_dir + "/.config/zero/zero.vibe").c_str());  // no config at all

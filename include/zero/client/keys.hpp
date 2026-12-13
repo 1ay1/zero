@@ -61,6 +61,8 @@ enum class Action : std::uint8_t {
     previous  [[= bind("p (", "previous tab")]],
     last      [[= bind("l", "last tab you were in")]],
     rename    [[= bind(",", "rename this tab")]],
+    move_left  [[= bind("<", "move this tab left (as dragging it does)")]],
+    move_right [[= bind(">", "move this tab right")]],
     kill      [[= bind("x", "close this frame (its shell ends; asks if busy). The last frame closes the tab")]],
     split_right [[= bind("| %", "split right: a new frame beside this one, a new shell in the same folder")]],
     split_down  [[= bind("- \"", "split below: a new frame under this one, a new shell in the same folder")]],
