@@ -605,12 +605,15 @@ Cmd Client::update(Model& m, ServerLost l) {
         maya::platform::set_env("ZERO_RECONNECTS", std::to_string(tries + 1));
         std::vector<std::string> argv = {sys::self_exe(), "open", m.window_name, "--history", "200"};
         if (m.prefix_forced) argv.insert(argv.end(), {"--prefix", std::string(1, m.prefix)});
-        fx.cmds.emplace_back(Farewell{"the server stopped (" + l.why + ") · bringing " + m.window_name + " back",
+        fx.cmds.emplace_back(Farewell{"zero stopped unexpectedly · bringing " + m.window_name + " back, with every window",
                                       bye + goodbye(m), std::move(argv)});
         fx.cmds.push_back(Cmd::quit(1));
         return fx.done(m);
     }
-    fx.cmds.emplace_back(Farewell{"lost the server: " + l.why, bye + goodbye(m)});
+    (void)l;  // (what broke is zero's business; what you can do is yours)
+    fx.cmds.emplace_back(Farewell{"zero stopped and couldn't bring " + (m.window_name.empty() ? std::string("your windows") : m.window_name) +
+                                      " back by itself · run `zero` to try again: what it saved is kept",
+                                  bye + goodbye(m)});
     fx.cmds.push_back(Cmd::quit(1));
     return fx.done(m);
 }

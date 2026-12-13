@@ -156,7 +156,7 @@ Result<void> hand_over(const std::string& path) {
     // connection: no answer in time. (Before any loop: plain waiting.)
     {
         auto s = connect_at(path);
-        if (!s) return std::unexpected(std::string("no server running"));
+        if (!s) return std::unexpected(std::string(kNotRunning));
         const std::string req = proto::handoff_request(self_exe());
         if (!s->write_all(req.data(), req.size())) return std::unexpected(std::string("server closed the connection"));
         // Hold the connection until the server has read it (it closes its
@@ -193,7 +193,7 @@ Result<Stream> connect_or_spawn_server() {
         if (auto s = connect_at(*path)) return s;
         std::this_thread::sleep_for(std::chrono::milliseconds(i < 50 ? 2 : 10));
     }
-    return std::unexpected("server did not start; see " + log);
+    return std::unexpected("zero didn't start; what went wrong is in " + log);
 }
 
 Result<Stream> connect_server() {
@@ -206,8 +206,8 @@ Result<Stream> connect_server() {
     if (!ok.error().empty()) return std::unexpected(ok.error());
     // another version is running: it hands its windows over to this one
     if (auto h = hand_over(*path); !h)
-        return std::unexpected("the running server is another version of zero; " + h.error() +
-                               ". `zero kill-server` stops it (its windows close)");
+        return std::unexpected(std::string("your windows are open in a zero too old to hand them over to this one. "
+                                           "`zero kill-server` closes them (and the programs in them) so this one can start"));
     auto again = connect_at(*path);
     if (!again) return std::unexpected(again.error());
     if (auto g = greet(*again); !g) return std::unexpected(g.error().empty() ? std::string("version mismatch") : g.error());

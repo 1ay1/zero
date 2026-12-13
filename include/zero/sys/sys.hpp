@@ -74,6 +74,12 @@ using Pty = maya::platform::native_pty;
 /// Where zero keeps its state: $XDG_STATE_HOME/zero (~/.local/state/zero),
 /// %LOCALAPPDATA%\zero on Windows.
 [[nodiscard]] std::string state_dir();
+/// Shell integration (src/sys/shell_hooks.cpp): the files bash's and zsh's
+/// hooks live in, written once at start; and how a tab's shell is started to
+/// get them (`argv`, empty for your login shell, and its environment) --
+/// nothing changes for anything but a plain bash or zsh.
+void write_shell_hooks();
+void add_shell_hooks(std::vector<std::string>& argv, std::vector<std::string>& env);
 /// zero's config directory: $XDG_CONFIG_HOME/zero, %APPDATA%\zero.
 [[nodiscard]] std::string config_dir();
 [[nodiscard]] std::string home_dir();
@@ -110,6 +116,8 @@ bool take_server_lock(const std::string& path);
 /// version's asked to hand its windows over to this binary first (they and
 /// their programs stay). Ready for frames.
 [[nodiscard]] Result<Stream> connect_server();
+/// What a command that needs your windows says when zero isn't running.
+inline constexpr std::string_view kNotRunning = "no windows: zero isn't running";
 /// Ask the server on `path` to restart as this binary, keeping every window
 /// and program; returns once it answers as this version.
 [[nodiscard]] Result<void> hand_over(const std::string& path);

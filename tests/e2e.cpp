@@ -106,6 +106,7 @@ std::vector<std::string> base_env() {
     std::vector<std::string> env = {"ZERO_SOCKET=" + sock_dir + "/sock", "SHELL=/bin/sh", "TERM=xterm-256color", "PS1=$ ",
             "ENV=", "HOME=" + sock_dir, "ZERO_WINDOW=", "ZERO_PREFIX=", "ZERO_OPENER=" + sock_dir + "/opener", "ZERO_NO_TOUR=1",
             "ZERO_COPIER=" + sock_dir + "/copier"};
+    if (const char* off = std::getenv("ZERO_NO_SHELL_INTEGRATION")) env.push_back(std::string("ZERO_NO_SHELL_INTEGRATION=") + off);
     env.insert(env.end(), extra.begin(), extra.end());
     return env;
 }
@@ -908,6 +909,49 @@ int main() {
         }
         run_zero({"close", "heavy"});
         run_zero({"close", "plainlog"});
+    }
+
+    if (want("bash and zsh tabs say how each command went (✓ ✗), with nothing set up and the user's own startup files intact")) {
+        section("bash and zsh tabs say how each command went (✓ ✗), with nothing set up and the user's own startup files intact");
+        // the user's own setup: it sets PROMPT_COMMAND outright, and a prompt showing $?
+        const auto put = [&](const std::string& f, const std::string& s) { if (FILE* o = std::fopen((sock_dir + "/" + f).c_str(), "w")) { std::fputs(s.c_str(), o); std::fclose(o); } };
+        put(".bash_profile", "PS1='b[$?]$ '\nPROMPT_COMMAND='MINE=yes'\n");
+        put(".zshrc", "PROMPT='z[%?]$ '\nMINE=yes\n");
+        std::vector<std::string> done;
+        for (const char* sh : {"/bin/bash", "/usr/bin/bash", "/bin/zsh", "/usr/bin/zsh"}) {
+            if (::access(sh, X_OK) != 0) continue;
+            std::error_code ec;
+            const std::string real = std::filesystem::canonical(sh, ec).string();
+            if (std::ranges::find(done, real) != done.end()) continue;  // (/bin and /usr/bin: the same shell)
+            done.push_back(real);
+            const std::string name = std::string("hooks-") + (std::string_view(sh).ends_with("zsh") ? "zsh" : "bash");
+            run_zero({"new", "-d", name, "--", sh, "-l"});
+            Term t({zero_bin(), "open", name}, 100, 24);
+            EXPECT(t.until([&] { return t.screen_has("[0]$"); }, 8000), "%s: no prompt (or not the user's)", sh);
+            t.type("echo MINE=$MINE-$((2*3))\r");
+            EXPECT(t.until([&] { return t.screen_has("MINE=yes-6"); }), "%s: the user's own startup file didn't run", sh);
+            t.type("(exit 3)\r");
+            EXPECT(t.until([&] { return t.screen_has("[3]$"); }), "%s: the prompt doesn't show the command's status any more", sh);
+#if !defined(__APPLE__)  // (macOS's bash is 3.2: no PS0, so no mark as a command starts)
+            const bool marks_start = true;
+#else
+            const bool marks_start = std::string_view(sh).ends_with("zsh");
+#endif
+            // a command that fails while you're on another tab: the bar says ✗
+            t.type("sleep 1; false\r");
+            t.drain(200);
+            t.type(kPrefix);
+            t.type("c");
+            t.drain(300);
+            if (marks_start)
+                EXPECT(t.until([&] { return t.bar().find("✗") != std::string::npos; }, 5000), "%s: the bar doesn't say the command failed: '%s'", sh, t.bar().c_str());
+            t.type(kPrefix);
+            t.type("d");
+            EXPECT(t.until([&] { return t.exited(); }), "detach should end it");
+            run_zero({"close", name});
+        }
+        std::remove((sock_dir + "/.bash_profile").c_str());
+        std::remove((sock_dir + "/.zshrc").c_str());
     }
 
     if (want("out of the box, inline: the bar answers the mouse any time; the wheel is the terminal's own scrollback; the mouse always comes back")) {
@@ -3243,11 +3287,11 @@ int main() {
         w.drain(800);  // (the background window has printed and been saved)
         std::string out;
         run_zero({"restart-server"}, &out);
-        EXPECT(out.find("server restarted") != std::string::npos, "restart-server said: %s", out.c_str());
+        EXPECT(out.find("zero restarted") != std::string::npos, "restart-server said: %s", out.c_str());
         EXPECT(w.until([&] { return w.bar().find("nothing lost") != std::string::npos; }, 8000), "the shown window didn't come back: '%s'", w.bar().c_str());
         // again, at once: what the first restart hasn't put back yet goes on as it is
         run_zero({"restart-server"}, &out);
-        EXPECT(out.find("server restarted") != std::string::npos, "the second restart-server said: %s", out.c_str());
+        EXPECT(out.find("zero restarted") != std::string::npos, "the second restart-server said: %s", out.c_str());
         w.drain(300);
         w.type("echo FRONT-OK\r");
         EXPECT(w.until([&] { return w.count_rows("FRONT-OK") >= 2; }, 8000), "keys don't reach the shown window's shell after two restarts");
@@ -3295,14 +3339,14 @@ int main() {
         std::string out;
         const std::int64_t hist_before = w.model_top();
         run_zero({"restart-server"}, &out);
-        EXPECT(out.find("server restarted") != std::string::npos, "restart-server said: %s", out.c_str());
+        EXPECT(out.find("zero restarted") != std::string::npos, "restart-server said: %s", out.c_str());
         // the terminal reattaches by itself, to the same window and tab
         EXPECT(w.until([&] { return w.bar().find("⚡ live") != std::string::npos && w.screen_has("PID-"); }, 8000),
                "the window didn't come back: '%s'", w.bar().c_str());
         w.drain(500);
         // ...in place: nothing said on the way, not a line of the tab again in the
         // terminal's scrollback, and a word on the bar that it happened
-        EXPECT(!w.screen_has("[zero]") && !w.history_has("[zero]") && !w.history_has("server stopped"),
+        EXPECT(!w.screen_has("[zero]") && !w.history_has("[zero]") && !w.history_has("zero stopped"),
                "the restart printed something into the terminal");
         EXPECT(w.model_top() - hist_before <= 1, "the restart pushed %lld lines into the scrollback (the tab again?)",
                static_cast<long long>(w.model_top() - hist_before));

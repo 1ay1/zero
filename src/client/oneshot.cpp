@@ -25,7 +25,7 @@ public:
     static std::expected<Conn, std::string> open(bool spawn) {
         auto path = sys::socket_path();
         if (!path) return std::unexpected(path.error());
-        if (!spawn && !sys::connect_at(*path)) return std::unexpected(std::string("no server running"));
+        if (!spawn && !sys::connect_at(*path)) return std::unexpected(std::string(sys::kNotRunning));
         auto fd = sys::connect_server();  // (another version hands over to this one first)
         if (!fd) return std::unexpected(fd.error());
         Conn c{std::move(*fd)};
@@ -107,7 +107,7 @@ int list(bool tsv) {
     if (tsv) {
         // W  name  tabs  terminals-showing-it  last-active-ms
         // T  label program cwd  last-lines (its screen's last few lines, \n as "\n"; older readers ignore it)
-        if (!c) return c.error() == "no server running" ? 0 : fail(c.error());
+        if (!c) return c.error() == sys::kNotRunning ? 0 : fail(c.error());
         c->send(proto::Watch{true, proto::kWatchAll});  // (the listing then carries each tab's screen)
         auto s = c->sync();
         if (!s) return fail(s.error());
@@ -147,7 +147,7 @@ int list(bool tsv) {
         return 0;
     }
     if (!c) {
-        if (c.error() == "no server running") {
+        if (c.error() == sys::kNotRunning) {
             std::printf("\x1b[2mno windows\x1b[0m\n");
             return 0;
         }
@@ -199,9 +199,9 @@ int restart_server() {
     if (!path) return fail(path.error());
     if (auto h = sys::hand_over(*path); !h) return fail(h.error());
     if (sys::can_hand_over())
-        std::printf("\x1b[32m✓\x1b[0m server restarted as this zero; every window and program kept\n");
+        std::printf("\x1b[32m✓\x1b[0m zero restarted as this version · every window and program kept\n");
     else  // (no exec here: each tab's shell starts anew, in its folder, under its screen)
-        std::printf("\x1b[32m✓\x1b[0m server restarted as this zero; every window kept, each tab's shell started again in its folder\n");
+        std::printf("\x1b[32m✓\x1b[0m zero restarted as this version · every window kept, each tab's shell started again in its folder\n");
     return 0;
 }
 
@@ -213,7 +213,7 @@ int kill_server() {
         auto m = c->next(2000);
         if (!m) break;  // connection closed: the server is gone
     }
-    std::printf("\x1b[32m✓\x1b[0m server stopped\n");
+    std::printf("\x1b[32m✓\x1b[0m zero stopped · every window closed\n");
     return 0;
 }
 

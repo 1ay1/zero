@@ -1164,6 +1164,9 @@ Tab& create_tab(Model& m, Window& w, proto::Size size, std::string cwd, std::vec
     // THAT terminal: its TERM, not an emulator's lowest common denominator.
     spec.env.push_back("TERM=" + (who.term.empty() ? std::string("xterm-256color") : who.term));
     if (!who.colorterm.empty()) spec.env.push_back("COLORTERM=" + who.colorterm);
+    // bash and zsh say how each command went (OSC 133), as fish does itself:
+    // the bar's ✓ ✗ ◌ need nothing set up (your dotfiles untouched)
+    sys::add_shell_hooks(spec.argv, spec.env);
     if (live) {  // handed over: its shell is running already, on this terminal
         t.pid = live->pid;
         fx.cmds.emplace_back(Adopt{id, live->fd, live->pid, live->pending});
@@ -2369,7 +2372,7 @@ struct OnClient {
         m.shutting_down = true;
         for (auto& [id, _] : m.tabs) fx.cmds.emplace_back(Hangup{id});
         for (auto& [_, o] : m.clients) {
-            fx.send(o, proto::Bye{"server shut down", true});
+            fx.send(o, proto::Bye{"zero was stopped (zero kill-server) · every window closed", true});
             fx.cmds.emplace_back(DropClient{o.id});
             o.attach_mode = false;  // gone: no more listings for them
             o.window = {};
