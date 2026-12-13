@@ -3,6 +3,7 @@
 #include <cstring>
 
 #include <toe/input/keymap.hpp>  // the wheel as arrows: the bytes are toe's
+#include <toe/term/pack.hpp>   // a save packs toe's own cells
 #include <toe/term/paint.hpp>  // painting a toe screen is toe's; what to paint, and when, is zero's
 #include <toe/term/update.hpp>
 #include <toe/vt/sequence.hpp>
@@ -152,14 +153,10 @@ std::string transcript(const toe::term::Model& m, int max_lines) {
 }
 
 namespace {
-/// One history line as transcript() writes it (it always has a next row).
+/// One history row, packed (self-contained: its own pen and link).
 std::string history_line(const Screen& s, std::int64_t abs) {
     std::string line;
-    Painter p{line, s};
-    const bool wrapped = s.wrapped_abs(abs);
-    const int printed = p.row(s.abs_row_cells(abs), s.size().cols, wrapped ? Painter::Trim::none : Painter::Trim::trailing);
-    p.plain();
-    if (!(wrapped && printed == s.size().cols)) line += "\r\n";
+    toe::term::pack_row(line, s, s.abs_row_cells(abs), s.wrapped_abs(abs));
     return line;
 }
 }  // namespace
@@ -196,33 +193,42 @@ bool TranscriptCache::update(const toe::term::Model& m, int max_lines, int budge
     return lines.size() >= want;
 }
 
-std::string TranscriptCache::text(const toe::term::Model& m, int max_lines) const {
+std::size_t TranscriptCache::missing(const toe::term::Model& m, int max_lines) const {
     const Screen& s = m.screen;
-    if (s.on_alt_screen()) return transcript(m, max_lines);
-    const int cols = s.size().cols;
-    // the screen's rows (trailing blank ones dropped), then as much history as fits
-    const auto blank = [](std::span<const Cell> row) { return std::ranges::all_of(row, [](const Cell& c) { return c.blank(); }); };
-    const std::int64_t top = s.viewport_to_abs(0);
-    std::int64_t last = top + s.size().rows - 1;
-    while (last >= top && blank(s.abs_row_cells(last))) --last;
-    if (last < top) return transcript(m, max_lines);  // (a blank screen: the plain way, it's rare)
-    const std::int64_t screen_lines = last - top + 1;
-    const auto from_hist = static_cast<std::size_t>(std::clamp<std::int64_t>(max_lines - screen_lines, 0, static_cast<std::int64_t>(lines.size())));
+    const auto hist = static_cast<std::size_t>(s.viewport_to_abs(0));
+    const std::size_t want = std::min(hist, static_cast<std::size_t>(std::max(max_lines, 0)));
+    if (s.history_rewrites() != rewrites || s.size().cols != cols) return want;
+    const std::uint64_t delta = s.pushed_rows() - pushed;  // (new rows: the newest)
+    if (delta >= want) return want;
+    const std::size_t kept = std::min(lines.size(), want - static_cast<std::size_t>(delta));
+    return want - kept;
+}
+
+std::string TranscriptCache::pack(const toe::term::Model& m, int max_lines) const {
+    const Screen& s = m.screen;
+    if (s.on_alt_screen()) return {};
+    const auto hist = static_cast<std::size_t>(s.viewport_to_abs(0));
+    const std::size_t n = std::min({lines.size(), hist, static_cast<std::size_t>(std::max(max_lines, 0))});
+    std::size_t bytes = 64 + static_cast<std::size_t>(s.size().rows * s.size().cols);
+    for (std::size_t k = lines.size() - n; k < lines.size(); ++k) bytes += lines[k].size();
     std::string out;
-    std::size_t bytes = 16;
-    for (std::size_t k = lines.size() - from_hist; k < lines.size(); ++k) bytes += lines[k].size();
-    out.reserve(bytes + static_cast<std::size_t>(screen_lines) * static_cast<std::size_t>(cols) * 2);
-    for (std::size_t k = lines.size() - from_hist; k < lines.size(); ++k) out += lines[k];
-    Painter p{out, s};
-    for (std::int64_t abs = std::max(top, last + 1 - max_lines); abs <= last; ++abs) {
-        const bool wrapped = abs < last && s.wrapped_abs(abs);
-        const int printed = p.row(s.abs_row_cells(abs), cols, wrapped ? Painter::Trim::none : Painter::Trim::trailing);
-        p.plain();
-        if (!(wrapped && printed == cols)) out += "\r\n";
-    }
-    p.plain();
-    out += "\x1b[0m";
+    out.reserve(bytes);
+    toe::term::pack_begin(out, m, n);
+    for (std::size_t k = lines.size() - n; k < lines.size(); ++k) out += lines[k];
+    toe::term::pack_end(out, m);
     return out;
+}
+
+void below_output(toe::term::Model& m) {
+    const Screen& s = m.screen;
+    int last = s.size().rows - 1;
+    const auto blank = [](std::span<const Cell> row) { return std::ranges::all_of(row, [](const Cell& c) { return c.blank(); }); };
+    while (last >= 0 && blank(s.row(toe::Row{last}))) --last;
+    if (last < 0) {
+        (void)toe::term::feed_output(m, "\x1b[H");
+        return;
+    }
+    (void)toe::term::feed_output(m, "\x1b[" + std::to_string(last + 1) + ";1H\r\n");
 }
 
 std::string rebuild(const toe::term::Model& m) {

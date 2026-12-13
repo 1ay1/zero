@@ -73,6 +73,7 @@ std::string encode(const State& s) {
             if (t.focus_leaf >= 0) put(o, "focus", t.focus_leaf);
             opt("area_cols", t.area.cols);
             opt("area_rows", t.area.rows);
+            if (!t.packed.empty()) put(o, "packed", t.packed);
         }
     }
     put(o, "end", "");
@@ -146,6 +147,7 @@ std::optional<State> decode(std::string_view in) {
             else if (key == "focus") num(v, t->focus_leaf);
             else if (key == "area_cols") num(v, t->area.cols);
             else if (key == "area_rows") num(v, t->area.rows);
+            else if (key == "packed") t->packed = v;
         }
         // (anything else: a newer zero's; skipped)
     }

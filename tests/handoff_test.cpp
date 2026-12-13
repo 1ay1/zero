@@ -64,6 +64,7 @@ TEST("handoff: nothing a tab or window holds is lost (keys typed, commands, mark
     w.left_ms = 1700000100000;
     w.awaited = 2;
     auto& t = w.tabs.emplace_back();
+    t.packed = std::string("\0TOEpk1\x05\x02\x00\n\nbinary\x00\xff", 17);  // (a pack is bytes: NULs, newlines, anything)
     t.fd = 5;
     t.blocks = "3 10 10 11 20 2 0 1700000000001 1700000000999|/home/a\n4 20 20 21 -1 2 -999 1700000001000 0|/home/a b\n";
     t.zone = 3;
@@ -81,6 +82,7 @@ TEST("handoff: nothing a tab or window holds is lost (keys typed, commands, mark
     const auto& bt = bw.tabs[0];
     CHECK(bt.blocks == t.blocks && bt.zone == 3 && bt.osc7 == t.osc7 && bt.program == "cargo");
     CHECK(bt.pending == t.pending);  // every byte of a key typed but not yet taken
+    CHECK(bt.packed == t.packed);    // ...and of the tab's pack
     CHECK(bt.created_ms == 1 && bt.active_ms == 2 && bt.unseen_ms == 3 && bt.left_ms == 4);
     CHECK(bt.bell == 1 && bt.done == 2 && bt.focused == 1 && bt.zoom == 1 && bt.seen_command == 7);
     CHECK(bt.area.cols == 120 && bt.area.rows == 40);

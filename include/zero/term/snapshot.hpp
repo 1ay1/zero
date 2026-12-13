@@ -114,18 +114,28 @@ struct SnapshotOptions {
 
 /// A tab's transcript kept up to date in pieces: lines that scrolled into
 /// its history never change again (toe says when they're rewritten: a
-/// resize, a clear), so each is painted once. update() paints what came
-/// since, newest first, at most `budget` lines a call -- never a whole
-/// history at once -- and the result is transcript()'s, byte for byte.
+/// resize, a clear), so each is packed once (toe::term::pack_row). update()
+/// packs what came since, newest first, at most `budget` lines a call --
+/// never a whole history at once -- and pack() assembles the tab's last
+/// `max_lines` of history and its screen from them: what a save writes.
 struct TranscriptCache {
-    std::deque<std::string> lines;   // painted history lines, ending at the newest
+    std::deque<std::string> lines;   // packed history rows, ending at the newest
     std::uint64_t pushed = 0, rewrites = 0;
     int cols = -1;
     /// Bring it up to `m`: true when it holds every history line wanted.
     bool update(const toe::term::Model& m, int max_lines, int budget);
-    /// The transcript (call when update() said true).
-    [[nodiscard]] std::string text(const toe::term::Model& m, int max_lines) const;
+    /// How many of the newest `max_lines` history rows it would have to
+    /// pack to be up to `m` (all of them: it's of another history).
+    [[nodiscard]] std::size_t missing(const toe::term::Model& m, int max_lines) const;
+    /// The tab as a toe pack (call when update() said true; the primary
+    /// screen only: on the alternate one, "" -- save its transcript()).
+    [[nodiscard]] std::string pack(const toe::term::Model& m, int max_lines) const;
 };
+
+/// A fresh shell under a dead one's output (its screen just unpacked, cells
+/// only): the cursor goes to the line under the last that has anything on
+/// it, scrolling up if that's the bottom -- where transcript() leaves it.
+void below_output(toe::term::Model& m);
 
 // ── split panes: a pane's screen painted into a rectangle of the terminal ──
 

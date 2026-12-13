@@ -182,15 +182,19 @@ last = f"w0 line {lines} of {lines}"
 results = {"warm": [], "killed": [], "restart-server": []}
 typing = []
 for _ in range(runs):
+    # each from a settled server (a restart right on top of a crash's
+    # restore -- thirty new shells starting -- measures neither)
     typing.append(restart_with_terminals())
+    time.sleep(0.5)
     results["warm"].append(attach("w0", last))
-    kill_everything()
-    results["killed"].append(attach("w0", last))
     t0 = time.perf_counter()
     r = run("restart-server", timeout=30)
     took = time.perf_counter() - t0
     results["restart-server"].append(attach("w0", last))
     print(f"  (restart-server itself: {took * 1000:.0f} ms)")
+    kill_everything()
+    results["killed"].append(attach("w0", last))
+    time.sleep(1.0)
 
 for k, v in results.items():
     bars = [b for b, _ in v if b is not None]
@@ -200,5 +204,5 @@ print(f"restart-server with 2 terminals open: typing works again after {ms(stati
 
 kill_everything()
 if os.environ.get("ZERO_TRACE_START") and os.path.exists(f"{home}/sock.log"):
-    print("".join(l for l in open(f"{home}/sock.log") if "window(s) in" in l or "slow update" in l or "] " in l), end="")
+    print("".join(l for l in open(f"{home}/sock.log") if "window(s) in" in l or "slow update" in l or "] " in l or "built in" in l), end="")
 shutil.rmtree(home, ignore_errors=True)

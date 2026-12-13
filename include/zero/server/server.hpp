@@ -23,6 +23,7 @@
 #include <vector>
 
 #include <maya/runtime.hpp>  // the runtime, through maya: zero -> maya -> jaal
+#include <toe/term/pack.hpp>    // (...as toe's own cells, or as terminal bytes)
 #include <toe/term/update.hpp>  // (Tab::term(): a saved screen put back on first use)
 
 #include "zero/core/id.hpp"
@@ -133,7 +134,9 @@ struct Tab {
     // starts. So the server answers at once, however much history there is,
     // and nothing can ever see a tab without its past.
     struct Unfed {
-        std::string screen;  // its saved output (terminal bytes), then anything said under it
+        maya::shared<std::string> screen = maya::shared<std::string>::make();  // its saved output: a toe pack (toe::term::is_packed) or terminal bytes (shared: the save holds the same bytes)
+        std::string after;   // said under it (terminal bytes): "zero restarted · a new shell"
+        bool fresh = false;  // a new shell under it (a crash, a reboot): what ran before keeps its output, not its modes
         std::optional<std::deque<toe::term::CommandBlock>> blocks;  // its commands (a hand-off carries them)
         toe::term::ShellZone zone{};
         std::optional<std::string> working_dir;
@@ -143,7 +146,16 @@ struct Tab {
         if (unfed) [[unlikely]] {
             Unfed u = std::move(*unfed);
             unfed.reset();
-            (void)toe::term::feed_output(*term_, u.screen);
+            const std::string& saved = *u.screen;
+            if (toe::term::is_packed(saved)) {
+                // toe's own cells, straight back (no parsing); a fresh shell
+                // starts on the line under what was there
+                (void)toe::term::unpack(*term_, saved, !u.fresh);
+                if (u.fresh) term::below_output(*term_);
+            } else {
+                (void)toe::term::feed_output(*term_, saved);
+            }
+            if (!u.after.empty()) (void)toe::term::feed_output(*term_, u.after);
             if (u.blocks) term_->commands.restore(std::move(*u.blocks), u.zone);
             if (u.working_dir) term_->working_dir = std::move(*u.working_dir);
         }
@@ -174,8 +186,12 @@ struct Tab {
     // immutable and shared (maya::shared) -- a save hands it to the writer
     // in the background without copying a byte.
     mutable std::uint64_t out_gen = 1, saved_gen = 0;
-    mutable std::optional<maya::shared<std::string>> saved_screen;
-    term::TranscriptCache transcript;  // its history, painted line by line as it scrolls in (each line once)
+    mutable std::optional<maya::shared<std::string>> saved_screen;  // terminal bytes: what any zero reads (the screen, for an older one)
+    mutable std::optional<maya::shared<std::string>> saved_pack;    // a toe pack: its history and screen, read back without parsing
+    // Its history, packed row by row as it scrolls in (each row once): a save
+    // writes its newest rows from it, a hand-off all of them (mutable: a
+    // cache -- the hand-off tops it up with what came since).
+    mutable term::TranscriptCache transcript;
     bool save_queued = false;        // in Model::stale (its saved output is older than it)
     // The menu's live preview of it, painted when it last changed (shot_gen).
     mutable std::uint64_t shot_gen = 0;
@@ -331,11 +347,14 @@ struct Server {
     /// the host's to fill in: handoff::Tab::id says which tab).
     [[nodiscard]] static handoff::State handoff(const Model& m);
     /// A model taken over from a hand-off: the same shells (Adopt, not Spawn).
-    [[nodiscard]] static std::pair<Model, Cmd> adopt(const handoff::State& h, std::int64_t now_ms);
+    /// (By value: each tab's pack moves into it, never copied.)
+    [[nodiscard]] static std::pair<Model, Cmd> adopt(handoff::State h, std::int64_t now_ms);
     /// Saved state into a model; tab k (counting across windows) adopts
-    /// `adopted[k]` when it holds a terminal, else starts a new shell.
+    /// `adopted[k]` when it holds a terminal, else starts a new shell. Tab
+    /// k's output: `packs[k]` when it's a toe pack, else its saved screen.
     [[nodiscard]] static std::pair<Model, Cmd> from_saved(const proto::Saved& st, const std::vector<Adopted>& adopted, std::int64_t now_ms,
-                                                          const proto::SavedRecency* recent = nullptr, std::vector<TabId>* made = nullptr);
+                                                          const proto::SavedRecency* recent = nullptr, std::vector<TabId>* made = nullptr,
+                                                          std::vector<std::string>* packs = nullptr);
 
     static Sub subscribe(const Model&);
     static auto subs_key(const Model& m) {

@@ -289,6 +289,13 @@ struct SavedRecency {
 inline constexpr char kRecencyMagic[8] = {'z', 'e', 'r', 'o', 'r', 'c', '0', '1'};
 inline constexpr std::uint64_t kRecencyFingerprint = wire::fingerprint<SavedRecency>();
 
+/// After that, optionally: each tab's output as a toe pack (toe/term/pack.hpp:
+/// its cells, read back without parsing), in Saved order -- magic, a u32
+/// count, then a u32 length and the bytes for each (0: none, use its screen).
+/// Raw, not a frame: the background writer copies each pack once, straight
+/// in. A zero that doesn't know it restores each tab from its screen.
+inline constexpr char kPacksMagic[8] = {'z', 'e', 'r', 'o', 'p', 'k', '0', '1'};
+
 // ── handshake ─────────────────────────────────────────────────────────────
 // Before any frame, each side writes 16 raw bytes: the magic, then the
 // fingerprint of both message sets. Raw bytes, so a changed Hello can't

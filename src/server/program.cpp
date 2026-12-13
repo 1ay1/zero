@@ -1678,7 +1678,11 @@ void drop_frames(Model& m, Tab& root, Fx& fx) {
 /// exec, and each comes back by itself (Restarting told it how).
 void queue_handoff(Model& m, Fx& fx) {
     m.handed = true;
+    const auto t0 = std::chrono::steady_clock::now();
     handoff::State h = Server::handoff(m);
+    if (std::getenv("ZERO_TRACE_START"))
+        std::fprintf(stderr, "zero: hand-off of %zu window(s) built in %.1f ms\n", m.windows.size(),
+                     std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
     for (const auto& [_, c] : m.clients) h.resuming += c.attach_mode && c.hello && c.restart_ready;
     fx.cmds.emplace_back(Handoff{m.restarting, std::move(h)});
 }
@@ -2642,12 +2646,14 @@ int saved_lines_for(std::size_t tabs) { return std::clamp(kSavedBudget / static_
 
 namespace {
 /// The model as saved state; `order` gets each saved tab's id, in the order
-/// they're saved (window by window), and `full` paints each tab whole
-/// (rebuild: modes, cursor, the alternate screen) instead of as lines.
-/// Not full: each tab's output as SaveSlice last painted it, handed over in
-/// `screens` (shared, never copied) -- the screens in `st` stay empty.
+/// they're saved (window by window). `full` (a hand-off): each tab's screen
+/// as text, for an older zero -- a newer one takes the tab packed whole
+/// (Server::handoff). Not full: each tab's output as SaveSlice last packed
+/// it, handed over in `screens` (its text) and `packs` (shared, never
+/// copied) -- the screens in `st` stay empty.
 proto::Saved saved_state(const Server::Model& m, std::int64_t now_ms, std::vector<TabId>* order = nullptr, bool full = false,
-                         proto::SavedRecency* recent = nullptr, std::vector<maya::shared<std::string>>* screens = nullptr) {
+                         proto::SavedRecency* recent = nullptr, std::vector<maya::shared<std::string>>* screens = nullptr,
+                         std::vector<maya::shared<std::string>>* packs = nullptr) {
     proto::Saved st;
     st.saved_ms = now_ms;
     static const maya::shared<std::string> none = maya::shared<std::string>::make();
@@ -2671,9 +2677,16 @@ proto::Saved saved_state(const Server::Model& m, std::int64_t now_ms, std::vecto
                 if (stab.cwd.empty()) stab.cwd = tab_cwd(x);
                 stab.command = x.command;
                 stab.size = x.size;
-                if (full) stab.screen = x.unfed && !x.unfed->blocks ? x.unfed->screen : term::rebuild(*x.term());  // (not put back yet: its bytes are the rebuild already)
-                else if (screens) screens->push_back(x.saved_screen ? *x.saved_screen : none);  // (shared: not a byte copied)
-                else if (x.saved_screen) stab.screen = **x.saved_screen;
+                if (full) {
+                    // (not put back yet: its text as it came, or none -- a pack is no text)
+                    if (!x.unfed) stab.screen = term::transcript(*x.term(), x.peek().screen.size().rows);
+                    else if (!toe::term::is_packed(*x.unfed->screen)) stab.screen = *x.unfed->screen;
+                } else if (screens) {
+                    screens->push_back(x.saved_screen ? *x.saved_screen : none);  // (shared: not a byte copied)
+                    if (packs) packs->push_back(x.saved_pack ? *x.saved_pack : none);
+                } else if (x.saved_screen) {
+                    stab.screen = **x.saved_screen;
+                }
                 if (order) order->push_back(x.id);
                 return stab;
             };
@@ -2771,8 +2784,29 @@ handoff::State Server::handoff(const Model& m) {
             if (it == m.tabs.end()) continue;
             const Tab& x = it->second;
             t.pid = x.pid;
+            // The tab whole, as toe's own cells -- packed, not painted: no
+            // parser at the other end either. One not put back since the last
+            // restart passes on as it came (no work at all), unless it waits
+            // on something for the screen (a fresh shell's place, a line under it).
+            if (x.unfed && !x.unfed->fresh && x.unfed->after.empty()) {
+                if (toe::term::is_packed(*x.unfed->screen)) t.packed = *x.unfed->screen;
+            } else if (const toe::term::Model& tm = *x.term(); !tm.screen.on_alt_screen() &&
+                                                               x.transcript.missing(tm, tm.screen.history_rows()) * 4 <= static_cast<std::size_t>(tm.screen.history_rows())) {
+                // its rows, packed as they scrolled in: what came since, then all
+                // of them together -- the history isn't encoded again here
+                const int all = tm.screen.history_rows();
+                (void)x.transcript.update(tm, all, std::numeric_limits<int>::max());
+                t.packed = x.transcript.pack(tm, all);
+            } else {
+                // (a full-screen program: the screen under it too; or not cached
+                // yet -- toe packs straight from its storage, faster than the cache fills)
+                t.packed = toe::term::pack(tm);
+            }
             // everything else the tab knows, so nothing is lost in an upgrade
-            for (const auto& b : x.term()->commands.blocks()) {
+            // (a tab not put back: what it'll have, as it waits)
+            const bool waiting = x.unfed && x.unfed->blocks;
+            static const std::deque<toe::term::CommandBlock> no_blocks;
+            for (const auto& b : waiting ? *x.unfed->blocks : x.unfed ? no_blocks : x.peek().commands.blocks()) {
                 t.blocks += std::to_string(b.id) + ' ' + std::to_string(b.prompt_row) + ' ' + std::to_string(b.input_row) + ' ' +
                             std::to_string(b.output_row) + ' ' + std::to_string(b.end_row) + ' ' + std::to_string(b.input_col) + ' ' +
                             std::to_string(b.exit_code ? *b.exit_code : -999) + ' ' + std::to_string(b.start_ms) + ' ' +
@@ -2780,8 +2814,8 @@ handoff::State Server::handoff(const Model& m) {
                 for (const char ch : b.cwd) t.blocks += ch == '\n' ? ' ' : ch;
                 t.blocks += '\n';
             }
-            t.zone = static_cast<std::uint8_t>(x.term()->commands.zone());
-            t.osc7 = x.term()->working_dir;
+            t.zone = static_cast<std::uint8_t>(waiting ? x.unfed->zone : x.peek().commands.zone());
+            t.osc7 = x.working_dir();
             t.program = x.program;
             t.created_ms = x.created_ms;
             t.active_ms = x.active_ms;
@@ -2821,10 +2855,11 @@ handoff::State Server::handoff(const Model& m) {
     return h;
 }
 
-std::pair<Server::Model, Server::Cmd> Server::adopt(const handoff::State& h, std::int64_t now_ms) {
+std::pair<Server::Model, Server::Cmd> Server::adopt(handoff::State h, std::int64_t now_ms) {
     proto::Saved st;
     proto::SavedRecency rec;
     std::vector<Adopted> live;
+    std::vector<std::string> packs;  // (each tab whole, toe-packed: no parsing)
     std::vector<const handoff::Tab*> carried;  // (in the order from_saved makes them)
     for (const auto& w : h.windows) {
         proto::SavedWindow& sw = st.windows.emplace_back();
@@ -2833,14 +2868,15 @@ std::pair<Server::Model, Server::Cmd> Server::adopt(const handoff::State& h, std
         sw.colorterm = w.colorterm;
         sw.active = w.active;
         rec.windows.push_back(w.recent);
-        for (const auto& t : w.tabs) {
+        for (auto& t : w.tabs) {
             sw.tabs.push_back(t.saved);
             live.push_back({t.fd, t.pid, t.pending});
+            packs.push_back(std::move(t.packed));  // (moved: a hand-off's packs are megabytes)
             carried.push_back(&t);
         }
     }
     std::vector<TabId> made;
-    auto [m, cmd] = from_saved(st, live, now_ms, &rec, &made);
+    auto [m, cmd] = from_saved(st, live, now_ms, &rec, &made, &packs);
     // Terminals coming back in place: each window's shells' output waits for
     // its own -- only those (the rest go on at once), and each goes on the
     // moment its terminal is back. From a zero that didn't say which window
@@ -2959,12 +2995,14 @@ namespace {
 /// each tab's output (`screens`, in the same order), written out as
 /// wire::encode would write the Saved frame -- each screen copied once,
 /// straight into the file's bytes. Pure: the background writer runs it.
-std::string encode_state(const proto::Saved& st, const std::vector<maya::shared<std::string>>& screens, const proto::SavedRecency& rec) {
+std::string encode_state(const proto::Saved& st, const std::vector<maya::shared<std::string>>& screens, const proto::SavedRecency& rec,
+                         const std::vector<maya::shared<std::string>>& packs) {
     std::string out(proto::kSavedMagic, sizeof proto::kSavedMagic);
     const auto fp = wire::to_le(proto::kSavedFingerprint);
     out.append(reinterpret_cast<const char*>(&fp), sizeof fp);
     std::size_t bytes = 64;
     for (const auto& s : screens) bytes += s->size() + 256;
+    for (const auto& p : packs) bytes += p->size() + 4;
     out.reserve(out.size() + bytes);
     const std::size_t at = out.size();
     out.append(4, '\0');
@@ -2995,14 +3033,27 @@ std::string encode_state(const proto::Saved& st, const std::vector<maya::shared<
     const auto rfp = wire::to_le(proto::kRecencyFingerprint);
     out.append(reinterpret_cast<const char*>(&rfp), sizeof rfp);
     wire::append_frame(out, rec);
+    // each tab's cells, packed: read back without parsing (older zeros stop before)
+    if (!packs.empty()) {
+        out.append(proto::kPacksMagic, sizeof proto::kPacksMagic);
+        const auto put32 = [&](std::size_t v) {
+            const auto le = wire::to_le(static_cast<std::uint32_t>(v));
+            out.append(reinterpret_cast<const char*>(&le), 4);
+        };
+        put32(packs.size());
+        for (const auto& p : packs) {
+            put32(p->size());
+            out += *p;
+        }
+    }
     return out;
 }
 
 /// The background writer (a jaal task, off the loop): the file's bytes,
 /// written atomically; the loop hears when it's down.
 void write_state(maya::Sink<Server::Msg> done, std::string path, proto::Saved st, std::vector<maya::shared<std::string>> screens,
-                 proto::SavedRecency rec) {
-    (void)sys::write_private(path, encode_state(st, screens, rec));
+                 proto::SavedRecency rec, std::vector<maya::shared<std::string>> packs) {
+    (void)sys::write_private(path, encode_state(st, screens, rec, packs));
     done.send(SaveDone{});
 }
 
@@ -3019,16 +3070,18 @@ void request_save(Server::Model& m, Fx& fx) {
     const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
     proto::SavedRecency rec;
     std::vector<maya::shared<std::string>> screens;
-    proto::Saved st = saved_state(m, now, nullptr, false, &rec, &screens);
-    fx.cmds.push_back(Cmd::task(&write_state, m.state_path, std::move(st), std::move(screens), std::move(rec)));
+    std::vector<maya::shared<std::string>> packs;
+    proto::Saved st = saved_state(m, now, nullptr, false, &rec, &screens, &packs);
+    fx.cmds.push_back(Cmd::task(&write_state, m.state_path, std::move(st), std::move(screens), std::move(rec), std::move(packs)));
 }
 }  // namespace
 
 std::string Server::save(const Model& m, std::int64_t now_ms) {
     proto::SavedRecency rec;
     std::vector<maya::shared<std::string>> screens;
-    const proto::Saved st = saved_state(m, now_ms, nullptr, false, &rec, &screens);
-    return encode_state(st, screens, rec);
+    std::vector<maya::shared<std::string>> packs;
+    const proto::Saved st = saved_state(m, now_ms, nullptr, false, &rec, &screens, &packs);
+    return encode_state(st, screens, rec, packs);
 }
 
 std::pair<Server::Model, Server::Cmd> Server::restore(std::string_view bytes, std::int64_t now_ms) {
@@ -3046,6 +3099,7 @@ std::pair<Server::Model, Server::Cmd> Server::restore(std::string_view bytes, st
     std::uint32_t len = 0;
     std::memcpy(&len, bytes.data() + 16, 4);
     const std::size_t end = 16 + 4 + static_cast<std::size_t>(wire::to_le(len));
+    std::vector<std::string> packs;
     if (bytes.size() >= end + 16 && bytes.substr(end, 8) == std::string_view(proto::kRecencyMagic, 8)) {
         std::uint64_t rfp = 0;
         std::memcpy(&rfp, bytes.data() + end + 8, 8);
@@ -3053,13 +3107,37 @@ std::pair<Server::Model, Server::Cmd> Server::restore(std::string_view bytes, st
             wire::FrameReader<proto::SavedRecency> rr;
             rr.feed(bytes.substr(end + 16));
             if (auto r = rr.next(); r && *r && (*r)->windows.size() == (*got)->windows.size()) rec = std::move(**r);
+            // ...and after it, each tab's pack
+            std::uint32_t rlen = 0;
+            if (bytes.size() >= end + 20) std::memcpy(&rlen, bytes.data() + end + 16, 4);
+            std::size_t at = end + 16 + 4 + static_cast<std::size_t>(wire::to_le(rlen));
+            const auto get32 = [&](std::uint32_t& v) {
+                if (bytes.size() < at + 4) return false;
+                std::memcpy(&v, bytes.data() + at, 4);
+                v = wire::to_le(v);
+                at += 4;
+                return true;
+            };
+            std::uint32_t n = 0;
+            if (bytes.size() >= at + 8 && bytes.substr(at, 8) == std::string_view(proto::kPacksMagic, 8) && (at += 8, get32(n))) {
+                for (std::uint32_t k = 0; k < n && k < 100'000; ++k) {
+                    std::uint32_t plen = 0;
+                    if (!get32(plen) || bytes.size() < at + plen) {
+                        packs.clear();  // (cut short: every tab from its screen)
+                        break;
+                    }
+                    packs.emplace_back(bytes.substr(at, plen));
+                    at += plen;
+                }
+            }
         }
     }
-    return from_saved(**got, {}, now_ms, rec ? &*rec : nullptr);
+    return from_saved(**got, {}, now_ms, rec ? &*rec : nullptr, nullptr, packs.empty() ? nullptr : &packs);
 }
 
 std::pair<Server::Model, Server::Cmd> Server::from_saved(const proto::Saved& st, const std::vector<Adopted>& adopted, std::int64_t now_ms,
-                                                         const proto::SavedRecency* recent, std::vector<TabId>* made_out) {
+                                                         const proto::SavedRecency* recent, std::vector<TabId>* made_out,
+                                                         std::vector<std::string>* packs) {
     Model m;
     Fx fx;
     std::size_t nth = 0;  // which saved tab, counting across windows (adopted[nth])
@@ -3080,6 +3158,7 @@ std::pair<Server::Model, Server::Cmd> Server::from_saved(const proto::Saved& st,
             const auto& stab = sw.tabs[k];
             const bool pane = stab.pane_of >= 0 && stab.pane_of < static_cast<std::int32_t>(made.size());
             const Adopted* live = nth < adopted.size() && adopted[nth].fd >= 0 ? &adopted[nth] : nullptr;
+            std::string* packed = packs && nth < packs->size() && toe::term::is_packed((*packs)[nth]) ? &(*packs)[nth] : nullptr;
             ++nth;
             Tab& t = create_tab(m, w, stab.size, stab.cwd, stab.command, who, now_ms, fx, !pane, live);
             t.name = stab.name;
@@ -3088,11 +3167,14 @@ std::pair<Server::Model, Server::Cmd> Server::from_saved(const proto::Saved& st,
                 if (Tab* home = find_tab(m, t.split_of)) home->owned.push_back(t.id);
             }
             // its saved output, put back on first use (Tab::term()): the
-            // server answers before a byte of it is parsed; the rest go
-            // back in the background (FeedSlice)
-            t.unfed = Tab::Unfed{stab.screen, {}, {}, {}};
-            m.unfed.push_back(t.id);
+            // server answers before a byte of it is read; the rest go back
+            // in the background (FeedSlice). Packed: toe's own cells, no
+            // parsing -- a new shell under them keeps none of the old one's
+            // modes. One buffer, shared with what the next save writes.
             t.saved_screen = maya::shared<std::string>::make(stab.screen);  // (what it saved is what it shows: nothing to paint again)
+            if (packed) t.saved_pack = maya::shared<std::string>::make(std::move(*packed));
+            t.unfed = Tab::Unfed{packed ? *t.saved_pack : *t.saved_screen, {}, packed && !live, {}, {}, {}};
+            m.unfed.push_back(t.id);
             t.saved_gen = t.out_gen;
             // a new shell: its old output, then a quiet line saying what
             // happened, its prompt under it. Handed over: the same shell, as it was.
@@ -3103,9 +3185,9 @@ std::pair<Server::Model, Server::Cmd> Server::from_saved(const proto::Saved& st,
                 for (const char ch : r->running[k])
                     if (static_cast<unsigned char>(ch) >= 0x20 && ch != 0x7f) was += ch;
             if (!live) {
-                t.unfed->screen += was.empty() ? "\x1b[2m── zero restarted · a new shell, same folder ──\x1b[0m\r\n"
-                                               : "\x1b[2m── zero restarted · a new shell, same folder · it was running " + was +
-                                                     ": ↵ runs it again, ⌃U drops it ──\x1b[0m\r\n";
+                t.unfed->after = was.empty() ? "\x1b[2m── zero restarted · a new shell, same folder ──\x1b[0m\r\n"
+                                             : "\x1b[2m── zero restarted · a new shell, same folder · it was running " + was +
+                                                   ": ↵ runs it again, ⌃U drops it ──\x1b[0m\r\n";
                 t.retype = std::move(was);
             }
             made.push_back(t.id);
@@ -3277,11 +3359,22 @@ Cmd Server::update(Model& m, SaveSlice) {
         Tab* t = find_tab(m, m.stale.front());
         m.stale.pop_front();
         if (!t) continue;
-        if (!t->transcript.update(*t->term(), lines, 48)) {
-            m.stale.push_back(t->id);  // (more to paint: its turn comes round again)
-        } else {
-            t->save_queued = false;
-            t->saved_screen = maya::shared<std::string>::make(t->transcript.text(*t->term(), lines));
+        const toe::term::Model& tm = *t->term();
+        // the whole history (what a hand-off takes) -- newest first, so what
+        // a save writes (the newest `lines`) is there long before the rest
+        const bool all = t->transcript.update(tm, static_cast<int>(tm.screen.max_history()), 48);
+        const auto hist = static_cast<std::size_t>(tm.screen.viewport_to_abs(0));
+        const bool enough = tm.screen.on_alt_screen() || t->transcript.lines.size() >= std::min(hist, static_cast<std::size_t>(lines));
+        if (all) t->save_queued = false;
+        else m.stale.push_back(t->id);  // (more to pack: its turn comes round again)
+        if (enough && t->saved_gen != t->out_gen) {
+            if (tm.screen.on_alt_screen()) {  // a full-screen program: what it shows, as lines (a new shell goes under them)
+                t->saved_screen = maya::shared<std::string>::make(term::transcript(tm, lines));
+                t->saved_pack.reset();
+            } else {  // toe's own cells, packed row by row as they scrolled in -- and the screen as text, for an older zero
+                t->saved_pack = maya::shared<std::string>::make(t->transcript.pack(tm, lines));
+                t->saved_screen = maya::shared<std::string>::make(term::transcript(tm, tm.screen.size().rows));
+            }
             t->saved_gen = t->out_gen;
         }
         if (std::chrono::steady_clock::now() - t0 > std::chrono::microseconds(kSavePaintUs)) break;
@@ -3326,7 +3419,7 @@ Cmd Server::update(Model& m, FeedSlice) {
         const Tab* t = find_tab(m, m.unfed.front());
         m.unfed.pop_front();
         if (t && t->unfed) (void)t->term(), any = true;
-        if (std::chrono::steady_clock::now() - t0 > std::chrono::microseconds(2000)) break;
+        if (std::chrono::steady_clock::now() - t0 > std::chrono::microseconds(1000)) break;
     }
     if (any) m.dirty = true;  // (listings said what they could without it: now the rest -- titles, commands)
     return Cmd::none();
@@ -3336,7 +3429,7 @@ Server::Sub Server::subscribe(const Model& m) {
     using namespace std::chrono_literals;
     const auto [repaint, push, unsaved, tabs, stale, unfed] = subs_key(m);
     std::vector<Sub> subs;
-    if (unfed) subs.push_back(Sub::every(3ms, FeedSlice{}));
+    if (unfed) subs.push_back(Sub::every(10ms, FeedSlice{}));  // (≤ 1 ms of every 10: a terminal arriving never waits on it)
     if (unsaved) subs.push_back(Sub::every(1000ms, SaveTick{}));
     if (stale) subs.push_back(Sub::every(20ms, SaveSlice{}));
     if (repaint) subs.push_back(Sub::every(33ms, Tick{}));

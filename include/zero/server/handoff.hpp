@@ -9,9 +9,10 @@
 // FROZEN: any zero reads the hand-off any other zero writes. Records are
 // `<key> <length>\n<bytes>\n`; a key is never removed or given a new meaning,
 // new keys may be added (a reader skips what it doesn't know), and `end`
-// closes the file (a truncated one is refused). Screens travel as terminal
-// bytes -- toe's painting of the tab, history, modes and cursor -- the one
-// encoding every version of zero already parses.
+// closes the file (a truncated one is refused). A tab's screen travels twice:
+// `packed`, toe's own cells (toe/term/pack.hpp) -- its whole history, read
+// back without parsing -- and `screen`, terminal bytes every version of zero
+// already parses (its screen: what an older zero brings back).
 
 #include <cstdint>
 #include <optional>
@@ -42,6 +43,11 @@ struct Tab {
     std::uint64_t seen_command = 0;  // `seen`
     std::int32_t focus_leaf = -1;    // `focus`: the focused frame, by its place among the tab's frames
     proto::Size area{};      // `area_cols` `area_rows`: a split tab's space
+    // `packed`: the whole tab -- history, screen, modes, a full-screen
+    // program's screen -- as a toe pack (toe/term/pack.hpp): read back without
+    // parsing. A zero that knows it takes this; one that doesn't, `screen`
+    // (then just the tab's screen, as text: its history stays with the pack).
+    std::string packed;
 };
 struct Window {
     std::string name, term, colorterm;

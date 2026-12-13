@@ -291,6 +291,42 @@ int main(int argc, char** argv) {
         EXPECT(back.tabs.size() == lots.m.tabs.size(), "a save read back has %zu tabs, not %zu", back.tabs.size(), lots.m.tabs.size());
         EXPECT(with_output == back.tabs.size(), "a save read back: %zu of %zu tabs have their output", with_output, back.tabs.size());
         std::printf("  a save: %.1f MB, reads back %zu tabs\n", static_cast<double>(bytes.size()) / (1 << 20), back.tabs.size());
+
+        // each tab came back from its pack (toe's own cells), the same lines it had
+        std::size_t from_pack = 0;
+        for (const auto& [_, t] : back.tabs) from_pack += t.saved_pack.has_value();
+        EXPECT(from_pack == back.tabs.size(), "%zu of %zu tabs came back from their pack", from_pack, back.tabs.size());
+        const auto text = [](const toe::term::Model& m, std::int64_t abs) {
+            std::string s;
+            for (const auto& c : m.screen.abs_row_cells(abs)) s += c.cp < 0x80 ? static_cast<char>(c.cp) : '?';
+            while (!s.empty() && s.back() == ' ') s.pop_back();
+            return s;
+        };
+        for (const auto& [wid, w] : lots.m.windows) {
+            const server::Window* bw = nullptr;
+            for (const auto& [_, x] : back.windows) if (x.name == w.name) bw = &x;
+            if (!bw || w.tabs.empty() || bw->tabs.empty()) continue;
+            const auto& a = *lots.m.tabs.at(w.tabs.front()).term();
+            const auto& b = *back.tabs.at(bw->tabs.front()).term();
+            const std::int64_t ha = a.screen.history_rows(), hb = b.screen.history_rows();
+            bool same = hb > 0;
+            for (std::int64_t k = 1; same && k <= std::min<std::int64_t>(hb, 50); ++k) same = text(a, ha - k) == text(b, hb - k);
+            EXPECT(same, "window %s came back with other lines than it had", w.name.c_str());
+            break;  // (one is enough: they're all made alike)
+        }
+
+        // a file an older zero wrote (no packs): every tab from its screen
+        const auto pk = bytes.find(std::string_view(proto::kPacksMagic, sizeof proto::kPacksMagic));
+        EXPECT(pk != std::string::npos, "a save holds no packs");
+        if (pk != std::string::npos) {
+            for (const std::string_view b : {std::string_view(bytes).substr(0, pk), std::string_view(bytes).substr(0, bytes.size() - 7)}) {
+                auto [old, c2] = Server::restore(b, now_ms);
+                std::size_t shown = 0;
+                for (const auto& [_, t] : old.tabs) shown += !text(*t.term(), t.term()->screen.history_rows()).empty() || t.term()->screen.history_rows() > 0;
+                EXPECT(old.tabs.size() == lots.m.tabs.size() && shown == old.tabs.size(),
+                       "a save without (whole) packs: %zu of %zu tabs back, %zu with their screen", old.tabs.size(), lots.m.tabs.size(), shown);
+            }
+        }
     }
 
     // ── the client: its bar, drawn after most output (it follows the output

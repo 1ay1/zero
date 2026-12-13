@@ -4,6 +4,7 @@
 
 #include <chrono>
 
+#include <toe/term/pack.hpp>
 #include <toe/term/paint.hpp>
 #include <toe/term/update.hpp>
 
@@ -185,15 +186,26 @@ TEST("perf: filter + snapshot throughput") {
     CHECK(out == blob);
 }
 
-TEST("saved output kept in pieces is the transcript, byte for byte, whatever happens") {
+TEST("saved output kept in pieces is a fresh pack of the tab, byte for byte, whatever happens") {
     Model a = make(60, 12);
     term::TranscriptCache c;
     std::string pending;
     int step = 0;
+    // the tab's last `max_lines` history rows and its screen, packed from scratch
+    const auto fresh = [&](int max_lines) {
+        if (a.screen.on_alt_screen()) return std::string{};
+        const std::int64_t hist = a.screen.viewport_to_abs(0);
+        const std::int64_t n = std::min<std::int64_t>(hist, max_lines);
+        std::string out;
+        toe::term::pack_begin(out, a, static_cast<std::size_t>(n));
+        for (std::int64_t abs = hist - n; abs < hist; ++abs) toe::term::pack_row(out, a.screen, a.screen.abs_row_cells(abs), a.screen.wrapped_abs(abs));
+        toe::term::pack_end(out, a);
+        return out;
+    };
     const auto settle = [&](int max_lines, int budget) {
         int rounds = 0;
         while (!c.update(a, max_lines, budget) && rounds < 10000) ++rounds;
-        return c.text(a, max_lines) == term::transcript(a, max_lines);
+        return c.pack(a, max_lines) == fresh(max_lines);
     };
     const auto chunks = [&](const std::string& s) {  // fed in uneven pieces, the cache kept up between
         for (std::size_t i = 0; i < s.size();) {

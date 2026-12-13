@@ -43,13 +43,14 @@ For big bursts of output, the limit is the server keeping its own copy of every 
 
 ## Coming back
 
-`zero` shows its bar in about 3 ms with a server up, and about 5 ms when it has to start one. After `zero restart-server` (an upgrade) with 20 windows of 3000 lines each and two terminals open, typing works again in both after about 70 ms. That covers the hand-off, the new server, and each terminal reconnecting:
+`zero` shows its bar in about 3 ms with a server up, and about 5 ms when it has to start one. After `zero restart-server` (an upgrade) with 20 windows of 3000 lines each and two terminals open, typing works again in both after about 40 ms. That covers the hand-off, the new server, and each terminal reconnecting:
 
-- **A tab's history is put back when something first looks at it,** or a moment later in the background: a terminal showing it, its shell printing, a save. The server answers before it has parsed a line of history, however much there is.
+- **Screens travel as toe's own cells, packed,** not as terminal escape codes. A pack is each row's text with its colours and links inline, smaller than the escape codes, and it loads straight into the terminal's history and grid with no parsing: about twice as fast both ways (10,000 lines pack in 2 ms and load in 3 ms; painting and parsing took 4.5 and 5). Rows are self-contained, so each history row is packed once, as it scrolls in, and a save or a hand-off just puts the packed rows together: building the hand-off for 30 windows of 5000 lines takes about 8 ms.
+- **A tab's history is put back when something first looks at it,** or a moment later in the background: a terminal showing it, its shell printing, a save. The server answers before it has read a line of history, however much there is.
 - **Only the windows a terminal is coming back to wait for it.** Their shells' output is held so nothing shows half-drawn, and each window goes on the moment its terminal is back. Every other window's shells never stop.
 - **The hand-off starts the moment the last terminal is ready,** not on the server's next tick.
 
-What's left is the old server writing out every tab's history for the new one, about 0.4 µs a line: roughly 75 ms at the full history budget (200,000 lines across all tabs).
+After a crash or a reboot, the state file brings each tab back from its pack the same way. An older zero can still read what a newer one writes: next to each pack is the tab's screen as text, which is what it brings back.
 
 ## Why it's fast
 

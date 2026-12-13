@@ -677,7 +677,7 @@ int run_server(bool foreground, int handoff_fd) {
     // needed then: it's only read when it's what we restore from).
     std::string saved;
     if (const std::string sp = state_path(); !sp.empty() && !taken) saved = read_file(sp);
-    auto [model, start] = taken ? Server::adopt(*taken, now_ms()) : Server::restore(saved, now_ms());
+    auto [model, start] = taken ? Server::adopt(std::move(*taken), now_ms()) : Server::restore(saved, now_ms());
     if (std::getenv("ZERO_TRACE_START"))
         std::fprintf(stderr, "zero: %s %zu window(s) in %.1f ms (%zu bytes)\n", taken ? "took over" : "restored", model.windows.size(),
                      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_load).count(), saved.size());
