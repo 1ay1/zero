@@ -40,6 +40,36 @@ void settle(std::string& out, const toe::term::Model& m, std::string_view title_
 
 }  // namespace
 
+namespace {
+/// The first history row to replay so that rows [first, live_top) come to
+/// about `budget` bytes, the newest kept -- starting a logical line, not in
+/// the middle of a wrapped one. Measured by painting each row (the newest
+/// ones only: never more than the budget, and a little over).
+std::int64_t within_budget(const Screen& s, std::int64_t first, std::int64_t live_top, std::size_t budget) {
+    if (budget == 0 || first >= live_top) return first;
+    std::size_t used = 0;
+    std::string row;
+    std::int64_t at = live_top;
+    while (at > first) {
+        row.clear();
+        toe::term::paint_lines(row, s, at - 1, at);
+        if (used + row.size() > budget) break;
+        used += row.size();
+        --at;
+    }
+    while (at < live_top && at > first && s.wrapped_abs(at - 1)) ++at;  // (a whole line, or none of it)
+    return at;
+}
+
+/// "⋯ 8,120 earlier lines · ⌃B h": what the replay left out, and where it is.
+void left_out(std::string& out, std::int64_t n) {
+    if (n <= 0) return;
+    std::string num = std::to_string(n);
+    for (int k = static_cast<int>(num.size()) - 3; k > 0; k -= 3) num.insert(static_cast<std::size_t>(k), ",");
+    out += "\x1b[0;2m⋯ " + num + (n == 1 ? " earlier line" : " earlier lines") + " of this tab are in zero's history · ⌃B h\x1b[0m\x1b[K\r\n";
+}
+}  // namespace
+
 std::string render_full(const toe::term::Model& m, const SnapshotOptions& opt) {
     const Screen& s = m.screen;
     const int cols = s.size().cols;
@@ -79,7 +109,10 @@ std::string render_full(const toe::term::Model& m, const SnapshotOptions& opt) {
         // terminal's own scrollback -- each line of the tab there once.
         const std::int64_t live_top = s.viewport_to_abs(0);
         out += "\x1b[?2026h\x1b[0m\x1b[?7h\x1b[H";
-        toe::term::paint_lines(out, s, std::clamp<std::int64_t>(opt.from_abs, 0, live_top), live_top + rows);
+        const std::int64_t from = std::clamp<std::int64_t>(opt.from_abs, 0, live_top);
+        const std::int64_t first = within_budget(s, from, live_top, opt.max_bytes);
+        left_out(out, first - from);
+        toe::term::paint_lines(out, s, first, live_top + rows);
         settle(out, m, opt.title_prefix);
         out += "\x1b[?2026l";
         return out;
@@ -108,7 +141,10 @@ std::string render_full(const toe::term::Model& m, const SnapshotOptions& opt) {
             // (a tab started mid-screen has blank rows above its first prompt: not worth replaying)
             while (first < live_top && std::ranges::all_of(s.abs_row_cells(first), [](const Cell& c) { return c.blank(); })) ++first;
         }
-        toe::term::paint_lines(out, s, first, live_top + rows);
+        // the newest of it, as much as a terminal takes in a moment
+        const std::int64_t kept = within_budget(s, first, live_top, opt.max_bytes);
+        left_out(out, kept - first);
+        toe::term::paint_lines(out, s, kept, live_top + rows);
     } else {
         // A full-screen program: its primary screen (and history) is parked
         // inside toe's swapped ring. Paint the alternate screen it shows.

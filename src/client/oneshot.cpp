@@ -122,7 +122,12 @@ int list(bool tsv) {
             while (last >= 0 && text(last).empty()) --last;
             std::string out;
             for (int r = std::max(0, last - 7); r <= last; ++r) {
-                std::string t = text(r).substr(0, 160);
+                std::string t = text(r);
+                if (t.size() > 160) {  // (cut whole: never half a character)
+                    std::size_t cut = 160;
+                    while (cut > 0 && (static_cast<unsigned char>(t[cut]) & 0xC0) == 0x80) --cut;
+                    t.resize(cut);
+                }
                 for (char& ch : t)
                     if (ch == '\t' || ch == '\r' || static_cast<unsigned char>(ch) < 0x20) ch = ' ';
                 std::string esc;

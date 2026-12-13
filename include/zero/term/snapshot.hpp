@@ -42,6 +42,11 @@ struct SnapshotOptions {
     bool clear_scrollback = false;
     /// History rows to replay; 0 = all of it.
     std::uint32_t history = 0;
+    /// ...and at most about this many bytes of it (0: no cap), the newest:
+    /// a terminal parses every byte before it shows the tab, and a full-screen
+    /// program's history can be tens of megabytes. A dim line says how many
+    /// older lines stayed behind (zero's own history view has them).
+    std::size_t max_bytes = 0;
     /// Replay history from this absolute row on (the rows this terminal
     /// hasn't been shown yet); -1: by `history`.
     std::int64_t from_abs = -1;

@@ -107,7 +107,7 @@ class Term:
             os.chdir(home)
             os.execve(zero, [zero, "open", name], env)
         fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 120, 0, 0))
-        self.out = b""
+        self.out = bytearray()
 
     def pump(self, secs):
         end = time.perf_counter() + secs
@@ -122,11 +122,15 @@ class Term:
                 self.out += c
 
     def until(self, what, secs):
+        # (only the new bytes, and a little before them, are searched: scanning
+        # the whole buffer every read made the harness itself quadratic)
         t0 = time.perf_counter()
+        seen = max(0, len(self.out) - len(what))
         while time.perf_counter() - t0 < secs:
             self.pump(0.002)
-            if what in self.out:
+            if what in self.out[seen:]:
                 return time.perf_counter() - t0
+            seen = max(seen, len(self.out) - len(what))
         return None
 
     def close(self):

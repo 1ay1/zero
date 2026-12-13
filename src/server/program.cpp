@@ -34,6 +34,9 @@ using Cmd = Server::Cmd;
 using Model = Server::Model;
 
 constexpr int kScrollback = 10000;
+/// Inline, a tab's history streams into your terminal's scrollback when a
+/// terminal first shows it: the newest this many bytes of it, at most.
+constexpr std::size_t kReplayBytes = 2u << 20;
 /// Every tab's history together, in lines: a full line is ~3 KB at 120
 /// columns, so this keeps zero near 600 MB however many busy tabs there
 /// are -- each tab keeps kScrollback while there are few, less as there are
@@ -901,6 +904,10 @@ void resync(Model& m, Client& c, Tab& t, bool clear, Fx& fx, bool switched = fal
     // -- the shell's: the terminal's scrollback is about shells, so what it
     // already has of one (shown before) is never streamed twice
     term::SnapshotOptions o{.history = c.mode_fullscreen ? 1u : c.history, .title_prefix = tp};
+    // (all of it, by default: the newest ~2 MB -- what a terminal parses in
+    // a moment; a full-screen program's history can be tens of megabytes,
+    // and the tab would wait for every byte. `--history N` asks for rows.)
+    if (!c.mode_fullscreen && c.history == 0) o.max_bytes = kReplayBytes;
     if (c.mode_fullscreen) {
         // fullscreen: zero's own alternate screen, nothing of yours to keep
         o.clear_scrollback = clear;
@@ -1638,7 +1645,11 @@ void make_active(Model& m, Client& c, Tab& t, Fx& fx) {
 std::string first_line(std::string s, std::size_t max) {
     if (auto nl = s.find('\n'); nl != s.npos) s.resize(nl);
     while (!s.empty() && s.back() == ' ') s.pop_back();
-    if (s.size() > max) s = s.substr(0, max - 1) + "…";
+    if (s.size() > max) {
+        std::size_t cut = max - 1;
+        while (cut > 0 && (static_cast<unsigned char>(s[cut]) & 0xC0) == 0x80) --cut;  // (a whole character: never half of one)
+        s = s.substr(0, cut) + "…";
+    }
     return s;
 }
 

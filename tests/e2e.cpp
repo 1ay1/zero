@@ -864,6 +864,52 @@ int main() {
         run_zero({"close", "steady"});
     }
 
+    if (want("inline: opening a tab with a huge history replays its newest ~2 MB, says what stayed behind; a plain log replays whole")) {
+        section("inline: opening a tab with a huge history replays its newest ~2 MB, says what stayed behind; a plain log replays whole");
+        {
+            Term w({zero_bin(), "open", "heavy"}, 120, 30);
+            EXPECT(w.wait_text("$"), "no prompt");
+            // 4000 rows, every cell its own true colour (no two alike: a replay can't
+            // merge them): ~16 MB as terminal bytes
+            w.type("awk 'BEGIN { for (i = 0; i < 4000; i++) { s = \"\"; for (c = 0; c < 100; c++) s = s sprintf(\"\\033[38;2;%d;%d;9m\\033[48;2;%d;7;%dmx\", (i + c) % 256, c, (i * 3 + c) % 256, c % 256); printf \"%s\\033[0m row-%d\\n\", s, i } }'; echo HEAVY-$((6*7))\r");
+            EXPECT(w.until([&] { return w.screen_has("HEAVY-42"); }, 60000), "the heavy output never finished");
+            w.type(kPrefix);
+            w.type("d");
+            EXPECT(w.until([&] { return w.exited(); }), "detach should end it");
+        }
+        {
+            Term o({zero_bin(), "open", "heavy"}, 120, 30);
+            EXPECT(o.until([&] { return o.screen_has("HEAVY-42"); }, 10000), "the heavy tab didn't open");
+            o.drain(300);
+            EXPECT(o.raw().size() < (3u << 20), "opening the heavy tab sent %zu bytes to the terminal (capped at ~2 MB)", o.raw().size());
+            EXPECT(o.screen_has("row-3999") || o.history_has("row-3999"), "the newest history didn't come");
+            EXPECT(o.history_has("earlier lines of this tab are in zero's history"), "nothing says older history stayed behind");
+            o.type(kPrefix);
+            o.type("d");
+            EXPECT(o.until([&] { return o.exited(); }), "detach should end it");
+        }
+        {
+            Term p({zero_bin(), "open", "plainlog"}, 120, 30);
+            EXPECT(p.wait_text("$"), "no prompt");
+            p.type("seq 1 3000 | sed 's/^/plain-/'; echo PLAIN-$((6*7))\r");
+            EXPECT(p.until([&] { return p.screen_has("PLAIN-42"); }, 20000), "the log never finished");
+            p.type(kPrefix);
+            p.type("d");
+            EXPECT(p.until([&] { return p.exited(); }), "detach should end it");
+        }
+        {
+            Term q({zero_bin(), "open", "plainlog"}, 120, 30);
+            EXPECT(q.until([&] { return q.screen_has("PLAIN-42"); }, 10000), "the log tab didn't open");
+            q.drain(300);
+            EXPECT(q.history_has("plain-1") && !q.history_has("earlier lines of this tab"), "a plain log wasn't replayed whole");
+            q.type(kPrefix);
+            q.type("d");
+            EXPECT(q.until([&] { return q.exited(); }), "detach should end it");
+        }
+        run_zero({"close", "heavy"});
+        run_zero({"close", "plainlog"});
+    }
+
     if (want("out of the box, inline: the bar answers the mouse any time; the wheel is the terminal's own scrollback; the mouse always comes back")) {
         section("out of the box, inline: the bar answers the mouse any time; the wheel is the terminal's own scrollback; the mouse always comes back");
         std::remove((sock_dir + "/.config/zero/zero.vibe").c_str());  // no config at all
