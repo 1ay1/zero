@@ -41,6 +41,16 @@ zero's own work is a few microseconds per step. The rest is the shell, the serve
 
 For big bursts of output, the limit is the server keeping its own copy of every tab, which is what lets you come back to a window, preview tabs and search them. That copy costs about 4 ns a byte.
 
+## Coming back
+
+`zero` shows its bar in about 3 ms with a server up, and about 5 ms when it has to start one. After `zero restart-server` (an upgrade) with 20 windows of 3000 lines each and two terminals open, typing works again in both after about 70 ms. That covers the hand-off, the new server, and each terminal reconnecting:
+
+- **A tab's history is put back when something first looks at it,** or a moment later in the background: a terminal showing it, its shell printing, a save. The server answers before it has parsed a line of history, however much there is.
+- **Only the windows a terminal is coming back to wait for it.** Their shells' output is held so nothing shows half-drawn, and each window goes on the moment its terminal is back. Every other window's shells never stop.
+- **The hand-off starts the moment the last terminal is ready,** not on the server's next tick.
+
+What's left is the old server writing out every tab's history for the new one, about 0.4 µs a line: roughly 75 ms at the full history budget (200,000 lines across all tabs).
+
 ## Why it's fast
 
 - **Output goes through as it is.** zero doesn't repaint your programs into a screen of its own. It passes their output on and draws its bar in between, so your terminal does the drawing, exactly as it would without zero.
@@ -55,6 +65,8 @@ The details are in [architecture](architecture.md#speed).
 ```sh
 python3 tools/bench.py 64 --runs=5       # plain shell, zero, tmux, and zellij if it's installed
 python3 tools/latency.py build/release/zero
+python3 tools/startup.py build/release/zero
+python3 tools/restore_bench.py build/release/zero 20 3000   # windows, lines each
 ```
 
 Every tool runs in a temporary directory with its own socket and settings, never your own zero, tmux or zellij. `ZELLIJ_BIN` points it at a zellij that isn't on your `PATH`. Run it on an idle machine: a busy one moves every number by tens of percent.

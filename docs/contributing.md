@@ -31,7 +31,7 @@ ctest --preset release
 ## Tools
 
 - `tools/hierarchy.sh`: checks the layering rule.
-- `tools/bench.py`: throughput and echo latency against a plain shell and tmux; `tools/latency.py` follows one keystroke; `tools/startup.py` times showing the bar, cold and warm. See [performance](performance.md).
+- `tools/bench.py`: throughput and echo latency against a plain shell and tmux; `tools/latency.py` follows one keystroke; `tools/startup.py` times showing the bar, cold and warm; `tools/restore_bench.py` times coming back after the server goes (killed, or `restart-server` with terminals open) with windows full of history. See [performance](performance.md).
 - `tools/smoke.py`: a smoke test of the built binary.
 - `tools/profile.sh`: profiling.
 - `tools/zero_shot.cpp`: a screen of the real zero, in its own pty, as HTML for the site, or as text (`ZERO_SHOT_TEXT=1`, with `snap <label>` mid-script) to review a flow.

@@ -41,6 +41,7 @@ std::string encode(const State& s) {
         if (w.previous >= 0) put(o, "previous", w.previous);
         if (w.created_ms) put(o, "created", static_cast<long long>(w.created_ms));
         if (w.left_ms) put(o, "left", static_cast<long long>(w.left_ms));
+        if (w.awaited > 0) put(o, "awaited", w.awaited);
         for (const Tab& t : w.tabs) {
             put(o, "tab", "");
             put(o, "pane_of", t.saved.pane_of);
@@ -115,6 +116,7 @@ std::optional<State> decode(std::string_view in) {
             else if (key == "previous") num(v, w->previous);
             else if (key == "created") num(v, w->created_ms);
             else if (key == "left") num(v, w->left_ms);
+            else if (key == "awaited") num(v, w->awaited);
         } else if (t) {
             auto& sv = t->saved;
             if (key == "pane_of") num(v, sv.pane_of);

@@ -62,6 +62,7 @@ TEST("handoff: nothing a tab or window holds is lost (keys typed, commands, mark
     w.previous = 1;
     w.created_ms = 1700000000000;
     w.left_ms = 1700000100000;
+    w.awaited = 2;
     auto& t = w.tabs.emplace_back();
     t.fd = 5;
     t.blocks = "3 10 10 11 20 2 0 1700000000001 1700000000999|/home/a\n4 20 20 21 -1 2 -999 1700000001000 0|/home/a b\n";
@@ -76,7 +77,7 @@ TEST("handoff: nothing a tab or window holds is lost (keys typed, commands, mark
     const auto b = handoff::decode(handoff::encode(st));
     CHECK(b.has_value() && b->resuming == 2);
     const auto& bw = b->windows[0];
-    CHECK(bw.previous == 1 && bw.created_ms == w.created_ms && bw.left_ms == w.left_ms);
+    CHECK(bw.previous == 1 && bw.created_ms == w.created_ms && bw.left_ms == w.left_ms && bw.awaited == 2);
     const auto& bt = bw.tabs[0];
     CHECK(bt.blocks == t.blocks && bt.zone == 3 && bt.osc7 == t.osc7 && bt.program == "cargo");
     CHECK(bt.pending == t.pending);  // every byte of a key typed but not yet taken

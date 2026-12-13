@@ -38,6 +38,16 @@ std::int64_t now_ms() {
 
 bool would_block(const auto& r) { return !r && r.error().code == std::errc::operation_would_block; }
 
+/// ZERO_TRACE_START: a step of starting up (or handing over), with the wall
+/// clock to the microsecond -- the two sides of an exec line up in the log.
+void trace_step(const char* what) {
+    static const bool on = std::getenv("ZERO_TRACE_START") != nullptr;
+    if (!on) return;
+    using namespace std::chrono;
+    const auto us = duration_cast<microseconds>(system_clock::now().time_since_epoch()).count();
+    std::fprintf(stderr, "zero: [%lld.%03lld] %s\n", static_cast<long long>(us / 1000 % 100000), static_cast<long long>(us % 1000), what);
+}
+
 /// Where the server keeps its windows between runs: zero's state dir's
 /// `state`, or next to $ZERO_SOCKET when set (so tests and second servers
 /// keep their own). Empty: don't persist.
@@ -225,19 +235,28 @@ public:
         p.term.emplace(std::move(*t));
         p.out = std::move(a.pending);  // keys the zero before had yet to give it: first
         watch_pty(a.id, p);
+        if (held(a.id)) set_paused(a.id, true);  // (its window's terminal is still coming back)
         if (!p.out.empty()) flush_pty(p);
     }
 
     /// A restart is under way: the shells' output waits in their terminals
-    /// (read by the zero that comes up, whole) -- nothing half-shown.
+    /// (read by the zero that comes up, whole) -- nothing half-shown. Only the
+    /// shells of a window a terminal is coming back to (or all, from a zero
+    /// that didn't say which): the others go on at once.
     void handle(HoldPtys h) {
-        holding_ = h.on;
-        for (auto& [id, p] : ptys_) set_paused(id, h.on);
-        if (!h.on) {
-            holding_ = false;
-            maybe_resume({});
+        if (h.on) {
+            if (h.tabs.empty()) hold_all_ = true;
+            for (const TabId id : h.tabs) hold_.insert(id);
+            for (auto& [id, p] : ptys_)
+                if (held(id)) set_paused(id, true);
+            return;
         }
+        if (h.tabs.empty()) hold_all_ = false, hold_.clear();
+        for (const TabId id : h.tabs) hold_.erase(id);
+        maybe_resume({});
     }
+
+    [[nodiscard]] bool held(TabId id) const { return hold_all_ || hold_.contains(id); }
 
     /// Hand everything over to `h.exe`.
     ///
@@ -254,6 +273,7 @@ public:
     /// Either way clients' connections close: they reconnect to the zero
     /// that comes up.
     void handle(Handoff h) {
+        trace_step("hand-off: built (old server)");
         if (!sys::can_hand_over()) return restart_as(std::move(h));
         // Every client gets what it's owed first (its last output, Restarting):
         // briefly blocking, at the very end of this process's life.
@@ -267,7 +287,9 @@ public:
                 }
         h.state.listen_fd = sys::handle_number(listen_.handle());
         h.state.lock_fd = sys::server_lock_fd();
+        trace_step("hand-off: encoding");
         auto mem = mp::anonymous_file(handoff::encode(h.state));
+        trace_step("hand-off: encoded, exec");
         if (!mem) {
             std::fprintf(stderr, "zero: couldn't hand over: %s\n", sys::describe("hand-off file", mem.error()).c_str());
             if (cx_) cx_->emit(HandoffFailed{});
@@ -507,13 +529,13 @@ private:
     }
 
     void maybe_resume(TabId) {
-        if (holding_) return;  // (a restart holds them all)
-        // every paused pty whose lagging clients have all caught up (or left)
+        // every paused pty whose lagging clients have all caught up (or left),
+        // and that a restart isn't holding
         for (auto& [id, p] : ptys_) {
-            if (!p.paused) continue;
-            bool held = false;
-            for (const auto& [_, c] : conns_) held = held || (c.slows.contains(id) && c.pending() > kResumeAt);
-            if (!held) {
+            if (!p.paused || held(id)) continue;
+            bool lags = false;
+            for (const auto& [_, c] : conns_) lags = lags || (c.slows.contains(id) && c.pending() > kResumeAt);
+            if (!lags) {
                 for (auto& [_, c] : conns_) c.slows.erase(id);
                 set_paused(id, false);
             }
@@ -588,10 +610,12 @@ private:
     std::map<TabId, Pty> ptys_;
     std::uint32_t next_client_ = 1;
     bool handed_off_ = false;
-    bool holding_ = false;  // a restart is under way: the shells' output waits (HoldPtys)
+    bool hold_all_ = false;     // a restart holds every shell's output (HoldPtys with no list)
+    std::set<TabId> hold_;      // ...or these (their window's terminal is coming back)
 };
 
 int run_server(bool foreground, int handoff_fd) {
+    trace_step("server: started");
     if (!foreground) mp::log_crashes("zero: server");
     auto path = sys::socket_path();
     if (!path) {
@@ -612,6 +636,7 @@ int run_server(bool foreground, int handoff_fd) {
         std::remove(hp.c_str());
     }
     if (handoff_fd >= 0 && !taken) std::fprintf(stderr, "zero: the hand-off was unreadable; starting fresh\n");
+    if (taken) trace_step("hand-off: decoded");
 
     sys::Result<sys::Listener> listener = std::unexpected(std::string("no listener"));
     if (taken && taken->listen_fd >= 0) {
@@ -640,10 +665,22 @@ int run_server(bool foreground, int handoff_fd) {
     Host host{std::move(*listener)};
     maya::run_options opt;
     opt.kernel.fold_budget_time = std::chrono::milliseconds(100);
-    // Bring back the windows of the last run (reboot, crash, kill -9).
+    if (std::getenv("ZERO_TRACE_START"))  // (what holds the loop up: every update over 5 ms, in the log)
+        opt.kernel.slow = [](std::string_view leaf, std::size_t, std::chrono::nanoseconds took) {
+            if (took > std::chrono::milliseconds(5))
+                std::fprintf(stderr, "zero: slow update: %.*s took %.1f ms\n", static_cast<int>(leaf.size()), leaf.data(),
+                             std::chrono::duration<double, std::milli>(took).count());
+        };
+    const auto t_load = std::chrono::steady_clock::now();
+    // Bring back the windows of the last run (reboot, crash, kill -9) --
+    // or, handed over, the ones that came with the hand-off (the file isn't
+    // needed then: it's only read when it's what we restore from).
     std::string saved;
-    if (const std::string sp = state_path(); !sp.empty()) saved = read_file(sp);
+    if (const std::string sp = state_path(); !sp.empty() && !taken) saved = read_file(sp);
     auto [model, start] = taken ? Server::adopt(*taken, now_ms()) : Server::restore(saved, now_ms());
+    if (std::getenv("ZERO_TRACE_START"))
+        std::fprintf(stderr, "zero: %s %zu window(s) in %.1f ms (%zu bytes)\n", taken ? "took over" : "restored", model.windows.size(),
+                     std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_load).count(), saved.size());
     model.state_path = state_path();  // (saving is the model's, in the background)
     const auto ended = [](int rc) {
         std::fprintf(stderr, "zero: server %lld ended (%d)\n", static_cast<long long>(sys::current_pid()), rc);
@@ -654,6 +691,7 @@ int run_server(bool foreground, int handoff_fd) {
     maya::durable<Server> d;
     d.resume = std::move(model);
     d.resume_cmd = std::move(start);
+    trace_step("server: serving");
     return ended(maya::run_on<Server>(host, std::move(opt), std::move(d)));
 }
 

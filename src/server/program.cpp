@@ -141,6 +141,14 @@ void used_here(Model& m, const Client& c) {
     if (Window* w = c.window ? find_window(m, c.window) : nullptr) w->input_ms = std::max(w->input_ms, c.input_ms);
 }
 
+/// Every shell window `wid` holds (its tabs, and their frames' shells).
+std::vector<TabId> tabs_of(const Model& m, WindowId wid) {
+    std::vector<TabId> out;
+    for (const auto& [id, t] : m.tabs)
+        if (t.window == wid) out.push_back(id);
+    return out;
+}
+
 template <class F>
 void each_viewer(Model& m, TabId tid, F&& f) {
     for (auto& [_, c] : m.clients)
@@ -174,7 +182,7 @@ std::string unique_window_name(Model& m, std::string want, std::string_view cwd)
 }
 
 std::string tab_cwd(const Tab& t) {
-    std::string cwd = t.term->working_dir.empty() ? t.cwd : t.term->working_dir;
+    std::string cwd = t.working_dir().empty() ? t.cwd : t.working_dir();
     if (cwd.starts_with("file://")) {  // OSC 7 gives a URI: file://host/path
         const auto slash = cwd.find('/', 7);
         cwd = slash == cwd.npos ? std::string{} : cwd.substr(slash);
@@ -385,9 +393,9 @@ const FrameRect* rect_of(const Laid& l, std::uint32_t frame) {
 /// The first row of buffer `b`'s screen a frame `h` rows tall shows: all of
 /// it when it fits; else the bottom, or as far up as keeps its cursor in.
 int crop_top(const Tab& b, int h) {
-    const int rows = b.term->screen.size().rows;
+    const int rows = b.term()->screen.size().rows;
     if (rows <= h) return 0;
-    return std::max(0, std::min(rows - h, static_cast<int>(b.term->screen.cursor().row.v)));
+    return std::max(0, std::min(rows - h, static_cast<int>(b.term()->screen.cursor().row.v)));
 }
 
 /// Its frames as they should be: one frame showing its own buffer is no
@@ -409,7 +417,7 @@ void normalize(Model&, Tab& t) {
 /// until it's used).
 void buffer_resized(Model& m, Tab& b, proto::Size size, Fx& fx) {
     if (size.cols < 2 || size.rows < 2 || b.size == size) return;
-    toe::term::resize(*b.term, toe::Extent{size.cols, size.rows});
+    toe::term::resize(*b.term(), toe::Extent{size.cols, size.rows});
     b.size = size;
     fx.cmds.emplace_back(SizePty{b.id, size});
     Tab* h = root_of(m, b);
@@ -497,9 +505,9 @@ std::string first_line(std::string s, std::size_t max);
 /// at a prompt, or for a tab that runs a program of its own (it starts again).
 std::string running_in(const Tab& t) {
     if (is_shell(t.program) || (!t.command.empty() && !is_shell(base_name(t.command.front())))) return {};
-    const auto& log = t.term->commands;
+    const auto& log = t.term()->commands;
     if (const auto* b = log.in_progress(); b && b->input_row >= 0 && b->output_row > b->input_row)
-        if (std::string line = first_line(t.term->screen.text_between_abs(b->input_row, b->output_row, b->input_col), 400); !line.empty()) return line;
+        if (std::string line = first_line(t.term()->screen.text_between_abs(b->input_row, b->output_row, b->input_col), 400); !line.empty()) return line;
     return t.program;
 }
 
@@ -578,7 +586,7 @@ proto::ScreenShot split_shot(const Model& m, const Tab& root) {
     for (const auto& r : l.frames) {
         const auto it = m.tabs.find(r.buffer);
         if (it == m.tabs.end()) continue;
-        const proto::ScreenShot ps = term::screen_shot(*it->second.term, r.h, r.w);
+        const proto::ScreenShot ps = term::screen_shot(*it->second.term(), r.h, r.w);
         for (int y = 0; y < std::min<int>(r.h, static_cast<int>(ps.rows.size())); ++y) {
             int x = 0;
             for (const auto& run : ps.rows[static_cast<std::size_t>(y)]) {
@@ -620,8 +628,8 @@ proto::ScreenShot split_shot(const Model& m, const Tab& root) {
     // the focused pane's cursor: the preview centres on where you're working
     if (const FrameRect* fr = rect_of(l, root.focus_frame))
         if (const auto it = m.tabs.find(fr->buffer); it != m.tabs.end()) {
-            const auto cur = it->second.term->screen.cursor();
-            out.cursor = it->second.term->screen.cursor_shown();
+            const auto cur = it->second.term()->screen.cursor();
+            out.cursor = it->second.term()->screen.cursor_shown();
             out.cursor_row = static_cast<std::uint16_t>(fr->y + std::min<int>(cur.row.v, fr->h - 1));
             out.cursor_col = static_cast<std::uint16_t>(fr->x + std::min<int>(cur.col.v, fr->w - 1));
         }
@@ -679,9 +687,9 @@ std::string composed(Model& m, Tab& root, Client& c) {
     out += c.titles_painted;
     for (const auto& r : l.frames)
         if (Tab* p = find_tab(m, r.buffer))
-            out += term::paint_region(*p->term, r.x, r.y, r.w, r.h, &c.frame_rows[r.frame], crop_top(*p, r.h));
+            out += term::paint_region(*p->term(), r.x, r.y, r.w, r.h, &c.frame_rows[r.frame], crop_top(*p, r.h));
     Tab* f = focused(m, root);
-    if (const FrameRect* fr = rect_of(l, root.focus_frame)) out += term::frame_focus(*f->term, fr->x, fr->y - crop_top(*f, fr->h), title_prefix(m, root));
+    if (const FrameRect* fr = rect_of(l, root.focus_frame)) out += term::frame_focus(*f->term(), fr->x, fr->y - crop_top(*f, fr->h), title_prefix(m, root));
     out += "\x1b[?2026l";
     return out;
 }
@@ -695,7 +703,7 @@ std::string frame_update(Model& m, Tab& root, Tab& pane, Client& c) {
     for (const auto& r : l.frames)
         if (r.buffer == pane.id) {
             any = true;
-            body += term::paint_region(*pane.term, r.x, r.y, r.w, r.h, &c.frame_rows[r.frame], crop_top(pane, r.h));
+            body += term::paint_region(*pane.term(), r.x, r.y, r.w, r.h, &c.frame_rows[r.frame], crop_top(pane, r.h));
         }
     if (!any) return {};  // hidden (another pane is zoomed)
     // a title changes with what runs in it (a command starts, ends): only then
@@ -711,7 +719,7 @@ std::string frame_update(Model& m, Tab& root, Tab& pane, Client& c) {
     if (body.empty() && f != &pane) return {};
     if (c.numbers_on && !body.empty()) body += numbers_overlay(root, c);  // (picking a frame: its key label stays over the output)
     std::string out = "\x1b[?2026h\x1b[?25l" + body;
-    if (fr) out += term::frame_focus(*f->term, fr->x, fr->y - crop_top(*f, fr->h), title_prefix(m, root));
+    if (fr) out += term::frame_focus(*f->term(), fr->x, fr->y - crop_top(*f, fr->h), title_prefix(m, root));
     out += "\x1b[?2026l";
     return out;
 }
@@ -750,7 +758,7 @@ void leaving_inline(Model& m, Client& c, Tab& t) {
     if (fullscreen_now(c, t)) return;  // (it isn't inline now)
     const Tab& b = *shown_of(m, t);
     c.left_inline = b.id;
-    c.left_inline_pushed = b.term->screen.pushed_rows();
+    c.left_inline_pushed = b.term()->screen.pushed_rows();
     c.shown[b.id.v] = c.left_inline_pushed;  // (what its scrollback has of the buffer, for a later switch back)
 }
 
@@ -869,7 +877,7 @@ void resync(Model& m, Client& c, Tab& t, bool clear, Fx& fx, bool switched = fal
         o.repaint = true;
         o.repaint_from = c.mode_fullscreen ? 0 : c.keep_rows;
         if (c.mode_fullscreen) o.clear_scrollback = false;
-        fx.output(c, term::render_full(*b.term, o));
+        fx.output(c, term::render_full(*b.term(), o));
         c.synced = true;
         c.dirty = false;
         c.primary_valid = true;
@@ -899,13 +907,13 @@ void resync(Model& m, Client& c, Tab& t, bool clear, Fx& fx, bool switched = fal
     } else if (c.fresh_tab == b.id) {
         // inline, a tab started at this terminal's cursor: it shows it already
         o.in_place = true;
-    } else if (c.left_inline == b.id && !b.term->screen.on_alt_screen()) {
+    } else if (c.left_inline == b.id && !b.term()->screen.on_alt_screen()) {
         // inline again after fullscreen (frames joined, the Mode setting): the
         // screen still shows the buffer as it was then -- carry on from there,
         // and what came meanwhile goes into your scrollback, after what it has
-        const std::uint64_t since = b.term->screen.pushed_rows() - c.left_inline_pushed;
-        o.from_abs = std::max<std::int64_t>(0, term::live_top(*b.term) - static_cast<std::int64_t>(std::min<std::uint64_t>(since, 1u << 30)));
-        if (c.history) o.from_abs = std::max<std::int64_t>(o.from_abs, term::live_top(*b.term) - c.history);
+        const std::uint64_t since = b.term()->screen.pushed_rows() - c.left_inline_pushed;
+        o.from_abs = std::max<std::int64_t>(0, term::live_top(*b.term()) - static_cast<std::int64_t>(std::min<std::uint64_t>(since, 1u << 30)));
+        if (c.history) o.from_abs = std::max<std::int64_t>(o.from_abs, term::live_top(*b.term()) - c.history);
         o.resume = true;
     } else if (switched || c.left_inline) {
         // inline, another tab (or this tab's frame on another shell): the
@@ -913,8 +921,8 @@ void resync(Model& m, Client& c, Tab& t, bool clear, Fx& fx, bool switched = fal
         // comes what this terminal hasn't seen of the buffer: from where it
         // left it (and all that came since), or all of it.
         if (const auto it = c.shown.find(b.id.v); it != c.shown.end()) {
-            const std::uint64_t since = b.term->screen.pushed_rows() - it->second;
-            o.from_abs = std::max<std::int64_t>(0, term::live_top(*b.term) - static_cast<std::int64_t>(std::min<std::uint64_t>(since, 1u << 30)));
+            const std::uint64_t since = b.term()->screen.pushed_rows() - it->second;
+            o.from_abs = std::max<std::int64_t>(0, term::live_top(*b.term()) - static_cast<std::int64_t>(std::min<std::uint64_t>(since, 1u << 30)));
         }
         o.divider = divider(m, c, t);
     } else if (clear && c.primary_valid) {
@@ -926,10 +934,10 @@ void resync(Model& m, Client& c, Tab& t, bool clear, Fx& fx, bool switched = fal
     c.why.clear();  // (said, or not needed: this one is spent)
     if (!c.mode_fullscreen) c.left_inline = {};  // the inline screen shows this buffer, as it is now
     c.inline_buffer = b.id;
-    fx.output(c, term::render_full(*b.term, o));
+    fx.output(c, term::render_full(*b.term(), o));
     c.synced = true;
     c.dirty = false;
-    c.primary_valid = !b.term->screen.on_alt_screen();
+    c.primary_valid = !b.term()->screen.on_alt_screen();
 }
 
 /// Show `t` in terminal `c`.
@@ -971,7 +979,7 @@ void show(Model& m, Client& c, Tab& t, bool clear, Fx& fx) {
         if (Tab* old = find_tab(m, c.tab)) {  // its last words (a prompt) aren't news: see PtyData
             old->left_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                                std::chrono::system_clock::now().time_since_epoch()).count();
-            c.shown[shown_of(m, *old)->id.v] = shown_of(m, *old)->term->screen.pushed_rows();  // what this terminal has of it, in its scrollback
+            c.shown[shown_of(m, *old)->id.v] = shown_of(m, *old)->term()->screen.pushed_rows();  // what this terminal has of it, in its scrollback
             leaving_inline(m, c, *old);  // (an inline tab: the screen shows it until another tab is painted inline)
         }
     c.window = t.window;
@@ -1091,7 +1099,7 @@ void recap_some(Model& m) {
             m.recap_pending = 0;
             return;
         }
-        worst->term->screen.set_max_history(m.history_cap);
+        worst->term()->screen.set_max_history(m.history_cap);
         worst->history_cap = m.history_cap;
         mark_stale(m, *worst);
         --m.recap_pending;
@@ -1111,8 +1119,8 @@ Tab& create_tab(Model& m, Window& w, proto::Size size, std::string cwd, std::vec
     Tab t;
     t.id = id;
     t.window = w.id;
-    t.term = std::make_shared<toe::term::Model>(cfg, toe::Extent{size.cols, size.rows});
-    t.term->title.clear();  // toe's default title is "toe"; ours is the program's, or nothing
+    t.term_ = std::make_shared<toe::term::Model>(cfg, toe::Extent{size.cols, size.rows});
+    t.term()->title.clear();  // toe's default title is "toe"; ours is the program's, or nothing
     t.cwd = cwd;
     t.size = size;
     t.created_ms = t.active_ms = now;
@@ -1224,7 +1232,7 @@ const proto::ScreenShot& preview_of(const Model& m, const Tab& t, const Tab& lea
         gen = lead.out_gen + (static_cast<std::uint64_t>(lead.id.v) << 44);  // (another buffer shown: another preview)
     }
     if (t.shot_gen != gen || gen == 0) {
-        t.shot = is_split(t) ? split_shot(m, t) : term::screen_shot(*lead.term, 200, 400);
+        t.shot = is_split(t) ? split_shot(m, t) : term::screen_shot(*lead.term(), 200, 400);
         t.shot_gen = gen;
     }
     return t.shot;
@@ -1237,7 +1245,7 @@ const proto::ScreenShot& preview_of(const Model& m, const Tab& t, const Tab& lea
 bool busy(const Tab& b) {
     static constexpr std::string_view shells[] = {"bash", "zsh", "fish", "sh", "dash", "nu", "elvish", "xonsh", "ksh", "tcsh"};
     const bool shell = b.program.empty() || std::ranges::find(shells, b.program) != std::end(shells);
-    return b.term->commands.in_progress() != nullptr || b.term->screen.on_alt_screen() || !shell;
+    return b.peek().commands.in_progress() != nullptr || b.peek().screen.on_alt_screen() || !shell;
 }
 
 proto::TabInfo tab_info(const Model& m, const Tab& t, bool preview) {
@@ -1249,7 +1257,7 @@ proto::TabInfo tab_info(const Model& m, const Tab& t, bool preview) {
     i.id = t.id.v;
     i.name = t.name;
     i.label = t.name.empty() ? label_of(*lead) : t.name;
-    i.title = lead->term->title;
+    i.title = lead->peek().title;
     i.cwd = tab_cwd(*lead);
     i.size = tab_size(m, t);
     i.panes = static_cast<std::uint8_t>(std::min<std::size_t>(frames_of(t).size(), 255));
@@ -1261,12 +1269,12 @@ proto::TabInfo tab_info(const Model& m, const Tab& t, bool preview) {
     i.bell = t.bell;
     i.done = t.done;
     i.nested = t.nested;
-    i.alt_screen = lead->term->screen.on_alt_screen();
-    i.running = lead->term->commands.in_progress() != nullptr;
+    i.alt_screen = lead->peek().screen.on_alt_screen();
+    i.running = lead->peek().commands.in_progress() != nullptr;
     {
-        const auto& log = lead->term->commands;
+        const auto& log = lead->peek().commands;
         const auto* b = log.in_progress() ? log.in_progress() : log.last_completed();
-        const auto& scr = lead->term->screen;
+        const auto& scr = lead->peek().screen;
         if (b && b->input_row >= 0 && b->output_row > b->input_row) {
             i.command = first_line(scr.text_between_abs(b->input_row, b->output_row, b->input_col), 160);
             if (b->finished()) {
@@ -1294,7 +1302,7 @@ proto::TabInfo tab_info(const Model& m, const Tab& t, bool preview) {
                 // 2: something runs (its title's dot); 1: a program sits open (an
                 // editor: closing it still asks); 0: a shell at its prompt
                 const Tab* s = bit == m.tabs.end() ? nullptr : &bit->second;
-                const bool dot = s && (s->term->commands.in_progress() != nullptr || (busy(*s) && !s->term->screen.on_alt_screen()));
+                const bool dot = s && (s->peek().commands.in_progress() != nullptr || (busy(*s) && !s->peek().screen.on_alt_screen()));
                 i.frame_running.push_back(dot ? 2 : s && busy(*s) ? 1 : 0);
             }
             if (ids[k] == t.focus_frame) i.focus_frame = static_cast<std::uint8_t>(std::min<std::size_t>(k, 255));
@@ -1438,7 +1446,7 @@ FrameTitle frame_title(const Model& m, const Tab& root, const FrameRect& r) {
     // the dot: something is running -- a command (OSC 133) or a program that
     // isn't a shell, unless it's a full-screen one that just sits open (an
     // editor isn't "running" the way a build is)
-    t.busy = s.term->commands.in_progress() != nullptr || (busy(s) && !s.term->screen.on_alt_screen());
+    t.busy = s.peek().commands.in_progress() != nullptr || (busy(s) && !s.peek().screen.on_alt_screen());
     // the command running, when the name doesn't already say it
     if (std::string line = running_in(s); !line.empty() && line != t.name) {
         if (line.size() > 40) line = line.substr(0, 39) + "…";
@@ -1665,6 +1673,16 @@ void drop_frames(Model& m, Tab& root, Fx& fx) {
 
 // ── client messages ───────────────────────────────────────────────────────
 
+/// Restarting: everyone's ready (or it's time): the hand-off, queued. The
+/// terminals are told nothing more -- their connections close with the
+/// exec, and each comes back by itself (Restarting told it how).
+void queue_handoff(Model& m, Fx& fx) {
+    m.handed = true;
+    handoff::State h = Server::handoff(m);
+    for (const auto& [_, c] : m.clients) h.resuming += c.attach_mode && c.hello && c.restart_ready;
+    fx.cmds.emplace_back(Handoff{m.restarting, std::move(h)});
+}
+
 struct OnClient {
     Model& m;
     Client& c;
@@ -1706,7 +1724,10 @@ struct OnClient {
                     w->input_ms = std::max<std::int64_t>(w->input_ms, 1);
                 }
                 open_window(*w);
-                if (m.resuming > 0 && --m.resuming == 0) fx.cmds.emplace_back(HoldPtys{false});  // everyone's back: the shells go on
+                // its terminal's back: this window's shells go on (another's
+                // still wait for theirs); everyone back, nothing's held
+                if (w->awaited > 0 && --w->awaited == 0) fx.cmds.emplace_back(HoldPtys{false, tabs_of(m, w->id)});
+                if (m.resuming > 0 && --m.resuming == 0) fx.cmds.emplace_back(HoldPtys{false});
                 return;
             }
         }
@@ -1734,7 +1755,7 @@ struct OnClient {
             // cursor row; the rows above are yours and stay (zero never paints
             // them), going up into your scrollback as output comes.
             if (!c.mode_fullscreen && h.cursor_row > 0 && h.cursor_row < h.size.rows) {
-                (void)toe::term::feed_output(*t.term, "\x1b[" + std::to_string(h.cursor_row + 1) + ";1H");
+                (void)toe::term::feed_output(*t.term(), "\x1b[" + std::to_string(h.cursor_row + 1) + ";1H");
                 c.fresh_tab = t.id;
             }
         }
@@ -1759,7 +1780,14 @@ struct OnClient {
 
     void operator()(const proto::Look& l) { c.look = l; }
 
-    void operator()(const proto::RestartReady&) { c.restart_ready = true; }
+    // ready: the last one hands over now (not on the next tick)
+    void operator()(const proto::RestartReady&) {
+        c.restart_ready = true;
+        if (m.restarting.empty() || m.handed) return;
+        for (const auto& [_, o] : m.clients)
+            if (!o.restart_ready) return;
+        queue_handoff(m, fx);
+    }
 
     void operator()(const proto::Typed&) {
         if (Tab* t = current()) make_active(m, c, *t, fx);
@@ -1778,24 +1806,24 @@ struct OnClient {
         if (!t) return;
         if (c.synced && in_use(m, t->window) == &c) {  // it has the size: the tab follows it
             Tab& b = *shown_of(m, *t);
-            const std::int64_t top = term::screen_top(*b.term);
+            const std::int64_t top = term::screen_top(*b.term());
             resize_tab(m, *t, r.size, fx);
             // Inline, the terminal reflowed too, its bar with it (as wide as
             // the window: narrower, it wraps): its screen moved against its
             // scrollback by `r.moved` rows, the tab's copy by `mine`. Where the
             // terminal pushed more, push as many here -- else the repaint draws
             // a line its scrollback has already.
-            const int mine = term::rows_moved_by_resize(*b.term, top);
-            if (!is_split(*t) && !fullscreen_now(c, *t) && !b.term->screen.on_alt_screen() && r.moved > mine) {
+            const int mine = term::rows_moved_by_resize(*b.term(), top);
+            if (!is_split(*t) && !fullscreen_now(c, *t) && !b.term()->screen.on_alt_screen() && r.moved > mine) {
                 const int k = std::min<int>(r.moved - mine, b.size.rows - 1);
                 std::string up = "\x1b" "7" "\x1b[" + std::to_string(b.size.rows) + ";1H" + std::string(static_cast<std::size_t>(k), '\n') + "\x1b" "8";
                 if (k > 0) up += "\x1b[" + std::to_string(k) + "A";
-                (void)toe::term::feed_output(*b.term, up);
+                (void)toe::term::feed_output(*b.term(), up);
                 mark_stale(m, b);
             }
             // ...and where it pushed fewer (or pulled more down), those rows go
             // up into its scrollback before the repaint (Redraw), not under it
-            if (!is_split(*t) && !fullscreen_now(c, *t) && !b.term->screen.on_alt_screen() && r.moved < mine)
+            if (!is_split(*t) && !fullscreen_now(c, *t) && !b.term()->screen.on_alt_screen() && r.moved < mine)
                 c.lead_scroll = std::min<int>(mine - r.moved, b.size.rows);
         } else if (r.size == tab_size(m, *t)) {
             resync(m, c, *t, true, fx);
@@ -1860,7 +1888,7 @@ struct OnClient {
         each_client_of(m, w->id, [&](Client& o) {
             if (Tab* t = find_tab(m, o.tab)) {
                 o.filter->set_title_prefix(title_prefix(m, *t));
-                fx.output(o, "\x1b]2;" + title_prefix(m, *t) + t->term->title + "\x1b\\");
+                fx.output(o, "\x1b]2;" + title_prefix(m, *t) + t->term()->title + "\x1b\\");
             }
             if (Tab* ot = find_tab(m, o.tab)) attached(o, *ot, w->name, fx);
         });
@@ -1943,7 +1971,7 @@ struct OnClient {
         make_active(m, c, *t, fx);
         Tab* active = focused(m, *t);
         if (!active) return;
-        const auto& tm = *active->term;
+        const auto& tm = *active->term();
         std::optional<FrameRect> frame;
         int cols = c.size.cols;
         int rows = std::clamp<int>(sc.rows, 1, 500);
@@ -2222,7 +2250,7 @@ struct OnClient {
         // a left press where the program doesn't take the mouse (or with shift): the
         // client selects there, inside this pane (it gets the keys too)
         const bool left_press = press && (pm.b & 3) == 0;
-        const bool selects = left_press && (p->term->screen.mouse_mode() == toe::term::Screen::MouseMode::off || (pm.b & 4));
+        const bool selects = left_press && (p->term()->screen.mouse_mode() == toe::term::Screen::MouseMode::off || (pm.b & 4));
         if (press && r->frame != root->focus_frame) {  // a click on another pane: it gets the keys (and sizes its shell)
             root->focus_frame = r->frame;
             apply_layout(m, *root, fx);
@@ -2238,9 +2266,9 @@ struct OnClient {
         std::string bytes;
         {
             toe::MouseBuf mb;
-            const auto enc = toe::encode_mouse({pm.b, x0 - r->x + 1, y0 - r->y + 1, pm.release}, p->term->screen.mouse_context(), mb);
+            const auto enc = toe::encode_mouse({pm.b, x0 - r->x + 1, y0 - r->y + 1, pm.release}, p->term()->screen.mouse_context(), mb);
             bytes.assign(enc.data(), enc.size());
-            if (bytes.empty() && wheel && p->term->screen.on_alt_screen()) bytes = term::wheel_keys(*p->term, pm.b & 1);  // less, man
+            if (bytes.empty() && wheel && p->term()->screen.on_alt_screen()) bytes = term::wheel_keys(*p->term(), pm.b & 1);  // less, man
         }
         if (!bytes.empty()) {
             fx.cmds.emplace_back(ToPty{p->id, std::move(bytes)});
@@ -2296,7 +2324,7 @@ struct OnClient {
                 std::string lead;
                 if (const int k = std::exchange(c.lead_scroll, 0); k > 0)  // (at the region's foot: it scrolls, up into the scrollback)
                     lead = "\x1b[" + std::to_string(c.size.rows) + ";1H" + std::string(static_cast<std::size_t>(k), '\n');
-                fx.output(c, lead + term::render_viewport(*shown_of(m, *t)->term, c.size));
+                fx.output(c, lead + term::render_viewport(*shown_of(m, *t)->term(), c.size));
             }
         }
     }
@@ -2328,10 +2356,7 @@ struct OnClient {
 /// are told nothing more -- their connections close with the exec, and
 /// each comes back by itself (Restarting told it how).
 Cmd finish_restart(Model& m, Fx& fx) {
-    m.handed = true;
-    handoff::State h = Server::handoff(m);
-    for (const auto& [_, c] : m.clients) h.resuming += c.attach_mode && c.hello && c.restart_ready;
-    fx.cmds.emplace_back(Handoff{m.restarting, std::move(h)});
+    queue_handoff(m, fx);
     return fx.done();
 }
 
@@ -2403,7 +2428,7 @@ Cmd Server::update(Model& m, PtyData d) {
     fx.source = d.id;
     t->active_ms = d.now_ms;
     mark_stale(m, *t);  // (its saved output is older now: repainted a slice at a time)
-    toe::term::Model& tm = *t->term;
+    toe::term::Model& tm = *t->term();
     const std::string title_before = tm.title;
 
     Tab* const home = root_of(m, *t);  // (null: an orphan, shown nowhere)
@@ -2556,7 +2581,7 @@ Cmd Server::update(Model& m, Tick) {
                 if (in_use(m, t->window) == &c) resize_tab(m, *t, c.size, fx);
                 fx.output(c, composed(m, *t, c));
             } else {
-                fx.output(c, term::render_viewport(*shown_of(m, *t)->term, c.size));
+                fx.output(c, term::render_viewport(*shown_of(m, *t)->term(), c.size));
             }
         }
     }
@@ -2642,11 +2667,11 @@ proto::Saved saved_state(const Server::Model& m, std::int64_t now_ms, std::vecto
                 stab.name = x.name;
                 // where the shell is now (a shell without OSC 7 never told us
                 // about its last `cd`); what we know, if it's gone
-                stab.cwd = x.term->working_dir.empty() ? sys::process_cwd(x.pid) : tab_cwd(x);
+                stab.cwd = x.working_dir().empty() ? sys::process_cwd(x.pid) : tab_cwd(x);
                 if (stab.cwd.empty()) stab.cwd = tab_cwd(x);
                 stab.command = x.command;
                 stab.size = x.size;
-                if (full) stab.screen = term::rebuild(*x.term);
+                if (full) stab.screen = x.unfed && !x.unfed->blocks ? x.unfed->screen : term::rebuild(*x.term());  // (not put back yet: its bytes are the rebuild already)
                 else if (screens) screens->push_back(x.saved_screen ? *x.saved_screen : none);  // (shared: not a byte copied)
                 else if (x.saved_screen) stab.screen = **x.saved_screen;
                 if (order) order->push_back(x.id);
@@ -2747,7 +2772,7 @@ handoff::State Server::handoff(const Model& m) {
             const Tab& x = it->second;
             t.pid = x.pid;
             // everything else the tab knows, so nothing is lost in an upgrade
-            for (const auto& b : x.term->commands.blocks()) {
+            for (const auto& b : x.term()->commands.blocks()) {
                 t.blocks += std::to_string(b.id) + ' ' + std::to_string(b.prompt_row) + ' ' + std::to_string(b.input_row) + ' ' +
                             std::to_string(b.output_row) + ' ' + std::to_string(b.end_row) + ' ' + std::to_string(b.input_col) + ' ' +
                             std::to_string(b.exit_code ? *b.exit_code : -999) + ' ' + std::to_string(b.start_ms) + ' ' +
@@ -2755,8 +2780,8 @@ handoff::State Server::handoff(const Model& m) {
                 for (const char ch : b.cwd) t.blocks += ch == '\n' ? ' ' : ch;
                 t.blocks += '\n';
             }
-            t.zone = static_cast<std::uint8_t>(x.term->commands.zone());
-            t.osc7 = x.term->working_dir;
+            t.zone = static_cast<std::uint8_t>(x.term()->commands.zone());
+            t.osc7 = x.term()->working_dir;
             t.program = x.program;
             t.created_ms = x.created_ms;
             t.active_ms = x.active_ms;
@@ -2787,6 +2812,8 @@ handoff::State Server::handoff(const Model& m) {
             const Window& win = wit->second;
             w.created_ms = win.created_ms;
             w.left_ms = win.left_ms;
+            for (const auto& [_, c] : m.clients)  // (filled in at finish_restart: who's coming back where)
+                w.awaited += c.attach_mode && c.hello && c.restart_ready && c.window == win.id;
             for (std::size_t j = first; j < nth; ++j)
                 if (order[j] == win.previous) w.previous = static_cast<std::int32_t>(j - first);
         }
@@ -2814,10 +2841,29 @@ std::pair<Server::Model, Server::Cmd> Server::adopt(const handoff::State& h, std
     }
     std::vector<TabId> made;
     auto [m, cmd] = from_saved(st, live, now_ms, &rec, &made);
-    if (h.resuming > 0) {  // terminals coming back in place: the shells' output waits for them
+    // Terminals coming back in place: each window's shells' output waits for
+    // its own -- only those (the rest go on at once), and each goes on the
+    // moment its terminal is back. From a zero that didn't say which window
+    // (resuming, but no `awaited`): all of them, as it did.
+    if (h.resuming > 0) {
         m.resuming = h.resuming;
         m.resume_deadline = wall_ms() + 3000;
-        cmd = Cmd::batch(std::move(cmd), Cmd{HoldPtys{true}});
+        bool any_said = false;
+        for (const auto& w : h.windows) any_said = any_said || w.awaited > 0;
+        std::vector<TabId> hold;
+        std::size_t k = 0;
+        for (const auto& w : h.windows) {
+            const std::size_t first = k;
+            k += w.tabs.size();
+            if (!any_said || w.awaited <= 0 || first >= made.size()) continue;
+            if (Tab* t0 = find_tab(m, made[first])) {
+                if (Window* win = find_window(m, t0->window)) win->awaited = w.awaited;
+                for (std::size_t j = first; j < k && j < made.size(); ++j) hold.push_back(made[j]);
+            }
+        }
+        if (!any_said) hold.clear();  // (an empty list: every shell)
+        if (any_said && hold.empty()) m.resuming = 0;  // nobody to wait for
+        else cmd = Cmd::batch(std::move(cmd), Cmd{HoldPtys{true, std::move(hold)}});
     }
     // what the saved state doesn't hold, put back: each tab as it was
     for (std::size_t k = 0; k < made.size() && k < carried.size(); ++k) {
@@ -2852,9 +2898,15 @@ std::pair<Server::Model, Server::Cmd> Server::adopt(const handoff::State& h, std
                 b.cwd = std::string(line.substr(bar + 1));
                 blocks.push_back(std::move(b));
             }
-            t->term->commands.restore(std::move(blocks), static_cast<toe::term::ShellZone>(std::min<int>(c.zone, 3)));
+            // (with its screen, put back on first use: they're about its rows)
+            const auto zone = static_cast<toe::term::ShellZone>(std::min<int>(c.zone, 3));
+            if (t->unfed) t->unfed->blocks = std::move(blocks), t->unfed->zone = zone;
+            else t->term()->commands.restore(std::move(blocks), zone);
         }
-        if (!c.osc7.empty()) t->term->working_dir = c.osc7;
+        if (!c.osc7.empty()) {
+            if (t->unfed) t->unfed->working_dir = c.osc7;
+            else t->term()->working_dir = c.osc7;
+        }
         if (!c.program.empty()) t->program = c.program;
         if (c.created_ms) t->created_ms = c.created_ms;
         if (c.active_ms) t->active_ms = c.active_ms;
@@ -3035,7 +3087,11 @@ std::pair<Server::Model, Server::Cmd> Server::from_saved(const proto::Saved& st,
                 t.split_of = made[static_cast<std::size_t>(stab.pane_of)];
                 if (Tab* home = find_tab(m, t.split_of)) home->owned.push_back(t.id);
             }
-            (void)toe::term::feed_output(*t.term, stab.screen);
+            // its saved output, put back on first use (Tab::term()): the
+            // server answers before a byte of it is parsed; the rest go
+            // back in the background (FeedSlice)
+            t.unfed = Tab::Unfed{stab.screen, {}, {}, {}};
+            m.unfed.push_back(t.id);
             t.saved_screen = maya::shared<std::string>::make(stab.screen);  // (what it saved is what it shows: nothing to paint again)
             t.saved_gen = t.out_gen;
             // a new shell: its old output, then a quiet line saying what
@@ -3047,9 +3103,9 @@ std::pair<Server::Model, Server::Cmd> Server::from_saved(const proto::Saved& st,
                 for (const char ch : r->running[k])
                     if (static_cast<unsigned char>(ch) >= 0x20 && ch != 0x7f) was += ch;
             if (!live) {
-                (void)toe::term::feed_output(*t.term, was.empty() ? "\x1b[2m── zero restarted · a new shell, same folder ──\x1b[0m\r\n"
-                                                                : "\x1b[2m── zero restarted · a new shell, same folder · it was running " + was +
-                                                                      ": ↵ runs it again, ⌃U drops it ──\x1b[0m\r\n");
+                t.unfed->screen += was.empty() ? "\x1b[2m── zero restarted · a new shell, same folder ──\x1b[0m\r\n"
+                                               : "\x1b[2m── zero restarted · a new shell, same folder · it was running " + was +
+                                                     ": ↵ runs it again, ⌃U drops it ──\x1b[0m\r\n";
                 t.retype = std::move(was);
             }
             made.push_back(t.id);
@@ -3221,11 +3277,11 @@ Cmd Server::update(Model& m, SaveSlice) {
         Tab* t = find_tab(m, m.stale.front());
         m.stale.pop_front();
         if (!t) continue;
-        if (!t->transcript.update(*t->term, lines, 48)) {
+        if (!t->transcript.update(*t->term(), lines, 48)) {
             m.stale.push_back(t->id);  // (more to paint: its turn comes round again)
         } else {
             t->save_queued = false;
-            t->saved_screen = maya::shared<std::string>::make(t->transcript.text(*t->term, lines));
+            t->saved_screen = maya::shared<std::string>::make(t->transcript.text(*t->term(), lines));
             t->saved_gen = t->out_gen;
         }
         if (std::chrono::steady_clock::now() - t0 > std::chrono::microseconds(kSavePaintUs)) break;
@@ -3250,10 +3306,37 @@ Cmd Server::update(Model& m, SaveDone) {
 /// folder's name. So the host looks again every 600 ms: an ioctl a tab.
 Cmd Server::update(Model&, FgTick) { return SampleFg{}; }
 
+/// After a restart: a few tabs' saved screens back (Tab::term() does it),
+/// most recently used windows first, ~2 ms a slice -- whatever a terminal
+/// asks for meanwhile is put back the moment it's asked for.
+Cmd Server::update(Model& m, FeedSlice) {
+    if (m.unfed.size() > 1 && m.unfed_sorted == false) {
+        m.unfed_sorted = true;  // (once: the windows used last first)
+        std::ranges::stable_sort(m.unfed, [&](TabId a, TabId b) {
+            const Tab* x = find_tab(m, a);
+            const Tab* y = find_tab(m, b);
+            const Window* wx = x ? find_window(m, x->window) : nullptr;
+            const Window* wy = y ? find_window(m, y->window) : nullptr;
+            return (wx ? wx->used : 0) > (wy ? wy->used : 0);
+        });
+    }
+    const auto t0 = std::chrono::steady_clock::now();
+    bool any = false;
+    while (!m.unfed.empty()) {
+        const Tab* t = find_tab(m, m.unfed.front());
+        m.unfed.pop_front();
+        if (t && t->unfed) (void)t->term(), any = true;
+        if (std::chrono::steady_clock::now() - t0 > std::chrono::microseconds(2000)) break;
+    }
+    if (any) m.dirty = true;  // (listings said what they could without it: now the rest -- titles, commands)
+    return Cmd::none();
+}
+
 Server::Sub Server::subscribe(const Model& m) {
     using namespace std::chrono_literals;
-    const auto [repaint, push, unsaved, tabs, stale] = subs_key(m);
+    const auto [repaint, push, unsaved, tabs, stale, unfed] = subs_key(m);
     std::vector<Sub> subs;
+    if (unfed) subs.push_back(Sub::every(3ms, FeedSlice{}));
     if (unsaved) subs.push_back(Sub::every(1000ms, SaveTick{}));
     if (stale) subs.push_back(Sub::every(20ms, SaveSlice{}));
     if (repaint) subs.push_back(Sub::every(33ms, Tick{}));

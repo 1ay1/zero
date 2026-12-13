@@ -3187,6 +3187,42 @@ int main() {
         run_zero({"close", "direct"});
     }
 
+    if (want("restart-server, twice in a row: a window nobody showed keeps every line of its history and its running program")) {
+        section("restart-server, twice in a row: a window nobody showed keeps every line of its history and its running program");
+        // in the background: 400 lines, then a program that prints only later
+        run_zero({"new", "-d", "quietbg", "--", "sh", "-c",
+                  "seq 1 400 | sed 's/^/bg-line-/'; echo BG-HISTORY-END; read x; echo BG-LATER-$x; exec sh"});
+        Term w({zero_bin(), "open", "front"}, 100, 30);
+        EXPECT(w.wait_text("$"), "no prompt");
+        w.drain(800);  // (the background window has printed and been saved)
+        std::string out;
+        run_zero({"restart-server"}, &out);
+        EXPECT(out.find("server restarted") != std::string::npos, "restart-server said: %s", out.c_str());
+        EXPECT(w.until([&] { return w.bar().find("nothing lost") != std::string::npos; }, 8000), "the shown window didn't come back: '%s'", w.bar().c_str());
+        // again, at once: what the first restart hasn't put back yet goes on as it is
+        run_zero({"restart-server"}, &out);
+        EXPECT(out.find("server restarted") != std::string::npos, "the second restart-server said: %s", out.c_str());
+        w.drain(300);
+        w.type("echo FRONT-OK\r");
+        EXPECT(w.until([&] { return w.count_rows("FRONT-OK") >= 2; }, 8000), "keys don't reach the shown window's shell after two restarts");
+        w.type(kPrefix);
+        w.type("d");
+        EXPECT(w.until([&] { return w.exited(); }), "detach should end it");
+        // the background window: all its history, and the same program, still waiting
+        Term b({zero_bin(), "open", "quietbg", "--history", "0"}, 100, 30);
+        EXPECT(b.until([&] { return b.screen_has("BG-HISTORY-END"); }, 5000), "the background window lost its screen");
+        b.drain(300);
+        for (const char* line : {"bg-line-1", "bg-line-200", "bg-line-400"})
+            EXPECT(b.screen_has(line) || b.history_has(line), "the background window lost '%s' of its history", line);
+        b.type("hello\r");
+        EXPECT(b.until([&] { return b.screen_has("BG-LATER-hello"); }), "the background window's program didn't survive the restarts");
+        b.type(kPrefix);
+        b.type("d");
+        EXPECT(b.until([&] { return b.exited(); }), "detach should end it");
+        run_zero({"close", "quietbg"});
+        run_zero({"close", "front"});
+    }
+
     if (want("zero restart-server (an upgrade): the server restarts as this zero, and every window keeps its own running shell")) {
         section("zero restart-server (an upgrade): the server restarts as this zero, and every window keeps its own running shell");
         Term w({zero_bin(), "open", "live"}, 100, 30);

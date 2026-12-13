@@ -23,6 +23,7 @@
 #include <vector>
 
 #include <maya/runtime.hpp>  // the runtime, through maya: zero -> maya -> jaal
+#include <toe/term/update.hpp>  // (Tab::term(): a saved screen put back on first use)
 
 #include "zero/core/id.hpp"
 #include "zero/proto/protocol.hpp"
@@ -52,6 +53,7 @@ struct Push       {};  // throttled window/tab list update to attached clients
 struct SaveTick   {};  // a second went by: save the state if it changed
 struct FgTick     {};  // look at what each tab runs (a quiet command prints nothing to notice it by)
 struct SaveSlice  {};  // tabs' saved output is behind: paint a few (≤ 1 ms), then let the loop breathe
+struct FeedSlice  {};  // after a restart: put a few tabs' saved screens back (≤ 2 ms), the server answering in between
 struct SaveDone   {};  // the background writer finished a save
 
 // ── program → host ────────────────────────────────────────────────────────
@@ -70,7 +72,9 @@ struct Adopt      { TabId id; int fd = -1; sys::Pid pid = -1; std::string pendin
 struct GiveInput  { ClientId client; TabId tab; std::string frame; };
 struct Handoff    { std::string exe; handoff::State state; };  // exec `exe` with these windows (the host adds each tab's terminal)  // a shell handed over (zero/server/handoff.hpp): watch its terminal
 struct Persist    { std::string bytes; bool closing = false; bool write = true; };  // write the saved state (atomically); closing: it's the last -- stop listening right after; write: false, just stop listening
-struct HoldPtys   { bool on = true; };     // stop reading the shells' output (a restart is under way), or go on
+// stop reading the shells' output (a restart is under way), or go on: `tabs`'
+// shells (a window whose terminal is coming back), or every one when empty
+struct HoldPtys   { bool on = true; std::vector<TabId> tabs = {}; };
 struct SampleFg   {};  // the host: each terminal's foreground job, emitting Foreground where it changed
 
 using adopt_pty   = maya::pure_fx<Adopt, "adopt_pty">;
@@ -122,7 +126,35 @@ struct Tab {
     std::vector<TabId> owned;        // a home tab: the buffers it owns besides its own (split_of == this)
     WindowId window;
     std::string name;                // set by the user; empty: automatic label
-    std::shared_ptr<toe::term::Model> term;  // shared_ptr: Model copies stay cheap
+    // The tab's terminal: screen, history, modes. Only through term(): after
+    // a restart a tab's saved screen waits in `unfed` and is put back the
+    // first time anything looks at it (a terminal showing it, its shell's
+    // output, a save) -- or, in the background, a moment after the server
+    // starts. So the server answers at once, however much history there is,
+    // and nothing can ever see a tab without its past.
+    struct Unfed {
+        std::string screen;  // its saved output (terminal bytes), then anything said under it
+        std::optional<std::deque<toe::term::CommandBlock>> blocks;  // its commands (a hand-off carries them)
+        toe::term::ShellZone zone{};
+        std::optional<std::string> working_dir;
+    };
+    mutable std::optional<Unfed> unfed;
+    const std::shared_ptr<toe::term::Model>& term() const {
+        if (unfed) [[unlikely]] {
+            Unfed u = std::move(*unfed);
+            unfed.reset();
+            (void)toe::term::feed_output(*term_, u.screen);
+            if (u.blocks) term_->commands.restore(std::move(*u.blocks), u.zone);
+            if (u.working_dir) term_->working_dir = std::move(*u.working_dir);
+        }
+        return term_;
+    }
+    // For listings only (a title, a running command, alt screen): the
+    // terminal as it is, its past maybe not back yet -- a moment after a
+    // restart -- and the listing goes out again once it is (FeedSlice).
+    const toe::term::Model& peek() const { return *term_; }
+    const std::string& working_dir() const { return unfed && unfed->working_dir ? *unfed->working_dir : term_->working_dir; }
+    std::shared_ptr<toe::term::Model> term_;  // (term(), never this: it may not have its past yet)
     sys::Pid pid = -1;
     proto::Size size{};
     std::int64_t created_ms = 0;
@@ -168,6 +200,9 @@ struct Window {
     // size. Another terminal still showing it after that one left or moved
     // on mirrors them until it's used itself -- the size is never handed on.
     std::int64_t input_ms = 0;
+    // Taken over in a restart: terminals that showed it, still coming back.
+    // Its shells' output waits for them -- only its, never another window's.
+    int awaited = 0;
 };
 
 struct Client {
@@ -250,6 +285,8 @@ struct Server {
         std::size_t history_for = 0;  // the tab count it was set for (another count: set again)
         int recap_pending = 0;  // how many tabs wait for theirs
         std::deque<TabId> stale;  // tabs whose saved output is older than they are: painted a slice at a time, oldest first
+        std::deque<TabId> unfed;  // after a restart: tabs whose saved screen isn't back yet (Tab::unfed), put back a slice at a time
+        bool unfed_sorted = false;  // ...the most recently used windows first (sorted once, on the first slice)
         // Saving is the background's (a jaal task): the loop hands it the
         // layout and each tab's saved output (shared, not copied); one
         // write at a time, the newest state last.
@@ -260,7 +297,7 @@ struct Server {
     };
 
     using Msg = std::variant<Accepted, FromClient, ClientGone, PtyData, PtyClosed, Spawned, SpawnFailed,
-                             Foreground, Tick, Push, SaveTick, FgTick, HandoffAsked, HandoffFailed, SaveSlice, SaveDone>;
+                             Foreground, Tick, Push, SaveTick, FgTick, HandoffAsked, HandoffFailed, SaveSlice, SaveDone, FeedSlice>;
     // jaal wants the effect row sorted by name (one canonical type per set).
     using Cmd = maya::Cmd<Msg, adopt_pty, drop_client, give_input, hand_off, hangup, hold_ptys, persist, sample_fg, size_pty, spawn, to_client, to_pty>;
     using Sub = maya::Sub<Msg>;
@@ -280,6 +317,7 @@ struct Server {
     static Cmd update(Model&, HandoffAsked);
     static Cmd update(Model&, HandoffFailed);
     static Cmd update(Model&, SaveSlice);
+    static Cmd update(Model&, FeedSlice);
     static Cmd update(Model&, SaveDone);
 
     /// The saved state of `m` (its windows, tabs, folders and recent output).
@@ -306,7 +344,7 @@ struct Server {
         any = any || !m.restarting.empty() || m.resuming > 0;
         // (tabs whose history cap lags the budget: re-capped a few a tick)
         return std::tuple{any || m.recap_pending > 0 || m.history_for != m.tabs.size(), m.dirty || !m.changed.empty(),
-                          m.layout_dirty || m.screen_dirty, !m.tabs.empty(), !m.stale.empty()};
+                          m.layout_dirty || m.screen_dirty, !m.tabs.empty(), !m.stale.empty(), !m.unfed.empty()};
     }
 
     // Host events become messages one-to-one; signals are left to jaal's

@@ -50,6 +50,7 @@ struct Window {
     proto::SavedRecent recent;  // keys `used`, `place`, `running` (added later: older zeros skip them)
     std::int32_t previous = -1; // `previous`: index of the last tab (⌃B l)
     std::int64_t created_ms = 0, left_ms = 0;  // `created` `left`
+    std::int32_t awaited = 0;   // `awaited`: terminals coming back to this window (its shells' output waits for them)
 };
 struct State {
     int listen_fd = -1;  // the listening socket

@@ -271,7 +271,7 @@ int main(int argc, char** argv) {
     // the history budget: re-capped a few tabs a tick, until all follow it
     for (int i = 0; i < 400; ++i) (void)Server::update(lots.m, server::Tick{});
     std::size_t history = 0;
-    for (const auto& [_, t] : lots.m.tabs) history += static_cast<std::size_t>(t.term->screen.history_rows());
+    for (const auto& [_, t] : lots.m.tabs) history += static_cast<std::size_t>(t.term()->screen.history_rows());
     std::printf("  history kept, every tab together: %zu lines (%zu tabs, ~%zu MB)\n", history, lots.m.tabs.size(), history * 120 * 24 / (1 << 20));
     // the budget, or the floor each tab keeps when there are very many
     const std::size_t allowed = std::max<std::size_t>(200'000, lots.m.tabs.size() * 1'000) + 10'000;
@@ -287,7 +287,7 @@ int main(int argc, char** argv) {
         std::printf("  restoring %zu tabs (after a crash or a reboot): %.0f ms\n", back.tabs.size(), restore_ms);
         EXPECT(restore_ms < 2000, "restoring %zu tabs takes %.0f ms (budget 2 s: a terminal waits for it)", back.tabs.size(), restore_ms);
         std::size_t with_output = 0;
-        for (const auto& [_, t] : back.tabs) with_output += t.term->screen.history_rows() > 0;
+        for (const auto& [_, t] : back.tabs) with_output += t.term()->screen.history_rows() > 0;
         EXPECT(back.tabs.size() == lots.m.tabs.size(), "a save read back has %zu tabs, not %zu", back.tabs.size(), lots.m.tabs.size());
         EXPECT(with_output == back.tabs.size(), "a save read back: %zu of %zu tabs have their output", with_output, back.tabs.size());
         std::printf("  a save: %.1f MB, reads back %zu tabs\n", static_cast<double>(bytes.size()) / (1 << 20), back.tabs.size());
