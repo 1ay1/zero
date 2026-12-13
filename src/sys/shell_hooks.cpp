@@ -106,6 +106,12 @@ void add_shell_hooks(std::vector<std::string>& argv, std::vector<std::string>& e
     std::error_code ec;
     if (name == "bash") {
         if (!std::filesystem::exists(bash_rc(), ec)) return;  // (without it: bash as it was)
+#if defined(__APPLE__)
+        // macOS's own bash is 3.2: started this way it skips your startup
+        // files, and it has no PS0 to mark a command's start anyway -- left
+        // exactly as it was. (A newer bash, from Homebrew, gets the hooks.)
+        if (std::filesystem::equivalent(sh, "/bin/bash", ec)) return;
+#endif
         const bool login = argv.size() != 2 || argv[1] != "-i";  // (zero starts login shells)
         argv = {sh, "--posix"};
         env.push_back("ENV=" + bash_rc());

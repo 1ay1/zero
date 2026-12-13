@@ -36,7 +36,7 @@ The bar is the last line of zero. It sits right under your output and moves to t
 - **Click** a tab to go to it, **drag** it to reorder (or <kbd>⌃B</kbd> <kbd><</kbd> / <kbd>></kbd>), **double-click** to rename it, **middle-click** to close it. Hovering a tab shows ✕ in place of its number.
 - The **wheel over the bar** flips through the tabs.
 - **!** means a program rang the bell. A tab split into frames shows `⊞3` after its name.
-- ✓ and ✗ stay until you look at the tab: a command that finished, or failed, while you were on another one. They work with no setup in bash, zsh and fish. zero starts bash and zsh with small hooks that report each command's start and exit status (OSC 133), the way Ghostty and kitty do; your own startup files still run, untouched. `ZERO_NO_SHELL_INTEGRATION=1` turns that off.
+- ✓ and ✗ stay until you look at the tab: a command that finished, or failed, while you were on another one. They work with no setup in bash, zsh and fish. zero starts bash and zsh with small hooks that report each command's start and exit status (OSC 133), the way Ghostty and kitty do; your own startup files still run, untouched. (macOS's own bash, 3.2, is too old for it and is started as it always was; a Homebrew bash gets the hooks.) `ZERO_NO_SHELL_INTEGRATION=1` turns that off.
 - The bar says `⌃B menu` for a few seconds after you open a window, then just `⌃B`. Hover it to see the word again.
 
 ### How tabs are named
