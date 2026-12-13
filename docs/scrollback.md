@@ -21,6 +21,8 @@ Mouse reporting is all or nothing: a program that takes clicks takes the wheel t
 
 This works the same on every terminal, with nothing to set up and nothing of the terminal's changed.
 
+After you scroll, your terminal may still show older lines when zero has the mouse again. It reports a click by where it lands on what *it* shows, and no terminal says how far back that is, so zero can't tell which line you mean. Until a key brings the view back to the bottom (every terminal does that), zero doesn't select or underline links over the text. A press there hands the mouse to your terminal, and your next drag is the terminal's own selection, on the line you see. The bar keeps working throughout.
+
 Shift+drag is always your terminal's own selection.
 
 ## Resizing, and `clear`

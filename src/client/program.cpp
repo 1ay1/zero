@@ -409,8 +409,8 @@ void refresh_found(Model& m);
 
 /// How many list rows the menu shows, for `items` rows of it.
 int list_rows(const Model& m, int nitems) {
-    const bool preview_above = m.mode == PanelMode::list || m.mode == PanelMode::search;
-    const int visible_items = nitems + (m.mode == PanelMode::list ? 1 : 0);
+    const bool preview_above = ui::map_shaped(m.mode);
+    const int visible_items = m.mode == PanelMode::search ? nitems : ui::map_rows(m.mode, nitems);
     return ui::panel_list_rows(m.panel_h, m.outer.full().cols, visible_items, preview_above);
 }
 
@@ -460,7 +460,7 @@ void draw_panel(Model& m, Fx& fx) {
     const int pr = m.outer.program_size().rows;
     const int bar = m.outer.bar_row();
     const int below = m.outer.full().rows - 1 - bar, above = bar;
-    const bool preview_above = m.mode == PanelMode::list || m.mode == PanelMode::search;  // (find keeps the map's shape)
+    const bool preview_above = ui::map_shaped(m.mode);  // (naming, renaming, a question, find: the map's shape, kept)
     int want = ui::panel_height(item_count(m), pr, m.outer.full().cols, preview_above);
     if (m.mode == PanelMode::keys) want = std::min(std::max(want, 30), std::max(8, pr));  // logo 11 + keys 8 + mouse 8 + chrome 3
     if (m.mode == PanelMode::settings) want = std::min(std::max(want, 22), std::max(8, pr));  // the biggest section's cards, and the file
@@ -1564,12 +1564,23 @@ void run_action(Model& m, keys::Action a, Fx& fx) {
 // a moment after the wheel stops (a third of a second; under one after a long
 // scroll), and a long scroll loses at most one tick each time it's taken back.
 constexpr int kLendFirst = 350, kLendMax = 800, kStillScrolling = 600;
+// A press over the text while the terminal may be scrolled back: it gets the
+// mouse for long enough to select there (a key, or focus, ends it sooner).
+constexpr int kLendSelect = 15000;
 
 std::int64_t steady_ms() {
     return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
-void lend_mouse(Model& m, Fx& fx);
+void lend_mouse(Model& m, Fx& fx, int ms = 0);
+
+/// Inline, the terminal's view may not be at the bottom (its own scrollback
+/// was scrolled, and no key has brought it back since): where it reports the
+/// pointer isn't where zero's rows are.
+bool view_unsure(const Model& m) {
+    return !m.view_bottom && !m.outer.fullscreen() && !m.outer.covered() && !m.history && !m.open && !m.split &&
+           !m.outer.screen().on_alt_screen();
+}
 
 // ── what zero paints over the program's rows, and the pointer ───────────────────
 //
@@ -1648,7 +1659,7 @@ void keep_selection(Model& m, Fx& fx) {
     fx.out += m.outer.ui_begin() + m.outer.paint_selection(m.sel) + m.outer.ui_end();
 }
 
-void lend_mouse(Model& m, Fx& fx) {
+void lend_mouse(Model& m, Fx& fx, int ms) {
     m.lent = true;
     fx.out += unlink(m) + reset_pointer(m);
     fx.out += m.outer.set_capture(false);
@@ -1656,7 +1667,7 @@ void lend_mouse(Model& m, Fx& fx) {
     ++m.lend_gen;
     // Still scrolling? (a tick within moments of the timer taking it back)
     const bool still = m.lend_timed_out && m.lend_back_ms > 0 && steady_ms() - m.lend_back_ms < kStillScrolling;
-    m.lend_ms = still ? std::min(std::max(m.lend_ms, kLendFirst) * 2, kLendMax) : kLendFirst;
+    m.lend_ms = ms > 0 ? ms : still ? std::min(std::max(m.lend_ms, kLendFirst) * 2, kLendMax) : kLendFirst;
     m.lend_timed_out = false;
     m.lend_back_ms = 0;
     m.view_bottom = false;
@@ -2534,6 +2545,24 @@ void live_mouse(Model& m, const Mouse& ev, std::string& out, Fx& fx) {
         if (ev.motion()) fx.out += reset_pointer(m);  // off the bar: the terminal's own pointer (its I-beam, its links)
         if (ev.press() && ev.button() == 2 && !ev.handled) open_panel(m, fx);  // right click: the menu
         return;
+    }
+    // The wheel scrolled the terminal's own scrollback, and nothing since
+    // has brought its view back down (a key does, on every terminal): it may
+    // still show older lines, and it reports the pointer on what IT shows --
+    // no terminal says how far it's scrolled. zero's rows aren't those, so
+    // it neither underlines nor selects: a press hands the mouse straight to
+    // the terminal, whose own selection lands on the line you see.
+    if (view_unsure(m)) {
+        if (ev.motion()) {
+            hover_link(m, std::nullopt, fx);
+            fx.out += reset_pointer(m);
+            return;
+        }
+        if (ev.press() && ev.button() == 0) {
+            lend_mouse(m, fx, kLendSelect);
+            toast(m, "after scrolling, your terminal selects: drag again · a key gives zero the mouse back", fx);
+            return;
+        }
     }
     if (ev.motion()) {  // the pointer over text: a link under it lights up
         auto link = m.outer.link_at(y0, x0);

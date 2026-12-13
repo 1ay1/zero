@@ -173,6 +173,13 @@ struct BarView {
 
 // ── the panel ─────────────────────────────────────────────────────────────
 enum class PanelMode : std::uint8_t { list, input_new, input_rename, confirm_close, keys, settings, search };
+/// The map's shape (the stage above the list): the list itself, and all
+/// that happens on its rows -- naming a new window, renaming, a close
+/// question -- and find, which keeps it. Never re-laid out between them.
+[[nodiscard]] constexpr bool map_shaped(PanelMode m) noexcept { return m != PanelMode::keys && m != PanelMode::settings; }
+/// Rows the map lists for `items` windows/tabs/frames: the "＋ New window"
+/// row (or its name field) too, but in find (its results instead).
+[[nodiscard]] constexpr int map_rows(PanelMode m, int items) noexcept { return items + (m == PanelMode::search ? 0 : 1); }
 
 /// One search result: a window, a tab, an action or a setting -- with what
 /// clicking it (or ↵) does, so every kind runs through the same path.

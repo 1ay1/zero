@@ -413,9 +413,8 @@ Canvas panel(const PanelView& v, int width, int height) {
     static const std::vector<Found> no_found;
     const auto& found = v.found ? *v.found : no_found;
     const int nfound = static_cast<int>(found.size());
-    const bool preview_above = v.mode == PanelMode::list || search;  // (find keeps the map's shape)
-    const int layout_items =
-        search ? std::max(nfound, 1) : n + (v.mode == PanelMode::list ? 1 : 0);
+    const bool preview_above = map_shaped(v.mode);  // (naming, renaming, a question, find: the map's shape, kept)
+    const int layout_items = search ? std::max(nfound, 1) : map_rows(v.mode, n);
     PanelLayout L = panel_layout(W, H, layout_items, preview_above);
     const int list_w = L.list_w;
     // the row the preview shows: what's under the mouse, else the selection
@@ -722,7 +721,6 @@ Canvas panel(const PanelView& v, int width, int height) {
             Hit h;
             std::uint32_t accent;
         };
-        const bool keys_open = v.mode == PanelMode::keys, set_open = v.mode == PanelMode::settings;
         // (symbols every coding font has, one cell each: no fallback font, no gaps)
         // each button says its key first: what you can click, you can type
         const B buttons[] = {{"c New tab", "c Tab", "c", Hit::btn_new, c::green},
@@ -778,9 +776,10 @@ Canvas panel(const PanelView& v, int width, int height) {
         const int room = inner_w - hints_w(words) - 2;
         const int tier = width_of(full) <= room ? 0 : 1;
         // as many as fit, in order (a couple squeezed beside the keys would
-        // only crowd them); bare letters would say nothing. On the keys and
-        // settings pages they'd be a second menu: esc goes back.
-        const bool show_buttons = room >= 30 && !keys_open && !set_open;
+        // only crowd them); bare letters would say nothing. Only in the list
+        // itself: typing a name or a search, the letters go into the field,
+        // and the keys and settings pages would get a second menu (esc goes back).
+        const bool show_buttons = room >= 30 && v.mode == PanelMode::list;
         int used = 0;
         for (const auto& b : buttons) {
             if (!show_buttons) break;  // (showing a shell here: the keys are what matter)

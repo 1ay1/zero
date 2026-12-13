@@ -195,6 +195,7 @@ these apply; the rows below are the hand-off on every other terminal.
 | S4 | **Hover dies during a lend.** | No motion reports. | The bar stops reacting to the pointer for a moment. |
 | S5 | **zero can't know where the terminal's view is.** | No terminal reports its scroll position in band (except what kitty/WezTerm let us track). | zero can't take the mouse back "when you reach the bottom". |
 | S6 | **Setup is needed for the perfect path.** | kitty/WezTerm require their config to allow it. | Violates law 5 unless we make the fallback indistinguishable. |
+| S7 | **A press after scrolling lands on the wrong line.** | The terminal reports it on its scrolled view; zero's rows are the live screen. | Handled: until a key (the view's at the bottom again), a press over the text hands the mouse to the terminal instead of selecting (`view_unsure`); drag again and it's the terminal's own selection. |
 
 ---
 

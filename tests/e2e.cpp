@@ -729,6 +729,136 @@ int main() {
         set_config("");
     }
 
+    if (want("inline: a click selects the line you see -- after output, tab switches, resizes, clear, menus; never a line the terminal isn't showing")) {
+        section("inline: a click selects the line you see -- after output, tab switches, resizes, clear, menus; never a line the terminal isn't showing");
+        Term t({"/bin/sh", "-c", "for i in 1 2 3 4; do echo mine$i; done; exec " + std::string(zero_bin()) + " open picks"}, 90, 26);
+        EXPECT(t.wait_text("$"), "no prompt");
+        t.drain(300);
+        const auto b64 = [](std::string_view s) {
+            static constexpr std::string_view tbl = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+            std::string out;
+            int val = 0, bits = -8;
+            for (const char ch : s) {
+                const auto p = tbl.find(ch);
+                if (p == std::string_view::npos) break;
+                val = (val << 6) + static_cast<int>(p);
+                bits += 6;
+                if (bits >= 0) out += static_cast<char>((val >> bits) & 0xff), bits -= 8;
+            }
+            return out;
+        };
+        const auto last_copy = [&] {
+            const auto at = t.raw().rfind("\x1b]52;c;");
+            if (at == std::string::npos) return std::string{};
+            const auto end = t.raw().find_first_of("\x1b\a", at + 7);
+            return end == std::string::npos ? std::string{} : b64(std::string_view(t.raw()).substr(at + 7, end - at - 7));
+        };
+        // double click the word where the terminal shows it: zero must copy that word
+        const auto pick = [&](const std::string& word, const char* when) {
+            t.drain(250);
+            const int r = t.find_row(word);
+            EXPECT(r >= 0, "%s: '%s' isn't on screen", when, word.c_str());
+            if (r < 0) return;
+            const int c = t.column_of(r, word);
+            t.clear_raw();
+            t.click(c + 1, r + 1);
+            t.click(c + 1, r + 1);
+            EXPECT(t.until([&] { return !last_copy().empty(); }, 2000), "%s: a double click on row %d copied nothing", when, r);
+            EXPECT(last_copy() == word, "%s: clicked '%s' on row %d, zero copied '%s'", when, word.c_str(), r, last_copy().c_str());
+            t.type("x\x7f");  // (a key ends the selection)
+            t.drain(150);
+        };
+        t.type("for i in $(seq 10 49); do echo pick$i; done\r");
+        EXPECT(t.until([&] { return t.screen_has("pick49"); }), "no output");
+        pick("pick40", "after output");
+        t.type(kPrefix);
+        t.type("c");
+        t.drain(400);
+        t.type("echo other-tab\r");
+        t.drain(300);
+        t.type(kPrefix);
+        t.type("p");
+        EXPECT(t.until([&] { return t.screen_has("pick49"); }), "back to tab 1: its output isn't shown");
+        pick("pick47", "after a tab switch and back");
+        t.resize(70, 20);
+        t.drain(600);
+        pick("pick46", "after a resize smaller");
+        t.resize(100, 30);
+        t.drain(600);
+        pick("pick45", "after a resize larger");
+        t.type(kPrefix);
+        t.type("o");
+        EXPECT(t.until([&] { return t.screen_has("settings"); }), "settings didn't open");
+        t.type("\x1b");
+        EXPECT(t.until([&] { return !t.screen_has("settings"); }), "settings didn't close");
+        pick("pick44", "after a menu over the screen");
+        t.type("clear; echo pick-after-clear\r");
+        EXPECT(t.until([&] { return t.screen_has("pick-after-clear") && !t.screen_has("pick49"); }), "clear didn't clear");
+        pick("pick-after-clear", "after clear");
+        // The wheel scrolled the terminal's own scrollback, and no key since:
+        // its view may be anywhere, and its reports are about what IT shows.
+        // zero mustn't select a row of its own: the press goes to the terminal.
+        t.type("for i in $(seq 50 79); do echo pick$i; done\r");
+        EXPECT(t.until([&] { return t.screen_has("pick79"); }), "no output");
+        t.drain(200);
+        t.type("\x1b[<64;10;5M");
+        EXPECT(t.until([&] { return !t.mouse_on(); }), "the wheel didn't lend the mouse");
+        EXPECT(t.until([&] { return t.mouse_on(); }, 2000), "the mouse didn't come back after the wheel");
+        t.clear_raw();
+        const int r = t.find_row("pick78");
+        t.type("\x1b[<0;3;" + std::to_string(r + 1) + "M");  // (the press: the rest would be the terminal's own)
+        EXPECT(t.until([&] { return !t.mouse_on(); }, 1000), "a press after scrolling wasn't handed to the terminal");
+        t.drain(200);
+        EXPECT(t.raw().find("\x1b]52;c;") == std::string::npos, "zero selected a row it can't know the terminal shows: copied '%s'", last_copy().c_str());
+        // a key brings the view (and zero's mouse) back: picks are zero's again
+        t.type("x\x7f");
+        EXPECT(t.until([&] { return t.mouse_on(); }, 1000), "a key didn't give zero the mouse back");
+        pick("pick77", "after scrolling, then a key");
+        t.type(kPrefix);
+        t.type("d");
+        EXPECT(t.until([&] { return t.exited(); }), "detach should end it");
+        run_zero({"close", "picks"});
+    }
+
+    if (want("the map keeps its size and place while you name a new window, rename a tab, or answer a close question")) {
+        section("the map keeps its size and place while you name a new window, rename a tab, or answer a close question");
+        Term t({zero_bin(), "open", "steady"}, 80, 24);
+        EXPECT(t.wait_text("$"), "no prompt");
+        t.type(kPrefix);
+        t.type("c");
+        t.drain(400);
+        t.type(kPrefix);
+        t.type("s");
+        EXPECT(t.until([&] { return t.screen_has("New window"); }), "the map didn't open");
+        t.drain(300);
+        const auto edges = [&] {
+            int bottom = -1;
+            for (int r = 0; r < t.rows(); ++r)
+                if (t.row(r).starts_with("╰")) bottom = r;  // (the panel's own edge: a card's sits inside it)
+            return std::pair{t.find_row("╭─ zero"), bottom};
+        };
+        const auto open = edges();
+        t.type("w");
+        EXPECT(t.until([&] { return t.screen_has("a name for the new window"); }), "w didn't ask for the window's name");
+        t.type("proj");
+        t.drain(300);
+        EXPECT(edges() == open, "naming a window moved the map: rows %d-%d became %d-%d", open.first, open.second, edges().first, edges().second);
+        t.type("\x1b");
+        t.drain(200);
+        t.type("\x1b[A");  // up to a tab
+        t.type("r");
+        EXPECT(t.until([&] { return t.screen_has("· automatic"); }), "r didn't rename the tab");
+        EXPECT(edges() == open, "renaming moved the map: rows %d-%d became %d-%d", open.first, open.second, edges().first, edges().second);
+        t.type("\x1b");
+        t.drain(200);
+        t.type("\x1b");
+        EXPECT(t.until([&] { return !t.screen_has("New window"); }), "the map didn't close");
+        t.type(kPrefix);
+        t.type("d");
+        EXPECT(t.until([&] { return t.exited(); }), "detach should end it");
+        run_zero({"close", "steady"});
+    }
+
     if (want("out of the box, inline: the bar answers the mouse any time; the wheel is the terminal's own scrollback; the mouse always comes back")) {
         section("out of the box, inline: the bar answers the mouse any time; the wheel is the terminal's own scrollback; the mouse always comes back");
         std::remove((sock_dir + "/.config/zero/zero.vibe").c_str());  // no config at all
