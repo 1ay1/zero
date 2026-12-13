@@ -1457,7 +1457,7 @@ int main() {
         section("keys panel");
         b.type(kPrefix);
         b.type("?");
-        EXPECT(b.until([&] { return b.screen_has("every window") && b.screen_has("Windows"); }), "keys not shown");
+        EXPECT(b.until([&] { return b.screen_has("every window") && b.screen_has("esc  back"); }), "keys not shown");
         if (std::getenv("ZERO_E2E_DEBUG")) b.dump();
         b.type("\x1b");
         b.type("\x1b");
@@ -2209,13 +2209,13 @@ int main() {
         // ⌃B , then esc: no menu left behind
         p.type(kPrefix);
         p.type(",");
-        EXPECT(p.until([&] { return p.screen_has("empty: automatic"); }), "⌃B , didn't ask for a name");
+        EXPECT(p.until([&] { return p.screen_has("· automatic"); }), "⌃B , didn't ask for a name");
         p.type("\x1b");
         EXPECT(p.until([&] { return !p.screen_has("New window"); }), "esc from ⌃B , left the menu open");
         // ⌃B , a name ↵: renamed, and the menu's gone
         p.type(kPrefix);
         p.type(",");
-        EXPECT(p.until([&] { return p.screen_has("empty: automatic"); }), "⌃B , didn't ask for a name (again)");
+        EXPECT(p.until([&] { return p.screen_has("· automatic"); }), "⌃B , didn't ask for a name (again)");
         p.type("notes\r");
         EXPECT(p.until([&] { return p.bar().find("notes") != std::string::npos && !p.screen_has("New window"); }),
                "⌃B , ↵ didn't rename and close: '%s'", p.bar().c_str());

@@ -198,7 +198,7 @@ void paint_card(Canvas& cv, int x, int y, int cw, int ch, const proto::TabInfo& 
     for (int r = y + 1; r < y + ch - 1; ++r) cv.text(x, r, "│", b), cv.text(x + cw - 1, r, "│", b);
     cv.text(x, y, "╭", b), cv.text(x + cw - 1, y, "╮", b), cv.text(x, y + ch - 1, "╰", b), cv.text(x + cw - 1, y + ch - 1, "╯", b);
     // the top edge: number chip, (window ›) name; what it's doing on the right
-    const Status st = status_of(t);
+    const Status st = status_beside(t);
     const std::string num = " " + std::to_string(number) + " ";
     int tx = cv.text(x + 2, y, num, Style{lifted || shown ? c::crust : c::subtext0, lifted || shown ? acc : c::surface0, true});
     if (lifted || shown) cv.tint_bg(x + 2, y, text_width(num), acc, acc2);
@@ -379,12 +379,14 @@ void paint_preview(Canvas& cv, const PanelLayout& L, const proto::Windows& ws, c
 
 namespace {
 Element input_row(int list_w, std::string_view glyph, std::uint32_t accent, std::string_view input, std::string_view hint,
-                  int indent = 0) {
+                  int indent = 0, std::string_view placeholder = {}) {
     std::vector<Element> k;
     k.push_back(span("▌", ink(accent, c::surface0)));
     k.push_back(span(std::string(static_cast<std::size_t>(indent), ' ') + " " + std::string(glyph) + " ", ink(accent, c::surface0, true)));
     k.push_back(span(fit(input, list_w - 8 - indent - text_width(hint)), ink(c::text, c::surface0, true), Target{Hit::input, -1}));
     k.push_back(span("▏", ink(acc, c::surface0)));
+    if (input.empty() && !placeholder.empty())  // (what it'll be called if left empty)
+        k.push_back(span(fit(placeholder, std::max(0, list_w - 10 - indent - text_width(hint))), ink(c::overlay0, c::surface0).with_italic()));
     k.push_back(spacer(c::surface0));
     k.push_back(span(std::string(hint), ink(c::overlay1, c::surface0)));
     return cell_box(list_w, c::surface0, std::move(k));
@@ -522,7 +524,7 @@ Canvas panel(const PanelView& v, int width, int height) {
             if (i == n) {  // "＋ New window" (or its name field)
                 const Target t{Hit::new_row, -1};
                 if (v.mode == PanelMode::input_new) {
-                    lrows.push_back(input_row(list_w, "＋", c::green, v.input, "name it, or just ↵   esc cancel "));
+                    lrows.push_back(input_row(list_w, "＋", c::green, v.input, "", 0, "a name for the new window, or just ↵"));
                 } else {
                     const std::uint32_t rb = sel ? c::surface0 : hov(t) ? c::mantle : c::base;
                     k.push_back(span(sel ? "▌" : " ", ink(acc, rb)));
@@ -613,7 +615,8 @@ Canvas panel(const PanelView& v, int width, int height) {
                 continue;
             }
             if (v.mode == PanelMode::input_rename && v.target == i) {
-                lrows.push_back(input_row(list_w, "✎", c::blue, v.input, is_tab ? "empty: automatic   ↵ esc " : "↵ save  esc cancel ", indent));
+                lrows.push_back(input_row(list_w, "✎", c::blue, v.input, "", indent,
+                                          !is_tab || !tab ? std::string{} : tab->name.empty() ? tab->label + " · automatic" : std::string("empty: named automatically")));
                 continue;
             }
 
@@ -657,7 +660,7 @@ Canvas panel(const PanelView& v, int width, int height) {
                 k.push_back(span(" ", ink(c::text, rb)));
                 k.push_back(cell_box(name_w + 1, rb, {span(fit(tab->label, name_w), ink(cur || sel ? c::text : c::subtext1, rb, cur || sel))}));
                 if (show_act) {
-                    const Status st = status_of(*tab);
+                    const Status st = status_beside(*tab);
                     if (st.glyph == "›")  // a shell at its prompt: nothing to say
                         k.push_back(cell_box(my_act_w + 1, rb, {}));
                     else
@@ -722,19 +725,18 @@ Canvas panel(const PanelView& v, int width, int height) {
         const bool keys_open = v.mode == PanelMode::keys, set_open = v.mode == PanelMode::settings;
         // (symbols every coding font has, one cell each: no fallback font, no gaps)
         // each button says its key first: what you can click, you can type
-        const B buttons[] = {{"c Tab", "c Tab", "c", Hit::btn_new, c::green},
-                             {"w Window", "w Win", "w", Hit::btn_window, c::teal},
-                             {"r Rename", "r Name", "r", Hit::btn_rename, c::blue},
+        const B buttons[] = {{"c New tab", "c Tab", "c", Hit::btn_new, c::green},
+                             {"w New window", "w Window", "w", Hit::btn_window, c::teal},
+                             {"r Rename", "r Rename", "r", Hit::btn_rename, c::blue},
                              {"d Detach", "d Detach", "d", Hit::btn_detach, c::peach},
-                             {keys_open ? "? Windows" : "? Keys", keys_open ? "? List" : "? Keys", "?", Hit::btn_keys, c::lavender},
-                             {set_open ? "o Windows" : "o Settings", set_open ? "o List" : "o Set", "o", Hit::btn_settings, c::yellow}};
+                             {"? Keys", "? Keys", "?", Hit::btn_keys, c::lavender},
+                             {"o Settings", "o Settings", "o", Hit::btn_settings, c::yellow}};
         const auto width_of = [&](auto pick) {
             int w = 0;
             for (const auto& b : buttons) w += text_width(pick(b)) + 3;
             return w;
         };
         const auto full = [](const B& b) -> const std::string& { return b.label; };
-        const auto mid = [](const B& b) -> const std::string& { return b.mid; };
         // the keys for what's selected, as chips: "↵ open  x close".
         // Always shown (they're how you use the panel); the buttons take what's left
         using KeyHint = std::pair<std::string, std::string>;  // key, what it does
@@ -742,6 +744,8 @@ Canvas panel(const PanelView& v, int width, int height) {
         const bool mine = sel_it && sel_it->window >= 0 && ws.list[static_cast<std::size_t>(sel_it->window)].id == v.current_window;
         std::vector<KeyHint> hints;
         if (v.mode == PanelMode::keys) hints = {{"esc", "back"}};
+        else if (v.mode == PanelMode::input_rename) hints = {{"↵", "save"}, {"esc", "cancel"}};
+        else if (v.mode == PanelMode::input_new) hints = {{"↵", "open it"}, {"esc", "cancel"}};
         else if (search) hints = {{"↑↓", "pick"}, {"↵", "go"}, {"esc", "back"}};
         else if (v.mode == PanelMode::settings) hints = {{"↑↓", "setting"}, {"←→", "change"}, {"⇥", "section"}, {"⌫", "default"}, {"esc", "back"}};
         else if (sel_it && sel_it->is_frame())
@@ -759,13 +763,9 @@ Canvas panel(const PanelView& v, int width, int height) {
             return w;
         };
         bool words = true;
-        // The buttons keep a word each ("c Tab  w Win…") where the panel is
-        // wide enough for them and ↵/esc: bare letters say nothing. The keys
-        // in between (x, /) are the ones that give way.
-        const int action_floor = inner_w >= width_of(mid) + 30 ? width_of(mid) : 0;
-        const auto crowded = [&] {
-            return hints_w(words) > inner_w - 4 || (action_floor > 0 && inner_w - hints_w(words) - 2 < action_floor);
-        };
+        // What the selected row does (↵, x, /, esc) comes first: the buttons
+        // (new tab, new window, …) are always a key away, and take what's left.
+        const auto crowded = [&] { return hints_w(words) > inner_w - 4; };
         // Fit the width given: whole hints go first (the least needed: those
         // in the middle), keeping ↵ and esc with their words -- a row of bare
         // keys ("↵  x  /  esc") says nothing. Only then do the words go.
@@ -776,14 +776,16 @@ Canvas panel(const PanelView& v, int width, int height) {
             else break;
         }
         const int room = inner_w - hints_w(words) - 2;
-        const int tier = width_of(full) <= room ? 0 : width_of(mid) <= room ? 1 : 2;
-        // bare letters -- "c   w" -- say nothing, and the keys say it better
-        const bool show_buttons = tier < 2;
+        const int tier = width_of(full) <= room ? 0 : 1;
+        // as many as fit, in order (a couple squeezed beside the keys would
+        // only crowd them); bare letters would say nothing. On the keys and
+        // settings pages they'd be a second menu: esc goes back.
+        const bool show_buttons = room >= 30 && !keys_open && !set_open;
         int used = 0;
         for (const auto& b : buttons) {
             if (!show_buttons) break;  // (showing a shell here: the keys are what matter)
             const Target t{b.h, -1};
-            const std::string& label = tier == 0 ? b.label : tier == 1 ? b.mid : b.icon;
+            const std::string& label = tier == 0 ? b.label : b.mid;
             if (used + text_width(label) + 3 > room) break;  // (the keys first: buttons only where they fit)
             foot.push_back(foot_button(label, t, hov(t)));
             foot.push_back(span(" ", ink(c::text, c::base)));

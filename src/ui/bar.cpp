@@ -5,6 +5,8 @@
 namespace zero::ui {
 using namespace detail;
 
+std::vector<std::string> tab_labels(const proto::WindowInfo& w, std::string_view mode) { return tab_pill_labels(&w, mode); }
+
 // ── the bar ───────────────────────────────────────────────────────────────
 //
 //  ⚡ zero   1 work •   2 api ·nvim   3 logs !   ＋              ⌃B  menu

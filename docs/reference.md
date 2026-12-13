@@ -158,7 +158,7 @@ what a new tab is, and closing one.
 | key | choices (first: the default) | what it does |
 |---|---|---|
 | `start_in` | `here` · `home` | the directory a new tab starts in |
-| `tab_pill` | `folder` · `program` · `title` | folder name (default), foreground program or terminal title · a name you set always wins |
+| `tab_pill` | `folder` · `program` · `title` | what a tab is called on the bar, in the map and in find: its folder (default), its program, or its terminal title · a name you set always wins |
 | `shell` | `login` · or any shell in `/etc/shells` (`bash`, `zsh`, `fish`, …) | what new tabs and windows run (tabs already open keep theirs) |
 | `confirm_close` | `busy` · `always` · `never` | when closing a tab asks first |
 

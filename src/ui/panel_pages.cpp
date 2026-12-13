@@ -59,7 +59,7 @@ bool logo_px(int px, int py) {
 KeysPlan keys_plan(int inner_w, int rows) {
     KeysPlan p;
     p.ncols = inner_w >= 76 ? 3 : inner_w >= 50 ? 2 : 1;
-    const int keys_rows = p.ncols == 3 ? 8 : p.ncols == 2 ? 13 : 22;  // the tallest column
+    const int keys_rows = p.ncols == 3 ? 7 : p.ncols == 2 ? 15 : 23;  // the tallest column
     // The mouse section is real help (its heading, a gap and five lines);
     // the logo is only a welcome -- it takes rows the help doesn't need.
     const int mouse_rows = 7, spare = rows - keys_rows - mouse_rows;
@@ -123,11 +123,11 @@ Element keys_view(const PanelView& v, int inner_w, int rows) {
     struct Group { std::string title; std::vector<K> keys; };
     const std::vector<Group> groups = {
         {"tabs", {pick("create", "new tab"), pick("next", "next"), pick("previous", "previous"), pick("last", "the last one"),
-                  pick("rename", "rename"), pick("kill", "close"), K{"1-9", "go to tab n", {}}}},
+                  pick("rename", "rename"), K{"1-9", "go to tab n", {}}}},
         {"frames", {pick("split_right", "split right"), pick("split_down", "split below"), pick("zoom_frame", "zoom one"),
-                    pick("pick_frame", "go to frame"), pick("kill", "close frame"), pick("history", "search history")}},
+                    pick("pick_frame", "go to frame"), pick("kill", "close frame/tab"), pick("history", "search history")}},
         {"windows", {pick("switcher", "every window"), pick("find", "find anything"), pick("detach", "detach"),
-                     pick("settings", "settings"), pick("help", "this screen"), K{pk, "send " + pk + " on", {}}}},
+                     pick("settings", "settings"), pick("help", "this screen"), K{pk, "type " + pk + " itself", {}}}},
     };
     const int gap = 3, col_w = (inner_w - 3 - gap * (plan.ncols - 1)) / plan.ncols;
     const auto heading = [&](std::string_view t, int w) {
@@ -177,10 +177,10 @@ Element keys_view(const PanelView& v, int inner_w, int rows) {
     const int used = plan.top + tallest;
     struct Ml { const char* what; std::string text; };
     const std::vector<Ml> mouse = {
-        {"click", "a tab to switch · + for a new tab · the window chip for every window"},
+        {"click", "a tab to switch · ＋ for a new one · ⚡ for every window"},
         {"a tab", "drag to reorder · middle-click to close · double-click to rename"},
         {"wheel", "your terminal's own scrollback · over the bar: switch tabs"},
-        {"select", "drag, 2× a word, 3× a line: copied · shift+drag: your terminal's"},
+        {"select", "drag · 2× a word · 3× a line: copied · with shift: the terminal's"},
         {"frames", "click to type in one · 2× to zoom · drag a border to resize"},
     };
     if (const int room = rows - used - 2; room >= 1) {
@@ -326,9 +326,15 @@ Element settings_view(const PanelView& v, int inner_w, int rows) {
     const int pad = 2, inner = page_w - pad - 1;
     if (cur_sec < static_cast<int>(ss.size())) {
         const auto& sec = ss[static_cast<std::size_t>(cur_sec)];
+        // (what the section is for, in the words that fit: never cut mid-word)
+        const int about_w = std::max(4, page_w - text_width(sec.title) - 8);
+        const auto about = wrap(sec.about, about_w);
         head.push_back(cell_box(page_w, c::base, {span(std::string(pad - 1, ' ') + sec.icon + " ", ink(acc, c::base, true)),
                                                   span(sec.title, ink(c::text, c::base, true)),
-                                                  span("  " + fit(sec.about, std::max(4, page_w - text_width(sec.title) - 8)), ink(c::overlay1, c::base))}));
+                                                  span("  " + (about.size() == 1 ? about[0] : std::string{}), ink(c::overlay1, c::base))}));
+        if (about.size() > 1)  // (too long beside the title: under it, whole)
+            for (const auto& l : wrap(sec.about, page_w - pad - 3))
+                head.push_back(cell_box(page_w, c::base, {span(std::string(pad + 2, ' ') + l, ink(c::overlay1, c::base))}));
         head.push_back(blank(page_w, c::base));
     }
     for (int i = 0; i < n; ++i) {
@@ -383,11 +389,11 @@ Element settings_view(const PanelView& v, int inner_w, int rows) {
         // what it does: in full when it's the one you're on
         {
             const auto lines = wrap(r.help, inner - 4);
-            const int show = sel ? std::min<int>(3, static_cast<int>(lines.size())) : 1;
+            const int show = sel ? std::min<int>(6, static_cast<int>(lines.size())) : 1;
             for (int l = 0; l < show && l < static_cast<int>(lines.size()); ++l) {
                 std::string text = lines[static_cast<std::size_t>(l)];
                 if (!sel && lines.size() > 1) text = fit(text + " …", inner - 4);
-                if (sel && l == 2 && lines.size() > 3) text = fit(text + " …", inner - 4);
+                if (sel && l == 5 && lines.size() > 6) text = fit(text + " …", inner - 4);
                 card.push_back(cell_box(page_w, rb, {span(bar + "    ", ink(acc, rb)), span(text, ink(sel ? c::subtext0 : c::overlay0, rb).with_italic())}, row_t));
             }
         }
@@ -426,9 +432,14 @@ Element settings_view(const PanelView& v, int inner_w, int rows) {
         std::vector<Element> k;
         if (!v.settings_problem.empty())
             k.push_back(span(" ! " + fit(std::string(v.settings_problem), inner_w - text_width(btn) - 5), ink(c::peach, c::mantle, true)));
-        else
-            k.push_back(span(" ✓ " + fit(path + " · every change is saved there, and it's read the moment you save it", inner_w - text_width(btn) - 5),
-                             ink(c::overlay1, c::mantle)));
+        else {
+            // as much as fits, in whole phrases
+            const int room = inner_w - text_width(btn) - 5;
+            std::string say = path + " · every change is saved there, and it's read the moment you save it";
+            if (text_width(say) > room) say = path + " · saved as you change it";
+            if (text_width(say) > room) say = path;
+            k.push_back(span(" ✓ " + fit(say, room), ink(c::overlay1, c::mantle)));
+        }
         k.push_back(spacer(c::mantle));
         k.push_back(span(btn, ink(hov(ed) ? c::crust : c::text, hov(ed) ? acc : c::surface0, true), ed));
         k.push_back(span(" ", ink(c::text, c::mantle)));

@@ -167,6 +167,9 @@ struct BarView {
     std::uint32_t accent = 0xcba6f7, accent2 = 0xf5c2e7;
 };
 [[nodiscard]] Canvas bar(const BarView& v, int width);
+/// What each of the window's tabs is called on the bar (`mode`: the tab_pill
+/// setting) -- and so everywhere else, the map and find included.
+[[nodiscard]] std::vector<std::string> tab_labels(const proto::WindowInfo& w, std::string_view mode);
 
 // ── the panel ─────────────────────────────────────────────────────────────
 enum class PanelMode : std::uint8_t { list, input_new, input_rename, confirm_close, keys, settings, search };

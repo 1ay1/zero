@@ -55,6 +55,16 @@ const proto::WindowInfo* my_window(const Model& m) {
     return nullptr;
 }
 
+/// Each tab called what the bar calls it (the tab_pill setting: its folder,
+/// by default), so the map, find and every question name it the same way.
+void relabel(Model& m) {
+    for (auto& w : m.windows.list) {
+        auto labels = ui::tab_labels(w, m.settings.tab_pill());
+        for (std::size_t i = 0; i < w.tabs.size() && i < labels.size(); ++i)
+            if (!labels[i].empty()) w.tabs[i].label = std::move(labels[i]);
+    }
+}
+
 /// The tab this terminal shows, as the server last described it.
 const proto::TabInfo* current_tab(const Model& m) {
     const auto* w = my_window(m);
@@ -275,8 +285,10 @@ proto::Look look(const Model& m) {
 }
 
 /// Apply what setting `o` now says: the parts of zero that follow it change now.
+void relabel(Model& m);
 void apply_setting(Model& m, Opt o, Fx& fx) {
     switch (o) {
+        case Opt::tab_pill: relabel(m); break;
         case Opt::prefix:
             if (!m.prefix_forced) m.prefix = m.settings.prefix();
             break;
@@ -936,11 +948,20 @@ void refresh_found(Model& m) {
             ui::Found f;
             f.kind = K::tab;
             f.title = t.label;
-            f.detail = (w.id == m.window ? std::string{} : w.name + " · ") + home_short(t.cwd);
-            if (t.id == m.tab && w.id == m.window) f.detail = "here · " + f.detail;
+            // which tab (two in one folder are told apart), what runs in it, where
+            {
+                std::string d = w.id == m.window ? std::string{} : w.name + " · ";
+                d += t.id == m.tab && w.id == m.window ? std::string("here") : "tab " + std::to_string(it.tab + 1);
+                if (t.running && !t.command.empty()) d += " · ◌ " + t.command;
+                else if (t.alt_screen && !t.program.empty()) d += " · ▣ " + t.program;
+                f.detail = d + " · " + home_short(t.cwd);
+            }
             f.target = {Hit::row, i};
             f.item = i;
-            best_of(std::move(f), {t.program, t.cwd, t.title, w.name});
+            // its folder's own name counts like a name: "web" finds every tab in ~/src/web
+            const std::string_view cwd = t.cwd;
+            const std::string base(cwd.substr(cwd.find_last_of('/') == cwd.npos ? 0 : cwd.find_last_of('/') + 1));
+            best_of(std::move(f), {t.program, base, t.cwd, t.title, w.name});
         }
     for (int i = 0; i < static_cast<int>(its.size()); ++i) {
         const auto& it = its[static_cast<std::size_t>(i)];
@@ -3376,6 +3397,7 @@ Cmd Client::update(Model& m, FromServer f) {
                         fx.cmds.push_back(Cmd::after("bar-live", std::chrono::milliseconds(ui::kLiveMs + 60), Pulse{0, false, true}));
                 }
                 m.windows = std::move(msg);
+                relabel(m);
                 // tabs that are gone: what this terminal remembered of them, too
                 {
                     std::vector<std::uint32_t> alive;

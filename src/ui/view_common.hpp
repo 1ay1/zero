@@ -226,6 +226,18 @@ inline Status status_of(const proto::TabInfo& t) {
     return {"›", t.running ? "running" : "shell", c::overlay1};
 }
 
+/// The status as it reads beside the tab's own name: a tab named after what
+/// runs in it ("sleep") says how it's going, not the name again.
+inline Status status_beside(const proto::TabInfo& t) {
+    Status s = status_of(t);
+    if (s.text != t.label) return s;
+    if (s.glyph == "◌") s.text = "running";
+    else if (s.glyph == "✓") s.text = "done";
+    else if (s.glyph == "✗") s.text = "failed";
+    else if (s.glyph == "▣") s.text = "full screen";
+    return s;
+}
+
 enum class PillAlign { left, center, right };
 struct PillSegment { std::string text; Style style; int drop = -1; bool accent = false; };
 
