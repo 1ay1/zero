@@ -690,6 +690,45 @@ int main() {
         run_zero({"close", "cleared"});
     }
 
+    if (want("inline: settings, and switching to fullscreen and back with them open, never hide or wipe what's on screen")) {
+        section("inline: settings, and switching to fullscreen and back with them open, never hide or wipe what's on screen");
+        Term t({"/bin/sh", "-c", "for i in 1 2 3 4 5 6; do echo mine$i; done; exec " + std::string(zero_bin()) + " open roomy"}, 80, 30);
+        // (yours: on screen where it was, or up in the scrollback -- never gone)
+        const auto kept = [&](const char* s) { return t.screen_has(s) || t.history_has(s); };
+        EXPECT(t.wait_text("$"), "no prompt");
+        t.drain(300);
+        t.type("echo BACKDROP\r");
+        EXPECT(t.until([&] { return t.screen_has("BACKDROP"); }), "no output");
+        t.drain(200);
+        // the panel needs more rows than the short output leaves: whole, and
+        // what was there before zero goes up into the scrollback, not under it
+        t.type(kPrefix);
+        t.type("o");
+        EXPECT(t.until([&] { return t.screen_has("● inline") && t.screen_has("○ fullscreen"); }), "settings didn't open with the Mode choices showing");
+        t.drain(200);
+        EXPECT(kept("mine1") && kept("mine6"), "settings covered what was there before zero");
+        // to fullscreen with the panel open: the tab shows around it at once
+        t.type("\x1b[C");
+        EXPECT(t.until([&] { return t.on_alt() && t.screen_has("● fullscreen"); }), "didn't switch to fullscreen");
+        EXPECT(t.until([&] { return t.screen_has("BACKDROP"); }, 1500), "fullscreen with settings open hid the tab behind a blank screen");
+        // and back: inline again, nothing lost
+        t.type("\x1b[D");
+        EXPECT(t.until([&] { return !t.on_alt() && t.screen_has("● inline"); }), "didn't switch back inline");
+        t.type("\x1b");
+        EXPECT(t.until([&] { return !t.screen_has("settings"); }), "esc didn't close the settings");
+        t.drain(300);
+        EXPECT(t.screen_has("BACKDROP"), "the tab's output didn't come back");
+        EXPECT(kept("mine1") && kept("mine6"), "switching modes wiped what was there before zero");
+        for (int r = t.bar_row() + 1; r < t.rows(); ++r)
+            EXPECT(t.row(r).find_first_not_of(' ') == std::string::npos, "row %d under the bar kept the panel: '%s'", r, t.row(r).c_str());
+        if (std::getenv("ZERO_E2E_DEBUG")) t.dump();
+        t.type(kPrefix);
+        t.type("d");
+        EXPECT(t.until([&] { return t.exited(); }), "detach should end it");
+        run_zero({"close", "roomy"});
+        set_config("");
+    }
+
     if (want("out of the box, inline: the bar answers the mouse any time; the wheel is the terminal's own scrollback; the mouse always comes back")) {
         section("out of the box, inline: the bar answers the mouse any time; the wheel is the terminal's own scrollback; the mouse always comes back");
         std::remove((sock_dir + "/.config/zero/zero.vibe").c_str());  // no config at all

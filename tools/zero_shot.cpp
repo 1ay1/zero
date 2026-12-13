@@ -16,6 +16,7 @@
 //   size <cols> <rows>
 //   window <name>     the window's name (default: work)
 //   history <n>       include up to n lines of scrollback above the screen
+//   before <command>  run in the terminal before zero starts (your own output, above it)
 //   snap <label>      print the screen now, too (ZERO_SHOT_TEXT=1: as text)
 //   # comment
 //
@@ -135,20 +136,21 @@ std::string html(const toe::term::Model& m, int history) {
     return o;
 }
 
-/// The screen as plain text, framed, with where the cursor is.
-std::string text(const toe::term::Model& m, const std::string& label) {
+/// The screen as plain text, framed, with where the cursor is -- and up to
+/// `history` lines of scrollback above it, marked `:` (the screen: `|`).
+std::string text(const toe::term::Model& m, const std::string& label, int history = 0) {
     const auto& s = m.screen;
     const auto cur = s.cursor();
     std::string o = "== " + label + " (" + std::to_string(s.size().cols) + "x" + std::to_string(s.size().rows) +
                     (s.on_alt_screen() ? ", alt" : "") + ", cursor " + std::to_string(cur.row.v) + ":" + std::to_string(cur.col.v) +
                     (s.cursor_shown() ? "" : " hidden") + ")\n";
     const std::int64_t top = s.viewport_to_abs(0);
-    for (std::int64_t a = top; a < top + s.size().rows; ++a) {
+    for (std::int64_t a = std::max<std::int64_t>(0, top - history); a < top + s.size().rows; ++a) {
         std::string line;
         for (const auto& cell : s.abs_row_cells(a))
             if (!cell.spacer()) toe::term::append_utf8(line, cell.cp < 0x20 ? U' ' : cell.cp);
         while (!line.empty() && line.back() == ' ') line.pop_back();
-        o += "|" + line + "\n";
+        o += (a < top ? ":" : "|") + line + "\n";
     }
     return o;
 }
@@ -194,9 +196,11 @@ int main(int argc, char** argv) {
     for (const auto& l : script)  // setup first, in the shot's HOME
         if (l.starts_with("sh ")) std::system(("cd \"$HOME\" && " + l.substr(3)).c_str());
     int history = 0;
-    std::string window = "work";
-    for (const auto& l : script)
+    std::string window = "work", before;
+    for (const auto& l : script) {
         if (l.starts_with("window ")) window = l.substr(7);
+        if (l.starts_with("before ")) before += l.substr(7) + "; ";
+    }
     if (::chdir(home.c_str()) != 0) return 1;  // (a new window starts where zero was run: the shot's HOME)
     for (const auto& l : script) {
         if (l.starts_with("size ")) std::sscanf(l.c_str() + 5, "%d %d", &cols, &rows);
@@ -210,7 +214,7 @@ int main(int argc, char** argv) {
     int master = -1;
     const pid_t pid = ::forkpty(&master, nullptr, nullptr, &ws);
     if (pid == 0) {
-        ::execl("/bin/bash", "bash", "--norc", "--noprofile", "-c", ("exec \"" + zero + "\" open " + window).c_str(), static_cast<char*>(nullptr));
+        ::execl("/bin/bash", "bash", "--norc", "--noprofile", "-c", (before + "exec \"" + zero + "\" open " + window).c_str(), static_cast<char*>(nullptr));
         ::_exit(127);
     }
     const auto pump = [&](int ms) {
@@ -234,10 +238,10 @@ int main(int argc, char** argv) {
         if (l.starts_with("wait ")) pump(std::atoi(l.c_str() + 5));
         else if (l.starts_with("type ")) send(unescape(l.substr(5))), pump(60);
         else if (l.starts_with("prefix ")) send("\x02"), pump(60), send(unescape(l.substr(7))), pump(60);
-        else if (l.starts_with("snap ")) pump(400), std::fputs((as_text ? text(m, l.substr(5)) : html(m, history)).c_str(), stdout);
+        else if (l.starts_with("snap ")) pump(400), std::fputs((as_text ? text(m, l.substr(5), history) : html(m, history)).c_str(), stdout);
     }
     pump(600);
-    std::fputs((as_text ? text(m, "end") : html(m, history)).c_str(), stdout);
+    std::fputs((as_text ? text(m, "end", history) : html(m, history)).c_str(), stdout);
     ::kill(pid, SIGKILL);
     ::waitpid(pid, nullptr, 0);
     // the shot's own server: by its socket, never by name

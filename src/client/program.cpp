@@ -295,14 +295,20 @@ void apply_setting(Model& m, Opt o, Fx& fx) {
         case Opt::bar: repin(m); break;
         case Opt::mode: {
             // switch now: the panel off, the terminal over, the bar redrawn
-            const bool was_open = m.open;
+            const bool was_open = m.open, direct = m.keys_direct;
             const auto mode = m.mode;
             const int selected = m.selected, scroll = m.scroll;  // (reopening picks the window's row: keep the setting's)
             close_panel(m, fx);
             ensure_mode(m, fx);
             fx.send(proto::SetMode{m.settings.fullscreen()});  // (the server repaints the tab for it)
+            // ...but that repaint waits behind the panel, and the screen just
+            // switched (fullscreen: a blank one). The tab as the mirror has it,
+            // now -- one tab, one shape in both modes, so it's the same picture
+            // (a split shows fullscreen either way: no switch, nothing to paint).
+            if (!m.split) fx.out += m.outer.ui_begin() + m.outer.restore_rows(0, m.outer.program_size().rows - 1) + m.outer.ui_end();
             if (was_open) {
                 open_panel(m, fx, mode == PanelMode::settings ? PanelMode::settings : PanelMode::list);
+                m.keys_direct = direct;  // (esc goes back where it came from: the map, or out)
                 if (mode == PanelMode::settings) {
                     m.selected = selected, m.scroll = scroll;
                     draw(m, fx);
@@ -459,11 +465,30 @@ void draw_panel(Model& m, Fx& fx) {
     if (m.mode == PanelMode::keys) want = std::min(std::max(want, 30), std::max(8, pr));  // logo 11 + keys 8 + mouse 8 + chrome 3
     if (m.mode == PanelMode::settings) want = std::min(std::max(want, 22), std::max(8, pr));  // the biggest section's cards, and the file
     if (preview_above) want = std::min(std::max(want, 16), std::max(8, pr));  // every row the bar doesn't take: the stage above the list
+    // The bar floats mid-screen and the panel would get well under what it
+    // wants on either side of it (a short prompt mid-screen; settings whose
+    // choices wouldn't show): the bar goes to the last row while the panel's
+    // open, and it opens above it, whole. (A row or two short, it just drops
+    // down from the bar, which stays put.)
+    if (!m.panel_pinned && !m.outer.fullscreen() && m.outer.bar_floating() && 3 * std::max(above, below) < 2 * want) {
+        m.panel_pinned = true;
+        repin(m);
+        fx.out += m.outer.place_bar();
+        draw_panel(m, fx);
+        return;
+    }
     int top, h;
     if (below >= want) top = bar + 1, h = want;
     else if (above >= want || above >= below) h = std::min(want, above), top = bar - h;
     else top = bar + 1, h = below;
     bool fresh = false;  // the rows under it are the program's again: draw all of it
+    // Rows of yours above zero (what was there before it) can't be given
+    // back once covered -- zero never had them. Up into the scrollback first,
+    // kept, the way output would take them; the panel gets its full height.
+    if (top < m.outer.foreign()) {
+        fx.out += m.outer.adopt();
+        if (m.panel_h > 0) fresh = true;  // (repainted under it: draw it whole again)
+    }
     if (top != m.panel_top || h != m.panel_h) {
         // moved or resized: give back the rows it covered
         if (m.panel_h > 0) fx.out += m.outer.restore_rows(m.panel_top, m.panel_top + m.panel_h - 1);
@@ -596,7 +621,7 @@ void open_panel(Model& m, Fx& fx, PanelMode mode) {
 /// Where the bar sits: on the last row while something takes the whole
 /// window (fullscreen mode, panes, the history), else inline.
 void repin(Model& m) {
-    m.outer.set_pinned(m.history || m.settings.fullscreen() || m.split || m.settings.pinned());
+    m.outer.set_pinned(m.history || m.settings.fullscreen() || m.split || m.settings.pinned() || (m.open && m.panel_pinned));
 }
 
 void close_panel(Model& m, Fx& fx) {
@@ -612,6 +637,7 @@ void close_panel(Model& m, Fx& fx) {
     fx.out += m.outer.ui_end();
     m.panel_h = 0;
     m.panel_cv = {};
+    m.panel_pinned = false;  // (the bar back where it floats)
     repin(m);
     fx.send(proto::Watch{false});
     for (auto& w : m.windows.list)  // the previews are stale now: drop them

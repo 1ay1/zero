@@ -21,6 +21,8 @@ general {
 
 zero lives under your prompt. It starts below whatever was on screen and never clears your terminal or its scrollback. Output goes to your terminal as it is, so its scrollback, scrollbar, Shift+PgUp, search and selection are the terminal's own.
 
+The map, find and settings open off the bar, over zero's own rows, and give them back cell for cell when they close. When one needs more room than that, the lines you had before zero go up into your terminal's scrollback first, never under the menu. Switching to fullscreen and back does the same, with the menu open or not, and the tab stays visible around the menu while it does.
+
 Switching tabs appends the tab under a dim `── name ──` line, only what you haven't seen of it yet. Your scrollback reads in the order you saw things.
 
 ![A terminal's scrollback with zero: make's output, a dim "2 logs" line where you switched to tab 2 and the lines of it you hadn't seen, then "1 make" where you came back and what make printed meanwhile. The bar is the last line and never enters the scrollback.](diagrams/scrollback.svg)

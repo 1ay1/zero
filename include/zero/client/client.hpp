@@ -88,6 +88,7 @@ struct Client {
         std::string input;
         ui::Target hover;
         int panel_top = 0, panel_h = 0;  // rows the panel covers
+        bool panel_pinned = false;       // it needed more room than the floating bar left: the bar's on the last row while it's open
         std::uint32_t watch_sent = 0;    // the window whose live previews the server sends (the one the menu looks at)
         int scroll_off = 0, scroll_total = 0;
         bool history = false;            // the tab's history is shown (scrolled, or searching)
