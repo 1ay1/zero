@@ -124,13 +124,21 @@ void note_place(Model& m, Window& w, const std::string& place) {
     m.layout_dirty = true;
 }
 
-/// The terminal in use on window `wid`: of those showing it, the one used
-/// last (a key, focus, a click). The tab takes its size; the others mirror.
+/// The terminal in use on window `wid`: the one it was used in last (a key,
+/// focus, a click), if it still shows it. The tab has its size; the others
+/// mirror. None, when that terminal left or moved on: the tabs keep its size
+/// -- where you worked last -- until one of those left is used.
 Client* in_use(Model& m, WindowId wid) {
     Client* best = nullptr;
     for (auto& [_, c] : m.clients)
         if (c.attach_mode && c.window == wid && (!best || c.input_ms > best->input_ms)) best = &c;
-    return best;
+    const Window* w = find_window(m, wid);
+    return best && (!w || best->input_ms >= w->input_ms) ? best : nullptr;
+}
+
+/// Terminal `c` was used on the window it shows: that window remembers it.
+void used_here(Model& m, const Client& c) {
+    if (Window* w = c.window ? find_window(m, c.window) : nullptr) w->input_ms = std::max(w->input_ms, c.input_ms);
 }
 
 template <class F>
@@ -933,23 +941,6 @@ void attached(Client& c, const Tab& t, std::string window_name, Fx& fx) {
     fx.send(c, proto::Attached{t.window.v, std::move(window_name), t.id.v, c.told_split, std::exchange(c.own, false)});
 }
 
-void make_active(Model& m, Client& c, Tab& t, Fx& fx);
-
-/// Nobody showing tab `tid` has its size any more (the terminal that had it
-/// left, or moved on): the one used last takes it, and streams again.
-void rehome(Model& m, TabId tid, Fx& fx) {
-    Tab* t = find_tab(m, tid);
-    if (!t) return;
-    const proto::Size size = tab_size(m, *t);
-    Client* best = nullptr;
-    for (auto& [_, c] : m.clients) {
-        if (!c.attach_mode || c.tab != tid) continue;
-        if (c.synced && c.size == size) return;  // someone has it: it stays
-        if (!best || c.input_ms > best->input_ms) best = &c;
-    }
-    if (best) make_active(m, *best, *t, fx);
-}
-
 /// Tell each terminal whether the tab it shows has its size (Sizing), when
 /// that changed: the bar says so, and offers to fit it.
 void tell_sizing(Model& m, Fx& fx) {
@@ -983,7 +974,6 @@ void show(Model& m, Client& c, Tab& t, bool clear, Fx& fx) {
             c.shown[shown_of(m, *old)->id.v] = shown_of(m, *old)->term->screen.pushed_rows();  // what this terminal has of it, in its scrollback
             leaving_inline(m, c, *old);  // (an inline tab: the screen shows it until another tab is painted inline)
         }
-    const TabId was = c.tab;
     c.window = t.window;
     c.tab = t.id;
     t.unseen_ms = 0;
@@ -994,8 +984,9 @@ void show(Model& m, Client& c, Tab& t, bool clear, Fx& fx) {
     if (w) note_place(m, *w, c.place);
     // The terminal in use is in charge of the size; another one looking
     // along mirrors the tab as it is (and takes it the moment it's used).
+    // With none in use (it left), the tab keeps the size it was used at.
     const Client* u = in_use(m, t.window);
-    const bool sizes = !u || u == &c || c.input_ms >= u->input_ms || (is_split(t) && t.area.cols < 2);
+    const bool sizes = u == &c || (u && c.input_ms >= u->input_ms) || (is_split(t) && t.area.cols < 2);
     if (sizes) resize_tab(m, t, c.size, fx);
     attached(c, t, w ? w->name : std::string{}, fx);
     if (sizes || c.size == tab_size(m, t)) {
@@ -1004,7 +995,6 @@ void show(Model& m, Client& c, Tab& t, bool clear, Fx& fx) {
         c.synced = false;
         c.dirty = true;
     }
-    if (switched && was) rehome(m, was, fx);  // (it may have had that tab's size)
 }
 
 /// How long a terminal that's following along waits for another terminal's
@@ -1711,7 +1701,10 @@ struct OnClient {
             if (Window* w = find_window(m, h.window)) {
                 c.resume_exact = true;
                 c.keep_rows = std::max(0, h.keep_rows);
-                if (!h.in_use) c.input_ms = 0;
+                if (!h.in_use) {  // (a mirror before: it doesn't take the size by coming back first)
+                    c.input_ms = 0;
+                    w->input_ms = std::max<std::int64_t>(w->input_ms, 1);
+                }
                 open_window(*w);
                 if (m.resuming > 0 && --m.resuming == 0) fx.cmds.emplace_back(HoldPtys{false});  // everyone's back: the shells go on
                 return;
@@ -1910,7 +1903,6 @@ struct OnClient {
     void operator()(const proto::Detach&) {
         const Window* w = window();
         const WindowId wid = c.window;
-        const TabId was = c.tab;
         fx.send(c, proto::Bye{w ? "detached; window " + w->name + " keeps running" : "detached", false});
         fx.cmds.emplace_back(DropClient{c.id});
         // The window is nobody's now (its terminal is leaving): a bare `zero`
@@ -1920,7 +1912,8 @@ struct OnClient {
         c.tab = {};
         c.follow = {};
         if (Window* left = find_window(m, wid); left && clients_of(m, wid) == 0) left->left_ms = wall_ms();
-        rehome(m, was, fx);  // (the size it gave the tab goes to who's left)
+        // (its tabs keep the size they had here: a terminal still showing
+        // them mirrors until it's used)
     }
 
     void operator()(const proto::List&) { fx.send(c, listing(m, c.watching, watched_window(c))); }
@@ -2372,12 +2365,14 @@ Cmd Server::update(Model& m, FromClient f) {
         Client& c = it->second;
         if (c.follow) settle_follow(m, c, fx);  // (it's used: it catches up with the window first)
         c.input_ms = std::max(f.now_ms, c.input_ms + 1);  // (strictly the latest, even within a millisecond)
+        used_here(m, c);
         if (Window* w = c.window ? find_window(m, c.window) : nullptr; w && w->used != m.clock) {
             w->used = ++m.clock;  // you work here now: the window a bare `zero` brings back
             m.layout_dirty = true;
         }
     }
     std::visit(OnClient{m, it->second, fx, f.now_ms}, f.msg);
+    if (it->second.attach_mode && it->second.input_ms > 0) used_here(m, it->second);  // (used, or just opened: maybe on another window now)
     // Anything but typing, resizing and queries can change what the tab bar shows.
     if (!std::holds_alternative<proto::Input>(f.msg) && !std::holds_alternative<proto::Resize>(f.msg) &&
         !std::holds_alternative<proto::List>(f.msg) && !std::holds_alternative<proto::Redraw>(f.msg) &&
@@ -2391,15 +2386,13 @@ Cmd Server::update(Model& m, FromClient f) {
 }
 
 Cmd Server::update(Model& m, ClientGone g) {
-    TabId was{};
     WindowId wid{};
-    if (const auto it = m.clients.find(g.id); it != m.clients.end() && it->second.attach_mode) was = it->second.tab, wid = it->second.window;
+    if (const auto it = m.clients.find(g.id); it != m.clients.end() && it->second.attach_mode) wid = it->second.window;
     m.clients.erase(g.id);
     if (Window* w = find_window(m, wid); w && clients_of(m, wid) == 0) w->left_ms = wall_ms();
     m.dirty = m.layout_dirty = true;
     Fx fx;
-    rehome(m, was, fx);  // (it may have had the tab's size: the next terminal in use takes it)
-    tell_sizing(m, fx);
+    tell_sizing(m, fx);  // (its tabs keep the size they had there; the others still mirror)
     return fx.done();
 }
 
@@ -3186,7 +3179,7 @@ Cmd Server::update(Model& m, HandoffAsked h) {
         if (c.restart_ready) continue;
         any = true;
         const Client* u = c.window ? in_use(m, c.window) : nullptr;
-        fx.send(c, proto::Restarting{m.restarting, !u || u == &c});
+        fx.send(c, proto::Restarting{m.restarting, u == &c});
     }
     if (!any) return finish_restart(m, fx);
     return fx.done();

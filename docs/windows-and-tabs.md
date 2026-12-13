@@ -115,3 +115,5 @@ Run `zero work` in two terminals and both show the window called `work`. Each ca
 ![A big terminal and a small one both show the window work. The terminal you typed in last sizes the tab, so its program fits exactly; the other shows the same tab, following the cursor, with a "fit here" chip that gives the tab its size instead.](diagrams/two-terminals.svg)
 
 Scrolling in a terminal makes it the active terminal for sizing too, even when the wheel scrolls that terminal's own inline history.
+
+The tab remembers the size of the terminal you used it in last. When that terminal detaches, closes, or moves to another window, the tab keeps that size: a terminal still showing it goes on mirroring, its bar saying `↕ 100×29 · size kept`, until you type in it, click into it, scroll it, or click the chip.

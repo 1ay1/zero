@@ -121,8 +121,11 @@ Canvas bar(const BarView& v, int width) {
     for (std::size_t i = 0; i < labels.size(); ++i)
         natural += 4 + text_width(std::to_string(i + 1)) + std::min(text_width(labels[i]), 24) + 2;
     natural += (v.window ? std::min(text_width(v.window->name), 16) : 4) + 6 + 4 + 5;
+    // why the tab isn't this terminal's size: another one is in use, or the
+    // one used last left and the tab kept its size
+    const std::string sized_by = v.others > 0 ? "other terminal" : "size kept";
     const int share_width = v.other_sized && !v.active
-        ? text_width(" ↕ " + std::to_string(v.other_size.cols) + "×" + std::to_string(v.other_size.rows) + " · other terminal ")
+        ? text_width(" ↕ " + std::to_string(v.other_size.cols) + "×" + std::to_string(v.other_size.rows) + " · " + sized_by + " ")
         : v.others > 0 && !v.active
             ? text_width(v.others == 1 ? "◫ also open in another terminal " : "◫ also open in " + std::to_string(v.others) + " other terminals ")
             : 0;
@@ -142,7 +145,7 @@ Canvas bar(const BarView& v, int width) {
         const Target fit{Hit::fit, -1};
         const bool h = v.hover == fit;
         const std::string sz = std::to_string(v.other_size.cols) + "×" + std::to_string(v.other_size.rows);
-        add_right(tight ? "↕" : h ? " ↕ fit here " : " ↕ " + sz + " · other terminal ", ink(h ? c::crust : c::peach, h ? c::peach : c::mantle, true), fit);
+        add_right(tight ? "↕" : h ? " ↕ fit here " : " ↕ " + sz + " · " + sized_by + " ", ink(h ? c::crust : c::peach, h ? c::peach : c::mantle, true), fit);
         add_right(" ", ink(c::text, c::mantle));
     } else if (v.others > 0 && !v.active && !tight) {
         add_right(v.others == 1 ? "◫ also open in another terminal " : "◫ also open in " + std::to_string(v.others) + " other terminals ", ink(c::overlay1, c::mantle));

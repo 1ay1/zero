@@ -164,6 +164,10 @@ struct Window {
     std::uint64_t used = 0;          // MRU clock
     std::vector<std::string> places; // terminals that last showed it (Hello::place), oldest first: `zero` there brings it back
     std::int64_t left_ms = 0;        // when its last terminal left (wall clock; 0: never, or before a restart)
+    // The last use of it (Client::input_ms): its tabs keep that terminal's
+    // size. Another terminal still showing it after that one left or moved
+    // on mirrors them until it's used itself -- the size is never handed on.
+    std::int64_t input_ms = 0;
 };
 
 struct Client {

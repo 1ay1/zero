@@ -110,6 +110,16 @@ public:
                 held_ += in->bytes;
                 return;
             }
+            // A mirror (another terminal gave the tab its size): its keys go
+            // through the server, which gives the tab this terminal's size
+            // before the shell reads them -- straight in, they'd beat the
+            // resize. (Back to direct once the size is here: asked anew, so
+            // they can't overtake these.)
+            if (!here_) {
+                direct_.reset();
+                send(s.msg);
+                return;
+            }
             if (direct_.valid()) return direct(std::move(in->bytes));
             // refused, or fell back after a full input: a moment later, ask again
             // (this key waits for the answer -- one round trip, once)
@@ -180,11 +190,15 @@ public:
             direct_.reset();  // another tab, or the same one again: ask anew
             tab_ = a->tab;
             split_ = a->split;
+            here_ = true;  // (until Sizing, right behind it, says otherwise)
             ask_direct();
         } else if (const auto* t = std::get_if<proto::TabShape>(&msg); t && t->tab == tab_) {
             split_ = t->split;
             direct_.reset();
             ask_direct();
+        } else if (const auto* z = std::get_if<proto::Sizing>(&msg); z && z->tab == tab_) {
+            const bool was = std::exchange(here_, z->here);
+            if (here_ && !was && !direct_.valid()) ask_direct();
         }
     }
 
@@ -204,7 +218,7 @@ public:
             fds_.erase(fds_.begin());
         }
         asking_ = false;
-        if (fd.valid() && d.tab == tab_ && !split_) direct_ = std::move(fd);
+        if (fd.valid() && d.tab == tab_ && !split_ && here_) direct_ = std::move(fd);
         else lost_at_ = std::chrono::steady_clock::now();  // refused: not again right away
         // the keys that waited for the answer, in order: straight, or through the server
         std::string held = std::exchange(held_, {});
@@ -353,6 +367,7 @@ private:
     std::vector<mp::owned_handle> fds_;  // handles received, for the DirectInput frames they came with
     std::uint32_t tab_ = 0;        // the tab shown, as the server last said
     bool split_ = false;
+    bool here_ = true;             // the tab has this terminal's size (Sizing): else keys go through the server
     bool asking_ = false;          // WantDirect sent, no answer yet: keys wait in held_
     std::string held_;
     std::chrono::steady_clock::time_point typed_at_{};

@@ -3221,13 +3221,16 @@ int main() {
                "the phone still reports the computer's size after scrolling: '%s'", small.bar().c_str());
         small.type("stty size\r");
         EXPECT(small.until([&] { return small.screen_has("15 70"); }), "scrolling didn't resize the shell to the phone's terminal");
-        // the terminal in use leaves: the other one takes the size
+        // the terminal in use leaves: the tab keeps its size (where you worked
+        // last); the one left mirrors it until it's used
+        big.type("clear; stty size\r");
+        EXPECT(big.until([&] { return big.screen_has("29 100"); }), "typing didn't give the tab the big terminal's size again");
         big.type(kPrefix);
         big.type("d");
         EXPECT(big.until([&] { return big.exited(); }), "didn't detach");
-        EXPECT(small.until([&] { return small.bar().find("↕ ") == std::string::npos; }), "the size didn't come to the terminal that's left: '%s'", small.bar().c_str());
+        EXPECT(small.until([&] { return small.bar().find("↕ 100×29 · size kept") != std::string::npos; }), "the size went to the terminal that's left: '%s'", small.bar().c_str());
         small.type("clear; stty size\r");
-        EXPECT(small.until([&] { return small.screen_has("15 70"); }), "the tab didn't take the remaining terminal's size");
+        EXPECT(small.until([&] { return small.screen_has("15 70"); }), "typing in the terminal that's left didn't give the tab its size");
         small.type(kPrefix);
         small.type("d");
         EXPECT(small.until([&] { return small.exited(); }), "didn't detach");
