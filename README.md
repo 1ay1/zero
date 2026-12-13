@@ -14,7 +14,7 @@
 
 zero adds persistent tabs to your terminal. A **zero window** is a named workspace that groups tabs and running shells. Bare `zero` opens the most recently used window across terminals, or creates one if none exists. Use <kbd>⌃B</kbd> <kbd>s</kbd> to choose a different window. Unlike tmux and screen, zero doesn't repaint your programs into a box of its own: their output goes straight to your terminal, so the wheel, search, selection, links, images and reflow are your terminal's own.
 
-<p align="center"><img src="site/demos/zero.gif" alt="zero under the prompt: tests run in tab 1, vim opens in tab 2, Ctrl+B b shows the tests live in a frame beside vim, Ctrl+B d detaches, zero list shows the window running, and zero comes back to it with the tests further along" width="820"></p>
+<p align="center"><img src="site/demos/zero.gif" alt="zero under the prompt: tests run, Ctrl+B | opens vim in a frame beside them, Ctrl+B c a second tab, Ctrl+B d detaches, zero list shows the window running, and zero comes back to it with the tests further along" width="820"></p>
 
 <p align="center"><sub>Tests run in tab 1. Vim opens in tab 2, and <kbd>⌃B</kbd> <kbd>b</kbd> shows the tests, live, in a frame beside it. <kbd>⌃B</kbd> <kbd>d</kbd> leaves; <code>zero</code> returns to the most recently used window, with the tests further along. The bar is zero; everything above it is your terminal's own scrollback.</sub></p>
 
@@ -66,8 +66,8 @@ Every one of these is a recording of the real zero; in the [docs](https://1ay1.g
 <td width="50%"><img src="site/demos/survive.gif" alt="Ctrl+B d leaves the tests running; zero comes back to them further along"><br><b>It survives.</b> <kbd>⌃B</kbd> <kbd>d</kbd>, then <code>zero</code>: further along.</td>
 </tr>
 <tr>
+<td width="50%"><img src="site/demos/split.gif" alt="Ctrl+B | and Ctrl+B - split a tab into frames, each a shell of its own; Ctrl+B z zooms one; Ctrl+B x closes frames until one is left, inline again"><br><b>Split</b> when you need to: <kbd>⌃B</kbd> <kbd>|</kbd> <kbd>-</kbd>, <kbd>⌃B</kbd> <kbd>x</kbd>.</td>
 <td width="50%"><img src="site/demos/frames.gif" alt="Three frames, each titled with what it shows; Ctrl+B w labels frames 1–9, then a–z for direct focus; Ctrl+B z zooms one"><br><b>Frames</b> say what they show. <kbd>⌃B</kbd> <kbd>|</kbd> <kbd>-</kbd> split, <kbd>w</kbd> jumps, <kbd>z</kbd> zooms.</td>
-<td width="50%"></td>
 </tr>
 <tr>
 <td width="50%"><img src="site/demos/panel.gif" alt="Ctrl+B s: one panel with the tabs and a split tab's frames under it, each previewed live"><br><b>The map:</b> windows, tabs, frames, all live. <kbd>⌃B</kbd> <kbd>s</kbd>.</td>
@@ -75,7 +75,7 @@ Every one of these is a recording of the real zero; in the [docs](https://1ay1.g
 </tr>
 <tr>
 <td width="50%"><img src="site/demos/history.gif" alt="Ctrl+B h searches the tab's history; n and N jump between matches"><br><b>Search history:</b> <kbd>⌃B</kbd> <kbd>h</kbd>, then <kbd>n</kbd> / <kbd>N</kbd>.</td>
-<td width="50%"></td>
+<td width="50%"><img src="site/demos/keys.gif" alt="Ctrl+B alone turns the bar into the keys, as chips; Ctrl+B ? shows every key at once"><br><b>Every key</b> on the bar: <kbd>⌃B</kbd>, or <kbd>⌃B</kbd> <kbd>?</kbd>.</td>
 </tr>
 </table>
 

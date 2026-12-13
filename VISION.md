@@ -188,7 +188,7 @@ window or a pause in scrolling always brings it back to zero.
 ### Law 5 — Zero config
 
 Every default is the right one for someone who never opens the settings.
-Settings exist for taste (theme, accent, prefix, clock), never to make
+Settings exist for taste (accent, prefix, the bar), never to make
 something work. The config file (`zero.vibe`) is optional, readable,
 hot-reloaded, and a mistake in it never costs you your settings.
 
@@ -212,9 +212,10 @@ prompt: `⚡ work ▾  1 api  2 logs •  ＋`. Tabs say what they run and how i
 went (✓ ✗ ◌ !). Click, drag, middle-click like a browser. Scroll up and
 you are in your terminal's own history, not zero's.
 
-**Finding.** ⌃B (or a click on ⚡) drops the menu from the bar: every window
-and tab, with live previews. `/` finds anything — a window, a tab by name,
-program, folder or title, an action, a setting. In the inline menu, ⌃Z zooms a tab to its real size with the tab-menu card still at the bottom; fullscreen mode already shows the selected preview full size. ⌃Z on a window promotes its tabs to live cards that the arrow keys walk; fullscreen mode already shows those cards.
+**Finding.** ⌃B s (or a click on ⚡) drops the menu from the bar: every
+window, tab and frame, the selected one previewed live. `/` finds anything —
+a window, a tab by name, program, folder or title, an action, a setting.
+↵ goes there. One menu, the same inline, fullscreen and split.
 
 **Leaving.** Close the terminal, or ⌃B d. Nothing stops. Your terminal is
 as it was.
@@ -235,8 +236,8 @@ back, each tab a fresh shell in its folder under its old output.
   decoration. Motion is short and can be turned off.
 - **Honest.** The preview is the real screen. A tab's state is what it is.
   zero never pretends something worked.
-- **Yours.** 600+ themes, but the default looks good everywhere and your
-  terminal's own colours and font are never overridden for programs.
+- **Yours.** One look that sits well in any terminal, and your terminal's
+  own colours, font, scrollback and wheel are never overridden for programs.
 - **Learnable in a minute.** ⌃B shows the keys. The mouse does everything.
   Nothing needs the manual.
 

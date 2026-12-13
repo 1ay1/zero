@@ -25,15 +25,17 @@ ctest --preset release
 ```
 
 - **zero_tests**: unit tests, in `tests/*_test.cpp`.
-- **zero_e2e** ([tests/e2e.cpp](https://github.com/1ay1/zero/blob/main/tests/e2e.cpp)): Linux. Runs the real binary in a pty with its own `ZERO_SOCKET`, so it never touches your windows. It sends raw mouse reports too: clicks, drags with lost releases, selection, links, scrolling. Links go to a fake opener, so it never starts a browser. Each section has a 45 s limit and a hang names its section. `ZERO_E2E_TIMES=1` prints how long each took.
+- **zero_e2e** ([tests/e2e.cpp](https://github.com/1ay1/zero/blob/main/tests/e2e.cpp)): Linux and macOS. Runs the real binary in ptys with its own `ZERO_SOCKET`, HOME and working folder, so it never touches your windows or the source tree. It sends raw mouse reports too: clicks, drags with lost releases, selection, links, scrolling. Links go to a fake opener, so it never starts a browser. Each section has a 45 s limit and a hang names its section. `ZERO_E2E_ONLY=a|b` runs the sections whose names contain any of those; `ZERO_E2E_TIMES=1` prints how long each took.
 - [tests/snapshot_test.cpp](https://github.com/1ay1/zero/blob/main/tests/snapshot_test.cpp) checks resync: render terminal A, fold the result into a fresh terminal B, compare cell for cell.
 
 ## Tools
 
 - `tools/hierarchy.sh`: checks the layering rule.
-- `tools/bench.py`: throughput and echo latency against a plain shell and tmux. See [performance](performance.md).
+- `tools/bench.py`: throughput and echo latency against a plain shell and tmux; `tools/latency.py` follows one keystroke; `tools/startup.py` times showing the bar, cold and warm. See [performance](performance.md).
 - `tools/smoke.py`: a smoke test of the built binary.
 - `tools/profile.sh`: profiling.
+- `tools/zero_shot.cpp`: a screen of the real zero, in its own pty, as HTML for the site, or as text (`ZERO_SHOT_TEXT=1`, with `snap <label>` mid-script) to review a flow.
+- `tools/demos.sh`: records the demos (`site/casts/*.script`) into the README's GIFs.
 
 ## Layout
 

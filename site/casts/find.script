@@ -27,7 +27,7 @@ key bs
 key bs
 key bs
 wait 300
-say theme
+say accent
 wait 1600
 key esc
 wait 300
