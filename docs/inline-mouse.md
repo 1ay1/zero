@@ -257,7 +257,7 @@ and passes after.
 
 ## 6. Rules for anyone touching this code
 
-- The mouse state machine lives in `src/client/program.cpp`:
+- The mouse state machine lives in `src/client/program_mouse.cpp` and `program_input.cpp`:
   `holds_mouse`, `sync_mouse`, `lend_mouse`, `take_mouse`, `live_mouse`,
   `native_scroll`, `Client::update(Recapture)`. Keep it in one place.
 - **Every way out restores the terminal's mouse**: detach, the last tab

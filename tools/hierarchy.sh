@@ -38,7 +38,7 @@ fi
 # whose exit the loop watches), time things with Cmd::after / Sub::every,
 # and wait for nothing -- no fork/waitpid(..., 0)/sleep/poll of their own.
 # (One-shot commands before any loop -- src/sys, oneshot, remote -- may.)
-loops='src/client/client.cpp src/client/program.cpp src/client/outer.cpp src/server/program.cpp'
+loops="src/client/client.cpp $(ls src/client/program*.cpp | tr '\n' ' ')src/client/outer.cpp src/server/program.cpp"
 waits=$(grep -nE '::(fork|vfork|poll|select|sleep|usleep|nanosleep)\(|::waitpid\([^;]*, *0\)|sleep_ms\(|this_thread' $loops \
     | awk -F: '{ code=$0; sub(/^[^:]+:[0-9]+:/, "", code); sub(/\/\/.*$/, "", code); if (code ~ /fork|poll|select|sleep|waitpid|this_thread/) print $0 }' || true)
 if [ -n "$waits" ]; then
