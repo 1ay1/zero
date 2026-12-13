@@ -904,10 +904,11 @@ void resync(Model& m, Client& c, Tab& t, bool clear, Fx& fx, bool switched = fal
     // -- the shell's: the terminal's scrollback is about shells, so what it
     // already has of one (shown before) is never streamed twice
     term::SnapshotOptions o{.history = c.mode_fullscreen ? 1u : c.history, .title_prefix = tp};
-    // (all of it, by default: the newest ~2 MB -- what a terminal parses in
-    // a moment; a full-screen program's history can be tens of megabytes,
-    // and the tab would wait for every byte. `--history N` asks for rows.)
-    if (!c.mode_fullscreen && c.history == 0) o.max_bytes = kReplayBytes;
+    // Inline: the newest ~2 MB at most, whatever was asked -- a terminal parses
+    // every byte before it shows the tab, and a full-screen program's history
+    // can be tens of megabytes. (`--history N` and a reconnect's 200 rows
+    // limit it further, in rows.)
+    if (!c.mode_fullscreen) o.max_bytes = kReplayBytes;
     if (c.mode_fullscreen) {
         // fullscreen: zero's own alternate screen, nothing of yours to keep
         o.clear_scrollback = clear;
