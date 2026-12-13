@@ -87,11 +87,7 @@ struct Client {
         std::string input;
         ui::Target hover;
         int panel_top = 0, panel_h = 0;  // rows the panel covers
-        bool staged = false;             // the panel is the stage: the selected tab full size, the list floating
-        bool zoom = false;               // the preview fills the panel
-        int zoom_win = -1;               // zoomed on a window (index in windows.list): its tabs as cards, ←→↑↓ between them
         std::uint32_t watch_sent = 0;    // the window whose live previews the server sends (the one the menu looks at)
-        int zoom_parent = -1;            // zoomed on a tab from a window's cards: esc goes back to them
         int scroll_off = 0, scroll_total = 0;
         bool history = false;            // the tab's history is shown (scrolled, or searching)
         bool split = false;              // the tab shown is split into frames (fullscreen while it is)

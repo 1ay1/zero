@@ -2,7 +2,7 @@
 # changes, and server/client logic each recompile alone.
 
 add_library(zero_ui STATIC src/ui/overlay.cpp src/ui/inline.cpp src/ui/bar.cpp src/ui/panel.cpp src/ui/panel_pages.cpp
-                           src/ui/stage.cpp src/ui/theme.cpp)
+                           src/ui/history.cpp src/ui/theme.cpp)
 target_link_libraries(zero_ui PUBLIC zero_core maya::maya)
 
 add_library(zero_server STATIC src/server/program.cpp src/server/host.cpp src/server/handoff.cpp)

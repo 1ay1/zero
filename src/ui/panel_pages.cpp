@@ -183,7 +183,6 @@ Element keys_view(const PanelView& v, int inner_w, int rows) {
         {"wheel", "your terminal's own scrollback · over the bar: switch tabs"},
         {"select", "drag, 2× a word, 3× a line: copied · shift+drag: your terminal's"},
         {"frames", "click to type in one · 2× to zoom · drag a border to resize"},
-        {"space", "in this menu: a tab at its real size, or a window's tabs as cards"},
     };
     if (const int room = rows - used - 2; room >= 1) {
         lines.push_back(blank(inner_w, c::base));

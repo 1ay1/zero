@@ -93,7 +93,7 @@ In the menu:
 
 - Select a **window** and all its tabs show as live cards. Click one to go there.
 - Its header counts its tabs and its hidden shells (`3 tabs · 1 hidden`).
-- In the inline menu, <kbd>⌃Z</kbd> on a tab zooms it to fill the terminal; the live fullscreen menu already shows the selected tab at full size. <kbd>←</kbd> <kbd>→</kbd> flip, <kbd>↵</kbd> goes there, <kbd>⌃Z</kbd> or <kbd>esc</kbd> comes back.
+- Inline, fullscreen or split, the menu is the same panel: the selected row's live screen above the list. <kbd>↵</kbd> goes there, <kbd>esc</kbd> comes back.
 - Rename, close, new window and detach are in the menu too.
 
 ## Find anything

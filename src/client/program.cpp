@@ -253,13 +253,7 @@ void toast(Model& m, std::string text, Fx& fx);
 void close_panel(Model& m, Fx& fx);
 void end_scroll(Model& m, Fx& fx);
 void begin_find(Model& m, Fx& fx);
-void open_panel(Model& m, Fx& fx, PanelMode mode = PanelMode::list, bool shell_picker = false);
-
-/// The menu as a stage (the window behind a floating list): when zero has
-/// the window anyway -- fullscreen mode, or panes -- and it's big enough.
-bool stage_ok(const Model& m) {
-    return (m.settings.fullscreen() || m.split) && ui::can_stage(m.outer.full().cols, m.outer.program_size().rows);
-}
+void open_panel(Model& m, Fx& fx, PanelMode mode = PanelMode::list);
 
 void change_setting(Model& m, Opt o, int i, Fx& fx);
 
@@ -285,7 +279,7 @@ void settle_input(Model& m, Fx& fx) {
 /// shape, or what we tell the setting) -- nothing to ask for here.
 void ensure_mode(Model& m, Fx& fx) {
     const bool want = proto::shows_fullscreen(m.settings.fullscreen(), m.split);
-    m.outer.set_pinned(want || m.settings.pinned() || (m.open && (m.staged || m.zoom)));
+    m.outer.set_pinned(want || m.settings.pinned());
     if (m.outer.fullscreen() == want) return;
     end_scroll(m, fx);
     fx.out += m.outer.set_fullscreen(want);
@@ -372,7 +366,7 @@ constexpr std::int64_t kFocusStaysMs = 600;
 std::int64_t steady_ms();
 
 void draw_bar(Model& m, Fx& fx, bool relayout) {
-    repin(m);  // wherever it belongs now (history shown, menu staged, ...)
+    repin(m);  // wherever it belongs now (history shown, ...)
     sync_mouse(m, fx);
     ui::BarView v;
     proto::WindowInfo fallback;  // before the first listing: just the name
@@ -437,16 +431,6 @@ void refresh_found(Model& m);
 
 /// How many list rows the menu shows, for `items` rows of it.
 int list_rows(const Model& m, int nitems) {
-    if (m.staged) {
-        // a window's row selected: its cards take the room, the list is compact (as ui::staged draws it)
-        bool compact = false;
-        if (m.mode == PanelMode::list && !m.zoom) {
-            const auto its = items(m);
-            if (m.selected >= 0 && m.selected < static_cast<int>(its.size()))
-                compact = its[static_cast<std::size_t>(m.selected)].is_window();
-        }
-        return std::max(1, ui::stage_card(m.outer.full().cols, m.panel_h, nitems, compact).h - 3);
-    }
     const bool preview_above = m.pick_buffers || m.mode == PanelMode::list;
     const int visible_items = nitems + ((m.mode == PanelMode::list && !m.pick_buffers) ? 1 : 0);
     return ui::panel_list_rows(m.panel_h, m.outer.full().cols, visible_items, preview_above);
@@ -484,15 +468,10 @@ void clamp_selection(Model& m) {
 std::int64_t steady_ms();
 
 void draw_panel(Model& m, Fx& fx) {
-    if (m.staged && m.zoom) {  // the staged preview is already full size
-        m.zoom = false;
-        m.zoom_win = m.zoom_parent = -1;
-    }
-    // Live previews come for one window: the menu is looking at the zoomed window, else the selected row's.
+    // Live previews come for one window: the selected row's.
     {
         std::uint32_t want = m.window;
         if (m.pick_buffers) want = m.window;  // the shell picker: this window's shells
-        else if (m.zoom_win >= 0 && m.zoom_win < static_cast<int>(m.windows.list.size())) want = m.windows.list[static_cast<std::size_t>(m.zoom_win)].id;
         else if (const auto r = resolve(m, m.selected); r.window) want = r.window->id;
         if (want != m.watch_sent) {
             m.watch_sent = want;
@@ -508,11 +487,9 @@ void draw_panel(Model& m, Fx& fx) {
     int want = ui::panel_height(item_count(m), pr, m.outer.full().cols, preview_above);
     if (m.mode == PanelMode::keys) want = std::min(std::max(want, 30), std::max(8, pr - 1));  // logo 11 + keys 8 + mouse 8 + chrome 3
     if (m.mode == PanelMode::settings) want = std::min(std::max(want, 22), std::max(8, pr - 1));  // the biggest section's cards, and the file
-    if (m.zoom && m.mode == PanelMode::list) want = std::max(8, pr - 1);  // zoomed: as big as the screen allows
     if (preview_above) want = std::min(std::max(want, 16), std::max(8, pr - 1));  // fill rows with a live preview above the list
     int top, h;
-    if (m.staged || (m.zoom && m.mode == PanelMode::list)) top = 0, h = pr;  // the stage, or zoomed: every row above the bar
-    else if (below >= want) top = bar + 1, h = want;
+    if (below >= want) top = bar + 1, h = want;
     else if (above >= want || above >= below) h = std::min(want, above), top = bar - h;
     else top = bar + 1, h = below;
     bool fresh = false;  // the rows under it are the program's again: draw all of it
@@ -536,9 +513,6 @@ void draw_panel(Model& m, Fx& fx) {
     v.input = m.input;
     v.prefix = m.prefix;
     v.now_ms = m.now_ms;
-    v.zoom = m.zoom;
-    v.zoom_window = m.zoom ? m.zoom_win : -1;
-    v.zoom_parent = m.zoom && m.zoom_parent >= 0;
     v.found = &m.found;
     v.pick_buffers = m.pick_buffers;
     v.here_shell = here_shell(m);
@@ -551,9 +525,8 @@ void draw_panel(Model& m, Fx& fx) {
     v.sections = &secs;
     v.settings_path = spath;
     v.settings_problem = m.config_problem;
-    v.stage = m.staged;
     proto::ScreenShot here;  // the terminal's own screen, including inline shell-picker previews
-    if (m.staged || m.pick_buffers) here = term::screen_shot(*m.outer.model(), m.outer.program_size().rows, m.outer.full().cols);
+    if (m.pick_buffers) here = term::screen_shot(*m.outer.model(), m.outer.program_size().rows, m.outer.full().cols);
     v.here = &here;
     ui::Canvas cv = ui::panel(v, m.outer.full().cols, m.panel_h);
     fx.out += fresh ? cv.render(m.panel_top) : cv.render_diff(m.panel_cv, m.panel_top);
@@ -563,7 +536,7 @@ void draw_panel(Model& m, Fx& fx) {
 /// Redraw everything zero owns on screen.
 void draw(Model& m, Fx& fx) {
     if (m.open) {
-        repin(m);  // zoomed in or out meanwhile: the bar goes where that wants it, before the panel lays out around it
+        repin(m);  // the bar goes where that wants it, before the panel lays out around it
         if (m.outer.bar_row() != m.outer.want_bar_row()) fx.out += m.outer.ui_begin() + m.outer.place_bar() + m.outer.ui_end();
         fx.out += m.outer.ui_begin();
         draw_panel(m, fx);
@@ -630,7 +603,7 @@ void copy(Model& m, std::string text, Fx& fx) {
     fx.cmds.emplace_back(Clipboard{std::move(text)});
 }
 
-void open_panel(Model& m, Fx& fx, PanelMode mode, bool shell_picker) {
+void open_panel(Model& m, Fx& fx, PanelMode mode) {
     m.keys_direct = !m.open && (mode == PanelMode::keys || mode == PanelMode::settings);
     if (!m.open) {
         m.open = true;
@@ -641,12 +614,6 @@ void open_panel(Model& m, Fx& fx, PanelMode mode, bool shell_picker) {
         m.bar_hover = {};
         fx.out += unlink(m);  // (before the panel covers its row)
         fx.out += clear_selection(m);
-        // fullscreen normally stages the selected tab behind the menu; the shell picker instead overlays its preview above the list.
-        m.staged = stage_ok(m) && !shell_picker;
-        if (m.staged) {
-            fx.out += m.outer.adopt();  // the rows from before zero: up into your scrollback, kept
-            m.outer.set_pinned(true);
-        }
         fx.out += m.outer.ui_begin() + m.outer.place_bar() + m.outer.ui_end();  // settle the bar first
         fx.out += m.outer.set_capture(true);
         end_scroll(m, fx);             // one thing over the program's rows at a time
@@ -660,9 +627,9 @@ void open_panel(Model& m, Fx& fx, PanelMode mode, bool shell_picker) {
 }
 
 /// Where the bar sits: on the last row while something takes the whole
-/// window (the stage, a zoomed tab, fullscreen mode, panes), else inline.
+/// window (fullscreen mode, panes, the history), else inline.
 void repin(Model& m) {
-    m.outer.set_pinned((m.open && (m.staged || m.zoom)) || m.history || m.settings.fullscreen() || m.split || m.settings.pinned());
+    m.outer.set_pinned(m.history || m.settings.fullscreen() || m.split || m.settings.pinned());
 }
 
 void close_panel(Model& m, Fx& fx) {
@@ -674,18 +641,11 @@ void close_panel(Model& m, Fx& fx) {
     m.input.clear();
     m.target = -1;
     m.hover = {};
-    m.zoom = false;
-    m.zoom_win = m.zoom_parent = -1;
-    if (m.outer.covered()) {  // zoomed inline: off the cover, your screen exactly as it was
-        fx.out += m.outer.set_covered(false);
-        m.panel_h = 0;
-    }
     fx.out += m.outer.ui_begin();
     if (m.panel_h > 0) fx.out += m.outer.restore_rows(m.panel_top, m.panel_top + m.panel_h - 1);
     fx.out += m.outer.ui_end();
     m.panel_h = 0;
     m.panel_cv = {};
-    m.staged = false;
     repin(m);
     fx.send(proto::Watch{false});
     for (auto& w : m.windows.list)  // the previews are stale now: drop them
@@ -728,171 +688,6 @@ void open_item(Model& m, int item, Fx& fx) {
     if (r.tab && r.tab->id != m.tab) fx.send(proto::SelectTab{r.tab->id});
     if (r.frame >= 0) fx.send(proto::FocusFrame{0, static_cast<std::uint8_t>(r.frame + 1)});  // a frame: that tab, keys to it
     if (r.shell && r.window->id == m.window) fx.send(proto::ShowBuffer{r.shell->id, 0});  // a shell: here, in this frame
-}
-
-/// Zoomed: move the selection to the next (dir +1) / previous tab row,
-/// of any window, skipping window rows (they'd show a tab twice).
-void step_tab(Model& m, int dir) {
-    const auto its = items(m);
-    const int n = static_cast<int>(its.size());
-    if (n == 0) return;
-    int i = std::clamp(m.selected, 0, n - 1);
-    for (int k = 0; k < n; ++k) {
-        i = (i + dir + n) % n;
-        if (its[static_cast<std::size_t>(i)].is_tab()) break;
-    }
-    m.selected = i;
-}
-
-/// Select window `w`'s shown tab (its first, if none is).
-void focus_window(Model& m, int w) {
-    const auto its = items(m);
-    int first = -1;
-    for (int i = 0; i < static_cast<int>(its.size()); ++i) {
-        const auto& it = its[static_cast<std::size_t>(i)];
-        if (it.window != w || !it.is_tab()) continue;
-        if (first < 0) first = i;
-        if (m.windows.list[static_cast<std::size_t>(w)].tabs[static_cast<std::size_t>(it.tab)].id == m.windows.list[static_cast<std::size_t>(w)].active)
-            return void(m.selected = i);
-    }
-    if (first >= 0) m.selected = first;
-}
-
-/// The list row of window `w` itself.
-int window_row(const Model& m, int w) {
-    const auto its = items(m);
-    for (int i = 0; i < static_cast<int>(its.size()); ++i)
-        if (its[static_cast<std::size_t>(i)].window == w && its[static_cast<std::size_t>(i)].is_window()) return i;
-    return 0;
-}
-
-/// Zoom in on (or back out of) the selected row: it takes the whole window,
-/// whatever the menu was (the bar goes to the last row meanwhile). A tab:
-/// its screen, full size. A window of several tabs: every one of them, as
-/// big cards the arrow keys walk.
-void set_zoom(Model& m, bool on, Fx& fx) {
-    if (on && m.mode != PanelMode::list) return;
-    if (on && m.staged) {
-        m.zoom = false;
-        m.zoom_win = m.zoom_parent = -1;
-        return draw(m, fx);  // the staged preview is already full size
-    }
-    if (on == m.zoom) return draw(m, fx);
-    m.zoom = on;
-    m.hover = {};
-    if (!on && m.zoom_win >= 0) m.selected = window_row(m, m.zoom_win);  // back on the list: on the window you were looking at
-    m.zoom_win = m.zoom_parent = -1;
-    if (on) {
-        const auto its = items(m);
-        const int n = static_cast<int>(its.size());
-        const bool on_window = m.selected >= 0 && m.selected < n && its[static_cast<std::size_t>(m.selected)].is_window() &&
-                               its[static_cast<std::size_t>(m.selected)].window >= 0;
-        if (on_window && m.windows.list[static_cast<std::size_t>(its[static_cast<std::size_t>(m.selected)].window)].tabs.size() > 1) {
-            m.zoom_win = its[static_cast<std::size_t>(m.selected)].window;  // a window: its tabs, as cards
-            focus_window(m, m.zoom_win);
-        } else if (on_window) {
-            focus_window(m, its[static_cast<std::size_t>(m.selected)].window);  // one tab: that's the window
-        } else if (m.selected >= n || its[static_cast<std::size_t>(m.selected)].is_window()) {
-            step_tab(m, 1);  // "new window": the first tab
-        }
-    }
-    // the whole window, for a moment: inline, on the terminal's alternate
-    // screen -- yours (and its scrollback) isn't touched by a line, and comes
-    // back exactly as it was
-    if (on) {
-        const std::string cover = m.outer.set_covered(true);
-        fx.out += cover.empty() ? m.outer.adopt() : cover;
-        if (!cover.empty()) m.panel_cv = {};
-    } else if (m.outer.covered()) {
-        fx.out += m.outer.set_covered(false);
-        m.panel_cv = {};
-        m.panel_h = 0;
-    }
-    draw(m, fx);  // (which moves the bar to the bottom, or back)
-}
-
-/// Zoomed on a window: the arrow keys walk its cards as they're laid out
-/// (←→ one, ↑↓ a row), clamped to the window's tabs.
-void grid_step(Model& m, int dx, int dy) {
-    const auto its = items(m);
-    if (m.zoom_win < 0 || m.zoom_win >= static_cast<int>(m.windows.list.size())) return;
-    std::vector<int> tabs;  // the window's tab items, in order
-    int at = 0;
-    for (int i = 0; i < static_cast<int>(its.size()); ++i)
-        if (its[static_cast<std::size_t>(i)].window == m.zoom_win && its[static_cast<std::size_t>(i)].is_tab()) {
-            if (i == m.selected) at = static_cast<int>(tabs.size());
-            tabs.push_back(i);
-        }
-    if (tabs.empty()) return;
-    const auto a = ui::zoom_grid_area(m.outer.full().cols, m.outer.program_size().rows);
-    const int cols = std::max(1, ui::grid_shape(static_cast<int>(tabs.size()), a.w, a.h).cols);
-    const int total = static_cast<int>(tabs.size());
-    int next = at + dx + dy * cols;
-    if (dy > 0 && next >= total && at / cols < (total - 1) / cols) next = total - 1;  // the row below is short: its last card
-    if (dy != 0 && (next < 0 || next >= total)) next = at;  // (off the grid: stay)
-    next = std::clamp(next, 0, total - 1);
-    m.selected = tabs[static_cast<std::size_t>(next)];
-}
-
-/// Zoomed on one tab: the next / previous one -- of its window, when you
-/// came to it from that window's cards; of any window otherwise.
-void zoom_step(Model& m, int dir) {
-    if (m.zoom_parent < 0) return step_tab(m, dir);
-    const auto its = items(m);
-    std::vector<int> tabs;
-    int at = 0;
-    for (int i = 0; i < static_cast<int>(its.size()); ++i)
-        if (its[static_cast<std::size_t>(i)].window == m.zoom_parent && its[static_cast<std::size_t>(i)].is_tab()) {
-            if (i == m.selected) at = static_cast<int>(tabs.size());
-            tabs.push_back(i);
-        }
-    if (tabs.empty()) return;
-    const int n = static_cast<int>(tabs.size());
-    m.selected = tabs[static_cast<std::size_t>((at + dir + n) % n)];
-}
-
-/// The keys while zoomed. On a window's cards: the arrows walk them, ⇥
-/// the next window, ⌃Z looks closer, ↵ opens, esc goes back to the list.
-/// On one tab: ←→↑↓ flip through the tabs, ↵ opens, ⌃Z/esc step back out
-/// (to the window's cards, if that's where you came from). True: handled.
-bool zoom_key(Model& m, const Key& k, bool esc, Fx& fx) {
-    const bool up = k.special == Special::up || k.cp == U'k', down = k.special == Special::down || k.cp == U'j';
-    const bool left = k.special == Special::left || k.cp == U'h', right = k.special == Special::right || k.cp == U'l';
-    m.hover = {};
-    if (m.zoom_win >= 0) {
-        if (left || right || up || down) {
-            grid_step(m, left ? -1 : right ? 1 : 0, up ? -1 : down ? 1 : 0);
-            return draw(m, fx), true;
-        }
-        if (k.special == Special::tab || k.special == Special::backtab) {  // the next window (of more than one tab, or any)
-            const int nw = static_cast<int>(m.windows.list.size());
-            if (nw > 1) {
-                const int dir = k.special == Special::tab ? 1 : -1;
-                m.zoom_win = (m.zoom_win + dir + nw) % nw;
-                focus_window(m, m.zoom_win);
-            }
-            return draw(m, fx), true;
-        }
-        if (k.ctrl && k.cp == U'z') {  // closer: this tab, full size (esc comes back here)
-            m.zoom_parent = std::exchange(m.zoom_win, -1);
-            return draw(m, fx), true;
-        }
-        if (esc) return set_zoom(m, false, fx), true;
-        return false;  // (↵ and the rest: as on the list)
-    }
-    if (left || right || up || down || k.special == Special::tab || k.special == Special::backtab) {
-        zoom_step(m, (left || up || k.special == Special::backtab) ? -1 : 1);
-        return draw(m, fx), true;
-    }
-    if (esc || (k.ctrl && k.cp == U'z')) {
-        if (m.zoom_parent >= 0) {  // back to the window's cards, on this one
-            m.zoom_win = std::exchange(m.zoom_parent, -1);
-            return draw(m, fx), true;
-        }
-        return set_zoom(m, false, fx), true;
-    }
-    if (k.cp == U' ') return true;  // Space is not a zoom toggle
-    return false;
 }
 
 /// Remember what row `item` is (a tab, a window, a shell), so the
@@ -1184,27 +979,14 @@ void activate(Model& m, ui::Target t, Fx& fx) {
             fx.send(proto::ShowBuffer{static_cast<std::uint32_t>(t.index), 0});
             break;
         case Hit::card: open_item(m, t.index, fx); break;  // a tab of the window shown: go there
-        case Hit::zoom_prev:
-        case Hit::zoom_next:
-            zoom_step(m, t.hit == Hit::zoom_prev ? -1 : 1);
-            draw(m, fx);
-            break;
-        case Hit::zoom_to:
-            if (m.selected == t.index) open_item(m, t.index, fx);  // the one shown: go there
-            else m.selected = t.index, draw(m, fx);
-            break;
         case Hit::preview:
-            if (t.index < 0) {  // the stage with nothing selected on it: a click there is done
+            if (t.index < 0) {  // nothing selected: a click there is done
                 close_panel(m, fx);
             } else if (m.pick_buffers && m.mode == PanelMode::search) {
                 m.selected = t.index;
                 draw(m, fx);  // clicking the live screen selects it; the preview is always visible
-            } else if (m.staged) {
-                open_item(m, t.index, fx);  // already at full size: activate the staged selection
-            } else if (!m.zoom) {
-                set_zoom(m, true, fx);  // a click on the inline preview takes the whole window
             } else {
-                open_item(m, t.index, fx);  // and zoomed, a click goes there
+                open_item(m, t.index, fx);  // a click on the live screen goes there
             }
             break;
         default: break;
@@ -1421,7 +1203,6 @@ void refresh_found(Model& m) {
 
 void begin_search(Model& m, Fx& fx) {
     m.mode = PanelMode::search;
-    m.zoom = false;
     m.pick_buffers = false;
     m.input.clear();
     m.selected = m.scroll = 0;
@@ -1446,8 +1227,6 @@ int pick_first(const Model& m) {
 /// in this frame, ⌃V beside it, ⌃S below; typing filters.
 void begin_buffers(Model& m, Fx& fx) {
     m.mode = PanelMode::search;
-    m.zoom = false;
-    m.zoom_win = m.zoom_parent = -1;
     m.pick_buffers = true;
     m.input.clear();
     m.found.clear();
@@ -1605,9 +1384,6 @@ void panel_key(Model& m, const Key& k, Fx& fx) {
         if (k.cp == U'k' && !k.ctrl && !k.alt) return activate(m, {Hit::confirm_keep, m.target}, fx);
         return activate(m, {Hit::confirm_no, m.target}, fx);
     }
-    if (m.zoom && m.mode == PanelMode::list && zoom_key(m, k, esc, fx)) return;
-    if (k.ctrl && k.cp == U'z' && m.mode == PanelMode::list && !m.pick_buffers) return set_zoom(m, true, fx);
-    if (k.cp == U' ' && m.mode == PanelMode::list && !k.ctrl && !k.alt) return;  // Space is not zoom
     if (esc) {
         if (m.mode == PanelMode::keys && !m.keys_direct) return activate(m, {Hit::btn_keys, -1}, fx);
         if (m.mode == PanelMode::settings && !m.keys_direct) return activate(m, {Hit::btn_settings, -1}, fx);
@@ -1641,7 +1417,7 @@ void panel_key(Model& m, const Key& k, Fx& fx) {
     const int rows = list_rows(m, item_count(m));
     m.hover = {};
     // ⌃V / ⌃S on a row of this window that has a shell: it, in a new frame beside / below this one
-    if (k.ctrl && (k.cp == U'v' || k.cp == U's') && !m.zoom) {
+    if (k.ctrl && (k.cp == U'v' || k.cp == U's')) {
         if (const std::uint32_t id = shell_of(m, m.selected)) {
             close_panel(m, fx);
             return fx.send(proto::Split{k.cp == U's', {}, id});
@@ -1670,10 +1446,8 @@ void panel_key(Model& m, const Key& k, Fx& fx) {
         return draw(m, fx);
     }
     if (k.special == Special::up || k.special == Special::backtab || (k.ctrl && (k.cp == U'p' || k.cp == U'k')) || k.cp == U'k') {
-        if (m.zoom) return step_tab(m, -1), draw(m, fx);
         m.selected = (m.selected + n) % (n + 1);
     } else if (k.special == Special::down || k.special == Special::tab || (k.ctrl && (k.cp == U'n' || k.cp == U'j')) || k.cp == U'j') {
-        if (m.zoom) return step_tab(m, 1), draw(m, fx);
         m.selected = (m.selected + 1) % (n + 1);
     } else if (k.special == Special::left) {
         close_panel(m, fx);
@@ -1807,9 +1581,7 @@ void panel_mouse(Model& m, const Mouse& ev, Fx& fx) {
         }
         if (in_panel && m.mode == PanelMode::list) {
             const int n = item_count(m);
-            if (m.zoom && m.zoom_win >= 0) grid_step(m, (ev.b & 1) ? 1 : -1, 0);
-            else if (m.zoom) zoom_step(m, (ev.b & 1) ? 1 : -1);
-            else m.selected = std::clamp(m.selected + ((ev.b & 1) ? 1 : -1), 0, n);
+            m.selected = std::clamp(m.selected + ((ev.b & 1) ? 1 : -1), 0, n);
             m.hover = {};
             draw(m, fx);
         }
@@ -1825,8 +1597,6 @@ void panel_mouse(Model& m, const Mouse& ev, Fx& fx) {
     if (ev.release || ev.button() != 0) return;  // act on a left press
     if (!in_panel && !on_bar) return close_panel(m, fx);  // a click on the program: done here
     if (t.hit == Hit::none || t.hit == Hit::list) return;
-    if (t.hit == Hit::row && m.zoom && m.mode == PanelMode::list)
-        return activate(m, {Hit::zoom_to, t.index}, fx);  // first click previews; the selected row opens on the next
     if (t.hit == Hit::row) m.selected = t.index;  // one click opens: no double-click to learn
     activate(m, t, fx);
 }
@@ -1947,7 +1717,7 @@ void run_action(Model& m, keys::Action a, Fx& fx) {
             draw_bar(m, fx);
             break;
         case A::buffers:
-            open_panel(m, fx, PanelMode::list, true);
+            open_panel(m, fx, PanelMode::list);
             begin_buffers(m, fx);
             break;
         case A::next_buffer:
@@ -2177,7 +1947,7 @@ void sync_mouse(Model& m, Fx& fx) {
     const bool ui = m.open || m.armed || m.history || m.selecting || m.program_drag || m.tab_drag >= 0;
     const bool want = ui || (holds_mouse(m) && !m.lent);
     // zero wants the wheel itself while its own views are up (the menu's list,
-    // the history, a zoom): no passive hold then. Nor while a tab is dragged:
+    // the history): no passive hold then. Nor while a tab is dragged:
     // the drag is zero's, and a passive terminal would select under it (one
     // that sees the hold change mid-press hands the gesture over)
     m.outer.set_need_wheel(m.open || m.history || m.settings.wheel_zero() || m.split || m.tab_drag >= 0);
@@ -4054,7 +3824,6 @@ Cmd Client::update(Model& m, Winch w) {
         // The reflow left pieces of the old panel around: put every row back
         // as the program has it first.
         m.panel_cv = {};
-        m.staged = stage_ok(m);  // grown into it, or out of it
         repin(m);
         fx.out += m.outer.ui_begin() + m.outer.restore_rows(0, m.outer.full().rows - 1) + m.outer.place_bar() + m.outer.ui_end();
         draw(m, fx);

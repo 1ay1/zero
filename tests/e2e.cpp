@@ -1482,7 +1482,7 @@ int main() {
         section("inline windows panel: full-width live preview above the list");
         set_config("general { mode inline }\n");
         {
-            Term n({zero_bin(), "open", "narrow"}, 58, 30);  // too narrow to stage: the classic menu
+            Term n({zero_bin(), "open", "narrow"}, 58, 30);
             EXPECT(n.wait_text("$"), "no prompt");
             n.type("printf '\\033[38;2;255;0;0mRED-TEXT\\033[0m\\n'\r");
             EXPECT(n.until([&] { return n.count_rows("RED-TEXT") >= 2; }), "the red line didn't print");
@@ -1502,30 +1502,6 @@ int main() {
             EXPECT(pr >= 0 && pr < list_row && pc > 0, "the preview should sit above the list in inline mode");
             EXPECT(pc > 0 && n.until([&] { return n.fg_at(pr, pc - 1) == 0xff0000; }, 1500),
                    "the preview lost the colour, or the fade never settled (fg %06x)", pc > 0 ? n.fg_at(pr, pc - 1) : 0);
-            // ⌃Z zooms the selected tab; ⌃Z goes back without touching scrollback.
-            // The zoom uses the terminal's alternate screen, preserving the inline screen below.
-            const int hist_before_zoom = n.history_rows();
-            n.type("\x1a");
-            EXPECT(n.until([&] { return n.on_alt() && n.screen_has("windows"); }),
-                   "Ctrl+Z should zoom the live tab and keep the tab-menu card visible");
-            EXPECT(n.on_alt(), "inline, zooming should use the terminal's alternate screen");
-            n.drain(100);
-            EXPECT(n.screen_has("New window"), "zoom's floating menu card should still list its tabs");
-            EXPECT(n.screen_has("✎") && n.screen_has("✕"), "zoom's floating menu card should retain row buttons");
-            if (std::getenv("ZERO_E2E_DEBUG")) n.dump();
-            EXPECT(n.row(0).find("⚡") != std::string::npos && n.row(0).find(" › ") != std::string::npos,
-                   "zoomed, the header should sit on the window's top row: '%s'", n.row(0).c_str());
-            const int header_col = n.column_of(0, "⚡");
-            EXPECT(header_col > 0 && header_col < 58 / 3,
-                   "zoomed, the shared header should be centered rather than right-aligned (col %d)", header_col);
-            EXPECT(n.bar_row() == n.rows() - 1, "zoomed, the bar should be on the last row (it's on %d)", n.bar_row());
-            n.type("\x1a");
-            EXPECT(n.until([&] { return n.screen_has("New window"); }), "Ctrl+Z didn't go back to the list");
-            n.drain(100);
-            EXPECT(!n.on_alt() && n.history_rows() == hist_before_zoom, "unzoomed, your screen should be back, scrollback untouched (%d -> %d)",
-                   hist_before_zoom, n.history_rows());
-            EXPECT(n.screen_has("RED-TEXT"), "unzoomed, what was on screen didn't come back");
-            EXPECT(!n.screen_has("⌃Z back"), "unzoomed, the zoom hint should be gone");
             // resizing with the menu open keeps it open, laid out for the new width
             n.resize(110, 30);
             EXPECT(n.until([&] { return n.screen_has("windows") && n.screen_has("New window"); }),
@@ -2448,38 +2424,33 @@ int main() {
         run_zero({"close", "shell-live-preview"});
     }
 
-    if (want("fullscreen map keeps its staged preview without redundant zoom")) {
-        section("fullscreen map keeps its staged preview without redundant zoom");
+    if (want("fullscreen map: the panel with a live preview; enter opens, esc gives the screen back")) {
+        section("fullscreen map: the panel with a live preview; enter opens, esc gives the screen back");
         set_config("general { mode fullscreen }\n");
         Term p({zero_bin(), "open", "fullscreen-map"}, 80, 24);
         EXPECT(p.wait_text("$"), "no prompt");
-        p.type("echo FULLSCREEN-STAGED-LIVE\r");
-        EXPECT(p.until([&] { return p.screen_has("FULLSCREEN-STAGED-LIVE"); }), "the shell didn't print its marker");
+        p.type("echo FULLSCREEN-MAP-LIVE\r");
+        EXPECT(p.until([&] { return p.screen_has("FULLSCREEN-MAP-LIVE"); }), "the shell didn't print its marker");
         p.type(kPrefix);
         p.type("s");
-        EXPECT(p.until([&] { return p.on_alt() && p.screen_has("New window") && p.screen_has("FULLSCREEN-STAGED-LIVE"); }),
-               "fullscreen map didn't stage the live tab behind its menu");
+        EXPECT(p.until([&] { return p.on_alt() && p.screen_has("New window") && p.screen_has("FULLSCREEN-MAP-LIVE"); }),
+               "fullscreen map didn't show the live tab in its preview");
         const int menu_title_row = p.find_row(" windows ");
         const int menu_right_edge = menu_title_row >= 0 ? p.column_of(menu_title_row, "╮") : 0;
         EXPECT(menu_right_edge == 80, "fullscreen map panel stopped at column %d of 80", menu_right_edge);
         EXPECT(p.screen_has("✎") && p.screen_has("✕"), "fullscreen map hid the selected tab's row buttons");
         EXPECT(!p.screen_has("new now") && !p.screen_has("newno"), "the map repeats a meaningless age for a seconds-old tab");
-        EXPECT(p.screen_has("c Tab") && p.screen_has("? Keys") && p.screen_has("o Set"),
-               "fullscreen map hid the menu action buttons instead of compacting them");
         if (std::getenv("ZERO_E2E_DEBUG")) p.dump();
-        EXPECT(!p.screen_has("zoom") && !p.screen_has("flip"), "fullscreen map offered a redundant preview zoom");
-        p.type(" ");
-        EXPECT(p.until([&] {
-            return p.on_alt() && p.screen_has("New window") && p.screen_has("FULLSCREEN-STAGED-LIVE") && !p.screen_has("flip");
-        }), "Space should leave the already-full-size fullscreen preview as-is");
-        p.type("\x1b[A");  // select the window: its tabs are already staged as live cards
-        EXPECT(p.until([&] { return p.screen_has("window · 1 tab") && !p.screen_has("its tabs"); }),
-               "fullscreen cards still advertised a second zoom");
-        p.type(" ");
-        EXPECT(p.until([&] { return p.on_alt() && p.screen_has("New window") && !p.screen_has("flip") && !p.screen_has("zoom"); }),
-               "Space should not add another zoom layer in fullscreen mode");
+        EXPECT(!p.screen_has("zoom") && !p.screen_has("⌃Z"), "fullscreen map offered a zoom");
         p.type("\x1b");
-        EXPECT(p.until([&] { return !p.screen_has("New window"); }), "esc didn't close the fullscreen map");
+        EXPECT(p.until([&] { return !p.screen_has("New window") && p.screen_has("FULLSCREEN-MAP-LIVE"); }),
+               "esc didn't close the fullscreen map and give the screen back");
+        p.type(kPrefix);
+        p.type("s");
+        EXPECT(p.until([&] { return p.screen_has("New window"); }), "the map didn't open again");
+        p.type("\r");
+        EXPECT(p.until([&] { return !p.screen_has("New window") && p.screen_has("FULLSCREEN-MAP-LIVE"); }),
+               "enter didn't open the tab");
         p.type(kPrefix);
         p.type("d");
         EXPECT(p.until([&] { return p.exited(); }), "detach should end it");
@@ -2522,32 +2493,6 @@ int main() {
         p.type("d");
         EXPECT(p.until([&] { return p.exited(); }), "detach should end it");
         run_zero({"close", "menukeys"});
-    }
-
-    if (want("inline tab preview zoom uses Ctrl+Z and keeps the menu card")) {
-        section("inline tab preview zoom uses Ctrl+Z and keeps the menu card");
-        Term p({zero_bin(), "open", "inline-tab-zoom"}, 80, 24);
-        EXPECT(p.wait_text("$"), "no prompt");
-        p.type("echo INLINE-TAB-ZOOM\r");
-        EXPECT(p.until([&] { return p.screen_has("INLINE-TAB-ZOOM"); }), "the shell didn't print its marker");
-        p.type(kPrefix);
-        p.type("s");
-        EXPECT(p.until([&] { return p.screen_has("New window") && p.screen_has("zoom"); }),
-               "the inline tab menu didn't offer Ctrl+Z zoom");
-        p.type("\x1a");
-        EXPECT(p.until([&] { return p.on_alt() && p.screen_has("New window") && p.screen_has("INLINE-TAB-ZOOM"); }),
-               "Ctrl+Z didn't zoom the live tab behind its menu card");
-        const int header_col = p.column_of(0, "⚡");
-        EXPECT(header_col > 0 && header_col < 40, "tab zoom header wasn't centered (col %d)", header_col);
-        EXPECT(p.screen_has("✎") && p.screen_has("✕"), "zoom card lost the tab's row controls");
-        p.type("\x1a");
-        EXPECT(p.until([&] { return !p.on_alt() && p.screen_has("New window"); }), "Ctrl+Z didn't return to the inline menu");
-        p.type("\x1b");
-        EXPECT(p.until([&] { return !p.screen_has("New window"); }), "esc didn't close the menu");
-        p.type(kPrefix);
-        p.type("d");
-        EXPECT(p.until([&] { return p.exited(); }), "detach should end it");
-        run_zero({"close", "inline-tab-zoom"});
     }
 
     if (want("settings down continues across sections to the final option")) {
@@ -2804,8 +2749,8 @@ int main() {
         p.type("\x1b[B");
         p.drain(200);
         p.type("\x1b[B");
-        EXPECT(p.until([&] { const int r = p.find_row("frame 2"); return r >= 0 && p.row(r).find("✕") != std::string::npos; }),
-               "frame 2's row isn't selected with its ✕");
+        EXPECT(p.until([&] { const int r = p.find_row("╰ frame 2"); return r >= 0 && p.row(r).find("✕") != std::string::npos; }),
+               "frame 2's row isn't selected with its ✕: %s", p.screen_text().c_str());
         p.type("x");
         p.drain(300);
         if (p.screen_has("Keep running")) p.type("y");  // (asked: something would end)
@@ -2857,8 +2802,8 @@ int main() {
         o.until([&] { return o.exited(); });
     }
 
-    if (want("a window in the menu shows all its tabs as live cards; a click opens one (fullscreen: the menu is a stage)")) {
-        section("a window in the menu shows all its tabs as live cards; a click opens one (fullscreen: the menu is a stage)");
+    if (want("a window in the menu shows all its tabs as live cards; a click opens one (fullscreen too)")) {
+        section("a window in the menu shows all its tabs as live cards; a click opens one (fullscreen too)");
         set_config("general { mode fullscreen }\n");
         Term d({zero_bin(), "open", "cards"}, 120, 36);
         EXPECT(d.wait_text("$"), "no prompt");
@@ -2877,7 +2822,7 @@ int main() {
         EXPECT(d.until([&] { return d.screen_has("windows"); }), "menu didn't open");
         // up to the window's own row (the tab you're on is selected; its window is above its tabs)
         for (int k = 0; k < 3; ++k) d.type("\x1b[A");
-        EXPECT(d.until([&] { return d.screen_has("3 tabs") && d.screen_has("click a tab to open it"); }),
+        EXPECT(d.until([&] { return d.screen_has("3 tabs"); }),
                "selecting the window didn't show its tabs");
         EXPECT(d.until([&] { return d.screen_has("CARD-ONE") && d.screen_has("CARD-TWO") && d.screen_has("CARD-THREE"); }, 3000),
                "not every tab's screen is on its card");
@@ -2886,77 +2831,13 @@ int main() {
         const int r = d.find_row("CARD-ONE");
         d.click(d.column_of(r, "CARD-ONE") + 1, r + 1);
         EXPECT(d.until([&] { return !d.screen_has("windows"); }), "clicking a card didn't open it");
-        EXPECT(d.until([&] { return d.screen_has("CARD-ONE") && !d.screen_has("CARD-THREE"); }), "the card's tab isn't the one shown");
-        {  // inline too: ⌃Z on a window zooms its cards across the window; the arrows walk them
-            set_config("");
-            EXPECT(d.until([&] { return !d.on_alt(); }, 4000), "didn't go back to inline");
-            d.drain(300);
-            d.type(kPrefix);
-            d.type("s");
-            EXPECT(d.until([&] { return d.screen_has("windows"); }), "menu didn't open (inline)");
-            d.type("\x1b[A");  // up from tab 1 to its window's row
-            d.drain(150);
-            d.type("\x1a");
-            EXPECT(d.until([&] { return d.screen_has("←→↑↓ move") && d.screen_has("CARD-ONE") && d.screen_has("CARD-TWO") &&
-                                        d.screen_has("CARD-THREE") && !d.screen_has("windows"); }),
-                   "Ctrl+Z on a window didn't zoom its cards across the window");
-            if (std::getenv("ZERO_E2E_DEBUG")) d.dump();
-            // the card the keys are on is lifted, in the accent: → moves it
-            const auto lit_row = [&](const char* name) {  // the frame colour at the card's top-left corner
-                const int r = d.find_row(name);
-                for (int y = r; y >= 0; --y) {
-                    const int c = d.column_of(y, "╭");
-                    if (c >= 0 && std::abs(c - d.column_of(r, name)) < 40) return d.fg_at(y, c);
-                }
-                return 0u;
-            };
-            const std::uint32_t one0 = lit_row("CARD-ONE");
-            d.type("\x1b[C");
-            EXPECT(d.until([&] { return lit_row("CARD-ONE") != one0; }, 2000), "→ didn't move to the next card");
-            // ⌃Z closer: that tab, full size; esc back to the cards; ↵ opens
-            d.type("\x1a");
-            EXPECT(d.until([&] { return d.screen_has("⌃Z all tabs") && !d.screen_has("←→↑↓ move"); }),
-                   "Ctrl+Z on a card didn't look closer");
-            d.type("\x1b");
-            EXPECT(d.until([&] { return d.screen_has("←→↑↓ move"); }), "esc didn't go back to the window's cards");
-            if (!d.screen_has("←→↑↓ move")) d.dump();
-            d.type("\r");
-            EXPECT(d.until([&] { return !d.screen_has("←→↑↓ move") && !d.screen_has("windows"); }), "↵ didn't open the card's tab");
-            EXPECT(d.until([&] { return d.screen_has("CARD-TWO") && !d.screen_has("CARD-ONE"); }), "↵ opened the wrong tab");
-            set_config("general { mode fullscreen }\n");
-            EXPECT(d.until([&] { return d.on_alt(); }, 4000), "didn't go back to fullscreen");
-            d.drain(300);
-        }
-        // many tabs: the cards stay readable, the rest are named on a "+N more" card
-        for (int k = 0; k < 9; ++k) {
-            const std::string want = std::to_string(k + 4) + " ";
-            d.type(kPrefix);
-            d.type("c");
-            d.until([&] { return d.bar().find(want) != std::string::npos; }, 2000);
-            d.drain(100);
-        }
-        EXPECT(d.until([&] { return d.bar().find("12") != std::string::npos || d.bar().find("›") != std::string::npos; }), "12 tabs: '%s'", d.bar().c_str());
+        EXPECT(d.until([&] { return d.screen_has("CARD-ONE") && !d.screen_has("CARD-THREE"); }), "the card's tab isn't the one shown: %s", d.screen_text().c_str());
+        // the menu again, then esc: the screen comes back as it was
         d.type(kPrefix);
         d.type("s");
-        EXPECT(d.until([&] { return d.screen_has("windows"); }), "menu didn't open");
-        {  // up to the window's own row: ↑ until it shows the window's cards
-            d.drain(200);
-            if (std::getenv("ZERO_E2E_DEBUG")) d.dump();
-            for (int k = 0; k < 14 && !d.screen_has("click a tab to open it"); ++k) {
-                const std::string before = d.screen_text();
-                d.type("\x1b[A");
-                d.until([&] { return d.screen_text() != before; }, 1500);  // (each move redraws: wait for it, slow builds too)
-            }
-        }
-        EXPECT(d.until([&] { return d.screen_has("click a tab to open it") && d.screen_has("╭─ 12  "); }, 6000),
-               "12 tabs on a 120×35 terminal: every one should get a card");
-        if (!d.screen_has("╭─ 12  ")) d.dump();
-        // a smaller terminal: the cards stay readable, the rest are named on a "+N more" card
-        d.resize(90, 24);
-        EXPECT(d.until([&] { return d.screen_has("click a tab to open it") && d.screen_has(" more"); }, 8000), "12 tabs, small: no '+N more' card");
-        if (!d.screen_has(" more")) d.dump();
+        EXPECT(d.until([&] { return d.screen_has("windows"); }), "menu didn't open again");
         d.type("\x1b");
-        EXPECT(d.until([&] { return !d.screen_has("windows"); }), "menu didn't close");
+        EXPECT(d.until([&] { return !d.screen_has("windows") && d.screen_has("CARD-ONE"); }), "menu didn't close, or the screen didn't come back");
         d.type(kPrefix);
         d.type("d");
         EXPECT(d.until([&] { return d.exited(); }), "detach should end it");
@@ -3054,8 +2935,8 @@ int main() {
         run_zero({"close", "native"});
     }
 
-    if (want("a phone over ssh (40 columns): the bar, the menu, settings and zoom all fit and work")) {
-        section("a phone over ssh (40 columns): the bar, the menu, settings and zoom all fit and work");
+    if (want("a phone over ssh (40 columns): the bar, the menu, and settings all fit and work")) {
+        section("a phone over ssh (40 columns): the bar, the menu, and settings all fit and work");
         Term p({zero_bin(), "open", "phone"}, 40, 20);
         EXPECT(p.wait_text("$"), "no prompt");
         p.type("echo ON-THE-PHONE\r");
@@ -3069,9 +2950,6 @@ int main() {
         for (int r = 0; r < p.rows(); ++r)
             EXPECT(p.row(r).size() <= 40 * 4, "row %d overflows", r);  // (bytes: UTF-8)
         if (std::getenv("ZERO_E2E_DEBUG")) p.dump();
-        p.type("\x1a");
-        EXPECT(p.until([&] { return p.on_alt() && p.screen_has("⌃Z"); }), "Ctrl+Z zoom didn't open at 40 columns");
-        p.type("\x1b");
         p.type("\x1b");
         EXPECT(p.until([&] { return !p.screen_has("╭"); }), "esc didn't back all the way out");
         p.type(kPrefix);

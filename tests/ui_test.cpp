@@ -5,18 +5,6 @@
 using zero::ui::fit_path;
 using zero::ui::text_width;
 
-TEST("stage_card: compact leaves the cards room, full-width panels use every column") {
-    const auto a = zero::ui::stage_card(120, 35, 16, false), b = zero::ui::stage_card(120, 35, 16, true);
-    CHECK(a.h >= 12 && a.y + a.h <= 35 && a.w < 120);
-    CHECK(b.h >= 7 && b.h < a.h && b.y > a.y);
-    const auto c = zero::ui::stage_card(120, 35, 2, true);
-    CHECK(c.h >= 7);
-    const auto wide = zero::ui::stage_card(120, 35, 16, false, true);
-    CHECK(wide.w == 120 && wide.x == 0);
-    const auto narrow = zero::ui::stage_card(72, 20, 2, false, true);
-    CHECK(narrow.w == 72 && narrow.x == 0 && narrow.h < 20);
-}
-
 TEST("colour depth: macOS Terminal gets palette colours, every 24-bit terminal its RGB") {
     using zero::ui::wants_256;
     CHECK(wants_256("Apple_Terminal", ""));             // Terminal before macOS 26: 256 colours
@@ -207,25 +195,25 @@ TEST("settings navigation: narrow section controls stay reachable") {
 
 TEST("window and shell panels: live preview stays above a full-width list") {
     using namespace zero::ui;
-    const PanelLayout wide = panel_layout(100, 24, 4, false, true);
+    const PanelLayout wide = panel_layout(100, 24, 4, true);
     CHECK(wide.stacked && wide.preview_above && wide.list_w == 98 && wide.pv_w == 96);
     CHECK(wide.pv_y == 1 && wide.list_y > wide.pv_y + wide.pv_h && wide.list_rows == 4);
 
-    const PanelLayout compact = panel_layout(92, 24, 4, false, true);
+    const PanelLayout compact = panel_layout(92, 24, 4, true);
     CHECK(compact.stacked && compact.preview_above && compact.list_w == 90 && compact.pv_w == 88);
 
-    const PanelLayout narrow = panel_layout(80, 24, 4, false, true);
+    const PanelLayout narrow = panel_layout(80, 24, 4, true);
     CHECK(narrow.stacked && narrow.preview_above && narrow.pv_w == 76 && narrow.pv_y == 1);
 
-    const PanelLayout tight = panel_layout(72, 8, 7, false, true);
+    const PanelLayout tight = panel_layout(72, 8, 7, true);
     CHECK(tight.pv_w == 0 && tight.list_rows > 0);
     CHECK(panel_height(4, 24, 80, true) == 23);
 
     // Several windows: every row shows (no scrolling the list under a
     // preview that still has room); the preview keeps at least a third.
-    const PanelLayout many = panel_layout(100, 40, 14, false, true);
+    const PanelLayout many = panel_layout(100, 40, 14, true);
     CHECK(many.list_rows == 14 && many.pv_h >= 37 / 3);
-    const PanelLayout lots = panel_layout(100, 40, 80, false, true);
+    const PanelLayout lots = panel_layout(100, 40, 80, true);
     CHECK(lots.list_rows > 0 && lots.pv_h >= 37 / 3 && lots.list_rows + lots.pv_h + 1 == 37);
 
     // Panels without a live window preview keep their compact layout.
@@ -233,7 +221,7 @@ TEST("window and shell panels: live preview stays above a full-width list") {
     CHECK(!compact_panel.stacked && !compact_panel.preview_above && compact_panel.pv_x > compact_panel.list_w);
     CHECK(panel_height(4, 24, 140, false) == 15);
 
-    const PanelLayout wide_window_panel = panel_layout(140, 24, 5, false, true);
+    const PanelLayout wide_window_panel = panel_layout(140, 24, 5, true);
     CHECK(wide_window_panel.stacked && wide_window_panel.preview_above && wide_window_panel.list_w == 138 &&
           wide_window_panel.pv_w == 136 && wide_window_panel.list_rows == 5);
     CHECK(panel_height(4, 24, 140, true) == 23);

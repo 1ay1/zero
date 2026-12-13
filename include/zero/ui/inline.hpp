@@ -36,12 +36,9 @@ enum class Hit : std::uint8_t {
     btn_settings,   // ⚙ Settings
     setting,        // a settings row, index = row
     setting_choice, // one of its choices, index = row * 64 + choice
-    preview,        // the live preview: click to zoom it (and, zoomed, to open)
+    preview,        // the live preview: a click opens it
     search,         // the ⌕ field in the title: start searching
     found,          // a search result, index = result
-    zoom_prev,      // zoomed: the ‹ handle (the tab before)
-    zoom_next,      // zoomed: the › handle (the tab after)
-    zoom_to,        // zoomed tab-menu row or chip: preview/open this item
     card,           // a window's preview: one of its tabs' cards, index = item (a click opens it)
     setting_section,  // settings: a section in the sidebar, index = section
     setting_reset,    // settings: ↺ back to the default, index = row
@@ -235,13 +232,8 @@ struct PanelView {
     std::string_view settings_path;
     std::string_view settings_problem;  // the file didn't parse, or named something zero doesn't know
     // the terminal's native scrollback: how the wheel works here
-    bool zoom = false;             // the preview fills the panel
-    int zoom_window = -1;          // ...a window's: every tab of it, as cards (`selected`: the card the keys are on)
-    bool zoom_parent = false;      // zoomed on a tab from its window's cards (esc goes back to them)
     const std::vector<Found>* found = nullptr;  // search mode: the results
-    bool stage = false;            // the selected tab fills the window, real size; the list floats over it
     const proto::ScreenShot* here = nullptr;  // this terminal's own screen (until the server's previews arrive)
-    bool card = false;             // (internal) the floating list: no preview of its own
     bool pick_buffers = false;                 // ⌃B b: show a shell in this frame (the list: this window alone)
     std::uint32_t here_shell = 0;              // the shell in the focused frame (its row says "here")
 };
@@ -253,35 +245,12 @@ struct PanelLayout {
     bool stacked = false;            // preview and list share a column
     bool preview_above = false;      // full-width live screen above the list
 };
-[[nodiscard]] PanelLayout panel_layout(int width, int height, int items, bool zoom = false, bool preview_above = false);
+[[nodiscard]] PanelLayout panel_layout(int width, int height, int items, bool preview_above = false);
 /// Rows the panel wants for this many list items, given the space.
 [[nodiscard]] int panel_height(int items, int program_rows, int width, bool full_preview = false);
 /// How many list rows a panel of `width` x `height` shows.
 [[nodiscard]] int panel_list_rows(int height, int width = 0, int items = 0, bool preview_above = false);
 [[nodiscard]] Canvas panel(const PanelView& v, int width, int height);
-
-/// How a window's tabs lay out as cards in a W x H area: `cols` per row, and
-/// (too many to read) `slots` cards and a "+N more" one. The client steps
-/// ←→↑↓ through them with the same shape the view draws.
-struct GridShape {
-    int cols = 1, slots = 0;
-    bool overflow = false;
-};
-[[nodiscard]] GridShape grid_shape(int total, int W, int H);
-/// Zoomed on a window: where its cards go in a `W` x `H` window.
-struct GridArea {
-    int x = 0, y = 0, w = 0, h = 0;
-};
-[[nodiscard]] GridArea zoom_grid_area(int W, int H);
-
-/// Staged: where the floating list sits on a `width` x `height` stage.
-struct CardRect {
-    int x = 0, y = 0, w = 0, h = 0;
-};
-/// `compact`: a window's row is selected, its tabs' cards take the room above. `full_width`: the fullscreen panel uses every terminal column.
-[[nodiscard]] CardRect stage_card(int width, int height, int items, bool compact = false, bool full_width = false);
-/// A terminal big enough to stage the preview behind the menu.
-[[nodiscard]] constexpr bool can_stage(int cols, int rows) { return cols >= 60 && rows >= 14; }
 
 /// Fullscreen scrolling: a tab's history (`hv`), `width` x `height`, in its
 /// own colours on the terminal's default ones, with a pill saying where you

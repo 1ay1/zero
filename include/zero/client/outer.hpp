@@ -117,7 +117,7 @@ public:
     /// The program's mouse wishes changed (it asked for the mouse, or a full
     /// screen came or went): re-ask the terminal in the right way.
     [[nodiscard]] std::string refresh_capture();
-    /// zero itself wants the wheel right now (its menu, history, a zoom):
+    /// zero itself wants the wheel right now (its menu, its history):
     /// no passive hold then -- the wheel must come to zero.
     void set_need_wheel(bool on) noexcept { need_wheel_ = on; }
     /// An SGR event (button code `b`, 1-based x/y) re-encoded for the
@@ -186,13 +186,13 @@ public:
     void set_foreign(int rows);
     /// How many of the top rows are still foreign (0 once they scrolled off).
     [[nodiscard]] int foreign() const;
-    /// zero needs the whole screen (the stage, zoom, its history view): the
+    /// zero needs the whole screen (its history view): the
     /// foreign rows go up into the terminal's scrollback first -- kept, a
     /// wheel tick away -- and the program's rows are painted where they
     /// belong. Empty if there's nothing to adopt.
     [[nodiscard]] std::string adopt();
-    /// Inline, zero needs the whole window for a moment (a zoomed preview,
-    /// its history view): onto the terminal's alternate screen, where it
+    /// Inline, zero needs the whole window for a moment (its history
+    /// view): onto the terminal's alternate screen, where it
     /// paints over nothing of yours -- your screen and scrollback aren't
     /// touched, not by a line -- and off it again, which puts back exactly
     /// what was there. (Not when the window's already on it: fullscreen, or

@@ -10,8 +10,8 @@
 // the small text and element helpers, and the few painters one file draws
 // with and another defines. The views are split by what they draw --
 // bar.cpp, panel.cpp (the menu and its live preview), panel_pages.cpp
-// (keys, settings), stage.cpp (stage, zoom, a window's tabs,
-// history) -- so a change to one rebuilds a quarter of them.
+// (keys, settings), history.cpp (fullscreen history, a tab's screen
+// as it is) -- so a change to one rebuilds a quarter of them.
 
 #pragma once
 
@@ -54,7 +54,7 @@ inline const std::uint32_t &crust = pal().crust, &mantle = pal().mantle, &base =
                     &red = pal().red, &pink = pal().pink;
 }  // namespace c
 
-// The accent (a setting): set at the top of bar() / panel() / staged() /
+// The accent (a setting): set at the top of bar() / panel() /
 // history_frame(), before anything reads it. Its first value is a constant
 // on purpose: an inline thread_local with a dynamic initializer (c::mauve
 // reads the palette) makes MinGW emit a TLS init function in every view
@@ -391,19 +391,16 @@ std::size_t next_cp(std::string_view s, std::size_t i, char32_t& cp);
 extern Target g_hover;                          // ...and what's under the mouse
 const proto::ScreenShot* shell_screen(const proto::Windows& ws, std::uint32_t id);
 void paint_preview(Canvas& cv, const PanelLayout& L, const proto::Windows& ws, const std::vector<Item>& items, int show,
-                   std::int64_t now_ms, bool zoom);
+                   std::int64_t now_ms);
 
-// stage.cpp: a tab's screen as it is, a window's tabs as cards, zoom
+// history.cpp: a tab's screen as it is
 void paint_screen(Canvas& cv, const proto::ScreenShot& shot, int W, int H);
+// panel.cpp: a window's tabs as cards
 void tab_grid(Canvas& cv, const proto::WindowInfo& w, const std::vector<int>& item_of, int x0, int y0, int W, int H,
               const Target& hover, std::int64_t now_ms, bool own, std::uint32_t own_tab, const proto::ScreenShot* here,
               int focus_item = -1);
-Canvas zoomed(const PanelView& v, int W, int H);
 
 }  // namespace detail
-
-/// The menu staged: the selected tab full size, the list floating over it (stage.cpp).
-Canvas staged(const PanelView& v, int W, int H);
 
 }  // namespace zero::ui
 
