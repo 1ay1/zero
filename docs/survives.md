@@ -51,6 +51,8 @@ On Windows there is no `exec`, so a process can't become another binary and keep
 
 The hand-off format is frozen ([handoff.hpp](https://github.com/1ay1/zero/blob/main/include/zero/server/handoff.hpp)), so future versions can read it.
 
+Since 0.7.1, each tab's output travels in toe's own compact cell format, which loads back without being parsed, so windows full of history come back in milliseconds. Next to it, each tab also carries its visible screen as plain terminal text. Going back to a zero older than 0.7.1 (or starting one on a newer zero's saved state) uses that text: every window, tab and shell comes back, but each tab only with what was on its screen, not the history above it.
+
 > **Note** A server from before 0.4 can't hand over, and says so. Use `zero kill-server`, which closes your windows, then run `zero`.
 
 ## Ending things on purpose
