@@ -240,19 +240,7 @@ Tab* focused(Model& m, Tab& root) {
 template <class M, class T>
 proto::Size tab_size(M& m, T& t) { return is_split(t) ? t.area : shown_of(m, t)->size; }
 
-// ── frames and their shells ──
-//
-// Every shell has a home tab (`split_of`, else it is one) and is shown in
-// exactly one of its frames.
-
-/// The tab that must hear when shell `b` prints: its home.
-template <class F>
-void each_host(Model& m, Tab& b, F&& f) {
-    Tab* home = b.split_of ? find_tab(m, b.split_of) : &b;
-    if (home) f(*home);
-}
-
-/// Is `t` (a tab) showing buffer `b` in one of its frames?
+/// Is `t` (a tab) showing shell `b` in one of its frames?
 bool shows_buffer(const Tab& t, TabId b) {
     if (t.layout.empty()) return t.id == b;
     return std::ranges::any_of(t.layout, [&](const FrameNode& n) { return n.buffer == b; });
@@ -408,35 +396,34 @@ void normalize(Model&, Tab& t) {
     if (t.layout.empty()) t.focus_frame = 0;
 }
 
-/// Buffer `b` takes `size`: its program is told, and every frame showing it
-/// -- in any tab -- is painted again at the next tick (a terminal of another
-/// size mirrors it until it's used).
+/// Shell `b` takes `size`: its program is told, and its home tab's terminals
+/// paint it again at the next tick (a terminal of another size mirrors it
+/// until it's used).
 void buffer_resized(Model& m, Tab& b, proto::Size size, Fx& fx) {
     if (size.cols < 2 || size.rows < 2 || b.size == size) return;
     toe::term::resize(*b.term, toe::Extent{size.cols, size.rows});
     b.size = size;
     fx.cmds.emplace_back(SizePty{b.id, size});
-    each_host(m, b, [&](Tab& h) {
-        const bool split = is_split(h);
-        if (!split && shown_of(m, h) != &b) return;
-        each_viewer(m, h.id, [&](Client& c) {
-            if (split || c.size != size) {
-                c.synced = false;
-                c.dirty = true;
-            }
-        });
+    Tab* h = root_of(m, b);
+    if (!h) return;
+    const bool split = is_split(*h);
+    if (!split && shown_of(m, *h) != &b) return;
+    each_viewer(m, h->id, [&](Client& c) {
+        if (split || c.size != size) {
+            c.synced = false;
+            c.dirty = true;
+        }
     });
 }
 
-/// Each frame's buffer takes the size of its rectangle (its program is told)
-/// -- a buffer in several frames, its sizing frame's only.
+/// Each frame's shell takes the size of its rectangle (its program is told).
 void apply_layout(Model& m, Tab& root, Fx& fx) {
     if (root.area.cols < 2 || root.area.rows < 2) return;  // no terminal has shown it yet: sizes come then
     for (const auto& r : lay(root).frames) {
         Tab* p = find_tab(m, r.buffer);
         const proto::Size size{static_cast<std::uint16_t>(r.w), static_cast<std::uint16_t>(r.h)};
         if (!p || p->size == size) continue;
-        buffer_resized(m, *p, size, fx);  // (every other frame showing it, in other tabs, is painted again)
+        buffer_resized(m, *p, size, fx);
     }
 }
 
@@ -485,9 +472,7 @@ std::string borders(const Tab& root, const Laid& l) {
 }
 
 /// What a frame's title says: its shell's name, what it runs, and -- when
-/// it matters, in words -- that it's zoomed, that the shell is in another
-/// frame too, or another tab's, or that another frame sizes it and this
-/// one shows it cropped.
+/// it matters, in words -- that it's zoomed.
 struct FrameTitle {
     std::string name;    // the shell, as the bar names a tab
     std::string note;        // dimmer, after it: in words
@@ -807,10 +792,6 @@ std::string divider(const Model& m, const Client& c, const Tab& t) {
     std::string folder = tab_cwd(t);
     folder = paths::tilde(std::move(folder));
     if (folder == name || folder.empty()) folder.clear();
-    char clock[8] = "";
-    const std::time_t now = std::time(nullptr);
-    const std::tm tmv = paths::local_time(now);
-    std::strftime(clock, sizeof clock, "%H:%M", &tmv);
     const int cols = std::max<int>(c.size.cols, 40) - 1;  // (not the last column: the erase after it would take it)
     int left = cols - 2 - width(title);               // "──" chip
     // the folder and the reason; no room for both: the reason stays (it's
@@ -821,7 +802,7 @@ std::string divider(const Model& m, const Client& c, const Tab& t) {
     if (!folder.empty() && !why.empty() && fits(" " + folder + " " + why + " ")) mid = " " + folder + " " + why + " ";
     else if (!why.empty() && fits(" " + why + " ")) mid = " " + why + " ";
     else if (!folder.empty() && fits(" " + folder + " ")) mid = " " + folder + " ";
-    left -= width(mid) + 1 + static_cast<int>(std::strlen(clock)) + 4;  // "─" mid ... " 21:04 ──"
+    left -= width(mid) + 1;  // "─" mid
     // With a theme: the chip in the accent's sheen (accent -> accent2, a cell
     // at a time) and the rule after it glowing out of it, fading into the
     // rule colour -- so a switch reads as a mark in your scrollback, not a line.
@@ -861,13 +842,12 @@ std::string divider(const Model& m, const Client& c, const Tab& t) {
     } else {
         for (int k = 0; k < nfill; ++k) fill += "─";
     }
-    return rule + "──" + "\x1b[0m" + chip_s + "\x1b[0m" + glow + "\x1b[0m" + dim + mid + "\x1b[0m" + rule + fill + "\x1b[0m" + dim + " " +
-           clock + " \x1b[0m" + rule + "──";
+    return rule + "──" + "\x1b[0m" + chip_s + "\x1b[0m" + glow + "\x1b[0m" + dim + mid + "\x1b[0m" + rule + fill + "\x1b[0m";
 }
 
 void resync(Model& m, Client& c, Tab& t, bool clear, Fx& fx, bool switched = false) {
-    // what the terminal shows of the tab: its one frame's buffer (its own, or
-    // another tab's), else -- several frames -- the server composes them
+    // what the terminal shows of the tab: its one frame's shell, else --
+    // several frames -- the server composes them
     Tab& b = *shown_of(m, t);
     if (c.resume_exact && !is_split(t)) {
         // Back after an upgrade: the terminal shows the tab already, byte for
@@ -902,8 +882,8 @@ void resync(Model& m, Client& c, Tab& t, bool clear, Fx& fx, bool switched = fal
     c.filter->set_title_prefix(tp);
     // fullscreen: the screen is all there is to send (the server keeps the
     // history, zero scrolls it); inline: history streams into your scrollback
-    // -- the buffer's: the terminal's scrollback is about buffers, so what it
-    // already has of one (shown before, in any tab) is never streamed twice
+    // -- the shell's: the terminal's scrollback is about shells, so what it
+    // already has of one (shown before) is never streamed twice
     term::SnapshotOptions o{.history = c.mode_fullscreen ? 1u : c.history, .title_prefix = tp};
     if (c.mode_fullscreen) {
         // fullscreen: zero's own alternate screen, nothing of yours to keep
@@ -920,7 +900,7 @@ void resync(Model& m, Client& c, Tab& t, bool clear, Fx& fx, bool switched = fal
         if (c.history) o.from_abs = std::max<std::int64_t>(o.from_abs, term::live_top(*b.term) - c.history);
         o.resume = true;
     } else if (switched || c.left_inline) {
-        // inline, another tab (or this tab's frame on another buffer): the
+        // inline, another tab (or this tab's frame on another shell): the
         // terminal's scrollback is yours -- nothing is wiped. Under a divider
         // comes what this terminal hasn't seen of the buffer: from where it
         // left it (and all that came since), or all of it.
@@ -1283,7 +1263,6 @@ proto::TabInfo tab_info(const Model& m, const Tab& t, bool preview) {
     i.cwd = tab_cwd(*lead);
     i.size = tab_size(m, t);
     i.panes = static_cast<std::uint8_t>(std::min<std::size_t>(frames_of(t).size(), 255));
-    // one frame, showing another tab's buffer: say whose (the bar marks it ↪)
     i.zoomed = t.zoom;
     i.created_ms = t.created_ms;
     i.active_ms = t.active_ms;
@@ -1322,7 +1301,11 @@ proto::TabInfo tab_info(const Model& m, const Tab& t, bool preview) {
                 i.frames.push_back(b.v);
                 const auto bit = m.tabs.find(b);
                 i.frame_labels.push_back(bit == m.tabs.end() ? std::string("shell") : label_of(bit->second));
-                i.frame_running.push_back(bit != m.tabs.end() && busy(bit->second) ? 1 : 0);  // (a command, a program: closing it asks)
+                // 2: something runs (its title's dot); 1: a program sits open (an
+                // editor: closing it still asks); 0: a shell at its prompt
+                const Tab* s = bit == m.tabs.end() ? nullptr : &bit->second;
+                const bool dot = s && (s->term->commands.in_progress() != nullptr || (busy(*s) && !s->term->screen.on_alt_screen()));
+                i.frame_running.push_back(dot ? 2 : s && busy(*s) ? 1 : 0);
             }
             if (ids[k] == t.focus_frame) i.focus_frame = static_cast<std::uint8_t>(std::min<std::size_t>(k, 255));
         }
@@ -1381,14 +1364,6 @@ void touched(Model& m, Tab& t) {
     if (root.queued) return;
     root.queued = true;
     m.changed.push_back(root.id);
-}
-
-/// A shell shown as a row in the picker can be owned by another tab. Send its
-/// own screen too, so the picker can update that shell independently.
-void touched_shell(Model& m, Tab& t) {
-    if (t.queued) return;
-    t.queued = true;
-    m.changed.push_back(t.id);
 }
 
 /// A tab is gone (its shell exited, or it was closed). Its window shows a
@@ -2022,14 +1997,6 @@ struct OnClient {
         m.dirty = m.layout_dirty = true;
     }
 
-    /// A shell that may be shown in `root`: alive, one of its window's (it
-    /// may be in this tab already: one shell can be in several frames).
-    Tab* showable(Tab& root, TabId b) {
-        Tab* t = find_tab(m, b);
-        if (!t || t->window != root.window) return nullptr;
-        return t;
-    }
-
     void operator()(const proto::Split& sp) {
         Tab* root = current();
         Window* w = window();
@@ -2113,8 +2080,8 @@ struct OnClient {
         Tab* root = current();
         if (!root) return;
         if (cf.tab) {  // the menu's ✕ on a frame row: that tab's frame `number`
-            Tab* t = showable(*root, TabId{cf.tab});
-            if (!t || t->layout.empty()) return;
+            Tab* t = find_tab(m, TabId{cf.tab});
+            if (!t || t->window != root->window || t->layout.empty()) return;  // (a tab of this window only)
             if (!is_split(*t)) return close_tab(m, *t, "was closed", fx);
             std::vector<std::uint32_t> ids;
             leaf_ids(t->layout, 0, ids);
@@ -2422,12 +2389,11 @@ Cmd Server::update(Model& m, PtyData d) {
     toe::term::Model& tm = *t->term;
     const std::string title_before = tm.title;
 
-    Tab* root = root_of(m, *t);
-    if (!root) root = t;
+    Tab* const home = root_of(m, *t);  // (null: an orphan, shown nowhere)
+    Tab* root = home ? home : t;
     root->active_ms = d.now_ms;
-    // watched: some terminal shows it -- through its home, or a frame elsewhere
-    bool watched = false;
-    each_host(m, *t, [&](Tab& h) { watched = watched || (viewers_of(m, h.id) > 0 && (is_split(h) ? shows_buffer(h, t->id) : shown_of(m, h) == t)); });
+    // watched: some terminal shows its home tab, and so it
+    const bool watched = home && viewers_of(m, home->id) > 0 && (is_split(*home) ? shows_buffer(*home, t->id) : shown_of(m, *home) == t);
     if (!watched && d.now_ms - root->left_ms > 1000) root->unseen_ms = d.now_ms;
     // a zero inside this tab (over ssh, say) says hello and goodbye
     if (d.bytes.find("\x1b]7777;zero;") != std::string::npos) {
@@ -2459,15 +2425,8 @@ Cmd Server::update(Model& m, PtyData d) {
         fx.cmds.emplace_back(ToPty{t->id, std::exchange(t->retype, {})});
     // Background activity and title changes show on the tab bar; an open
     // panel shows the screens it looks at live. Just this tab goes out.
-    bool previews = false, shell_preview = false;
-    for (const auto& [_, c] : m.clients) {
-        if (!c.attach_mode || !c.watching) continue;
-        previews = true;
-        const WindowId watch = watched_window(c);
-        shell_preview = shell_preview || watch.v == t->window.v || watch.v == proto::kWatchAll;
-    }
+    const bool previews = std::ranges::any_of(m.clients, [](const auto& kv) { return kv.second.attach_mode && kv.second.watching; });
     if (!watched || tm.title != title_before || previews) touched(m, *root);
-    if (shell_preview && root != t) touched_shell(m, *t);
     m.screen_dirty = true;
 
     // A command finished while nobody was watching: say so, wherever they are.
@@ -2489,20 +2448,20 @@ Cmd Server::update(Model& m, PtyData d) {
     }
 
     const bool alt = tm.screen.on_alt_screen();
-    // Every tab showing this buffer hears it: its home, and each tab whose
-    // frames show it (O(frames showing it), not O(tabs)). Several frames:
-    // the rows it changed, in each of its rectangles. One frame: the bytes
-    // themselves, straight through, as if it were that tab's own.
-    each_host(m, *t, [&](Tab& h) {
-        if (is_split(h)) {
-            if (!shows_buffer(h, t->id)) return;  // (its home doesn't show it now: put away)
+    // Its home tab's terminals hear it. Several frames: the rows it changed,
+    // in its frame's rectangle. One frame: the bytes themselves, straight
+    // through.
+    if (!home) return fx.done();
+    Tab& h = *home;
+    if (is_split(h)) {
+        if (shows_buffer(h, t->id))
             each_viewer(m, h.id, [&](Client& c) {
                 if (!c.synced) c.dirty = true;
                 else fx.output(c, frame_update(m, h, *t, c));
             });
-            return;
-        }
-        if (shown_of(m, h) != t) return;
+        return fx.done();
+    }
+    if (shown_of(m, h) == t)
         each_viewer(m, h.id, [&](Client& c) {
             if (!c.synced) {
                 c.dirty = true;
@@ -2516,7 +2475,6 @@ Cmd Server::update(Model& m, PtyData d) {
                 fx.output(c, std::move(out));
             }
         });
-    });
     return fx.done();
 }
 

@@ -498,7 +498,7 @@ Canvas panel(const PanelView& v, int width, int height) {
                 const bool last = it.frame + 1 == static_cast<int>(tb.frames.size());
                 const bool keys_here = it.frame == tb.focus_frame;
                 const auto fi = static_cast<std::size_t>(it.frame);
-                const bool running = fi < tb.frame_running.size() && tb.frame_running[fi];
+                const bool running = fi < tb.frame_running.size() && tb.frame_running[fi] == 2;  // (as its title says: an open editor isn't "running")
                 const std::string name = fi < tb.frame_labels.size() ? tb.frame_labels[fi] : std::string("shell");
                 if (v.mode == PanelMode::confirm_close && v.target == i) {
                     shell_confirm(name);

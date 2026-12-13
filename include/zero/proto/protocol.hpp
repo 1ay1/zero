@@ -46,10 +46,10 @@ struct Hello {
     std::uint32_t history = 0;  // scrollback rows to replay on attach, inline; 0 = all
     bool fullscreen = false;    // the Mode setting (see shows_fullscreen)
     std::int32_t cursor_row = -1;  // inline: the row the terminal's cursor is on (a new tab starts there); -1 unknown
-    std::vector<std::string> command;  // for a created window's first tab; empty = login shell
+    std::vector<std::string> command = {};  // for a created window's first tab; empty = login shell
     // This terminal's identity, for recording which window it last showed.
     // Bare `zero` chooses the most recently used window globally, not by place.
-    std::string place;
+    std::string place = {};
     // An upgrade in place: this terminal showed the window a moment ago, in
     // a zero that restarted -- every byte of it is on screen already. The
     // tab's rows are repainted where they are (to know them again), nothing
@@ -126,7 +126,7 @@ struct Run {
     std::string text;
     std::uint32_t fg = kDefaultColor, bg = kDefaultColor;
     std::uint8_t attr = 0;
-    std::string link;  // the OSC 8 hyperlink these cells carry, if any (history views)
+    std::string link = {};  // the OSC 8 hyperlink these cells carry, if any (history views)
 };
 /// What a tab's screen shows right now: its rows (trailing blanks trimmed)
 /// and where the cursor is. Sent only to terminals with the panel open.
@@ -164,7 +164,7 @@ struct TabInfo {
     bool any_busy = false;          // something runs in one of its frames (closing it asks)
     std::vector<std::uint32_t> frames;  // several frames: each one's shell id, in layout order (the menu lists them)
     std::vector<std::string> frame_labels;  // ...and what each is called, as the bar names a tab
-    std::vector<std::uint8_t> frame_running;  // ...and whether something runs in it (1: closing it asks)
+    std::vector<std::uint8_t> frame_running;  // ...2: something runs in it (●), 1: a program sits open (an editor), 0: idle; non-zero: closing asks
     std::uint8_t focus_frame = 0;   // ...which one has the keys (its place, 0-based)
 };
 
