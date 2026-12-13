@@ -17,7 +17,7 @@ zero doesn't repaint your programs into a box. Their output goes to your termina
 
 ## The wheel
 
-Mouse reporting is all or nothing: a program that takes clicks takes the wheel too, on every common terminal. So when you turn the wheel, zero lends your terminal the mouse, and the scrolling is your terminal's own: its scrollbar, its speed, its search. zero takes the mouse back when you click in the window, press a key, or stop scrolling for a moment.
+Mouse reporting is all or nothing: a program that takes clicks takes the wheel too, on every common terminal. So when you turn the wheel, zero lends your terminal the mouse, and the scrolling is your terminal's own: its scrollbar, its speed, its search. zero takes the mouse back when you press a key, click back into the window, or stop scrolling: about a third of a second after the last tick (under a second after a long scroll), with nothing shown on the bar meanwhile.
 
 This works the same on every terminal, with nothing to set up and nothing of the terminal's changed.
 

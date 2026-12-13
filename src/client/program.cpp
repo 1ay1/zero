@@ -1504,15 +1504,19 @@ void run_action(Model& m, keys::Action a, Fx& fx) {
 //     and copies with OSC 52, like the terminal would;
 //   - the wheel over a program that doesn't want it lends the mouse back to
 //     the terminal, so it scrolls the terminal's own scrollback; zero takes
-//     it again on the next keystroke or after a few quiet seconds;
+//     it again on the next keystroke, a click back into the window, or a
+//     third of a second after the wheel stops (see kLendFirst);
 //   - on the alternate screen (less, man) the wheel becomes arrow keys, the
 //     way terminals do it for programs that don't use the mouse.
 
-// How long the terminal keeps the mouse after the wheel lends it: zero can't
-// see the wheel (or a click) meanwhile, so it takes it back soon -- a click
-// a moment after you stop scrolling is zero's again. A wheel turned right
-// after it came back means you were still scrolling: the next lend is longer.
-constexpr int kLendFirst = 900, kLendMax = 6000, kStillScrolling = 900;
+// How long the terminal keeps the mouse after the wheel lends it. Zero can't
+// see the wheel (or a click) meanwhile -- no terminal reports clicks without
+// taking the wheel too (but passive tracking, 2029) -- so it can't see you
+// stop: it takes the mouse back soon, and a tick right after means you were
+// still scrolling: lent again at once, for longer. So the bar is zero's again
+// a moment after the wheel stops (a third of a second; under one after a long
+// scroll), and a long scroll loses at most one tick each time it's taken back.
+constexpr int kLendFirst = 350, kLendMax = 800, kStillScrolling = 600;
 
 std::int64_t steady_ms() {
     return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -1605,16 +1609,7 @@ void lend_mouse(Model& m, Fx& fx) {
     ++m.lend_gen;
     // Still scrolling? (a tick within moments of the timer taking it back)
     const bool still = m.lend_timed_out && m.lend_back_ms > 0 && steady_ms() - m.lend_back_ms < kStillScrolling;
-    if (still) {
-        // the first lend was too short for how you scroll: next time, longer
-        if (++m.gesture_lends == 1) m.first_lend_ms = std::min(m.first_lend_ms * 3 / 2, 2500);
-        m.lend_ms = std::min(std::max(m.lend_ms, m.first_lend_ms) * 2, kLendMax);
-    } else {
-        // a new gesture; the last one ended within its first lend: that can be shorter
-        if (m.gesture_lends == 0 && m.lend_timed_out) m.first_lend_ms = std::max(m.first_lend_ms * 7 / 8, 500);
-        m.gesture_lends = 0;
-        m.lend_ms = m.first_lend_ms;
-    }
+    m.lend_ms = still ? std::min(std::max(m.lend_ms, kLendFirst) * 2, kLendMax) : kLendFirst;
     m.lend_timed_out = false;
     m.lend_back_ms = 0;
     m.view_bottom = false;

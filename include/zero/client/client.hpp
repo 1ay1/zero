@@ -194,11 +194,8 @@ struct Client {
         int classic_down = -1;           // the classic mouse encoding: the button a release is of
         bool orphan_release = false;     // the mouse just came back: a lone release is a click cut in two
         std::int64_t orphan_until_ms = 0;  // ...until then (steady clock)
-        // The hand-off, learned (docs/inline-mouse.md 3.3): how long a first
-        // lend lasts, tuned to how long your scrolls are; how many lends this
-        // gesture took; whether the last one ended by the timer.
-        int first_lend_ms = 900;
-        int gesture_lends = 0;
+        // The hand-off (docs/inline-mouse.md 3.3): whether the last lend ended
+        // by the timer (a tick right after: still scrolling, lend longer).
         bool lend_timed_out = false;
         // The terminal's view is known to be at the bottom (attach, typing): a
         // wheel-down there has nothing to scroll -- no reason to lend.

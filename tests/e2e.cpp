@@ -1770,7 +1770,7 @@ int main() {
         w.drain();
         w.type("\x1b[<64;10;1M");  // wheel over the program
         EXPECT(w.until([&] { return !w.mouse_on(); }), "the wheel should hand the mouse to the terminal");
-        EXPECT(w.bar().find("scrollback") != std::string::npos, "the bar should say the mouse is lent: '%s'", w.bar().c_str());
+        EXPECT(w.bar().find("scrollback") == std::string::npos, "the lend should be invisible on the bar: '%s'", w.bar().c_str());
         w.type(" ");
         w.type("\x7f");
         EXPECT(w.until([&] { return w.mouse_on(); }), "typing should take the mouse back");
@@ -1780,8 +1780,24 @@ int main() {
         const auto lent_at = steady_clock::now();
         EXPECT(w.until([&] { return w.mouse_on(); }, 4000), "the mouse never came back by itself");
         const auto took = duration_cast<milliseconds>(steady_clock::now() - lent_at).count();
-        EXPECT(took < 2500, "the mouse took %lld ms to come back (clicks are lost meanwhile)", static_cast<long long>(took));
+        EXPECT(took < 600, "the mouse took %lld ms to come back after the wheel stopped (clicks are lost meanwhile)", static_cast<long long>(took));
         EXPECT(w.bar().find("scrollback") == std::string::npos, "the bar still says scrollback: '%s'", w.bar().c_str());
+        // a long scroll: each time zero takes the mouse back, the next tick
+        // comes at once (you're still scrolling) -- lent again at once; once
+        // the ticks stop, the mouse is back in under a second, however long it went
+        for (int k = 0; k < 6; ++k) {
+            w.type("\x1b[<64;10;1M");
+            EXPECT(w.until([&] { return !w.mouse_on(); }, 400), "a tick mid-scroll wasn't lent at once (%d)", k);
+            EXPECT(w.until([&] { return w.mouse_on(); }, 2000), "a lend mid-scroll never ended (%d)", k);
+        }
+        {
+            w.type("\x1b[<64;10;1M");
+            EXPECT(w.until([&] { return !w.mouse_on(); }, 400), "the last tick wasn't lent");
+            const auto t0 = steady_clock::now();
+            EXPECT(w.until([&] { return w.mouse_on(); }, 3000), "the mouse never came back after a long scroll");
+            const auto back = duration_cast<milliseconds>(steady_clock::now() - t0).count();
+            EXPECT(back < 1000, "after a long scroll the mouse took %lld ms to come back", static_cast<long long>(back));
+        }
         w.type(kPrefix);
         w.type("d");
         EXPECT(w.until([&] { return w.exited(); }), "detach should end it");

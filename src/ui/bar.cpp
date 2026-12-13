@@ -126,7 +126,7 @@ Canvas bar(const BarView& v, int width) {
         : v.others > 0 && !v.active
             ? text_width(v.others == 1 ? "◫ also open in another terminal " : "◫ also open in " + std::to_string(v.others) + " other terminals ")
             : 0;
-    const int scrollback_width = v.lent && !v.active ? text_width(" ⇅ scrollback  ") : 0;
+    const int scrollback_width = 0;  // (the wheel's lend shows nothing: it's over in a moment)
     const int nested_width = v.nested ? text_width(" inner · twice: this menu ") : 0;
     const bool tiny = width < 30;
     const bool tight = tiny || natural + share_width + scrollback_width + nested_width +
@@ -135,10 +135,6 @@ Canvas bar(const BarView& v, int width) {
         add_right("● ", ink(acc, c::mantle, true));
         const int toast_w = tight ? std::max(8, width / 3) : std::max(8, width / 2);
         add_right(fit(v.toast, toast_w) + "  ", ink(c::subtext1, c::mantle));
-    }
-    if (v.lent && !v.active && !tight) {
-        add_right(" ⇅ scrollback ", ink(c::blue, c::mantle, true));
-        add_right(" ", ink(c::text, c::mantle));
     }
     // Two terminals of different sizes on this window: the tab has the
     // other one's size (it's in use there). Say so; a click makes it this one's.
