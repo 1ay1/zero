@@ -597,7 +597,12 @@ int main() {
                           "ZERO_RECONNECTS", "TERMINFO", "COLORTERM"})
         ::unsetenv(v);
     char tmpl[] = "/tmp/zero-e2e-XXXXXX";
-    sock_dir = ::mkdtemp(tmpl);
+    const std::string real_dir = ::mkdtemp(tmpl);
+    // HOME (and everything here) is reached through a symlink, the way
+    // macOS's /tmp is really /private/tmp: a shell reports the real path, and
+    // zero must still know it's home. Every OS runs it that way, not just macOS.
+    sock_dir = real_dir + "-home";
+    if (::symlink(real_dir.c_str(), sock_dir.c_str()) != 0) sock_dir = real_dir;
     // the tabs' shells start where this runs: here, never in the source tree
     // (sections mkdir and cd as a user would)
     if (::chdir(sock_dir.c_str()) != 0) std::fprintf(stderr, "e2e: can't enter %s\n", sock_dir.c_str());
@@ -3667,7 +3672,8 @@ int main() {
 
     {
         std::error_code ec;  // (the server may be removing its socket right now)
-        for (int k = 0; k < 5 && std::filesystem::remove_all(sock_dir, ec) == static_cast<std::uintmax_t>(-1); ++k) {}
+        for (int k = 0; k < 5 && std::filesystem::remove_all(real_dir, ec) == static_cast<std::uintmax_t>(-1); ++k) {}
+        std::filesystem::remove(sock_dir, ec);  // (the link)
     }
     const auto ms = duration_cast<milliseconds>(steady_clock::now() - t_start).count();
     std::printf("%s (%lld ms)\n", failures ? "\x1b[31mFAILED\x1b[0m" : "\x1b[32mall e2e checks passed\x1b[0m",

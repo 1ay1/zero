@@ -165,9 +165,7 @@ inline std::string pretty_cwd(std::string cwd) {
         const auto slash = cwd.find('/', 7);
         cwd = slash == cwd.npos ? std::string{} : cwd.substr(slash);
     }
-    if (const char* home = std::getenv("HOME"); home && *home && cwd.starts_with(home))
-        cwd = "~" + cwd.substr(std::string_view(home).size());
-    return cwd;
+    return paths::tilde(std::move(cwd));  // (home as written, or its real path: ~ either way)
 }
 
 inline std::string ago(std::int64_t then, std::int64_t now) {

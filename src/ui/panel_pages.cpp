@@ -427,8 +427,7 @@ Element settings_view(const PanelView& v, int inner_w, int rows) {
     {
         const Target ed{Hit::btn_edit_config, -1};
         const std::string btn = " ✎ Edit zero.vibe  e ";
-        std::string path(v.settings_path);
-        if (const char* home = std::getenv("HOME"); home && *home && path.starts_with(home)) path = "~" + path.substr(std::string_view(home).size());
+        const std::string path = paths::tilde(std::string(v.settings_path));
         std::vector<Element> k;
         if (!v.settings_problem.empty())
             k.push_back(span(" ! " + fit(std::string(v.settings_problem), inner_w - text_width(btn) - 5), ink(c::peach, c::mantle, true)));

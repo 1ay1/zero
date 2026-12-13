@@ -935,10 +935,7 @@ void activate(Model& m, ui::Target t, Fx& fx) {
 // target a click on it would hit, so ↵ runs exactly what clicking does.
 
 namespace {
-std::string home_short(std::string p) {
-    if (const char* h = std::getenv("HOME"); h && *h && p.starts_with(h)) p = "~" + p.substr(std::string_view(h).size());
-    return p;
-}
+std::string home_short(std::string p) { return paths::tilde(std::move(p)); }
 }  // namespace
 
 void refresh_found(Model& m) {

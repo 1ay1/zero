@@ -6,6 +6,7 @@
 #include <maya/maya.hpp>
 
 #include "zero/client/keys.hpp"
+#include "zero/core/paths.hpp"
 #include "zero/ui/fuzzy.hpp"
 #include "zero/ui/overlay.hpp"
 #include "zero/ui/theme.hpp"
@@ -78,9 +79,7 @@ std::string pretty_cwd(std::string cwd) {
         const auto slash = cwd.find('/', 7);
         cwd = slash == cwd.npos ? std::string{} : cwd.substr(slash);
     }
-    if (const char* home = std::getenv("HOME"); home && *home && cwd.starts_with(home))
-        cwd = "~" + cwd.substr(std::string_view(home).size());
-    return cwd;
+    return paths::tilde(std::move(cwd));
 }
 
 std::string ago(std::int64_t then, std::int64_t now) {

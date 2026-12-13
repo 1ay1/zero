@@ -147,7 +147,18 @@ Canvas bar(const BarView& v, int width) {
         const Target fit{Hit::fit, -1};
         const bool h = v.hover == fit;
         const std::string sz = std::to_string(v.other_size.cols) + "×" + std::to_string(v.other_size.rows);
-        add_right(tight ? "↕" : h ? " ↕ fit here " : " ↕ " + sz + " · " + sized_by + " ", ink(h ? c::crust : c::peach, h ? c::peach : c::mantle, true), fit);
+        // Short of room: the size itself still shows while the tabs' names can
+        // give way (to ten cells each) -- a long folder name mustn't reduce it
+        // to an arrow; only when even that doesn't fit is it just ↕.
+        int floor_w = 0;
+        for (std::size_t i = 0; i < labels.size(); ++i)
+            floor_w += 4 + text_width(std::to_string(i + 1)) + std::min(text_width(labels[i]), 10) + 2;
+        floor_w += (v.window ? std::min(text_width(v.window->name), 16) : 4) + 6 + 4 + 5;
+        const std::string mid = " ↕ " + sz + " ";
+        const int toast_room = v.toast.empty() ? 0 : std::min(text_width(v.toast), std::max(8, width / 3)) + 4;
+        const bool mid_fits = floor_w + toast_room + text_width(mid) + 7 <= width;
+        add_right(h ? " ↕ fit here " : !tight ? " ↕ " + sz + " · " + sized_by + " " : mid_fits ? mid : "↕",
+                  ink(h ? c::crust : c::peach, h ? c::peach : c::mantle, true), fit);
         add_right(" ", ink(c::text, c::mantle));
     } else if (v.others > 0 && !v.active && !tight) {
         add_right(v.others == 1 ? "◫ also open in another terminal " : "◫ also open in " + std::to_string(v.others) + " other terminals ", ink(c::overlay1, c::mantle));

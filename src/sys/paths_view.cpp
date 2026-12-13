@@ -1,5 +1,8 @@
 #include "zero/core/paths.hpp"
 
+#include <filesystem>
+#include <system_error>
+
 #include <maya/runtime.hpp>
 
 namespace zero::paths {
@@ -13,9 +16,23 @@ const std::string& home() {
 }
 
 namespace {
-/// Does `p` start with the home directory, as a whole folder?
-std::size_t home_prefix(std::string_view p) {
-    const std::string& h = home();
+/// The home directory as the file system resolves it (symlinks followed):
+/// a shell there reports this one -- on macOS a HOME under /tmp or /var is
+/// really under /private -- and it's home all the same. "" if no different.
+const std::string& real_home() {
+    static const std::string r = [] {
+        if (home().empty()) return std::string{};
+        std::error_code ec;
+        const auto c = std::filesystem::canonical(home(), ec);
+        if (ec) return std::string{};
+        std::string s(trim_seps(c.string()));
+        return s == home() ? std::string{} : s;
+    }();
+    return r;
+}
+
+/// Does `p` start with `h`, as a whole folder? Its length if so, else 0.
+std::size_t prefix_of(std::string_view p, const std::string& h) {
     if (h.empty() || p.size() < h.size()) return 0;
     for (std::size_t i = 0; i < h.size(); ++i) {
         char a = p[i], b = h[i];
@@ -28,6 +45,12 @@ std::size_t home_prefix(std::string_view p) {
     }
     if (p.size() > h.size() && !is_sep(p[h.size()])) return 0;
     return h.size();
+}
+
+/// Does `p` start with the home directory (as written, or its real path)?
+std::size_t home_prefix(std::string_view p) {
+    if (const std::size_t n = prefix_of(p, home())) return n;
+    return prefix_of(p, real_home());
 }
 }  // namespace
 
