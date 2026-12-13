@@ -104,7 +104,7 @@ Canvas bar(const BarView& v, int width) {
     }
     static const std::vector<proto::TabInfo> none;
     const auto& list = v.window ? v.window->tabs : none;
-    const auto labels = tab_pill_labels(v.window, v.tab_pill);
+    const auto labels = tab_pill_labels(v.window, v.tab_pill, true);  // (tabs in one folder: what runs in each, too)
     const int n = static_cast<int>(list.size());
     int cur = 0;
     for (int i = 0; i < n; ++i)

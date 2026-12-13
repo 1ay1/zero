@@ -55,7 +55,7 @@ namespace {
 int bar_width = 0;  // the last bar_text canvas, in cells
 std::string bar_text(int width, int current = 2, int tab_count = 6, int others = 0, int hidden = 0,
                      std::string_view toast = {}, bool other_sized = false, std::string_view tab_pill = "folder",
-                     bool custom_first = false, bool duplicate_folders = false) {
+                     bool custom_first = false, bool duplicate_folders = false, bool same_folder = false) {
     static zero::proto::WindowInfo w = [] {
         zero::proto::WindowInfo w;
         w.name = "zero";
@@ -78,6 +78,12 @@ std::string bar_text(int width, int current = 2, int tab_count = 6, int others =
     if (duplicate_folders && window.tabs.size() >= 2) {
         window.tabs[0].cwd = "/a/zero";
         window.tabs[1].cwd = "/b/zero";
+    }
+    if (same_folder && window.tabs.size() >= 3) {  // three tabs in /web: vim, a running npm, an idle shell
+        for (int k = 0; k < 3; ++k) window.tabs[static_cast<std::size_t>(k)].cwd = "/work/web";
+        window.tabs[0].program = "nvim";
+        window.tabs[1].running = true;
+        window.tabs[1].command = "npm run dev";
     }
     zero::ui::BarView v;
     v.window = &window;
@@ -155,6 +161,9 @@ TEST("bar: tab pill label modes honor folder default and explicit names") {
     CHECK(has(named, " 1 named "));
     const auto duplicates = bar_text(160, 2, 6, 0, 0, {}, false, "folder", false, true);
     CHECK(has(duplicates, "a/zero") && has(duplicates, "b/zero"));
+    // the same folder: what runs in each tells them apart; an idle shell keeps the name
+    const auto same = bar_text(160, 2, 4, 0, 0, {}, false, "folder", false, false, true);
+    CHECK(has(same, " 1 web · nvim ") && has(same, " 2 web · npm ") && has(same, " 3 web "));
 }
 
 TEST("settings navigation: narrow section controls stay reachable") {

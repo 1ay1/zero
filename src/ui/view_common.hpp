@@ -333,7 +333,7 @@ inline std::string folder_label(const proto::TabInfo& tab) {
     return leaf.empty() ? tab.label : std::string(leaf);
 }
 
-inline std::vector<std::string> tab_pill_labels(const proto::WindowInfo* window, std::string_view mode) {
+inline std::vector<std::string> tab_pill_labels(const proto::WindowInfo* window, std::string_view mode, bool by_program = false) {
     if (!window) return {};
     const auto& tabs = window->tabs;
     std::vector<std::string> labels(tabs.size());
@@ -391,6 +391,24 @@ inline std::vector<std::string> tab_pill_labels(const proto::WindowInfo* window,
             if (!clash || depth == 4) {
                 for (std::size_t k = 0; k < group.size(); ++k) labels[group[k]] = std::move(candidates[k]);
                 break;
+            }
+        }
+    }
+    // Tabs in the very same folder: what runs in each tells them apart
+    // ("web · npm", "web · vim"); idle shells keep the folder's name alone.
+    // (The bar's only: the map and find show what runs in a column of their own.)
+    if (by_program) {
+        std::unordered_map<std::string, std::vector<std::size_t>> same;
+        for (std::size_t i = 0; i < tabs.size(); ++i)
+            if (folder[i]) same[labels[i]].push_back(i);
+        for (const auto& [_, group] : same) {
+            if (group.size() < 2) continue;
+            for (const auto i : group) {
+                const auto& t = tabs[i];
+                std::string what;
+                if (!is_shell(t.program)) what = t.program;
+                else if (t.running && !t.command.empty()) what = t.command.substr(0, t.command.find(' '));
+                if (!what.empty()) labels[i] += " · " + fit(what, 12);
             }
         }
     }

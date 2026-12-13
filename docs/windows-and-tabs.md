@@ -41,7 +41,7 @@ The bar is the last line of zero. It sits right under your output and moves to t
 
 ### How tabs are named
 
-By default, each tab pill shows the folder name (`api`). In Settings → Tabs → Tab pill, choose `program` to show the foreground program (`nvim`, `cargo`) or `title` to show the terminal title instead. Missing program/title values fall back to the next available label. A name you set with <kbd>⌃B</kbd> <kbd>,</kbd> always wins. If two folder labels have the same name, zero adds parent folders to tell them apart: `a/zero` and `b/zero`.
+By default, each tab pill shows the folder name (`api`). In Settings → Tabs → Tab names, choose `program` to show the foreground program (`nvim`, `cargo`) or `title` to show the terminal title instead; the map and find use the same names. Missing program/title values fall back to the next available label. A name you set with <kbd>⌃B</kbd> <kbd>,</kbd> always wins. If two folder labels have the same name, zero adds parent folders to tell them apart: `a/zero` and `b/zero`. Tabs in the very same folder get what runs in them on the bar: `web · nvim`, `web · npm`, and plain `web` for one at its prompt.
 
 ### On a narrow terminal
 
