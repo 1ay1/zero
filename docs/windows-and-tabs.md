@@ -105,7 +105,7 @@ In the menu:
 
 ## Close
 
-- A tab: <kbd>⌃B</kbd> <kbd>x</kbd> in its last frame, its ✕ on the bar, or a middle click on it. Closing a tab ends its shells. zero asks only when something is running (the `tabs.confirm_close` setting: `busy` by default). The bar asks right where you are: `✕ Close make?  it's running   Close   Cancel`. <kbd>↵</kbd> or <kbd>y</kbd> closes, <kbd>esc</kbd> or <kbd>n</kbd> keeps the tab. Closed from the menu, the menu asks the same. See [frames](frames.md#close).
+- A tab: <kbd>⌃B</kbd> <kbd>x</kbd> in its last frame, its ✕ on the bar, or a middle click on it. Closing a tab ends its shells. zero asks only when something is running (the `tabs.confirm_close` setting: `busy` by default). The bar asks right where you are, each choice with its key on it: `✕ Close tab build?  make is running   ↵ Close tab   esc Keep it open`. <kbd>↵</kbd> or <kbd>y</kbd> closes, <kbd>esc</kbd> or <kbd>n</kbd> keeps the tab. Closed from the menu, the menu asks the same. See [frames](frames.md#close).
 - A window and all its tabs: `zero close work`, or from the menu.
 
 ## One window, several terminals
