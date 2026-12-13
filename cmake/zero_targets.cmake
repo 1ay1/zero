@@ -13,6 +13,10 @@ add_library(zero_client STATIC
     src/client/settings.cpp
     src/client/outer.cpp
     src/client/program.cpp
+    src/client/program_state.cpp
+    src/client/program_panel.cpp
+    src/client/program_mouse.cpp
+    src/client/program_input.cpp
     src/client/client.cpp
     src/client/oneshot.cpp
     src/client/reference.cpp
