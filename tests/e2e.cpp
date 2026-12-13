@@ -750,7 +750,7 @@ int main() {
         int row = -1;
         for (int r = 0; r < o.rows(); ++r) {
             const std::string line = o.row(r);
-            if (line.find("╰ 2 ") != std::string::npos || line.find("│ 2 ") != std::string::npos) { row = r; break; }
+            if (line.find(" 2   ") != std::string::npos && line.find("⚡") == std::string::npos) { row = r; break; }  // (tab 2's keycap)
         }
         EXPECT(row >= 0, "the second tab row isn't in the map: %s", o.screen_text().c_str());
         if (row >= 0) o.click(o.column_of(row, "2 ") + 1, row + 1);
@@ -1307,9 +1307,10 @@ int main() {
         {
             // a tab row in the panel: click tab 1 of this window
             int r = -1, col = 0;
-            b.until([&] { return b.screen_has("│ 1 ") || b.screen_has("╰ 1 "); });
+            const auto tab1 = [&](int y) { return b.row(y).starts_with("│    1   ") || b.row(y).starts_with("│▌   1   "); };
+            b.until([&] { for (int y = 0; y < b.rows(); ++y) if (tab1(y)) return true; return false; });
             for (int y = 0; y < b.rows() - 1 && r < 0; ++y)
-                if (int c = b.column_of(y, "│ 1 "); c > 2) { r = y; col = c + 3; }
+                if (tab1(y)) { r = y; col = 8; }
             EXPECT(r >= 0, "no tab 1 row in the panel");
             if (std::getenv("ZERO_E2E_DEBUG")) { std::fprintf(stderr, "click row %d col %d\n", r, col); b.dump(); }
             if (r >= 0) b.click(col + 1, r + 1);
@@ -1516,7 +1517,11 @@ int main() {
             EXPECT(n.until([&] { return n.screen_has("windows") && n.screen_has("New window"); }),
                    "after a resize the menu should still be open");
             n.drain(150);
-            EXPECT(n.count_rows("╰─") == 1, "pieces of the old panel left on screen after the resize");
+            {  // one panel: its bottom edge once (rows starting ╰─, not the preview card's, which sits inside it at │)
+                int edges = 0;
+                for (int r = 0; r < n.rows(); ++r) edges += n.row(r).starts_with("╰─");
+                EXPECT(edges == 1, "pieces of the old panel left on screen after the resize (%d bottom edges)", edges);
+            }
             if (std::getenv("ZERO_E2E_DEBUG")) n.dump();
             n.type("\x1b");
             EXPECT(n.until([&] { return !n.screen_has("New window"); }), "esc didn't close the panel");
@@ -3456,7 +3461,7 @@ int main() {
         section("a bare `zero` with windows waiting offers them to resume");
         {
             Term w({zero_bin()});
-            EXPECT(w.until([&] { return w.screen_has("windows") && w.screen_has("▢ main2"); }),
+            EXPECT(w.until([&] { return w.screen_has("windows") && w.screen_has("⚡ main2"); }),
                    "no resume picker for the waiting windows");
             if (std::getenv("ZERO_E2E_DEBUG")) w.dump();
             w.type("\x1b");

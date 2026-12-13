@@ -159,6 +159,73 @@ GridShape grid_shape(int total, int W, int H) {
     return g;
 }
 
+/// One tab as a card: a rounded frame with a shadow, its live screen inside
+/// (the last lines that say something, down to the cursor -- never a top of
+/// blank rows), its number and name set into the top edge with what it's
+/// doing on the right, its folder and when it last spoke on the bottom edge.
+/// `lifted`: the one you're on (the accent frame, the screen at full
+/// brightness); `shown`: its window's current tab. `where`: a window name to
+/// put before its name ("work › api"), for a card that stands alone.
+void paint_card(Canvas& cv, int x, int y, int cw, int ch, const proto::TabInfo& t, int number, std::string_view where,
+                const proto::ScreenShot& shot, bool lifted, bool shown, Target tt, std::int64_t now_ms) {
+    if (cw < 8 || ch < 3) return;
+    const std::uint32_t edge = lifted ? acc : shown ? blend(acc, c::surface2, 0.35f) : c::surface1;
+    cv.shade(x + 1, y + ch, cw, 1, c::crust, lifted ? 0.6f : 0.35f);
+    cv.shade(x + cw, y + 1, 1, ch, c::crust, lifted ? 0.6f : 0.35f);
+    for (int r = y; r < y + ch; ++r) cv.fill(x, r, cw, Style{c::text, c::mantle}, tt);
+    if (!shot.rows.empty() && cw > 2 && ch > 2) {
+        proto::ScreenShot tail = shot;
+        int last = shot.cursor ? static_cast<int>(shot.cursor_row) : -1;
+        for (int k = static_cast<int>(shot.rows.size()) - 1; k > last; --k) {
+            bool any = false;
+            for (const auto& run : shot.rows[static_cast<std::size_t>(k)])
+                if (run.text.find_first_not_of(' ') != std::string::npos || run.bg != proto::kDefaultColor) any = true;
+            if (any) last = k;
+        }
+        const int first = std::max(0, last + 1 - (ch - 2));
+        tail.rows.assign(shot.rows.begin() + first, shot.rows.begin() + std::max(first, last + 1));
+        tail.cursor_row = static_cast<std::uint16_t>(std::max(0, static_cast<int>(shot.cursor_row) - first));
+        tail.cursor = shot.cursor && static_cast<int>(shot.cursor_row) >= first;
+        Canvas inner(cw - 2, ch - 2, Style{proto::kDefaultColor, proto::kDefaultColor});
+        paint_screen(inner, tail, cw - 2, ch - 2);
+        if (!lifted) inner.shade(0, 0, cw - 2, ch - 2, c::crust, shown ? 0.12f : 0.3f);
+        cv.blit(inner, x + 1, y + 1);
+    } else {
+        cv.text(x + (cw - 3) / 2, y + ch / 2, "…", Style{c::overlay0, c::mantle});
+    }
+    const Style b{edge, c::mantle, lifted || shown};
+    for (int k = x + 1; k < x + cw - 1; ++k) cv.text(k, y, "─", b), cv.text(k, y + ch - 1, "─", b);
+    for (int r = y + 1; r < y + ch - 1; ++r) cv.text(x, r, "│", b), cv.text(x + cw - 1, r, "│", b);
+    cv.text(x, y, "╭", b), cv.text(x + cw - 1, y, "╮", b), cv.text(x, y + ch - 1, "╰", b), cv.text(x + cw - 1, y + ch - 1, "╯", b);
+    // the top edge: number chip, (window ›) name; what it's doing on the right
+    const Status st = status_of(t);
+    const std::string num = " " + std::to_string(number) + " ";
+    int tx = cv.text(x + 2, y, num, Style{lifted || shown ? c::crust : c::subtext0, lifted || shown ? acc : c::surface0, true});
+    if (lifted || shown) cv.tint_bg(x + 2, y, text_width(num), acc, acc2);
+    std::string right;
+    if (st.glyph != "›") {
+        right = " " + st.glyph + " " + fit(st.text, std::max(0, cw / 3));
+        if (t.running && t.started_ms > 0 && now_ms > t.started_ms) right += " " + took(now_ms - t.started_ms);
+        right += " ";
+    }
+    const int rw = text_width(right);
+    tx = cv.text(tx, y, " ", Style{c::text, c::mantle});
+    if (!where.empty() && cw - 10 - rw > text_width(where) + 8)
+        tx = cv.text(tx, y, std::string(where) + " › ", Style{c::overlay1, c::mantle});
+    tx = cv.text(tx, y, fit(t.label, std::max(1, x + cw - 4 - rw - tx)) + " ", Style{lifted || shown ? c::text : c::subtext1, c::mantle, lifted || shown});
+    if (!right.empty() && x + cw - 2 - rw > tx) cv.text(x + cw - 2 - rw, y, right, Style{st.fg, c::mantle, true});
+    // the bottom edge: its folder (where dim, the folder bright), and when it last spoke (or ● live)
+    const bool live = now_ms - t.active_ms < 2000;
+    const std::string age = live ? " ● live " : " " + ago(t.active_ms, now_ms) + " ";
+    const int aw = text_width(age);
+    const std::string path = fit_path(pretty_cwd(t.cwd), std::max(1, cw - 7 - aw));
+    const std::size_t sep = paths::last_sep(paths::trim_seps(path));
+    const std::string head = sep == std::string::npos ? std::string{} : path.substr(0, sep + 1);
+    int fx = cv.text(x + 2, y + ch - 1, " " + head, Style{c::overlay1, c::mantle});
+    cv.text(fx, y + ch - 1, path.substr(head.size()) + " ", Style{c::blue, c::mantle, lifted});
+    cv.text(x + cw - 2 - aw, y + ch - 1, age, Style{live ? c::green : c::overlay0, c::mantle});
+}
+
 /// Every tab of window `w` as a card in a grid filling (x0, y0, W, H).
 /// `items` maps each card to its menu item (a click there opens it);
 /// `focus_item`, if any, is the card the keyboard is on (lifted, kept in view).
@@ -213,51 +280,8 @@ void tab_grid(Canvas& cv, const proto::WindowInfo& w, const std::vector<int>& it
         const auto& t = w.tabs[static_cast<std::size_t>(i)];
         const Target tt{Hit::card, item_of[static_cast<std::size_t>(i)]};
         const bool lifted = hover == tt || (focus_item >= 0 && tt.index == focus_item), shown = t.id == w.active;
-        const std::uint32_t edge = lifted ? acc : shown ? blend(acc, c::surface2, 0.35f) : c::surface1;
-        // the card: a shadow, its frame, the screen inside
-        cv.shade(x + 1, y + ch, cw, 1, c::crust, lifted ? 0.6f : 0.35f);
-        cv.shade(x + cw, y + 1, 1, ch, c::crust, lifted ? 0.6f : 0.35f);
-        for (int r = y; r < y + ch; ++r) cv.fill(x, r, cw, Style{c::text, c::mantle}, tt);
         const proto::ScreenShot& shot = t.screen.rows.empty() && own && t.id == own_tab && here ? *here : t.screen;
-        if (!shot.rows.empty() && cw > 2 && ch > 2) {  // its real screen: the last lines that say something, to the cursor
-            proto::ScreenShot tail = shot;
-            int last = shot.cursor ? static_cast<int>(shot.cursor_row) : -1;
-            for (int k = static_cast<int>(shot.rows.size()) - 1; k > last; --k) {
-                bool any = false;
-                for (const auto& run : shot.rows[static_cast<std::size_t>(k)])
-                    if (run.text.find_first_not_of(' ') != std::string::npos || run.bg != proto::kDefaultColor) any = true;
-                if (any) last = k;
-            }
-            const int first = std::max(0, last + 1 - (ch - 2));
-            tail.rows.assign(shot.rows.begin() + first, shot.rows.begin() + std::max(first, last + 1));
-            tail.cursor_row = static_cast<std::uint16_t>(std::max(0, static_cast<int>(shot.cursor_row) - first));
-            tail.cursor = shot.cursor && static_cast<int>(shot.cursor_row) >= first;
-            Canvas inner(cw - 2, ch - 2, Style{proto::kDefaultColor, proto::kDefaultColor});
-            paint_screen(inner, tail, cw - 2, ch - 2);
-            if (!lifted) inner.shade(0, 0, cw - 2, ch - 2, c::crust, shown ? 0.12f : 0.3f);
-            cv.blit(inner, x + 1, y + 1);
-        } else {
-            cv.text(x + (cw - 3) / 2, y + ch / 2, "…", Style{c::overlay0, c::mantle});
-        }
-        const Style b{edge, c::mantle, lifted || shown};
-        for (int k = x + 1; k < x + cw - 1; ++k) cv.text(k, y, "─", b), cv.text(k, y + ch - 1, "─", b);
-        for (int r = y + 1; r < y + ch - 1; ++r) cv.text(x, r, "│", b), cv.text(x + cw - 1, r, "│", b);
-        cv.text(x, y, "╭", b), cv.text(x + cw - 1, y, "╮", b), cv.text(x, y + ch - 1, "╰", b), cv.text(x + cw - 1, y + ch - 1, "╯", b);
-        // title strip on the top edge: number, name, and what it's doing on the right
-        const Status st = status_of(t);
-        const std::string num = " " + std::to_string(i + 1) + " ";
-        int tx = cv.text(x + 2, y, num, Style{lifted || shown ? c::crust : c::subtext0, lifted || shown ? acc : c::surface0, true});
-        if (lifted || shown) cv.tint_bg(x + 2, y, text_width(num), acc, acc2);
-        const std::string right = st.glyph == "›" ? std::string{} : " " + st.glyph + " " + fit(st.text, std::max(0, cw / 3)) + " ";
-        const int rw = text_width(right);
-        tx = cv.text(tx, y, " " + fit(t.label, std::max(1, cw - 8 - rw)) + " ", Style{shown ? c::text : c::subtext1, c::mantle, shown});
-        if (!right.empty() && x + cw - 2 - rw > tx) cv.text(x + cw - 2 - rw, y, right, Style{st.fg, c::mantle});
-        // footer on the bottom edge: its folder, and when it last spoke (or ● live)
-        const bool live = now_ms - t.active_ms < 2000;
-        const std::string age = live ? " ● live " : " " + ago(t.active_ms, now_ms) + " ";
-        const int aw = text_width(age);
-        cv.text(x + 2, y + ch - 1, " " + fit_path(pretty_cwd(t.cwd), std::max(1, cw - 7 - aw)) + " ", Style{c::blue, c::mantle});
-        cv.text(x + cw - 2 - aw, y + ch - 1, age, Style{live ? c::green : c::overlay0, c::mantle});
+        paint_card(cv, x, y, cw, ch, t, i + 1, {}, shot, lifted, shown, tt, now_ms);
         cv.hit_rect(x, y, cw, ch, tt);
     }
 }
@@ -309,9 +333,13 @@ void paint_preview(Canvas& cv, const PanelLayout& L, const proto::Windows& ws, c
                    std::int64_t now_ms) {
     const int n = static_cast<int>(items.size());
     const int x0 = L.pv_x, y0 = L.pv_y, pw = L.pv_w, ph = L.pv_h;
+    // The stage: a well in the panel, a shade darker, where what's selected
+    // stands as a card -- the panel's list on one side of the depth, the
+    // live screens on the other.
+    for (int r = y0; r < y0 + ph; ++r) cv.fill(x0 - 1, r, pw + 2, Style{c::text, c::crust});
     if (show < 0 || show >= n) {  // the "new window" row
         preview_card(cv, x0, y0, pw, ph, "＋", c::green, "New window",
-                     "One tab, in this folder. It keeps running when you leave; open it again from here or with `zero <name>`.",
+                     "One tab, in this folder. Like every window, it keeps running when you leave.",
                      "↵", "name it");
         return;
     }
@@ -329,7 +357,7 @@ void paint_preview(Canvas& cv, const PanelLayout& L, const proto::Windows& ws, c
         int x = cv.text(x0 + 1, y0, " ⚡ ", Style{c::crust, acc, true});
         cv.tint_bg(x0 + 1, y0, x - x0 - 1, acc, acc2);
         x = cv.text(x, y0, " " + w.name + " ", Style{c::text, c::surface0, true}, {}, x0 + pw);
-        cv.text(x + 1, y0, std::to_string(w.tabs.size()) + " tabs · click one to open it", Style{c::overlay0, c::base}, {}, x0 + pw);
+        cv.text(x + 1, y0, std::to_string(w.tabs.size()) + " tabs · click one to open it", Style{c::overlay0, c::crust}, {}, x0 + pw);
         std::vector<int> item_of(w.tabs.size(), show);
         for (int i = 0; i < n; ++i)
             if (items[static_cast<std::size_t>(i)].window == it.window && items[static_cast<std::size_t>(i)].is_tab())
@@ -337,18 +365,16 @@ void paint_preview(Canvas& cv, const PanelLayout& L, const proto::Windows& ws, c
         tab_grid(cv, w, item_of, x0, y0 + 2, pw, ph - 2, g_hover, now_ms, false, 0, nullptr);
         return;
     }
-    const auto& shot = t->screen;
-
-    // A compact version of the same identity pill used at full preview size.
-    tab_pill(cv, x0, y0, pw, w, *t, now_ms, 0, 0);
-
-    // the screen well: use the same terminal-cell painter as fullscreen and cards
-    const int sy = y0 + 1, sh = ph - 1;
-    if (sh <= 0) return;
-    Canvas screen(pw, sh, Style{proto::kDefaultColor, proto::kDefaultColor});
-    paint_screen(screen, shot, pw, sh);
-    if (shot.rows.empty()) screen.text(2, 1, "…", Style{c::overlay0, proto::kDefaultColor});
-    cv.blit(screen, x0, sy);
+    // A tab (or one of its frames): the tab, as one card on the stage, its
+    // live screen inside -- the same card a window's tabs are, only bigger.
+    int number = it.tab + 1;
+    if (it.tab < 0)
+        for (std::size_t k = 0; k < w.tabs.size(); ++k)
+            if (&w.tabs[k] == t) number = static_cast<int>(k) + 1;
+    const bool roomy = ph >= 6 && pw >= 30;
+    const int cx = roomy ? x0 + 1 : x0 - 1, cy = roomy ? y0 + 1 : y0;
+    const int cw = roomy ? pw - 2 : pw + 2, ch = roomy ? ph - 2 : ph;  // (centred: its shadow is the right margin)
+    paint_card(cv, cx, cy, cw, ch, *t, number, w.name, t->screen, true, true, Target{Hit::preview, show}, now_ms);
 }
 
 namespace {
@@ -481,7 +507,7 @@ Canvas panel(const PanelView& v, int width, int height) {
         bool any_status = false;
         for (const auto& w_ : ws.list)
             for (const auto& t_ : w_.tabs) any_status = any_status || status_of(t_).glyph != "›";
-        const int act_w = any_status ? std::clamp(list_w / 4, 8, 26) : 0;
+        const int act_w = any_status ? std::clamp(list_w / 5, 8, 22) : 0;
         const int created_w = list_w >= 60 ? 8 : 0, created_gap = created_w ? 1 : 0;
 
         std::vector<Element> lrows;
@@ -513,7 +539,9 @@ Canvas panel(const PanelView& v, int width, int height) {
             const Target t{Hit::row, i};
             const Target rn{Hit::row_rename, i}, cl{Hit::row_close, i};
             const bool hv = hov(t) || hov(rn) || hov(cl);
-            const std::uint32_t rb = sel ? c::surface0 : hv ? c::mantle : c::base;
+            // a window's row is a band, a shade darker: it heads its tabs
+            const std::uint32_t rest = it.is_window() ? c::mantle : c::base;
+            const std::uint32_t rb = sel ? c::surface0 : hv ? (it.is_window() ? c::surface0 : c::mantle) : rest;
             // ✕ on a frame, asked: what would end, and the choices
             const auto shell_confirm = [&](const std::string& what) {
                 const Target yes{Hit::confirm_yes, i}, no{Hit::confirm_no, i};
@@ -533,19 +561,8 @@ Canvas panel(const PanelView& v, int width, int height) {
                 else k.push_back(span("   ", ink(c::text, rb)));
                 k.push_back(span(" ", ink(c::text, rb)));
             };
-            // the tree goes on past a tab while the window has more tabs: the
-            // connectors say what's under what
-            const auto more_after = [&](int from) {
-                for (int j = from + 1; j < n; ++j) {
-                    const Item& o = items[static_cast<std::size_t>(j)];
-                    if (o.window != it.window) return false;
-                    if (o.is_tab()) return true;
-                }
-                return false;
-            };
             if (it.is_frame()) {  // a frame of a split tab: the shell it shows
                 const auto& tb = w.tabs[static_cast<std::size_t>(it.tab)];
-                const bool last = it.frame + 1 == static_cast<int>(tb.frames.size());
                 const bool keys_here = it.frame == tb.focus_frame;
                 const auto fi = static_cast<std::size_t>(it.frame);
                 const bool running = fi < tb.frame_running.size() && tb.frame_running[fi] == 2;  // (as its title says: an open editor isn't "running")
@@ -554,12 +571,10 @@ Canvas panel(const PanelView& v, int width, int height) {
                     shell_confirm(name);
                     continue;
                 }
-                // under its tab: "frame 2  tests" -- the word says what the row is
-                int tab_row = i;
-                while (tab_row > 0 && !items[static_cast<std::size_t>(tab_row)].is_tab()) --tab_row;
+                // under its tab, indented: "◆ frame 2  tests" -- the word says what the row is
                 k.push_back(span(sel ? "▌" : " ", ink(acc, rb)));
-                k.push_back(span(more_after(tab_row) ? "   │   " : "       ", ink(c::surface2, rb)));
-                k.push_back(span(last ? "╰ " : "├ ", ink(c::surface2, rb)));
+                k.push_back(span("       ", ink(c::text, rb)));
+                k.push_back(span(keys_here ? "◆ " : "◇ ", ink(keys_here ? acc : c::surface2, rb)));
                 k.push_back(span("frame " + std::to_string(it.frame + 1) + "  ", ink(keys_here ? acc : c::overlay1, rb, keys_here)));
                 k.push_back(span(fit(name, name_w), ink(keys_here ? c::text : c::subtext1, rb, keys_here)));
                 std::string note = running ? "  ● running" : "";
@@ -599,18 +614,18 @@ Canvas panel(const PanelView& v, int width, int height) {
             const int tools_w = 7;  // always reserved: hovering doesn't shift the columns
             k.push_back(span(sel ? "▌" : " ", ink(acc, rb)));
             if (!is_tab) {
-                // a window: ▣ when it's this terminal's, ▢ otherwise
+                // a window: ⚡ and its name, how many tabs, and where it is -- a pill
                 const bool shown = w.clients > 0;
-                k.push_back(span(" ", ink(c::text, rb)));
-                k.push_back(span(this_window ? "▣" : "▢", ink(this_window ? c::green : shown ? c::teal : c::overlay1, rb, true)));
-                k.push_back(span(" ", ink(c::text, rb)));
-                k.push_back(span(fit(w.name, name_w), ink(this_window ? c::green : c::text, rb, true)));
-                std::string info = "  " + std::to_string(w.tabs.size()) + (w.tabs.size() == 1 ? " tab" : " tabs");
-                info += this_window ? " · here" : shown ? " · open in another terminal" : "";
-                k.push_back(span(fit(info, std::max(0, list_w - name_w - 6 - tools_w)), ink(c::overlay1, rb)));
+                k.push_back(span(" ⚡ ", ink(this_window ? acc : c::overlay1, rb, true)));
+                k.push_back(span(fit(w.name, std::max(name_w, list_w / 3)), ink(this_window ? c::text : c::subtext1, rb, true)));
+                k.push_back(span("  " + std::to_string(w.tabs.size()) + (w.tabs.size() == 1 ? " tab" : " tabs"), ink(c::overlay0, rb)));
                 k.push_back(spacer(rb));
+                const std::uint32_t pill = sel || hv ? c::surface1 : c::surface0;
+                const std::string state = this_window ? " ● here " : shown ? " ● open elsewhere " : " ○ in the background ";
+                if (list_w >= 40)
+                    k.push_back(span(state, ink(this_window ? c::green : shown ? c::teal : c::overlay1, pill, this_window)));
+                k.push_back(span(" ", ink(c::text, rb)));
             } else {
-                const bool last = !more_after(i);
                 const bool cur = this_window && tab->id == v.current_tab;
                 // when it's tight, the folder matters more than the status -- but a
                 // folder cut to a few letters says nothing: then the status takes it
@@ -627,9 +642,13 @@ Canvas panel(const PanelView& v, int width, int height) {
                 // (under a minute everything says "now": nothing worth a column)
                 const bool quiet = !timing && v.now_ms - tab->active_ms < 60'000;
                 const std::string age = timing ? took(v.now_ms - tab->started_ms) : quiet ? std::string{} : ago(tab->active_ms, v.now_ms);
-                k.push_back(span(last ? "   ╰ " : "   │ ", ink(c::surface2, rb)));
-                k.push_back(span(std::to_string(it.tab + 1) + " ", ink(cur ? acc : c::overlay0, rb, true)));
-                k.push_back(cell_box(name_w + 1, rb, {span(fit(tab->label, name_w), ink(cur ? c::green : c::text, rb, cur))}));
+                // its number as a keycap (⌃B 1 goes there): the accent's on the one you're on
+                const std::string num = " " + std::to_string(it.tab + 1) + " ";
+                k.push_back(span("  ", ink(c::text, rb)));
+                k.push_back(span(num, ink(cur ? c::crust : sel ? c::text : c::subtext0, cur ? acc : sel ? c::surface1 : c::surface0, true)));
+                if (num.size() == 3) k.push_back(span(" ", ink(c::text, rb)));  // (two digits: the column stays)
+                k.push_back(span(" ", ink(c::text, rb)));
+                k.push_back(cell_box(name_w + 1, rb, {span(fit(tab->label, name_w), ink(cur || sel ? c::text : c::subtext1, rb, cur || sel))}));
                 if (show_act) {
                     const Status st = status_of(*tab);
                     if (st.glyph == "›")  // a shell at its prompt: nothing to say
@@ -846,8 +865,8 @@ Canvas panel(const PanelView& v, int width, int height) {
         if (L.pv_w > 0) {
             // the separator, then the live screen of what's selected
             if (L.stacked) {
-                const int separator = L.preview_above ? L.pv_y + L.pv_h : L.pv_y - 1;
-                for (int x = 1; x < W - 1; ++x) cv.text(x, separator, "─", Style{c::surface0, c::base});
+                if (!L.preview_above)  // (above: the stage's own shade is the edge)
+                    for (int x = 1; x < W - 1; ++x) cv.text(x, L.pv_y - 1, "─", Style{c::surface0, c::base});
             } else
                 for (int y = 1; y < H - 2; ++y) cv.text(1 + list_w, y, "│", Style{c::surface0, c::base});
             if (search && show == -2) {
