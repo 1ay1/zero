@@ -55,6 +55,7 @@ struct SaveTick   {};  // a second went by: save the state if it changed
 struct FgTick     {};  // look at what each tab runs (a quiet command prints nothing to notice it by)
 struct SaveSlice  {};  // tabs' saved output is behind: paint a few (≤ 1 ms), then let the loop breathe
 struct FeedSlice  {};  // after a restart: put a few tabs' saved screens back (≤ 2 ms), the server answering in between
+struct SpawnSlice {};  // after a crash or a reboot: start a couple more of the waiting shells
 struct SaveDone   {};  // the background writer finished a save
 
 // ── program → host ────────────────────────────────────────────────────────
@@ -303,6 +304,13 @@ struct Server {
         std::deque<TabId> stale;  // tabs whose saved output is older than they are: painted a slice at a time, oldest first
         std::deque<TabId> unfed;  // after a restart: tabs whose saved screen isn't back yet (Tab::unfed), put back a slice at a time
         bool unfed_sorted = false;  // ...the most recently used windows first (sorted once, on the first slice)
+        // After a crash or a reboot: the shells of windows nobody's back in
+        // yet, started a couple at a time (SpawnSlice), the most recent
+        // window first -- or the moment a terminal shows one (show()). The
+        // window used last starts at once; a terminal isn't kept waiting
+        // for thirty shells to fork.
+        std::deque<std::pair<TabId, sys::SpawnSpec>> spawn_later;
+        bool defer_spawns = false;  // (from_saved, restoring: create_tab queues here instead)
         // Saving is the background's (a jaal task): the loop hands it the
         // layout and each tab's saved output (shared, not copied); one
         // write at a time, the newest state last.
@@ -313,7 +321,7 @@ struct Server {
     };
 
     using Msg = std::variant<Accepted, FromClient, ClientGone, PtyData, PtyClosed, Spawned, SpawnFailed,
-                             Foreground, Tick, Push, SaveTick, FgTick, HandoffAsked, HandoffFailed, SaveSlice, SaveDone, FeedSlice>;
+                             Foreground, Tick, Push, SaveTick, FgTick, HandoffAsked, HandoffFailed, SaveSlice, SaveDone, FeedSlice, SpawnSlice>;
     // jaal wants the effect row sorted by name (one canonical type per set).
     using Cmd = maya::Cmd<Msg, adopt_pty, drop_client, give_input, hand_off, hangup, hold_ptys, persist, sample_fg, size_pty, spawn, to_client, to_pty>;
     using Sub = maya::Sub<Msg>;
@@ -334,6 +342,7 @@ struct Server {
     static Cmd update(Model&, HandoffFailed);
     static Cmd update(Model&, SaveSlice);
     static Cmd update(Model&, FeedSlice);
+    static Cmd update(Model&, SpawnSlice);
     static Cmd update(Model&, SaveDone);
 
     /// The saved state of `m` (its windows, tabs, folders and recent output).
@@ -363,7 +372,7 @@ struct Server {
         any = any || !m.restarting.empty() || m.resuming > 0;
         // (tabs whose history cap lags the budget: re-capped a few a tick)
         return std::tuple{any || m.recap_pending > 0 || m.history_for != m.tabs.size(), m.dirty || !m.changed.empty(),
-                          m.layout_dirty || m.screen_dirty, !m.tabs.empty(), !m.stale.empty(), !m.unfed.empty()};
+                          m.layout_dirty || m.screen_dirty, !m.tabs.empty(), !m.stale.empty(), !m.unfed.empty(), !m.spawn_later.empty()};
     }
 
     // Host events become messages one-to-one; signals are left to jaal's

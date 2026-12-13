@@ -3511,6 +3511,40 @@ int main() {
         EXPECT(!state_has_bulk(), "closed windows are still in the saved state");
     }
 
+    if (want("after a crash, every window's shell starts in time: keys typed the moment a window opens reach it")) {
+        section("after a crash, every window's shell starts in time: keys typed the moment a window opens reach it");
+        for (int k = 0; k < 8; ++k) run_zero({"new", "-d", "many" + std::to_string(k)});
+        {
+            Term w({zero_bin(), "open", "many7"});  // (the most recent)
+            EXPECT(w.wait_text("$"), "no prompt");
+            w.type(kPrefix);
+            w.type("d");
+            EXPECT(w.until([&] { return w.exited(); }), "detach should end it");
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(1500));  // (saved)
+        EXPECT(kill_server_hard(), "couldn't find the server to kill");
+        for (int i = 0; i < 100 && kill_server_hard(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        // the oldest window, the moment it's open: typed before its shell could have been started in the background
+        Term o({zero_bin(), "open", "many0"});
+        o.type("echo FIRST-KEYS-$((6*7))\r");
+        EXPECT(o.until([&] { return o.screen_has("FIRST-KEYS-42"); }, 8000), "keys typed as a restored window opened were lost");
+        o.type(kPrefix);
+        o.type("d");
+        EXPECT(o.until([&] { return o.exited(); }), "detach should end it");
+        // and every other window's shell came up in the background
+        std::this_thread::sleep_for(std::chrono::milliseconds(800));
+        std::string out;
+        run_zero({"ls", "--tsv"}, &out);
+        for (int k = 0; k < 8; ++k) EXPECT(out.find("many" + std::to_string(k)) != std::string::npos, "window many%d didn't come back", k);
+        Term l({zero_bin(), "open", "many3"});
+        l.type("echo LATE-$((2+2))\r");
+        EXPECT(l.until([&] { return l.screen_has("LATE-4"); }, 8000), "a window's shell started in the background doesn't take keys");
+        l.type(kPrefix);
+        l.type("d");
+        EXPECT(l.until([&] { return l.exited(); }), "detach should end it");
+        for (int k = 0; k < 8; ++k) run_zero({"close", "many" + std::to_string(k)});
+    }
+
     if (want("the server dies (kill -9): `zero` brings every window back, output and folder")) {
         section("the server dies (kill -9): `zero` brings every window back, output and folder");
         {

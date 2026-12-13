@@ -967,7 +967,25 @@ void tell_sizing(Model& m, Fx& fx) {
     }
 }
 
+/// Start window `wid`'s shells that a restore left waiting (spawn_later): a
+/// terminal is about to show it -- they start before a key can reach them.
+void spawn_window(Model& m, WindowId wid, Fx& fx) {
+    for (auto it = m.spawn_later.begin(); it != m.spawn_later.end();) {
+        const Tab* t = find_tab(m, it->first);
+        if (t && t->window != wid) {
+            ++it;
+            continue;
+        }
+        if (t) {
+            it->second.size = t->size;  // (as it is now: a terminal may have sized it since)
+            fx.cmds.emplace_back(Spawn{it->first, std::move(it->second)});
+        }
+        it = m.spawn_later.erase(it);
+    }
+}
+
 void show(Model& m, Client& c, Tab& t, bool clear, Fx& fx) {
+    if (!m.spawn_later.empty()) spawn_window(m, t.window, fx);
     const bool switched = c.tab != t.id;
     if (switched && c.why.empty()) {  // (no reason given: where it came from says it)
         const Tab* old = find_tab(m, c.tab);
@@ -1141,6 +1159,8 @@ Tab& create_tab(Model& m, Window& w, proto::Size size, std::string cwd, std::vec
     if (live) {  // handed over: its shell is running already, on this terminal
         t.pid = live->pid;
         fx.cmds.emplace_back(Adopt{id, live->fd, live->pid, live->pending});
+    } else if (m.defer_spawns) {  // (restoring: started with its window, or a moment later)
+        m.spawn_later.emplace_back(id, std::move(spec));
     } else {
         fx.cmds.emplace_back(Spawn{id, std::move(spec)});
     }
@@ -3140,6 +3160,7 @@ std::pair<Server::Model, Server::Cmd> Server::from_saved(const proto::Saved& st,
                                                          std::vector<std::string>* packs) {
     Model m;
     Fx fx;
+    m.defer_spawns = true;  // (each new shell waits in spawn_later; the end starts the right ones)
     std::size_t nth = 0;  // which saved tab, counting across windows (adopted[nth])
     std::vector<std::pair<WindowId, const proto::SavedRecent*>> recency;
     std::vector<std::vector<TabId>> all_made;  // per saved window with tabs: its buffers, by place in its list
@@ -3295,6 +3316,18 @@ std::pair<Server::Model, Server::Cmd> Server::from_saved(const proto::Saved& st,
             w->places = r->places;
         }
     for (const auto& [_, w] : m.windows) m.clock = std::max(m.clock, w.used);
+    // the shells: the window used last starts now (a bare `zero` comes back
+    // to it), the rest a couple at a time after, most recent first
+    m.defer_spawns = false;
+    if (!m.spawn_later.empty()) {
+        const auto used = [&](TabId id) {
+            const Tab* t = find_tab(m, id);
+            const Window* w = t ? find_window(m, t->window) : nullptr;
+            return w ? w->used : 0;
+        };
+        std::ranges::stable_sort(m.spawn_later, [&](const auto& a, const auto& b) { return used(a.first) > used(b.first); });
+        if (const Tab* first = find_tab(m, m.spawn_later.front().first)) spawn_window(m, first->window, fx);
+    }
     m.dirty = false;
     m.layout_dirty = false;
     return {std::move(m), fx.done()};
@@ -3425,10 +3458,27 @@ Cmd Server::update(Model& m, FeedSlice) {
     return Cmd::none();
 }
 
+/// After a crash or a reboot: a couple more of the waiting shells (forking
+/// one is a millisecond or two of the loop's time: a few a tick, a key
+/// never waits behind thirty).
+Cmd Server::update(Model& m, SpawnSlice) {
+    Fx fx;
+    for (int k = 0; k < 2 && !m.spawn_later.empty(); ++k) {
+        auto [id, spec] = std::move(m.spawn_later.front());
+        m.spawn_later.pop_front();
+        if (const Tab* t = find_tab(m, id)) {
+            spec.size = t->size;
+            fx.cmds.emplace_back(Spawn{id, std::move(spec)});
+        }
+    }
+    return fx.done();
+}
+
 Server::Sub Server::subscribe(const Model& m) {
     using namespace std::chrono_literals;
-    const auto [repaint, push, unsaved, tabs, stale, unfed] = subs_key(m);
+    const auto [repaint, push, unsaved, tabs, stale, unfed, spawning] = subs_key(m);
     std::vector<Sub> subs;
+    if (spawning) subs.push_back(Sub::every(5ms, SpawnSlice{}));
     if (unfed) subs.push_back(Sub::every(10ms, FeedSlice{}));  // (≤ 1 ms of every 10: a terminal arriving never waits on it)
     if (unsaved) subs.push_back(Sub::every(1000ms, SaveTick{}));
     if (stale) subs.push_back(Sub::every(20ms, SaveSlice{}));

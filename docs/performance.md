@@ -50,7 +50,7 @@ For big bursts of output, the limit is the server keeping its own copy of every 
 - **Only the windows a terminal is coming back to wait for it.** Their shells' output is held so nothing shows half-drawn, and each window goes on the moment its terminal is back. Every other window's shells never stop.
 - **The hand-off starts the moment the last terminal is ready,** not on the server's next tick.
 
-After a crash or a reboot, the state file brings each tab back from its pack the same way. An older zero can still read what a newer one writes: next to each pack is the tab's screen as text, which is what it brings back.
+After a crash or a reboot, the state file brings each tab back from its pack the same way, and each tab needs a new shell. Only the window you used last gets its shells at once; the others start a couple at a time in the background, and any window you open starts first. With 20 windows, `zero` is back in about 20 ms. An older zero can still read what a newer one writes: next to each pack is the tab's screen as text, which is what it brings back.
 
 ## Why it's fast
 
