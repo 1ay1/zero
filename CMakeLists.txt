@@ -66,6 +66,7 @@ add_library(zero_core STATIC
     src/sys/pty.cpp
     src/sys/paths.cpp
     src/sys/paths_view.cpp
+    src/sys/shell_hooks.cpp
     src/term/snapshot.cpp
 )
 target_include_directories(zero_core PUBLIC include)

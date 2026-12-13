@@ -21,7 +21,7 @@ jobs:
     container: archlinux:latest
     steps:
       - name: toolchain
-        run: pacman -Syu --noconfirm --needed base-devel gcc cmake ninja git bash less  # (less: e2e runs a pager through a restart)
+        run: pacman -Syu --noconfirm --needed base-devel gcc cmake ninja git bash zsh less  # (less: e2e runs a pager through a restart; zsh: its shell integration is tested)
       - uses: actions/checkout@v5
         with: { submodules: recursive }
       - name: zero -> maya -> jaal

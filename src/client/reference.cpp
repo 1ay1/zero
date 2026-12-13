@@ -92,6 +92,7 @@ int reference() {
          "| `ZERO_WINDOW` | set inside zero's tabs: the window's name |\n"
          "| `ZERO_NESTED` | set it to run zero inside zero on the same machine on purpose |\n"
          "| `ZERO_NO_TOUR` | `1`: don't open the help screen the first time zero runs |\n"
+         "| `ZERO_NO_SHELL_INTEGRATION` | `1`: start bash and zsh as they are, without the hooks that let a tab say how a command went |\n"
          "| `ZERO_TRACE_START` | set: the server logs how it started, each step of a hand-off and any update over 5 ms (in the server log, next to the socket) |\n"
          "| `ZERO_SLOW_LOG` | a file: the client notes there every update that held its loop up |\n";
     std::fputs(s.c_str(), stdout);

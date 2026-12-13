@@ -182,5 +182,6 @@ hearing from tabs you're not looking at.
 | `ZERO_WINDOW` | set inside zero's tabs: the window's name |
 | `ZERO_NESTED` | set it to run zero inside zero on the same machine on purpose |
 | `ZERO_NO_TOUR` | `1`: don't open the help screen the first time zero runs |
+| `ZERO_NO_SHELL_INTEGRATION` | `1`: start bash and zsh as they are, without the hooks that let a tab say how a command went |
 | `ZERO_TRACE_START` | set: the server logs how it started, each step of a hand-off and any update over 5 ms (in the server log, next to the socket) |
 | `ZERO_SLOW_LOG` | a file: the client notes there every update that held its loop up |
