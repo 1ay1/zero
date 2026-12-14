@@ -21,6 +21,7 @@
 
 #include "zero/core/frame_key.hpp"
 #include "zero/core/paths.hpp"
+#include "zero/core/shells.hpp"
 
 #include "zero/server/server.hpp"
 
@@ -195,11 +196,7 @@ std::string tab_cwd(const Tab& t) {
     return cwd;
 }
 
-bool is_shell(std::string_view p) {
-    static constexpr std::string_view shells[] = {"bash", "zsh", "fish", "sh", "dash", "nu", "elvish", "xonsh", "ksh", "tcsh",
-                                                   "pwsh", "powershell", "cmd", "clink", "OpenConsole", "conhost", "wsl"};
-    return p.empty() || std::ranges::find(shells, p) != std::end(shells);
-}
+bool is_shell(std::string_view p) { return is_shell_name(p); }
 
 /// What a tab is called: its name if you gave it one, else what runs in it,
 /// else where it is -- like a terminal emulator's tab title.

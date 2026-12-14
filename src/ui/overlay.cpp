@@ -7,6 +7,7 @@
 
 #include "zero/client/keys.hpp"
 #include "zero/core/paths.hpp"
+#include "zero/core/shells.hpp"
 #include "zero/ui/fuzzy.hpp"
 #include "zero/ui/overlay.hpp"
 #include "zero/ui/theme.hpp"
@@ -95,9 +96,7 @@ std::string ago(std::int64_t then, std::int64_t now) {
 /// What a tab is doing, in one word: the foreground program, else the title.
 std::string activity(const proto::TabInfo& s) {
     std::string p = s.program;
-    static constexpr std::string_view shells[] = {"bash", "zsh", "fish", "sh", "dash", "nu", "elvish", "xonsh"};
-    const bool shell = p.empty() || std::ranges::find(shells, std::string_view(p)) != std::end(shells);
-    if (!shell) return p;
+    if (!is_shell_name(p)) return p;
     return s.running ? "running" : (p.empty() ? "shell" : p);
 }
 

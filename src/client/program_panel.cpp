@@ -2,6 +2,8 @@
 
 #include "program_detail.hpp"
 
+#include "zero/core/shells.hpp"
+
 namespace zero::client::detail {
 
 // ── the panel ─────────────────────────────────────────────────────────────
@@ -186,9 +188,7 @@ void close_item(Model& m, int item, Fx& fx) {
 /// A tab with nothing going on closes at once (as in a browser); one
 /// running something asks first.
 bool tab_is_busy(const proto::TabInfo& t) {
-    static constexpr std::string_view shells[] = {"bash", "zsh", "fish", "sh", "dash", "nu", "elvish", "xonsh", "ksh", "tcsh"};
-    const bool shell = t.program.empty() || std::ranges::find(shells, t.program) != std::end(shells);
-    return t.running || t.alt_screen || !shell;
+    return t.running || t.alt_screen || !is_shell_name(t.program);
 }
 
 /// Act on a clicked (or Enter-ed) target.

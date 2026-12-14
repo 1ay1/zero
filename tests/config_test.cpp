@@ -1,7 +1,42 @@
 #include "zero/client/settings.hpp"
+#include "zero/core/shells.hpp"
 #include "zt.hpp"
 
 using namespace zero::client;
+
+TEST("config: every shell offered here starts that shell, and reads back from the file") {
+    const auto& choices = options()[static_cast<std::size_t>(Opt::shell)].choices;
+    CHECK(!choices.empty() && std::string_view(choices.front().value) == "login");
+    CHECK(Settings{}.shell_command().empty());  // login: the server's own default shell
+    for (int i = 1; i < static_cast<int>(choices.size()); ++i) {
+        Settings s;
+        s.set(Opt::shell, i);
+        const auto argv = s.shell_command();
+        CHECK(!argv.empty() && !argv.front().empty());       // a program, found
+#if MAYA_OS_WINDOWS  // (zero's own list here; /etc/shells may hold anything, tmux included)
+        CHECK(zero::is_shell_name(std::string_view(argv.front()).substr(argv.front().find_last_of("/\\") + 1)));
+#endif
+        Settings::Report r;
+        const Settings back = Settings::parse(s.render(), Settings{}, &r);
+        CHECK(r.ok && r.problems.empty());
+        CHECK(back.value(Opt::shell) == s.value(Opt::shell));
+        CHECK(back.shell_command() == argv);
+    }
+}
+
+TEST("config: a shell this machine doesn't have is named, and new tabs keep the login shell") {
+    Settings::Report r;
+    const Settings s = Settings::parse("tabs { shell no-such-shell }\n", Settings{}, &r);
+    CHECK(r.ok && r.problems.size() == 1);
+    CHECK(s.value(Opt::shell) == "login");
+    CHECK(s.shell_command().empty());
+}
+
+TEST("shells: every shell zero offers, on every OS, reads as a shell") {
+    for (const char* n : {"bash", "zsh", "fish", "nu", "pwsh", "pwsh.exe", "PowerShell.EXE", "cmd", "wsl", "-zsh", ""})
+        CHECK(zero::is_shell_name(n));
+    for (const char* n : {"vim", "htop", "python.exe", "bashtop", ".exe"}) CHECK(!zero::is_shell_name(n));
+}
 
 TEST("config: VIBE in, settings out; what isn't said keeps its default") {
     Settings::Report r;

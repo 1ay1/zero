@@ -27,6 +27,7 @@
 #include "zero/client/keys.hpp"
 #include "zero/core/frame_key.hpp"
 #include "zero/core/paths.hpp"
+#include "zero/core/shells.hpp"
 #include "zero/ui/inline.hpp"
 #include "zero/ui/theme.hpp"
 
@@ -190,10 +191,7 @@ inline std::string compact_created(std::int64_t created_ms, std::int64_t now_ms)
     return created_ms > 0 ? ago(created_ms, now_ms) : std::string{};
 }
 
-inline bool is_shell(std::string_view p) {
-    static constexpr std::string_view shells[] = {"bash", "zsh", "fish", "sh", "dash", "nu", "elvish", "xonsh", "ksh", "tcsh"};
-    return p.empty() || std::ranges::find(shells, p) != std::end(shells);
-}
+inline bool is_shell(std::string_view p) { return is_shell_name(p); }
 
 /// "4s", "2m10s", "1h05": how long a command ran.
 inline std::string took(std::int64_t ms) {

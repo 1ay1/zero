@@ -33,7 +33,7 @@ void run_action(Model& m, keys::Action a, Fx& fx) {
         case A::split_right:
         case A::split_down:
             close_panel(m, fx);
-            fx.send(proto::Split{a == A::split_down, {}});
+            fx.send(proto::Split{a == A::split_down, m.settings.shell_command()});  // (the shell you picked, as a new tab)
             break;
         case A::zoom_frame:
             if (m.split) fx.send(proto::ZoomFrame{});

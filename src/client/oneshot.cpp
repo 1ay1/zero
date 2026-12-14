@@ -188,7 +188,8 @@ int create_detached(const std::string& name, const std::vector<std::string>& com
     auto c = Conn::open(true);
     if (!c) return fail(c.error());
     int errors = 0;
-    c->send(proto::NewWindow{name, cwd, command});
+    // (no command: the shell picked in Settings, as `zero new` without -d)
+    c->send(proto::NewWindow{name, cwd, command.empty() ? client::Settings::load().shell_command() : command});
     auto s = c->sync(&errors);
     if (!s) return fail(s.error());
     return errors ? 1 : 0;
