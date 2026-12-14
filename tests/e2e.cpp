@@ -1669,8 +1669,11 @@ int main() {
         section("a second terminal running zero opens the globally most recently used window");
         {
             Term c({zero_bin(), "attach"});
-            EXPECT(c.until([&] { return c.bar().find("⚡ work") != std::string::npos; }),
-                   "bare `zero` in another terminal should open the latest window, work: '%s'", c.bar().c_str());
+            const bool opened = c.until([&] { return c.bar().find("⚡ work") != std::string::npos; });
+            std::string listed;
+            if (!opened) run_zero({"ls"}, &listed);
+            EXPECT(opened, "bare `zero` in another terminal should open the latest window, work: '%s'\nwindows:\n%s", c.bar().c_str(),
+                   listed.c_str());
             EXPECT(!c.screen_has("New window"), "bare `zero` should open that window without covering it with the windows picker");
             EXPECT(c.wait_text("$"), "no prompt in the shared window");
             c.drain();
