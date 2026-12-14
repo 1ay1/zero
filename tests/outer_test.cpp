@@ -101,6 +101,38 @@ TEST("outer: the program's mouse modes never reach the terminal, however split")
     }
 }
 
+TEST("outer: a ConPTY's win32-input-mode request never reaches the terminal (Backspace stays DEL)") {
+    // every Windows tab's ConPTY asks its host for ?9001h as it starts;
+    // passed on, the console zero reads would start sending key records
+    for (std::size_t chunk : {0, 1, 4}) {
+        const std::string out = through("\x1b[?9001h\x1b[?1004hPS> \x1b[?9001;25l", chunk);
+        CHECK(out.find("9001") == std::string::npos);
+        CHECK(out.find("PS> ") != std::string::npos);
+        CHECK(out.find("1004") != std::string::npos);  // the rest of the request still goes
+    }
+}
+
+TEST("outer: a ConPTY's echo (cursor hide/show, CUP on the row) leaves a floating bar where it is") {
+    client::Outer o;
+    (void)o.attach({80, 24}, 0);
+    (void)o.place_bar();
+    o.ack_bar();
+    CHECK(o.bar_floating());
+    // ConPTY wraps each frame in ?25l ... ?25h and places the cursor with CUP
+    for (const std::string_view echo : {"\x1b[?25l\x1b[93mq\x1b[m\x1b[?25h", "\x1b[?25l\x1b[1;3H\x1b[K\x1b[?25h",
+                                         "\x1b[?25lab\x1b[1G\x1b[2Cx\x1b[?12l\x1b[?25h"}) {
+        CHECK(o.program(echo) == echo);  // passed as it is: no lift, no repaint
+        CHECK(o.bar_floating() && !o.bar_damaged());
+    }
+    // ...but a move to another row, or a newline, still lifts it
+    client::Outer p;
+    (void)p.attach({80, 24}, 0);
+    (void)p.place_bar();
+    p.ack_bar();
+    CHECK(p.program("\x1b[?25l\x1b[3;1Hx") != "\x1b[?25l\x1b[3;1Hx");
+    CHECK(!p.bar_floating());
+}
+
 TEST("outer: ESC ESC doesn't smuggle a sequence past the filter") {
     const std::string out = through("\x1b\x1b[?1000h");
     CHECK(out.find("1000") == std::string::npos);

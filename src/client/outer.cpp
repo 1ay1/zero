@@ -238,19 +238,53 @@ void Outer::ack_bar() { bar_ver_ = m_ && bar_ >= 0 ? m_->screen.row_version(bar_
 namespace {
 /// Output that can't leave the cursor's row or scroll: text that ends before
 /// the margin, CR, BS, TAB, BEL, and row-local CSIs (SGR, EL, ECH, ICH, DCH,
-/// CUB) such as a shell's syntax-highlighted echo. Bytes over-count wide
+/// CUB, CUF, CHA, a CUP to this same row, cursor show/hide/blink) such as a
+/// shell's syntax-highlighted echo -- or ConPTY's, which wraps every frame in
+/// ?25l ... ?25h and places the cursor with CUP. Bytes over-count wide
 /// characters, which only errs toward "unsafe".
-bool stays_on_row(std::string_view b, int col, int cols) {
+bool stays_on_row(std::string_view b, int row, int col, int cols) {
     int text = 0;  // columns the cursor may advance (counted generously)
     for (std::size_t i = 0; i < b.size(); ++i) {
         const auto u = static_cast<unsigned char>(b[i]);
         if (u == '\n' || u == '\v' || u == '\f') return false;
         if (u == 0x1b) {
             if (i + 1 >= b.size() || b[i + 1] != '[') return false;
-            std::size_t j = i + 2;
+            const bool priv = i + 2 < b.size() && b[i + 2] == '?';
+            const std::size_t p0 = i + 2 + (priv ? 1 : 0);
+            std::size_t j = p0;
             while (j < b.size() && ((b[j] >= '0' && b[j] <= '9') || b[j] == ';' || b[j] == ':')) ++j;
-            if (j >= b.size() || !std::string_view("mKX@PD").contains(b[j])) return false;
+            if (j >= b.size()) return false;
+            const std::string_view params = b.substr(p0, j - p0);
+            const char f = b[j];
             i = j;
+            if (priv) {  // only the cursor's look: visible, blinking
+                if ((f != 'h' && f != 'l') || (params != "25" && params != "12")) return false;
+                continue;
+            }
+            const auto num = [&](std::size_t k, int dflt) {  // the k-th parameter (0-based)
+                std::size_t s = 0;
+                for (; k > 0; --k) {
+                    s = params.find(';', s);
+                    if (s == std::string_view::npos) return dflt;
+                    ++s;
+                }
+                int v = 0;
+                bool any = false;
+                for (; s < params.size() && params[s] >= '0' && params[s] <= '9'; ++s) v = v * 10 + (params[s] - '0'), any = true;
+                return any && v > 0 ? std::min(v, 9999) : dflt;
+            };
+            if (f == 'H' || f == 'f') {  // CUP: row-local only when it stays on this row
+                if (num(0, 1) - 1 != row) return false;
+                col = num(1, 1) - 1;
+                text = 0;
+            } else if (f == 'G') {      // CHA
+                col = num(0, 1) - 1;
+                text = 0;
+            } else if (f == 'C') {      // CUF
+                text += num(0, 1);
+            } else if (!std::string_view("mKX@PD").contains(f)) {
+                return false;
+            }
             continue;
         }
         if (u >= 0x20) ++text;
@@ -283,7 +317,7 @@ void Outer::program_into(std::string& out, std::string_view bytes) {
     const int pr = program_size().rows;
 
     out.reserve(out.size() + bytes.size() + 16);
-    if (bar_floating() && !stays_on_row(bytes, m_->screen.cursor().col.get(), full_.cols)) {
+    if (bar_floating() && !stays_on_row(bytes, m_->screen.cursor().row.get(), m_->screen.cursor().col.get(), full_.cols)) {
         // The bar sits inside the program's rows: lift it so a scroll can't
         // carry it into scrollback, nor the program's text mix with it.
         out += ui_begin();
@@ -362,6 +396,14 @@ void Outer::program_into(std::string& out, std::string_view bytes) {
                     const int mode = to_int(p, -1);
                     if (mode == 9 || mode == 1000 || mode == 1001 || mode == 1002 || mode == 1003 || mode == 1005 ||
                         mode == 1006 || mode == 1015 || mode == 1016 || mode == 2029) {
+                        dropped = true;
+                        continue;
+                    }
+                    // win32-input-mode: every Windows tab's ConPTY asks ITS host (zero's
+                    // server) for it as it starts. Passed on, it would switch YOUR
+                    // console to sending zero key records -- Backspace as ^H (Ctrl+
+                    // Backspace to the shell), arrows lost. Not the terminal's to hear.
+                    if (mode == 9001) {
                         dropped = true;
                         continue;
                     }
