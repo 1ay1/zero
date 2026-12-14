@@ -56,7 +56,7 @@ std::string settings_md() {
             std::string ch;
             if (std::string_view(o.key) == "shell") {
                 ch = "`login` · or any shell in `/etc/shells` (`bash`, `zsh`, `fish`, …) · on Windows: `pwsh`, `powershell`, `cmd`, "
-                     "`bash` (Git or MSYS2), `nu`, `wsl` -- whichever are installed";
+                     "`bash` (Git or MSYS2), `nu`, `wsl` (whichever are installed)";
             } else {
                 for (const auto& c : o.choices) ch += (ch.empty() ? "" : " · ") + std::string("`") + c.value + "`";
             }
