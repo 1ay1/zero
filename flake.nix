@@ -10,10 +10,10 @@
 
   outputs = { self, nixpkgs }:
     let
-      version = "0.7.2";
+      version = "0.7.3";
       bins = {
-        x86_64-linux = { arch = "x86_64"; sha256 = "fe3f194c5dbd1afc03118d42c5ff1349cad2aae6eefd3d1380201efd68f76684"; };
-        aarch64-linux = { arch = "aarch64"; sha256 = "467c8ebb074969538eef03a24615d23868a3f4b030c2766d4be788d4a84938b3"; };
+        x86_64-linux = { arch = "x86_64"; sha256 = "552dc03faac921ad54f31ed447e791eb1df599394d6831ce565a5ee55c387189"; };
+        aarch64-linux = { arch = "aarch64"; sha256 = "7ca69e14a760cd5cfba233f190b8d3da617506e812d75828aa7c5e5d5f7343fe"; };
       };
       pkg = system:
         let pkgs = nixpkgs.legacyPackages.${system}; b = bins.${system}; in

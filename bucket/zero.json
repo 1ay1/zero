@@ -1,13 +1,13 @@
 {
-    "version": "0.7.2",
+    "version": "0.7.3",
     "description": "Terminal tabs that survive, scrollback that stays yours: a native Windows terminal multiplexer (ConPTY tabs for PowerShell, cmd, Git Bash, WSL).",
     "homepage": "https://1ay1.github.io/zero/",
     "license": "MIT",
     "notes": "Run `zero` in Windows Terminal. Updating while zero runs is fine: the next `zero` hands your windows over to the new version.",
     "architecture": {
         "64bit": {
-            "url": "https://github.com/1ay1/zero/releases/download/v0.7.2/zero-windows-x86_64.zip",
-            "hash": "8959ead89ae7138bc93f9a9c729a7dab3f2ff78fccada0e9816ac2891d367d80"
+            "url": "https://github.com/1ay1/zero/releases/download/v0.7.3/zero-windows-x86_64.zip",
+            "hash": "b512f7ecbf4afb2c708b2071156f6fba4deba7019a2f1fd3e425cc27c49d9ba3"
         }
     },
     "bin": "zero.exe",
