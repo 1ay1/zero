@@ -272,10 +272,14 @@ def asset_hash(name):
     import hashlib
     return hashlib.sha256(open(os.path.join(SITE, "assets", name), "rb").read()).hexdigest()[:10]
 
-def layout(base, title, desc, body, current="", canonical=""):
+JSONLD = """<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"zero","applicationCategory":"DeveloperApplication","operatingSystem":"Linux, macOS, Windows","description":"A terminal multiplexer alternative to tmux and zellij: persistent tabs and frames that keep your terminal's own scrollback, mouse and search. Works over ssh.","url":"https://github.com/1ay1/zero","codeRepository":"https://github.com/1ay1/zero","license":"https://opensource.org/licenses/MIT","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"author":{"@type":"Person","name":"Ayush Bhat"}}</script>"""
+
+def layout(base, title, desc, body, current="", canonical="", jsonld=""):
     t = open(os.path.join(SITE, "layout.html"), encoding="utf-8").read()
+    if not canonical:  # no canonical (the 404 page): leave the tags out rather than emit empty ones
+        t = "".join(l for l in t.splitlines(True) if "{{canonical}}" not in l)
     return (t.replace("{{base}}", base).replace("{{title}}", html.escape(title)).replace("{{description}}", html.escape(desc))
-             .replace("{{body}}", body).replace("{{canonical}}", canonical).replace("{{year}}", str(date.today().year))
+             .replace("{{body}}", body).replace("{{jsonld}}", jsonld).replace("{{canonical}}", canonical).replace("{{year}}", str(date.today().year))
              .replace("{{version}}", html.escape(VERSION))
              .replace("{{v:style.css}}", asset_hash("style.css")).replace("{{v:site.js}}", asset_hash("site.js"))
              .replace(f'data-nav="{current}"', f'data-nav="{current}" aria-current="page"'))
@@ -305,7 +309,9 @@ def doc_page(base, page, pages, link):
             f'<aside class="toc">{"<h4>On this page</h4>" + toc if toc else ""}</aside></div>')
     if 'class="demo"' in content:  # a recording on the page: the player
         body += f'\n<script src="{base}assets/player.js?v={asset_hash("player.js")}" defer></script>'
-    return layout(base, page["title"] + " · zero", page["description"], body, "docs")
+    slug = page["slug"]
+    canon = "https://1ay1.github.io" + base + ("docs/" if slug == "index" else f"docs/{slug}/")
+    return layout(base, page["title"] + " · zero", page["description"], body, "docs", canon)
 
 def search_index(pages, base):
     idx = []
@@ -346,7 +352,8 @@ def home(base):
     t = (t.replace("{{bench:cat}}", tput).replace("{{bench:echo}}", echo).replace("{{bench:mb}}", str(b["mb"]))
           .replace("{{bench:machine}}", html.escape(b["machine"])).replace("{{bench:date}}", b["date"]).replace("{{base}}", base))
     return layout(base, "zero — persistent terminal tabs, native scrollback",
-                  "Zero windows group tabs and shells. Bare zero opens the most recently used window across terminals, and your terminal's scrollback stays yours.", t, "home")
+                  "Zero windows group tabs and shells. Bare zero opens the most recently used window across terminals, and your terminal's scrollback stays yours.", t, "home",
+                  "https://1ay1.github.io" + base, JSONLD)
 
 # ── build ────────────────────────────────────────────────────────────────────
 
