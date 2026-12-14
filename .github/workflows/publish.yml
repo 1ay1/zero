@@ -69,10 +69,17 @@ jobs:
             echo "::warning::no AUR_SSH_KEY secret: zero-term-bin bumped on main, not pushed to the AUR"
             exit 0
           fi
-          mkdir -p ~/.ssh && chmod 700 ~/.ssh
-          printf '%s\n' "$AUR_SSH_KEY" > ~/.ssh/aur && chmod 600 ~/.ssh/aur
-          ssh-keyscan -t ed25519,rsa aur.archlinux.org >> ~/.ssh/known_hosts 2>/dev/null
-          export GIT_SSH_COMMAND="ssh -i ~/.ssh/aur -o IdentitiesOnly=yes"
+          # In a container $HOME (/github/home) isn't the passwd home ssh
+          # reads (/root), so name the key and known_hosts files outright.
+          d="$RUNNER_TEMP/aur-ssh"
+          mkdir -p "$d" && chmod 700 "$d"
+          printf '%s\n' "$AUR_SSH_KEY" > "$d/key" && chmod 600 "$d/key"
+          for i in 1 2 3; do
+            ssh-keyscan -t ed25519,rsa aur.archlinux.org > "$d/known_hosts" 2>/dev/null
+            [ -s "$d/known_hosts" ] && break
+            sleep 5
+          done
+          export GIT_SSH_COMMAND="ssh -i $d/key -o IdentitiesOnly=yes -o UserKnownHostsFile=$d/known_hosts -o StrictHostKeyChecking=accept-new"
           git clone ssh://aur@aur.archlinux.org/zero-term-bin.git /tmp/aur
           cp packaging/aur/zero-term-bin/PKGBUILD packaging/aur/zero-term-bin/.SRCINFO /tmp/aur/
           cd /tmp/aur
