@@ -347,7 +347,7 @@ def doc_page(base, page, pages, link):
     for sec in SECTIONS:
         ps = [p for p in pages if p["section"] == sec]
         if not ps: continue
-        nav += f'<div class="group"><h4>{sec}</h4>'
+        nav += f'<div class="group"><p class="side-title">{sec}</p>'
         for p in ps:
             cur = ' aria-current="page"' if p["slug"] == page["slug"] else ""
             nav += f'<a href="{url_of(base, p["slug"])}"{cur}>{html.escape(p["title"])}</a>'
@@ -363,7 +363,7 @@ def doc_page(base, page, pages, link):
     edit = f'<a class="edit" href="{REPO}/edit/main/docs/{page["file"]}">Edit this page</a>'
     body = (f'<div class="docs"><aside class="sidebar"><button class="menu-toggle" aria-label="Pages">☰ pages</button><nav>{nav}</nav></aside>'
             f'<article class="prose">{content}{pn}{edit}</article>'
-            f'<aside class="toc">{"<h4>On this page</h4>" + toc if toc else ""}</aside></div>')
+            f'<aside class="toc">{"<p class="side-title">On this page</p>" + toc if toc else ""}</aside></div>')
     if 'class="demo"' in content:  # a recording on the page: the player
         body += f'\n<script src="{base}assets/player.js?v={asset_hash("player.js")}" defer></script>'
     slug = page["slug"]
