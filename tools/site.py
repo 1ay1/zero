@@ -363,7 +363,7 @@ def doc_page(base, page, pages, link):
     edit = f'<a class="edit" href="{REPO}/edit/main/docs/{page["file"]}">Edit this page</a>'
     body = (f'<div class="docs"><aside class="sidebar"><button class="menu-toggle" aria-label="Pages">☰ pages</button><nav>{nav}</nav></aside>'
             f'<article class="prose">{content}{pn}{edit}</article>'
-            f'<aside class="toc">{"<p class="side-title">On this page</p>" + toc if toc else ""}</aside></div>')
+            f'<aside class="toc">{'<p class="side-title">On this page</p>' + toc if toc else ''}</aside></div>')
     if 'class="demo"' in content:  # a recording on the page: the player
         body += f'\n<script src="{base}assets/player.js?v={asset_hash("player.js")}" defer></script>'
     slug = page["slug"]
