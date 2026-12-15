@@ -3,6 +3,8 @@
 (() => {
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+  // Umami (self-hosted, no cookies). Absent when blocked: every call is a no-op.
+  const track = (name, data) => { try { window.umami?.track(name, data); } catch {} };
 
   // copy buttons: an install line (data-copy) or the code block they sit in
   for (const b of $$(".copy")) {
@@ -10,6 +12,9 @@
       const src = b.dataset.copy ? $(b.dataset.copy) : b.parentElement.querySelector("pre");
       const text = (src ? src.innerText : "").replace(/^\$ /gm, "");
       try { await navigator.clipboard.writeText(text.trim()); } catch { return; }
+      const id = b.dataset.copy;
+      track(id === "#install-line" ? "copy-install" : id === "#install-line-win" ? "copy-install-windows" : "copy-code",
+            { page: location.pathname });
       b.textContent = "copied"; b.classList.add("done");
       setTimeout(() => { b.textContent = "copy"; b.classList.remove("done"); }, 1400);
     });
@@ -80,7 +85,17 @@
     as[at].classList.add("on");
     as[at].scrollIntoView({ block: "nearest" });
   };
-  $(".search-open")?.addEventListener("click", open);
+  $(".search-open")?.addEventListener("click", () => { track("search-open", { page: location.pathname }); open(); });
+
+  // where people go next: GitHub, releases, installers
+  document.addEventListener("click", e => {
+    const a = e.target.closest?.("a[href]");
+    if (!a || a.host === location.host) return;
+    const u = new URL(a.href, location.href);
+    const kind = u.pathname.includes("/releases") ? "releases-click"
+               : u.host === "github.com" ? "github-click" : "outbound-click";
+    track(kind, { to: u.host + u.pathname, page: location.pathname });
+  });
   input?.addEventListener("input", show);
   dlg?.addEventListener("click", e => { if (e.target === dlg) close(); });
   addEventListener("keydown", e => {
