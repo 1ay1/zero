@@ -45,31 +45,31 @@ server {
 
     # Crawlers and assistants read these; keep them short-lived and plain text.
     location ~ ^/(robots\.txt|sitemap\.xml|llms\.txt|llms-full\.txt|manifest\.webmanifest)$ {
-        add_header Cache-Control "public, max-age=3600";
-        add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
-        add_header X-Content-Type-Options nosniff always;
+        expires 1h;
         try_files $uri =404;
     }
     location = /favicon.ico {
-        add_header Cache-Control "public, max-age=86400";
+        expires 1d;
         try_files $uri =404;
     }
 
+    # (Cache lifetimes use `expires`, not add_header: a location that sets any
+    # add_header stops inheriting the security headers above.)
     # Pages name their CSS/JS by content (?v=hash), so those can live a year;
     # the HTML itself must always be revalidated or a deploy would not show.
     location /assets/ {
-        add_header Cache-Control "public, max-age=31536000, immutable";
+        expires 1y;
         try_files $uri =404;
     }
     # The recordings are gzipped on disk (site/casts/*.cast -> *.cast.gz);
     # the player fetches them as-is and unzips them itself.
     location /casts/ {
         gzip off;
-        add_header Cache-Control "public, max-age=3600";
+        expires 1h;
         try_files $uri =404;
     }
     location / {
-        add_header Cache-Control "no-cache";
+        expires -1;
         try_files $uri $uri/ $uri.html =404;
     }
     error_page 404 /404.html;
