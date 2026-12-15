@@ -269,6 +269,32 @@ def version():
 
 VERSION = version()
 
+def file_date(path):
+    """The date a file last changed in git (YYYY-MM-DD), or "" without history:
+    a sitemap lastmod must be a real date or it is ignored."""
+    try:
+        return subprocess.run(["git", "log", "-1", "--format=%cs", "--", path], cwd=ROOT, capture_output=True, text=True, timeout=10).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+def doc_jsonld(canon, page, modified):
+    """TechArticle + BreadcrumbList for a manual page (Google's rich results)."""
+    home = canon.split("/docs/")[0] + "/"
+    crumbs = [("zero", home), ("Docs", home + "docs/")]
+    if page["slug"] != "index":
+        crumbs.append((page["title"], canon))
+    art = {"@context": "https://schema.org", "@type": "TechArticle", "headline": page["title"],
+           "description": page["description"], "url": canon, "mainEntityOfPage": canon,
+           "inLanguage": "en", "articleSection": page["section"],
+           "author": {"@type": "Person", "name": "Ayush Bhat"},
+           "publisher": {"@type": "Organization", "name": "zero", "url": home},
+           "image": home + "assets/og.png"}
+    if modified:
+        art["dateModified"] = modified
+    bc = {"@context": "https://schema.org", "@type": "BreadcrumbList",
+          "itemListElement": [{"@type": "ListItem", "position": i + 1, "name": n, "item": u} for i, (n, u) in enumerate(crumbs)]}
+    return "".join('<script type="application/ld+json">' + json.dumps(d, ensure_ascii=False).replace("</", "<\\/") + "</script>" for d in (art, bc))
+
 def asset_hash(name):
     """A page names its CSS and JS by content: Pages caches each file for 10
     minutes on its own, and an old page with a new stylesheet renders broken."""
@@ -314,7 +340,8 @@ def doc_page(base, page, pages, link):
         body += f'\n<script src="{base}assets/player.js?v={asset_hash("player.js")}" defer></script>'
     slug = page["slug"]
     canon = SITE_URL + base + ("docs/" if slug == "index" else f"docs/{slug}/")
-    return layout(base, page["title"] + " · zero", page["description"], body, "docs", canon)
+    return layout(base, page["title"] + " · zero", page["description"], body, "docs", canon,
+                  doc_jsonld(canon, page, file_date(os.path.join("docs", page["file"]))))
 
 def search_index(pages, base):
     idx = []
@@ -397,9 +424,10 @@ def main():
     open(os.path.join(a.out, "404.html"), "w", encoding="utf-8").write(nf)
     json.dump(search_index(pages, base), open(os.path.join(a.out, "assets", "search.json"), "w"), ensure_ascii=False, separators=(",", ":"))
     site = SITE_URL + base
-    urls = [site] + [site + ("docs/" if p["slug"] == "index" else f'docs/{p["slug"]}/') for p in pages]
+    urls = [(site, file_date("site/home.html"))] + [
+        (site + ("docs/" if p["slug"] == "index" else f'docs/{p["slug"]}/'), file_date(os.path.join("docs", p["file"]))) for p in pages]
     open(os.path.join(a.out, "sitemap.xml"), "w").write('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
-                                                         + "".join(f"<url><loc>{u}</loc></url>" for u in urls) + "</urlset>\n")
+                                                         + "".join(f"<url><loc>{u}</loc>" + (f"<lastmod>{d}</lastmod>" if d else "") + "</url>" for u, d in urls) + "</urlset>\n")
     open(os.path.join(a.out, "robots.txt"), "w").write(f"User-agent: *\nAllow: /\nSitemap: {site}sitemap.xml\n")
     open(os.path.join(a.out, ".nojekyll"), "w").write("")
     if a.redirect:
