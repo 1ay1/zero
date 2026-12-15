@@ -1,6 +1,7 @@
 ---
 title: What survives what
-description: What happens to your windows on detach, crash, reboot and upgrade.
+seo_title: What survives a detach, crash, reboot or upgrade in zero
+description: "What zero keeps when you detach, close the terminal, lose the network, crash, reboot or upgrade: windows, tabs, frame layouts, output and running shells."
 section: Guide
 order: 85
 ---

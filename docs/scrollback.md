@@ -1,5 +1,6 @@
 ---
 title: Scrollback
+seo_title: Native scrollback in a terminal multiplexer: no copy mode
 description: Keep your terminal's own scrollback, search and selection with a multiplexer: no tmux copy mode. How zero keeps scrollback native, or opens its own view.
 section: Guide
 order: 60

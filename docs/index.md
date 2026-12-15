@@ -1,6 +1,7 @@
 ---
 title: zero
-description: Zero windows group persistent tabs and shells; your terminal's scrollback stays yours.
+seo_title: zero — tmux alternative: persistent tabs, native scrollback
+description: "zero is a tmux alternative: persistent terminal tabs and frames that keep your terminal's own scrollback, search and mouse. Linux, macOS, Windows, over ssh."
 section: Start
 order: 0
 ---

@@ -210,7 +210,7 @@ def load_docs():
         if not f.endswith(".md"): continue
         meta, body = front(open(os.path.join(DOCS, f), encoding="utf-8").read())
         slug = f[:-3]
-        pages.append({"file": f, "slug": slug, "title": meta.get("title", slug), "description": meta.get("description", ""),
+        pages.append({"file": f, "slug": slug, "title": meta.get("title", slug), "seo_title": meta.get("seo_title", ""), "description": meta.get("description", ""),
                       "section": meta.get("section", "Guide"), "order": int(meta.get("order", 999)), "body": body})
     pages.sort(key=lambda p: (p["order"], p["slug"]))
     return pages
@@ -301,14 +301,42 @@ def asset_hash(name):
     import hashlib
     return hashlib.sha256(open(os.path.join(SITE, "assets", name), "rb").read()).hexdigest()[:10]
 
-JSONLD = """<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"zero","applicationCategory":"DeveloperApplication","operatingSystem":"Linux, macOS, Windows","description":"A terminal multiplexer alternative to tmux and zellij: persistent tabs and frames that keep your terminal's own scrollback, mouse and search. Works over ssh.","url":"https://github.com/1ay1/zero","codeRepository":"https://github.com/1ay1/zero","license":"https://opensource.org/licenses/MIT","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"author":{"@type":"Person","name":"Ayush Bhat"}}</script>"""
+def home_jsonld():
+    """The home page's structured data: the site, and the software it describes."""
+    ver = VERSION.lstrip("v")
+    app = {"@type": "SoftwareApplication", "@id": SITE_URL + "/#app", "name": "zero",
+           "alternateName": "zero terminal multiplexer",
+           "description": "A tmux alternative: persistent terminal tabs and frames that keep your terminal's own scrollback, mouse and search. Inline or fullscreen, over ssh, on Linux, macOS and Windows.",
+           "applicationCategory": "DeveloperApplication", "applicationSubCategory": "Terminal multiplexer",
+           "operatingSystem": "Linux, macOS, Windows", "url": SITE_URL + "/",
+           "downloadUrl": "https://github.com/1ay1/zero/releases/latest",
+           "installUrl": SITE_URL + "/docs/install/",
+           "codeRepository": "https://github.com/1ay1/zero", "license": "https://opensource.org/licenses/MIT",
+           "isAccessibleForFree": True, "screenshot": SITE_URL + "/assets/og.png",
+           "featureList": ["Persistent tabs and shells that survive closing the terminal or losing ssh",
+                           "Your terminal's own scrollback, search, selection and mouse: no copy mode",
+                           "Inline under your prompt, or fullscreen with split frames",
+                           "Native on Linux, macOS and Windows (ConPTY)",
+                           "Settings in a menu, applied live"],
+           "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"},
+           "author": {"@type": "Person", "name": "Ayush Bhat", "url": "https://github.com/1ay1"},
+           "sameAs": ["https://github.com/1ay1/zero"]}
+    if ver:
+        app["softwareVersion"] = ver
+    site = {"@type": "WebSite", "@id": SITE_URL + "/#site", "name": "zero", "url": SITE_URL + "/",
+            "description": "Documentation and downloads for zero, persistent terminal tabs with native scrollback.",
+            "inLanguage": "en", "publisher": {"@type": "Person", "name": "Ayush Bhat"}}
+    return '<script type="application/ld+json">' + json.dumps({"@context": "https://schema.org", "@graph": [site, app]}, ensure_ascii=False).replace("</", "<\\/") + "</script>"
 
-def layout(base, title, desc, body, current="", canonical="", jsonld=""):
+
+ROBOTS = "index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1"
+
+def layout(base, title, desc, body, current="", canonical="", jsonld="", robots=ROBOTS, ogtype="website", extra=""):
     t = open(os.path.join(SITE, "layout.html"), encoding="utf-8").read()
     if not canonical:  # no canonical (the 404 page): leave the tags out rather than emit empty ones
         t = "".join(l for l in t.splitlines(True) if "{{canonical}}" not in l)
     return (t.replace("{{base}}", base).replace("{{title}}", html.escape(title)).replace("{{description}}", html.escape(desc))
-             .replace("{{body}}", body).replace("{{jsonld}}", jsonld).replace("{{site}}", SITE_URL).replace("{{canonical}}", canonical).replace("{{year}}", str(date.today().year))
+             .replace("{{body}}", body).replace("{{extra}}", extra).replace("{{robots}}", robots).replace("{{ogtype}}", ogtype).replace("{{jsonld}}", jsonld).replace("{{site}}", SITE_URL).replace("{{canonical}}", canonical).replace("{{year}}", str(date.today().year))
              .replace("{{version}}", html.escape(VERSION))
              .replace("{{v:style.css}}", asset_hash("style.css")).replace("{{v:site.js}}", asset_hash("site.js"))
              .replace(f'data-nav="{current}"', f'data-nav="{current}" aria-current="page"'))
@@ -340,8 +368,12 @@ def doc_page(base, page, pages, link):
         body += f'\n<script src="{base}assets/player.js?v={asset_hash("player.js")}" defer></script>'
     slug = page["slug"]
     canon = SITE_URL + base + ("docs/" if slug == "index" else f"docs/{slug}/")
-    return layout(base, page["title"] + " · zero", page["description"], body, "docs", canon,
-                  doc_jsonld(canon, page, file_date(os.path.join("docs", page["file"]))))
+    mod = file_date(os.path.join("docs", page["file"]))
+    extra = f'<meta property="article:section" content="{html.escape(page["section"])}">\n<meta property="article:author" content="Ayush Bhat">\n'
+    if mod:
+        extra += f'<meta property="article:modified_time" content="{mod}">\n'
+    return layout(base, page["seo_title"] or page["title"] + " · zero", page["description"], body, "docs", canon,
+                  doc_jsonld(canon, page, mod), ogtype="article", extra=extra)
 
 def search_index(pages, base):
     idx = []
@@ -381,9 +413,9 @@ def home(base):
     t += f'\n<script src="{base}assets/player.js?v={asset_hash("player.js")}" defer></script>'
     t = (t.replace("{{bench:cat}}", tput).replace("{{bench:echo}}", echo).replace("{{bench:mb}}", str(b["mb"]))
           .replace("{{bench:machine}}", html.escape(b["machine"])).replace("{{bench:date}}", b["date"]).replace("{{base}}", base))
-    return layout(base, "zero — persistent terminal tabs, native scrollback",
-                  "Zero windows group tabs and shells. Bare zero opens the most recently used window across terminals, and your terminal's scrollback stays yours.", t, "home",
-                  SITE_URL + base, JSONLD)
+    return layout(base, "zero — tmux alternative: persistent tabs, native scrollback",
+                  "zero is a tmux alternative: persistent terminal tabs and frames that keep your terminal's own scrollback, search and mouse. Linux, macOS, Windows, over ssh.", t, "home",
+                  SITE_URL + base, home_jsonld())
 
 # ── build ────────────────────────────────────────────────────────────────────
 
@@ -420,7 +452,7 @@ def main():
         os.makedirs(d, exist_ok=True)
         open(os.path.join(d, "index.html"), "w", encoding="utf-8").write(doc_page(base, p, pages, link))
     open(os.path.join(a.out, "index.html"), "w", encoding="utf-8").write(home(base))
-    nf = layout(base, "Not found · zero", "", f'<section class="notfound"><pre>404</pre><p>No page here. <a href="{base}docs/">The manual</a> or <a href="{base}">home</a>.</p></section>', "")
+    nf = layout(base, "Page not found · zero", "This page does not exist. The zero manual and home page are one click away.", f'<section class="notfound"><pre>404</pre><p>No page here. <a href="{base}docs/">The manual</a> or <a href="{base}">home</a>.</p></section>', "", "", "", robots="noindex, follow")
     open(os.path.join(a.out, "404.html"), "w", encoding="utf-8").write(nf)
     json.dump(search_index(pages, base), open(os.path.join(a.out, "assets", "search.json"), "w"), ensure_ascii=False, separators=(",", ":"))
     site = SITE_URL + base
@@ -429,10 +461,43 @@ def main():
     open(os.path.join(a.out, "sitemap.xml"), "w").write('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
                                                          + "".join(f"<url><loc>{u}</loc>" + (f"<lastmod>{d}</lastmod>" if d else "") + "</url>" for u, d in urls) + "</urlset>\n")
     open(os.path.join(a.out, "robots.txt"), "w").write(f"User-agent: *\nAllow: /\nSitemap: {site}sitemap.xml\n")
+    root_files(a.out, base, pages)
     open(os.path.join(a.out, ".nojekyll"), "w").write("")
     if a.redirect:
         redirect_stubs(a.out, base, a.redirect.rstrip("/"))
     print(f"site: {len(pages)} pages -> {a.out}")
+
+def root_files(out, base, pages):
+    """favicon.ico where crawlers look for it, the web manifest, llms.txt (a
+    plain index of the manual for language models), and the IndexNow key."""
+    shutil.copy(os.path.join(SITE, "assets", "favicon.ico"), os.path.join(out, "favicon.ico"))
+    json.dump({"name": "zero", "short_name": "zero", "description": "Persistent terminal tabs with native scrollback",
+               "start_url": base, "scope": base, "display": "browser", "background_color": "#1d2021", "theme_color": "#1d2021",
+               "icons": [{"src": base + "assets/icon-192.png", "sizes": "192x192", "type": "image/png"},
+                         {"src": base + "assets/icon-512.png", "sizes": "512x512", "type": "image/png"},
+                         {"src": base + "assets/favicon.svg", "sizes": "any", "type": "image/svg+xml"}]},
+              open(os.path.join(out, "manifest.webmanifest"), "w"), indent=1)
+    site = SITE_URL + base
+    by_sec = {}
+    for p in pages:
+        by_sec.setdefault(p["section"], []).append(p)
+    lines = ["# zero", "",
+             "> zero adds persistent tabs to your terminal and keeps your terminal's own scrollback, search and mouse working: a tmux alternative for Linux, macOS and Windows, inline under your prompt or fullscreen, over ssh. MIT licensed, written in C++26.", "",
+             f"- Source: {REPO}", f"- Install: {site}docs/install/", f"- Releases: {REPO}/releases", ""]
+    for sec in SECTIONS:
+        if sec not in by_sec: continue
+        lines.append(f"## {sec}")
+        for p in by_sec[sec]:
+            lines.append(f"- [{p['title']}]({site}{url_of(base, p['slug'])[len(base):]}): {p['description']}")
+        lines.append("")
+    open(os.path.join(out, "llms.txt"), "w").write("\n".join(lines))
+    full = lines[:5]
+    for p in pages:
+        full += ["", f"<!-- {site}{url_of(base, p['slug'])[len(base):]} -->", f"# {p['title']}", "", p["body"].strip()]
+    open(os.path.join(out, "llms-full.txt"), "w").write("\n".join(full) + "\n")
+    for f in os.listdir(SITE):  # the IndexNow key: <32 hex>.txt, public by design
+        if re.fullmatch(r"[0-9a-f]{32}\.txt", f):
+            shutil.copy(os.path.join(SITE, f), os.path.join(out, f))
 
 def redirect_stubs(out, base, target):
     """The old address keeps working: every page becomes a stub that points

@@ -1,5 +1,6 @@
 ---
 title: zero vs tmux, zellij and screen
+seo_title: zero vs tmux, zellij and screen: multiplexer comparison
 description: zero vs tmux, zellij and screen: a factual comparison of terminal multiplexers on scrollback, mouse, copy mode, speed and ssh.
 section: Concepts
 order: 120

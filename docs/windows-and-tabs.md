@@ -1,6 +1,7 @@
 ---
 title: Windows and tabs
-description: Open, find, rename and close windows and tabs, and read the tab bar.
+seo_title: Windows and tabs: persistent terminal tabs in zero
+description: Open, find, rename and close zero windows and tabs, switch between them by key or mouse, and read the tab bar. A window is a named workspace that survives.
 section: Guide
 order: 30
 ---

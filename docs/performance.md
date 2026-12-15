@@ -1,6 +1,7 @@
 ---
 title: Performance
-description: zero next to a plain shell, tmux and zellij: throughput and keystroke latency, measured, with the method.
+seo_title: zero benchmarks: throughput and latency vs tmux, zellij
+description: "zero next to a plain shell, tmux and zellij: cat throughput and keystroke latency, measured with a method you can run yourself, and where zero does not win."
 section: Concepts
 order: 110
 ---

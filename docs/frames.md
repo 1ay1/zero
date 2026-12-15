@@ -1,6 +1,7 @@
 ---
 title: Frames
-description: Split a tab into frames; each runs a shell of its own.
+seo_title: Terminal split panes in zero: frames, zoom and focus
+description: Split a zero tab into frames that each run a shell of their own in the same folder. Focus, zoom and close frames by key or mouse, then return to inline.
 section: Guide
 order: 50
 ---

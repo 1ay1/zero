@@ -5,22 +5,33 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{title}}</title>
 <meta name="description" content="{{description}}">
+<meta name="robots" content="{{robots}}">
+<meta name="author" content="Ayush Bhat">
+<link rel="canonical" href="{{canonical}}">
+<meta property="og:type" content="{{ogtype}}">
+<meta property="og:site_name" content="zero">
+<meta property="og:locale" content="en_US">
 <meta property="og:title" content="{{title}}">
 <meta property="og:description" content="{{description}}">
-<meta property="og:type" content="website">
-<meta property="og:site_name" content="zero">
 <meta property="og:url" content="{{canonical}}">
-<link rel="canonical" href="{{canonical}}">
 <meta property="og:image" content="{{site}}{{base}}assets/og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta name="twitter:card" content="summary_large_image">
+<meta property="og:image:alt" content="zero: persistent terminal tabs that keep your terminal's own scrollback">
+{{extra}}<meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="{{title}}">
 <meta name="twitter:description" content="{{description}}">
 <meta name="twitter:image" content="{{site}}{{base}}assets/og.png">
+<meta name="twitter:image:alt" content="zero: persistent terminal tabs that keep your terminal's own scrollback">
 {{jsonld}}
 <meta name="theme-color" content="#1d2021">
 <link rel="icon" href="{{base}}assets/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="{{base}}favicon.ico" sizes="48x48">
+<link rel="apple-touch-icon" href="{{base}}assets/apple-touch-icon.png">
+<link rel="manifest" href="{{base}}manifest.webmanifest">
+<link rel="alternate" type="application/atom+xml" title="zero releases" href="https://github.com/1ay1/zero/releases.atom">
+<link rel="preload" href="{{base}}assets/fonts/JetBrainsMono-Regular.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preconnect" href="https://analytics.xibe.ai">
 <link rel="stylesheet" href="{{base}}assets/style.css?v={{v:style.css}}">
 <script>window.ZERO_BASE = "{{base}}";</script>
 <script src="{{base}}assets/site.js?v={{v:site.js}}" defer></script>

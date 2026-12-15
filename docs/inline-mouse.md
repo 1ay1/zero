@@ -1,6 +1,7 @@
 ---
 title: The inline mouse
-description: How zero shares the mouse with your terminal when it runs inline.
+seo_title: Sharing the mouse with your terminal in zero's inline mode
+description: How zero shares the mouse with your terminal while it runs inline, so the wheel, selection and clicks stay yours, and how that works in kitty, WezTerm and others.
 section: Design notes
 order: 115
 ---

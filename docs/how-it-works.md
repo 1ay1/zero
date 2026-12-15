@@ -1,6 +1,7 @@
 ---
 title: How it works
-description: Why zero's output reaches your terminal untouched, and how the pieces fit.
+seo_title: How zero works: output reaches your terminal untouched
+description: Why zero's output reaches your terminal untouched: a server owns your shells, a client mirrors your terminal, and a thin bar sits on top. How the pieces fit.
 section: Concepts
 order: 100
 ---

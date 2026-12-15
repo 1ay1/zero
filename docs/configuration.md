@@ -1,6 +1,7 @@
 ---
 title: Configuration
-description: Settings, the zero.vibe file, live reload, colours and the prefix key.
+seo_title: zero configuration: settings, zero.vibe file and prefix key
+description: "Configure zero from the settings menu or the plain-text zero.vibe file: theme, accent, mode, prefix key and tabs. Changes apply live, with no restart."
 section: Guide
 order: 88
 ---

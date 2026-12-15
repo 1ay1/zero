@@ -32,13 +32,28 @@ server {
     index index.html;
     access_log /var/log/nginx/zero.xibe.ai.access.log;
 
+    add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
     add_header X-Content-Type-Options nosniff always;
     add_header Referrer-Policy strict-origin-when-cross-origin always;
+    add_header Permissions-Policy "camera=(), microphone=(), geolocation=(), interest-cohort=()" always;
+    add_header X-Frame-Options SAMEORIGIN always;
 
     gzip on;
     gzip_vary on;
     gzip_comp_level 6;
-    gzip_types text/css application/javascript application/json image/svg+xml text/plain application/xml;
+    gzip_types text/css application/javascript application/json application/manifest+json image/svg+xml text/plain text/xml application/xml;
+
+    # Crawlers and assistants read these; keep them short-lived and plain text.
+    location ~ ^/(robots\.txt|sitemap\.xml|llms\.txt|llms-full\.txt|manifest\.webmanifest)$ {
+        add_header Cache-Control "public, max-age=3600";
+        add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+        add_header X-Content-Type-Options nosniff always;
+        try_files $uri =404;
+    }
+    location = /favicon.ico {
+        add_header Cache-Control "public, max-age=86400";
+        try_files $uri =404;
+    }
 
     # Pages name their CSS/JS by content (?v=hash), so those can live a year;
     # the HTML itself must always be revalidated or a deploy would not show.

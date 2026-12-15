@@ -1,6 +1,7 @@
 ---
 title: ssh
-description: zero on another machine: ssh there, type zero.
+seo_title: Persistent terminal sessions over ssh with zero
+description: "Run zero on a remote machine: ssh there and type zero. Your windows and shells live on that machine and outlast the connection, so a dropped network loses nothing."
 section: Guide
 order: 80
 ---

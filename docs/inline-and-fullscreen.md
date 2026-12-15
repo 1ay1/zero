@@ -1,6 +1,7 @@
 ---
 title: Inline and fullscreen
-description: When zero stays under your prompt and when it fills your terminal screen.
+seo_title: Inline vs fullscreen terminal tabs in zero
+description: "zero has two modes: inline under your prompt, in your terminal's own scrollback, and fullscreen. When each one applies and how to switch between them live."
 section: Guide
 order: 40
 ---

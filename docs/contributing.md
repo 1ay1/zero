@@ -1,6 +1,7 @@
 ---
 title: Contributing
-description: Build zero, run its tests and benchmarks, and find your way around the code.
+seo_title: Contributing to zero: build, test and benchmark
+description: Build zero with GCC 16 and CMake, run its end-to-end tests and benchmarks, and find your way around the code before you send a change.
 section: Project
 order: 140
 ---

@@ -1,6 +1,7 @@
 ---
 title: Install
-description: Install zero with one line, update it, build it from source, or remove it.
+seo_title: Install zero: one-line installer for Linux, macOS and Windows
+description: Install zero with one line on Linux, macOS or Windows, or with Homebrew, Debian, Fedora, Alpine, Arch, Nix or Scoop. Update it, build from source, or remove it.
 section: Start
 order: 10
 ---

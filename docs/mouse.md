@@ -1,6 +1,7 @@
 ---
 title: Mouse
-description: Who holds the mouse, and what clicks, drags and the wheel do.
+seo_title: Terminal mouse support in zero: wheel, click, drag, links
+description: Who holds the mouse in zero, your terminal or zero, and what clicks, drags, the wheel, selection, links and middle-click do, in inline and fullscreen modes.
 section: Guide
 order: 70
 ---

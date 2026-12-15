@@ -1,6 +1,7 @@
 ---
 title: Reference
-description: Every command, key and setting.
+seo_title: zero reference: every command, key and setting
+description: "The complete zero reference, generated from zero's own code: every command, key binding and setting, with its default and what it does."
 order: 90
 ---
 

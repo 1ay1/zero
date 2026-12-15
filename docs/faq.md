@@ -1,6 +1,7 @@
 ---
 title: FAQ and troubleshooting
-description: Answers to common problems: the wheel, versions, the prefix, logs and resetting.
+seo_title: zero FAQ and troubleshooting: wheel, prefix, logs, reset
+description: "Answers to common zero problems: the mouse wheel, terminal compatibility and versions, the prefix key, where the logs are, and how to reset zero."
 section: Project
 order: 130
 ---

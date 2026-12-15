@@ -1,6 +1,7 @@
 ---
 title: Architecture
-description: How zero is built: Elm-style programs on maya, on jaal.
+seo_title: zero architecture: Elm-style C++26 on maya and jaal
+description: How zero is built, for people reading or changing its code: Elm-style programs in C++26 on the maya UI library and the jaal runtime.
 section: Concepts
 order: 105
 ---

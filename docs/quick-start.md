@@ -1,6 +1,7 @@
 ---
 title: Quick start
-description: Your first five minutes with zero.
+seo_title: zero quick start: persistent terminal tabs in five minutes
+description: "Your first five minutes with zero: open a window, add tabs and frames, detach, come back to your running shells, and use it over ssh. No config file needed."
 section: Start
 order: 20
 ---

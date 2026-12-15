@@ -1,6 +1,7 @@
 ---
 title: Windows
-description: zero runs natively on Windows -- ConPTY, AF_UNIX sockets, the console as it is. No WSL, no Cygwin.
+seo_title: zero on Windows: native terminal tabs, no WSL needed
+description: "zero runs natively on Windows 10 (1809) and later with ConPTY: tabs for PowerShell, cmd, Git Bash and WSL that keep running when you close Windows Terminal."
 section: Start
 order: 12
 ---
