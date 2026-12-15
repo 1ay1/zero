@@ -28,7 +28,7 @@
           installPhase = "install -Dm755 $src $out/bin/zero";
           meta = {
             description = "Terminal tabs that survive, with your terminal's own scrollback";
-            homepage = "https://1ay1.github.io/zero/";
+            homepage = "https://zero.xibe.ai/";
             license = pkgs.lib.licenses.mit;
             mainProgram = "zero";
             platforms = builtins.attrNames bins;

@@ -4,7 +4,7 @@
 
 **Terminal tabs that survive. Scrollback that stays yours.**
 
-[Website](https://1ay1.github.io/zero/) · [Docs](https://1ay1.github.io/zero/docs/) · [Install](#install) · [Benchmarks](https://1ay1.github.io/zero/docs/performance/)
+[Website](https://zero.xibe.ai/) · [Docs](https://zero.xibe.ai/docs/) · [Install](#install) · [Benchmarks](https://zero.xibe.ai/docs/performance/)
 
 [![ci](https://github.com/1ay1/zero/actions/workflows/ci.yml/badge.svg)](https://github.com/1ay1/zero/actions/workflows/ci.yml)
 [![release](https://img.shields.io/github/v/release/1ay1/zero?color=fe8019)](https://github.com/1ay1/zero/releases)
@@ -24,7 +24,7 @@ zero adds persistent tabs to your terminal. A **zero window** is a named workspa
 curl -fsSL https://raw.githubusercontent.com/1ay1/zero/main/install.sh | sh
 ```
 
-One binary for Linux (x86_64, aarch64) and macOS (Apple Silicon, Intel) in `~/.local/bin`. No root, nothing else. The same line updates it, and **updating keeps your windows and the programs in them running**. Homebrew (`brew tap 1ay1/zero https://github.com/1ay1/zero && brew install 1ay1/zero/zero`), and packages for Debian/Ubuntu, Fedora/RHEL, openSUSE, Alpine, Arch (`yay -S zero-term-bin`) and Nix (`nix run github:1ay1/zero`): [install](https://1ay1.github.io/zero/docs/install/#with-your-package-manager).
+One binary for Linux (x86_64, aarch64) and macOS (Apple Silicon, Intel) in `~/.local/bin`. No root, nothing else. The same line updates it, and **updating keeps your windows and the programs in them running**. Homebrew (`brew tap 1ay1/zero https://github.com/1ay1/zero && brew install 1ay1/zero/zero`), and packages for Debian/Ubuntu, Fedora/RHEL, openSUSE, Alpine, Arch (`yay -S zero-term-bin`) and Nix (`nix run github:1ay1/zero`): [install](https://zero.xibe.ai/docs/install/#with-your-package-manager).
 
 **Windows, natively** (10 1809 or later; no WSL, no Cygwin), in PowerShell:
 
@@ -32,7 +32,7 @@ One binary for Linux (x86_64, aarch64) and macOS (Apple Silicon, Intel) in `~/.l
 irm https://raw.githubusercontent.com/1ay1/zero/main/install.ps1 | iex
 ```
 
-Each shell is a ConPTY running PowerShell, cmd, Git Bash, WSL or anything else, and keeps running when you close Windows Terminal: a multiplexer for Windows' own shells. No admin needed: there's also a per-user `setup.exe` on every [release](https://github.com/1ay1/zero/releases/latest) and a Scoop bucket (`scoop bucket add zero https://github.com/1ay1/zero; scoop install zero/zero`). See [zero on Windows](https://1ay1.github.io/zero/docs/windows/).
+Each shell is a ConPTY running PowerShell, cmd, Git Bash, WSL or anything else, and keeps running when you close Windows Terminal: a multiplexer for Windows' own shells. No admin needed: there's also a per-user `setup.exe` on every [release](https://github.com/1ay1/zero/releases/latest) and a Scoop bucket (`scoop bucket add zero https://github.com/1ay1/zero; scoop install zero/zero`). See [zero on Windows](https://zero.xibe.ai/docs/windows/).
 
 ```sh
 zero            # the most recently used window, from any terminal
@@ -54,11 +54,11 @@ ssh -t box zero # the same, on another machine
 
 ## Windows, tabs, frames and shells
 
-A **zero window** is a named workspace, not a window of your terminal app. It holds tabs. A tab holds one or more frames; each frame runs its own shell. One frame stays inline, several fill the terminal screen. [Frames](https://1ay1.github.io/zero/docs/frames/) explains the keys.
+A **zero window** is a named workspace, not a window of your terminal app. It holds tabs. A tab holds one or more frames; each frame runs its own shell. One frame stays inline, several fill the terminal screen. [Frames](https://zero.xibe.ai/docs/frames/) explains the keys.
 
 ## See each part
 
-Every one of these is a recording of the real zero; in the [docs](https://1ay1.github.io/zero/docs/) they play live, next to what they explain.
+Every one of these is a recording of the real zero; in the [docs](https://zero.xibe.ai/docs/) they play live, next to what they explain.
 
 <table>
 <tr>
@@ -81,7 +81,7 @@ Every one of these is a recording of the real zero; in the [docs](https://1ay1.g
 
 ## Fast
 
-Medians of interleaved runs on an idle machine ([method](https://1ay1.github.io/zero/docs/performance/); `python3 tools/bench.py 64 --runs=5` runs it on yours):
+Medians of interleaved runs on an idle machine ([method](https://zero.xibe.ai/docs/performance/); `python3 tools/bench.py 64 --runs=5` runs it on yours):
 
 | | `cat` 64 MB of build log | bytes to your terminal | keystroke echo |
 |---|---:|---:|---:|
@@ -90,13 +90,13 @@ Medians of interleaved runs on an idle machine ([method](https://1ay1.github.io/
 | tmux 3.8 | 2.70 s | 74.4 MB | 109 µs |
 | zellij 0.46 | 0.54 s | 0.4 MB | 287 µs |
 
-zero moves output 6× faster than tmux, within about 10% of a plain shell, and answers a key as fast as tmux. zellij seems close on the `cat` only because it sends your terminal just the last screens of it; zero sends every line, into your scrollback. [Where the time goes](https://1ay1.github.io/zero/docs/performance/#where-the-time-goes).
+zero moves output 6× faster than tmux, within about 10% of a plain shell, and answers a key as fast as tmux. zellij seems close on the `cat` only because it sends your terminal just the last screens of it; zero sends every line, into your scrollback. [Where the time goes](https://zero.xibe.ai/docs/performance/#where-the-time-goes).
 
 ## How it works
 
 <p align="center"><img src="docs/diagrams/flow.svg" alt="Output goes from your shell through its pty, the zero server and the zero client to your terminal, byte for byte; the server keeps a copy of the tab; keys go straight to the shell's pty" width="760"></p>
 
-The client mirrors your terminal in a real terminal emulator ([toe](https://github.com/1ay1/toe)), so after drawing its bar it can put the cursor, colours and modes back exactly where your program left them. Everything you see of zero itself is laid out with [maya](https://github.com/1ay1/maya), on an Elm-style runtime ([jaal](https://github.com/agentty-org/jaal)): **zero → maya → jaal**, strictly. More in [how it works](https://1ay1.github.io/zero/docs/how-it-works/) and [architecture](docs/architecture.md).
+The client mirrors your terminal in a real terminal emulator ([toe](https://github.com/1ay1/toe)), so after drawing its bar it can put the cursor, colours and modes back exactly where your program left them. Everything you see of zero itself is laid out with [maya](https://github.com/1ay1/maya), on an Elm-style runtime ([jaal](https://github.com/agentty-org/jaal)): **zero → maya → jaal**, strictly. More in [how it works](https://zero.xibe.ai/docs/how-it-works/) and [architecture](docs/architecture.md).
 
 ## Build
 
@@ -108,10 +108,10 @@ cmake --preset release && cmake --build --preset release
 ./build/release/zero
 ```
 
-Tests: `ctest --preset release`. The end-to-end suite drives the real binary in a pty with its own socket, so it never touches your zero. [Contributing](https://1ay1.github.io/zero/docs/contributing/).
+Tests: `ctest --preset release`. The end-to-end suite drives the real binary in a pty with its own socket, so it never touches your zero. [Contributing](https://zero.xibe.ai/docs/contributing/).
 
 ## Docs
 
-[Quick start](https://1ay1.github.io/zero/docs/quick-start/) · [Windows and tabs](https://1ay1.github.io/zero/docs/windows-and-tabs/) · [Inline and fullscreen](https://1ay1.github.io/zero/docs/inline-and-fullscreen/) · [Frames](https://1ay1.github.io/zero/docs/frames/) · [Scrollback](https://1ay1.github.io/zero/docs/scrollback/) · [Mouse](https://1ay1.github.io/zero/docs/mouse/) · [ssh](https://1ay1.github.io/zero/docs/ssh/) · [What survives what](https://1ay1.github.io/zero/docs/survives/) · [Configuration](https://1ay1.github.io/zero/docs/configuration/) · [Reference](https://1ay1.github.io/zero/docs/reference/) · [FAQ](https://1ay1.github.io/zero/docs/faq/) · [Vision](VISION.md)
+[Quick start](https://zero.xibe.ai/docs/quick-start/) · [Windows and tabs](https://zero.xibe.ai/docs/windows-and-tabs/) · [Inline and fullscreen](https://zero.xibe.ai/docs/inline-and-fullscreen/) · [Frames](https://zero.xibe.ai/docs/frames/) · [Scrollback](https://zero.xibe.ai/docs/scrollback/) · [Mouse](https://zero.xibe.ai/docs/mouse/) · [ssh](https://zero.xibe.ai/docs/ssh/) · [What survives what](https://zero.xibe.ai/docs/survives/) · [Configuration](https://zero.xibe.ai/docs/configuration/) · [Reference](https://zero.xibe.ai/docs/reference/) · [FAQ](https://zero.xibe.ai/docs/faq/) · [Vision](VISION.md)
 
 MIT © Ayush Bhat

@@ -1,9 +1,8 @@
 name: site
 
-# The website: docs/*.md and site/ -> GitHub Pages, on every push to main
-# that touches them, and on every release tag (the nav shows the version,
-# from the latest tag). tools/site.py needs nothing but Python; the demos in
-# site/casts/ are committed (tools/demos.sh records them again).
+# The website lives at https://zero.xibe.ai and deploys itself (deploy/README.md).
+# This workflow only keeps the OLD address, 1ay1.github.io/zero, working: every
+# page there forwards to the same page on zero.xibe.ai.
 
 on:
   push:
@@ -27,8 +26,8 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with: { fetch-depth: 0 }  # the tags: the nav shows the version
-      - name: build the site
-        run: python3 tools/site.py --out _site --base /zero/
+      - name: build the redirect stubs
+        run: python3 tools/site.py --out _site --base /zero/ --redirect https://zero.xibe.ai
       - uses: actions/upload-pages-artifact@v3
         with: { path: _site }
 

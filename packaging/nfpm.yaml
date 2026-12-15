@@ -16,7 +16,7 @@ section: utils
 priority: optional
 maintainer: Ayush Bhat <tfeayush@gmail.com>
 vendor: zero
-homepage: https://1ay1.github.io/zero/
+homepage: https://zero.xibe.ai/
 license: MIT
 description: |
   Terminal tabs that survive, with your terminal's own scrollback.

@@ -7,7 +7,7 @@
 # CI keeps the version and hashes current after every release (publish.yml).
 class Zero < Formula
   desc "Terminal tabs that survive, with your terminal's own scrollback"
-  homepage "https://1ay1.github.io/zero/"
+  homepage "https://zero.xibe.ai/"
   version "0.7.4"
   license "MIT"
 

@@ -3,7 +3,9 @@
 HTML in one folder. No dependencies but Python 3.
 
     python3 tools/site.py                    # -> _site/
-    python3 tools/site.py --out DIR --base /zero/
+    python3 tools/site.py --out DIR --base /        # served at the root of its host
+    python3 tools/site.py --out DIR --base /zero/ --redirect https://zero.xibe.ai
+                                                    # the old GitHub Pages address: every page forwards
 
 The pages are written in a plain Markdown subset (see docs/contributing.md);
 this file turns that into HTML. The home page's demos are zero itself:
@@ -17,6 +19,7 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 DOCS = os.path.join(ROOT, "docs")
 SITE = os.path.join(ROOT, "site")
 REPO = "https://github.com/1ay1/zero"
+SITE_URL = "https://zero.xibe.ai"   # where the site is served; --url overrides
 SECTIONS = ["Start", "Guide", "Concepts", "Project", "Design notes"]
 
 # ── markdown ─────────────────────────────────────────────────────────────────
@@ -279,7 +282,7 @@ def layout(base, title, desc, body, current="", canonical="", jsonld=""):
     if not canonical:  # no canonical (the 404 page): leave the tags out rather than emit empty ones
         t = "".join(l for l in t.splitlines(True) if "{{canonical}}" not in l)
     return (t.replace("{{base}}", base).replace("{{title}}", html.escape(title)).replace("{{description}}", html.escape(desc))
-             .replace("{{body}}", body).replace("{{jsonld}}", jsonld).replace("{{canonical}}", canonical).replace("{{year}}", str(date.today().year))
+             .replace("{{body}}", body).replace("{{jsonld}}", jsonld).replace("{{site}}", SITE_URL).replace("{{canonical}}", canonical).replace("{{year}}", str(date.today().year))
              .replace("{{version}}", html.escape(VERSION))
              .replace("{{v:style.css}}", asset_hash("style.css")).replace("{{v:site.js}}", asset_hash("site.js"))
              .replace(f'data-nav="{current}"', f'data-nav="{current}" aria-current="page"'))
@@ -310,7 +313,7 @@ def doc_page(base, page, pages, link):
     if 'class="demo"' in content:  # a recording on the page: the player
         body += f'\n<script src="{base}assets/player.js?v={asset_hash("player.js")}" defer></script>'
     slug = page["slug"]
-    canon = "https://1ay1.github.io" + base + ("docs/" if slug == "index" else f"docs/{slug}/")
+    canon = SITE_URL + base + ("docs/" if slug == "index" else f"docs/{slug}/")
     return layout(base, page["title"] + " · zero", page["description"], body, "docs", canon)
 
 def search_index(pages, base):
@@ -353,15 +356,19 @@ def home(base):
           .replace("{{bench:machine}}", html.escape(b["machine"])).replace("{{bench:date}}", b["date"]).replace("{{base}}", base))
     return layout(base, "zero — persistent terminal tabs, native scrollback",
                   "Zero windows group tabs and shells. Bare zero opens the most recently used window across terminals, and your terminal's scrollback stays yours.", t, "home",
-                  "https://1ay1.github.io" + base, JSONLD)
+                  SITE_URL + base, JSONLD)
 
 # ── build ────────────────────────────────────────────────────────────────────
 
 def main():
+    global SITE_URL
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default=os.path.join(ROOT, "_site"))
-    ap.add_argument("--base", default="/zero/")
+    ap.add_argument("--base", default="/")
+    ap.add_argument("--url", help="public origin the site is served from (default %s)" % SITE_URL)
+    ap.add_argument("--redirect", metavar="URL", help="instead of the site, write a stub for every page that forwards to the same page under URL")
     a = ap.parse_args()
+    if a.url: SITE_URL = a.url.rstrip("/")
     base = a.base if a.base.endswith("/") else a.base + "/"
     SITE_BASE[0] = base
     shutil.rmtree(a.out, ignore_errors=True)
@@ -389,13 +396,40 @@ def main():
     nf = layout(base, "Not found · zero", "", f'<section class="notfound"><pre>404</pre><p>No page here. <a href="{base}docs/">The manual</a> or <a href="{base}">home</a>.</p></section>', "")
     open(os.path.join(a.out, "404.html"), "w", encoding="utf-8").write(nf)
     json.dump(search_index(pages, base), open(os.path.join(a.out, "assets", "search.json"), "w"), ensure_ascii=False, separators=(",", ":"))
-    site = "https://1ay1.github.io" + base
+    site = SITE_URL + base
     urls = [site] + [site + ("docs/" if p["slug"] == "index" else f'docs/{p["slug"]}/') for p in pages]
     open(os.path.join(a.out, "sitemap.xml"), "w").write('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
                                                          + "".join(f"<url><loc>{u}</loc></url>" for u in urls) + "</urlset>\n")
     open(os.path.join(a.out, "robots.txt"), "w").write(f"User-agent: *\nAllow: /\nSitemap: {site}sitemap.xml\n")
     open(os.path.join(a.out, ".nojekyll"), "w").write("")
+    if a.redirect:
+        redirect_stubs(a.out, base, a.redirect.rstrip("/"))
     print(f"site: {len(pages)} pages -> {a.out}")
+
+def redirect_stubs(out, base, target):
+    """The old address keeps working: every page becomes a stub that points
+    search engines (canonical) and browsers (refresh) at the same page on the
+    new host. Assets are dropped; nothing there is served any more."""
+    for dp, dn, fn in os.walk(out):
+        for f in fn:
+            if not f.endswith(".html"):
+                continue
+            path = os.path.join(dp, f)
+            rel = os.path.relpath(path, out).replace(os.sep, "/")
+            rel = "" if rel == "index.html" else rel[:-len("index.html")] if rel.endswith("/index.html") else ""
+            dest = target + "/" + rel
+            open(path, "w", encoding="utf-8").write(
+                '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>zero moved</title>'
+                f'<link rel="canonical" href="{dest}"><meta http-equiv="refresh" content="0; url={dest}">'
+                '</head><body>'
+                f'<p>zero lives at <a href="{dest}">{dest}</a>.</p>'
+                f'<script>location.replace({json.dumps(dest)} + location.hash)</script></body></html>\n')
+    for d in ("assets", "casts", "demos"):
+        shutil.rmtree(os.path.join(out, d), ignore_errors=True)
+    shutil.rmtree(os.path.join(out, "docs", "diagrams"), ignore_errors=True)
+    for f in ("sitemap.xml", "robots.txt"):
+        if os.path.exists(os.path.join(out, f)):
+            os.remove(os.path.join(out, f))
 
 if __name__ == "__main__":
     main()
