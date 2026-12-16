@@ -82,6 +82,20 @@ PixelSize tty_cell_px(int which) noexcept {
 #endif
 }
 
+void set_pty_pixels([[maybe_unused]] Pty& pty, [[maybe_unused]] int cols, [[maybe_unused]] int rows, [[maybe_unused]] PixelSize cell) noexcept {
+#if !MAYA_OS_WINDOWS
+    if (cell.w == 0 || cell.h == 0 || cols <= 0 || rows <= 0) return;
+    const int fd = handle_number(pty.output());
+    struct winsize ws{};
+    if (fd < 0 || ::ioctl(fd, TIOCGWINSZ, &ws) != 0) return;
+    const auto px_w = static_cast<unsigned>(cols) * cell.w, px_h = static_cast<unsigned>(rows) * cell.h;
+    if (px_w > 0xFFFF || px_h > 0xFFFF || (ws.ws_xpixel == px_w && ws.ws_ypixel == px_h)) return;  // (the same: no signal for nothing)
+    ws.ws_xpixel = static_cast<unsigned short>(px_w);
+    ws.ws_ypixel = static_cast<unsigned short>(px_h);
+    (void)::ioctl(fd, TIOCSWINSZ, &ws);
+#endif
+}
+
 namespace {
 struct LatLog {
     bool on = false;

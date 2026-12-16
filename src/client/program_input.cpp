@@ -458,7 +458,8 @@ void live_input(Model& m, std::string_view input, Fx& fx) {
             if (m.now_ms < m.late_cpr_until && rest.starts_with("\x1b[")) {
                 if (const std::size_t r = report(2, "R"); r && (r >> 16) == 2) {
                     i += r & 0xffff;
-                    m.late_cpr_until = 0;
+                    if (m.late_cpr_more > 0) --m.late_cpr_more;  // (the cluster probe asked twice)
+                    else m.late_cpr_until = 0;
                     continue;
                 }
             }
@@ -702,10 +703,11 @@ void strip_replies(Model& m, std::string& in, Fx& fx) {
 /// order, and the cursor question went last).
 bool attach_answered(const Model& m) {
     const std::string& g = m.asking.got;
+    int cursors = 0;
     for (std::size_t r = g.find('\x1b'); r != g.npos; r = g.find('\x1b', r + 1)) {
         const std::size_t n = maya::replies::reply_length(std::string_view(g).substr(r), true);
         if (n && n != maya::replies::kNotAReply && maya::replies::decode(std::string_view(g).substr(r, n)).kind == maya::replies::Reply::Kind::cursor)
-            return true;
+            if (++cursors >= m.asking.cprs) return true;
     }
     return false;
 }
@@ -720,10 +722,10 @@ void attach_settle(Model& m, Fx& fx) {
     const std::string got = std::exchange(a.got, {});
     std::string g;  // what isn't an answer: typed while we connected
     std::string version;
-    int passive = 0, sgr = -1, row = -1;
+    int passive = 0, sgr = -1, row = -1, col = -1, cursors = 0, probe_cells = -1;
     bool kitty = false, clusters = false;
     for (std::size_t i = 0; i < got.size();) {
-        const std::size_t n = got[i] == '\x1b' ? maya::replies::reply_length(std::string_view(got).substr(i), row < 0) : maya::replies::kNotAReply;
+        const std::size_t n = got[i] == '\x1b' ? maya::replies::reply_length(std::string_view(got).substr(i), cursors < a.cprs) : maya::replies::kNotAReply;
         if (n == 0 || n == maya::replies::kNotAReply) {
             g += got[i++];
             continue;
@@ -735,15 +737,19 @@ void attach_settle(Model& m, Fx& fx) {
         if (said.kind == K::mode && said.mode == 1006) sgr = said.mode_value;
         if (said.kind == K::mode && said.mode == 2027) clusters = said.mode_value == 1 || said.mode_value == 3;  // (already on, or always: it draws clusters whole)
         if (said.kind == K::graphics && said.mode == maya::replies::kGraphicsProbeId) kitty = said.mode_value == 1;
-        if (said.kind == K::cursor) {
+        if (said.kind == K::cursor && ++cursors == 2) {  // (the cluster probe's far end)
+            if (said.row == row && said.col >= col) probe_cells = said.col - col;
+        } else if (said.kind == K::cursor) {
             row = said.row;
-            m.late_cpr_until = 0;
+            col = said.col;
             m.answers_cursor = true;  // (a resize asks it again: resize_told)
         }
         if (said.kind == K::other || (said.kind == K::graphics && !zero_graphics_id(said.mode)))
             g.append(got, i, n);  // (someone else's answer: strip_replies below)
         i += n;
     }
+    if (cursors >= a.cprs) m.late_cpr_until = 0;
+    else m.late_cpr_more = a.cprs - cursors - 1;  // (the rest of them may still come: they aren't typing)
     const proto::Size full = a.full;
     const bool fs = m.settings.fullscreen();
     int cursor = row > 0 ? std::clamp(row - 1, 0, full.rows - 1) : full.rows - 1;
@@ -780,6 +786,7 @@ void attach_settle(Model& m, Fx& fx) {
     }
     fx.send(std::move(a.hello));
     m.kitty = kitty;
+    if (probe_cells >= 0) clusters = probe_cells == 2;  // (measured: a family emoji took two cells, or more -- or the cluster wrapped)
     if (const char* force = std::getenv("ZERO_CLUSTERS")) clusters = std::string_view(force) == "1";  // (the terminal's say-so, overruled)
     glyph::set_clusters(clusters);
     send_pixels(m, fx);

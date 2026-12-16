@@ -194,9 +194,14 @@ public:
         flush_pty(p);
     }
 
+    sys::PixelSize cell_;  // the cell last told (SizePty), for shells that start after it
+
     void handle(SizePty s) {
-        if (auto it = ptys_.find(s.id); it != ptys_.end() && it->second.term)
+        if (auto it = ptys_.find(s.id); it != ptys_.end() && it->second.term) {
             (void)it->second.term->resize(s.size.cols, s.size.rows);
+            if (s.cell_w > 0 && s.cell_h > 0) cell_ = {s.cell_w, s.cell_h};
+            sys::set_pty_pixels(*it->second.term, s.size.cols, s.size.rows, {s.cell_w, s.cell_h});
+        }
     }
 
     Server::Msg handle(Spawn s) {
@@ -204,6 +209,7 @@ public:
         if (!sp) return SpawnFailed{s.id, sp.error()};
         Pty& p = ptys_[s.id];
         p.term.emplace(std::move(*sp));
+        sys::set_pty_pixels(*p.term, s.spec.size.cols, s.spec.size.rows, cell_);  // (a new shell in a terminal whose cell is known)
         watch_pty(s.id, p);
         return Spawned{s.id, static_cast<sys::Pid>(p.term->id())};
     }

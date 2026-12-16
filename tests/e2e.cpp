@@ -2846,8 +2846,15 @@ int main() {
         EXPECT(p.until([&] { return p.on_alt() && p.row(5).find("│") != std::string::npos; }), "no split: %s", p.row(5).c_str());
         p.drain(300);
         EXPECT(p.images() == 0, "a picture before any was placed");
+        // the shell's terminal has a size in pixels (what icat, chafa and timg read to scale a picture)
+        p.type("python3 -c 'import fcntl,termios,struct;r,c,x,y=struct.unpack(\"HHHH\",fcntl.ioctl(0,termios.TIOCGWINSZ,bytes(8)));print(\"PX\",x//c,y//r)'\r");
+        EXPECT(p.until([&] { return p.screen_has("PX 10 20"); }, 6000), "the shell's terminal has no pixel size:\n%s", p.screen_text().c_str());
+        // and a program that asks whether this terminal draws graphics is answered (by the server's emulator: the terminal never sees the question here)
+        p.type("stty -icanon -echo min 0 time 10; printf '\\033_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\\033\\\\'; cat -v; stty sane; echo ASKED$((6*7))\r");
+        EXPECT(p.until([&] { return p.screen_has("ASKED42"); }, 8000), "the query never ended");
+        EXPECT(p.count_rows("Gi=31;OK") == 1, "the graphics query should be answered once (%d)", p.count_rows("Gi=31;OK"));
         // 2x1 pixels, over 3x2 cells, at the right frame's cursor
-        p.type("printf '\\033_Ga=T,f=24,s=2,v=1,i=9,c=3,r=2;/wAA/wAA\\033\\\\'; echo PLACED\r");
+        p.type("printf '\\033_Ga=T,f=24,s=2,v=1,i=9,c=3,r=2,q=2;/wAA/wAA\\033\\\\'; echo PLACED\r");
         EXPECT(p.until([&] { return p.count_rows("PLACED") >= 2 && p.images() > 0; }, 6000),
                "the picture didn't reach the terminal (%zu placements)\n%s", p.images(), p.screen_text().c_str());
         if (p.images() > 0) {
@@ -2856,7 +2863,7 @@ int main() {
         }
         p.type("printf '\\033_Ga=d,d=a\\033\\\\'; echo GONE\r");
         EXPECT(p.until([&] { return p.count_rows("GONE") >= 2 && p.images() == 0; }, 6000), "the picture stayed after the program deleted it (%zu)", p.images());
-        p.type("printf '\\033_Ga=T,f=24,s=2,v=1,i=9,c=3,r=2;/wAA/wAA\\033\\\\'; echo AGAIN\r");
+        p.type("printf '\\033_Ga=T,f=24,s=2,v=1,i=9,c=3,r=2,q=2;/wAA/wAA\\033\\\\'; echo AGAIN\r");
         EXPECT(p.until([&] { return p.count_rows("AGAIN") >= 2 && p.images() > 0; }, 6000), "a picture placed again didn't show");
         // a panel over the frames: the picture comes off (it'd be drawn over the panel's text), and is back when the panel closes
         p.type(kPrefix);

@@ -143,6 +143,17 @@ TEST("pictures: cut to the frame -- the part outside it isn't shown") {
     EXPECT(out.find(",w=1,h=1") != std::string::npos, "not cut to the frame: '%s'", out.c_str());
 }
 
+TEST("pictures: one wider than its frame, with no size in cells, is cut at the frame's edge") {
+    Model m = make(20, 10);  // 200 x 200 px of screen, in a frame 20 cells wide
+    feed(m, std::string("\x1b_Ga=T,f=32,s=250,v=3,i=4;") + std::string(4000, 'A') + "\x1b\\");
+    term::Pictures p = terminal();
+    const term::PictureBox box{1, 7, 5, 2, 20, 10, 0};
+    const std::string out = term::sync_pictures(p, m, box);
+    EXPECT(out.find("a=p,") != std::string::npos, "nothing placed: '%s'", out.c_str());
+    const auto at = out.find("w=");
+    EXPECT(at != std::string::npos && std::atoi(out.c_str() + at + 2) <= 200 && std::atoi(out.c_str() + at + 2) > 0, "not cut to 200 px: '%s'", out.c_str());
+}
+
 TEST("pictures: a terminal that doesn't draw them is sent nothing") {
     Model m = make(40, 10);
     feed(m, kPlace);

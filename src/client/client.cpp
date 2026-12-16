@@ -500,8 +500,15 @@ int attach(const AttachOptions& opt) {
         // (the graphics query is an APC: a terminal that knows none ignores it, the Linux console prints it)
         const char* te = std::getenv("TERM");
         const bool apc_safe = te && std::string_view(te) != "dumb" && !std::string_view(te).starts_with("linux");
+        // Does this terminal draw a cluster whole? Ask the cursor, write a family emoji, ask again: two
+        // cells further if it does (kitty clusters and says "unknown" to DECRQM 2027, so its word can't
+        // be taken). The cursor is put back and the cells blanked: a blink on a line that's empty.
+        model.asking.cprs = apc_safe ? 2 : 1;
+        const std::string probe = apc_safe ? "\x1b7" + std::string(q::ask_cursor) + "\xf0\x9f\x91\xa8\xe2\x80\x8d\xf0\x9f\x91\xa9\xe2\x80\x8d\xf0\x9f\x91\xa7" +
+                                                  std::string(q::ask_cursor) + "\x1b8\x1b[6X"
+                                            : std::string(q::ask_cursor);
         tty.write(std::string(q::ask_version) + q::ask_mode(2029) + q::ask_mode(1006) + q::ask_mode(2027) + (apc_safe ? std::string(q::ask_graphics) : std::string{}) +
-                  std::string(q::ask_cursor));
+                  probe);
     }
 
     proto::Hello& hello = model.asking.hello;

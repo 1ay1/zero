@@ -65,7 +65,7 @@ struct SaveDone   {};  // the background writer finished a save
 struct ToClient   { ClientId id; TabId tab; std::string frames; TabId from{}; };
 struct DropClient { ClientId id; };                                         // after a flush
 struct ToPty      { TabId id; std::string bytes; };
-struct SizePty    { TabId id; proto::Size size; };
+struct SizePty    { TabId id; proto::Size size; std::uint16_t cell_w = 0, cell_h = 0; };  // (cell: px, when the terminal said)
 struct Spawn      { TabId id; sys::SpawnSpec spec; };
 struct Hangup     { TabId id; };
 struct Adopt      { TabId id; int fd = -1; sys::Pid pid = -1; std::string pending; };  // pending: keys the shell hadn't taken yet
@@ -280,6 +280,7 @@ struct Server {
         std::map<ClientId, Client> clients;
         std::uint32_t next_tab = 1, next_window = 1;
         std::uint64_t clock = 0;
+        bool cell_known = false;      // a terminal said its cell (Pixels): the shells' terminals get pixel sizes
         int cell_w = 8, cell_h = 16;  // a terminal's cell in px, as last told (Pixels): what an image's size in cells comes from
         bool shutting_down = false;
         bool dirty = false;  // the window/tab list changed: tell attached clients (the whole list)

@@ -439,6 +439,9 @@ void normalize(Model&, Tab& t) {
     if (t.layout.empty()) t.focus_frame = 0;
 }
 
+/// The cell a terminal said, for the shells' pixel sizes ({} until one has).
+std::uint16_t cell_px(const Model& m, bool tall = false) { return m.cell_known ? static_cast<std::uint16_t>(tall ? m.cell_h : m.cell_w) : std::uint16_t{0}; }
+
 /// Shell `b` takes `size`: its program is told, and its home tab's terminals
 /// paint it again at the next tick (a terminal of another size mirrors it
 /// until it's used).
@@ -446,7 +449,7 @@ void buffer_resized(Model& m, Tab& b, proto::Size size, Fx& fx) {
     if (size.cols < 2 || size.rows < 2 || b.size == size) return;
     toe::term::resize(*b.term(), toe::Extent{size.cols, size.rows});
     b.size = size;
-    fx.cmds.emplace_back(SizePty{b.id, size});
+    fx.cmds.emplace_back(SizePty{b.id, size, cell_px(m), cell_px(m, true)});
     Tab* h = root_of(m, b);
     if (!h) return;
     const bool split = is_split(*h);
@@ -1898,8 +1901,14 @@ struct OnClient {
     void operator()(const proto::Pixels& px) {
         const bool known = px.cell_w > 0 && px.cell_h > 0 && px.cell_w < 512 && px.cell_h < 512;
         if (known) {
+            const bool changed = !m.cell_known || m.cell_w != px.cell_w || m.cell_h != px.cell_h;
+            m.cell_known = true;
             m.cell_w = px.cell_w;
             m.cell_h = px.cell_h;
+            // the shells' terminals have a size in pixels now (a program that scales a picture to the window reads it)
+            if (changed)
+                for (const auto& [_, t] : m.tabs)
+                    if (t.size.cols > 0) fx.cmds.emplace_back(SizePty{t.id, t.size, cell_px(m), cell_px(m, true)});
         }
         const bool kitty = known && px.kitty;
         if (kitty == c.pics.kitty && (!kitty || (c.pics.cell_w == px.cell_w && c.pics.cell_h == px.cell_h))) return;
@@ -2595,8 +2604,13 @@ Cmd Server::update(Model& m, PtyData d) {
     for (auto& cmd : toe::term::feed_output(tm, d.bytes, d.now_ms)) {
         if (auto* w = std::get_if<toe::WriteChild>(&cmd)) {
             // (an image's answer is the terminal's -- it's the one showing it,
-            // and the command went through to it untouched)
-            if (w->bytes.starts_with("\x1b_G")) continue;
+            // and the command went through to it untouched. In a split tab the
+            // terminal never sees the command: the server's emulator answers, for
+            // a terminal that will show the picture -- or the program would think
+            // there's no graphics at all)
+            if (w->bytes.starts_with("\x1b_G") &&
+                !(is_split(*root) && std::ranges::any_of(m.clients, [](const auto& kv) { return kv.second.attach_mode && kv.second.pics.kitty; })))
+                continue;
             fx.cmds.emplace_back(ToPty{t->id, std::move(w->bytes)});
         } else if (std::holds_alternative<toe::RingBell>(cmd) && !watched && !root->bell) {
             root->bell = true;

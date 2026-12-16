@@ -97,6 +97,7 @@ struct Client {
         int history_x = 0, history_y = 0, history_w = 0, history_h = 0;
         proto::Sizing sizing{};          // the tab's size: this terminal's, or another one's (Sizing)
         std::int64_t late_cpr_until = 0;    // the attach-time cursor reply may still arrive (not typing)
+        int late_cpr_more = 0;              // ...and this many after it (the cluster probe asks twice)
         // Inline, after the terminal resized: where its cursor went (CPR) says
         // how many rows it really pushed or pulled -- the mirror only knows
         // the program's lines, not your scrollback from before zero. Output
@@ -117,6 +118,7 @@ struct Client {
         // collected here and the window isn't asked for yet.
         struct Asking {
             bool on = false;
+            int cprs = 1;        // cursor reports to wait for: 2 when the cluster probe went out (its two ends)
             std::string got;     // what came in meanwhile (answers, and anything typed)
             proto::Hello hello;  // to send once it's settled (with the cursor row)
             proto::Size full{};

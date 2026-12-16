@@ -143,6 +143,10 @@ inline constexpr std::string_view kNotRunning = "no windows: zero isn't running"
 /// 0 x 0 when it doesn't say.
 struct PixelSize { std::uint16_t w = 0, h = 0; };
 [[nodiscard]] PixelSize tty_cell_px(int which) noexcept;
+/// Tell a shell's terminal how big it is in pixels (cell x cols, cell x rows):
+/// what `kitten icat`, chafa and timg read (TIOCGWINSZ) to scale a picture.
+/// No-op where the terminal has no such field (Windows).
+void set_pty_pixels(Pty& pty, int cols, int rows, PixelSize cell) noexcept;
 
 /// Latency probe: with ZERO_LAT_LOG=<dir> set, records `tag` and the
 /// monotonic time in ns to <dir>/<pid>.lat (buffered; written at exit). Off:
