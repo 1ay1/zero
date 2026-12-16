@@ -32,6 +32,7 @@ ctest --preset release
 ## Tools
 
 - `tools/hierarchy.sh`: checks the layering rule.
+- `tools/kitty-check.sh`: zero in a real kitty on a virtual display (Xvfb, so nothing near your screen), judged by the pixels it drew: a picture in a split frame, a panel taking it away, a family emoji as wide as two letters. Needs Xvfb, kitty, ImageMagick and python3 with PIL.
 - `tools/bench.py`: throughput and echo latency against a plain shell and tmux; `tools/latency.py` follows one keystroke; `tools/startup.py` times showing the bar, cold and warm; `tools/restore_bench.py` times coming back after the server goes (killed, or `restart-server` with terminals open) with windows full of history. See [performance](performance.md).
 - `tools/smoke.py`: a smoke test of the built binary.
 - `tools/profile.sh`: profiling.
