@@ -183,6 +183,7 @@ void paint_card(Canvas& cv, int x, int y, int cw, int ch, const proto::TabInfo& 
             if (any) last = k;
         }
         const int first = std::max(0, last + 1 - (ch - 2));
+        last = std::min(last, static_cast<int>(shot.rows.size()) - 1);  // (a cursor below the last row: those rows were blank, and dropped)
         tail.rows.assign(shot.rows.begin() + first, shot.rows.begin() + std::max(first, last + 1));
         tail.cursor_row = static_cast<std::uint16_t>(std::max(0, static_cast<int>(shot.cursor_row) - first));
         tail.cursor = shot.cursor && static_cast<int>(shot.cursor_row) >= first;

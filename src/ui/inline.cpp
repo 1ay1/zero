@@ -107,6 +107,10 @@ std::string fit_path(std::string_view path, int w) {
         if (j == path.npos) break;
         i = j + 1;
     }
+    if (parts.size() > 40) {  // (a path from a program, not a person: the search below is quadratic in its folders)
+        parts.erase(parts.begin() + 1, parts.end() - 38);
+        parts.insert(parts.begin() + 1, "…");
+    }
     const auto join = [&](std::size_t from) {
         std::string out = parts[0];
         if (from > 1) out += "/…";

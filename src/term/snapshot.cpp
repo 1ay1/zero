@@ -517,7 +517,7 @@ std::vector<proto::Run> runs_of(const Screen& s, std::span<const Cell> row, int 
         const std::string_view link = s.link_uri(cell.link);
         if (runs.empty() || runs.back().fg != fg || runs.back().bg != bg || runs.back().attr != at || runs.back().link != link)
             runs.push_back({{}, fg, bg, at, std::string(link)});
-        append_utf8(runs.back().text, cell.cp < 0x20 ? U' ' : cell.cp);
+        append_utf8(runs.back().text, cell.cp < 0x20 || (cell.cp >= 0x7f && cell.cp <= 0x9f) ? U' ' : cell.cp);
         for (char32_t mk : s.marks_of(cell)) append_utf8(runs.back().text, mk);
     }
     return runs;
@@ -558,7 +558,7 @@ std::string row_text(const Screen& s, std::span<const Cell> row, std::vector<std
     for (std::size_t c = 0; c < row.size(); ++c) {
         if (row[c].spacer()) continue;
         const std::size_t before = t.size();
-        append_utf8(t, row[c].cp < 0x20 ? U' ' : row[c].cp);
+        append_utf8(t, row[c].cp < 0x20 || (row[c].cp >= 0x7f && row[c].cp <= 0x9f) ? U' ' : row[c].cp);
         for (char32_t mk : s.marks_of(row[c])) append_utf8(t, mk);
         col_of.insert(col_of.end(), t.size() - before, static_cast<std::uint16_t>(c));
     }
@@ -643,7 +643,7 @@ bool PassFilter::emit_sequence(std::string_view seq, std::string& out) {
     // the server's emulator answers questions; N terminals answering too would
     // put N replies in the program's input
     if (toe::vt::is_query(seq)) return true;
-    if (seq[1] == ']' && !prefix_.empty()) {
+    if (seq.size() > 1 && seq[1] == ']' && !prefix_.empty()) {
         // a window title gets the window's name in front: the window says where you are
         std::string_view body = seq.substr(2);
         std::string_view end;

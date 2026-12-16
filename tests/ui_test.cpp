@@ -44,6 +44,14 @@ TEST("colour depth: macOS Terminal gets palette colours, every 24-bit terminal i
     CHECK(pal.find(";38;5;") != std::string::npos && pal.find(";48;5;") != std::string::npos);
 }
 
+TEST("fit_path: a path of thousands of folders (a program's OSC 7) costs nothing") {
+    std::string p = "~";
+    for (int i = 0; i < 5000; ++i) p += "/dir" + std::to_string(i);
+    const std::string r = fit_path(p, 30);
+    CHECK(text_width(r) <= 30);
+    CHECK(r.ends_with("dir4999"));
+}
+
 TEST("fit_path: the last folder survives, whatever the width") {
     CHECK(fit_path("~/Projects/zero", 40) == "~/Projects/zero");
     CHECK(fit_path("~/Projects/zero", 15) == "~/Projects/zero");

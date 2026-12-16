@@ -160,6 +160,15 @@ TEST("filter: queries dropped, titles prefixed, splits held") {
     CHECK(out == "a b c\x1b[?2004h d\x1b]2;[w] vim\x07 e f g h\x1b[1;31mX");
 }
 
+TEST("filter: ESC ESC and a lone ESC at the end are held or passed, never read past") {
+    term::PassFilter f;
+    f.set_title_prefix("[w] ");
+    std::string out;
+    f.feed("a\x1b\x1b" "b\x1b", out);
+    f.feed("]2;t\x07", out);
+    CHECK(out.find("[w] t") != std::string::npos);
+}
+
 TEST("filter: images reach the terminal untouched -- it shows them, and it answers for them") {
     term::PassFilter f;
     std::string out;
