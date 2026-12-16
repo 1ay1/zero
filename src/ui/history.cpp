@@ -8,6 +8,17 @@ using namespace detail;
 
 namespace detail {
 
+namespace {
+/// What a run adds to a cell's look beyond bold, dim, italic and a plain underline.
+void decorate(Style& st, const proto::Run& run) {
+    st.underline_style = run.ul;
+    st.underline_color = run.ul_color;
+    st.strike = (run.attr & proto::run_strike) != 0;
+    st.overline = (run.attr & proto::run_overline) != 0;
+    st.underline = st.underline || run.ul != 0;
+}
+}  // namespace
+
 /// A tab's screen as it is: row 0 at the top (cropped around the cursor
 /// when it's taller than the screen), the terminal's default colours left as
 /// its own, the cursor where the program has it.
@@ -36,13 +47,19 @@ void paint_screen(Canvas& cv, const proto::ScreenShot& shot, int W, int H) {
                 if (bg == D) bg = c::text;
             }
             if (run.attr & proto::run_dim) fg = blend(fg == D ? c::text : fg, bg == D ? c::base : bg, 0.45f);
-            const Style st{fg, bg, (run.attr & proto::run_bold) != 0, false, (run.attr & proto::run_italic) != 0,
-                           (run.attr & proto::run_underline) != 0};
+            Style st{fg, bg, (run.attr & proto::run_bold) != 0, false, (run.attr & proto::run_italic) != 0,
+                     (run.attr & proto::run_underline) != 0};
+            decorate(st, run);
             for (std::size_t i = 0; i < run.text.size();) {
                 char32_t cp;
                 const std::size_t len = next_cp(run.text, i, cp);
-                const int cw = std::max(1, text_width(run.text.substr(i, len)));
+                const int tw = text_width(run.text.substr(i, len));
                 i += len;
+                if (tw == 0) {  // a mark: drawn on the glyph before it
+                    if (col - left - 1 >= 0 && col - left <= std::min(W, cols)) cv.mark(col - left - 1, r, cp);
+                    continue;
+                }
+                const int cw = tw;
                 const int x = col - left;
                 col += cw;
                 if (x >= 0 && x + cw <= std::min(W, cols)) cv.put(x, r, cp, cw, st);
@@ -73,13 +90,18 @@ Canvas history(const proto::HistoryView& hv, int width, int height, std::uint32_
                 if (fg == D) fg = c::base;  // (reverse of the defaults: something visible)
                 if (bg == D) bg = c::text;
             }
-            const Style st{fg, bg, (run.attr & proto::run_bold) != 0, (run.attr & proto::run_dim) != 0,
-                           (run.attr & proto::run_italic) != 0, (run.attr & proto::run_underline) != 0};
+            Style st{fg, bg, (run.attr & proto::run_bold) != 0, (run.attr & proto::run_dim) != 0,
+                     (run.attr & proto::run_italic) != 0, (run.attr & proto::run_underline) != 0};
+            decorate(st, run);
             for (std::size_t i = 0; i < run.text.size();) {
                 char32_t cp;
                 const std::size_t len = next_cp(run.text, i, cp);
-                const int cw = std::max(1, text_width(run.text.substr(i, len)));
+                const int cw = text_width(run.text.substr(i, len));
                 i += len;
+                if (cw == 0) {  // a mark: drawn on the glyph before it
+                    if (col > 0 && col <= width) cv.mark(col - 1, r, cp);
+                    continue;
+                }
                 if (col + cw <= width) cv.put(col, r, cp, cw, st);
                 col += cw;
             }

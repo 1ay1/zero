@@ -598,6 +598,10 @@ proto::ScreenShot split_shot(const Model& m, const Tab& root) {
         char32_t cp = U' ';
         std::uint32_t fg = proto::kDefaultColor, bg = proto::kDefaultColor;
         std::uint8_t attr = 0;
+        std::uint8_t ul = 0;
+        std::uint32_t ul_color = proto::kDefaultColor;
+        std::string marks;       // what's drawn on cp (an accent)
+        bool spacer = false;     // the right half of a wide glyph
     };
     std::vector<C> g(static_cast<std::size_t>(W * H));
     for (const auto& r : l.frames) {
@@ -614,8 +618,16 @@ proto::ScreenShot split_shot(const Model& m, const Tab& root) {
                     char32_t cp = n == 1 ? b : b & (0x7f >> n);
                     for (std::size_t k = 1; k < n; ++k) cp = (cp << 6) | (static_cast<unsigned char>(run.text[i + k]) & 0x3f);
                     i += n;
-                    if (x < r.w) g[static_cast<std::size_t>((r.y + y) * W + r.x + x)] = {cp, run.fg, run.bg, run.attr};
-                    ++x;
+                    const int cw = toe::term::codepoint_width(cp);
+                    if (cw <= 0) {  // a mark: on the cell before it
+                        if (x > 0 && x <= r.w) toe::term::append_utf8(g[static_cast<std::size_t>((r.y + y) * W + r.x + x - 1)].marks, cp);
+                        continue;
+                    }
+                    if (x + cw <= r.w) {
+                        g[static_cast<std::size_t>((r.y + y) * W + r.x + x)] = {cp, run.fg, run.bg, run.attr, run.ul, run.ul_color, {}, false};
+                        if (cw == 2) g[static_cast<std::size_t>((r.y + y) * W + r.x + x + 1)] = {U' ', run.fg, run.bg, run.attr, run.ul, run.ul_color, {}, true};
+                    }
+                    x += cw;
                 }
             }
         }
@@ -635,9 +647,12 @@ proto::ScreenShot split_shot(const Model& m, const Tab& root) {
             --end;
         for (int x = 0; x < end; ++x) {
             const C& cell = g[static_cast<std::size_t>(y * W + x)];
-            if (runs.empty() || runs.back().fg != cell.fg || runs.back().bg != cell.bg || runs.back().attr != cell.attr)
-                runs.push_back({{}, cell.fg, cell.bg, cell.attr});
+            if (runs.empty() || runs.back().fg != cell.fg || runs.back().bg != cell.bg || runs.back().attr != cell.attr ||
+                runs.back().ul != cell.ul || runs.back().ul_color != cell.ul_color)
+                runs.push_back({{}, cell.fg, cell.bg, cell.attr, {}, cell.ul, cell.ul_color});
+            if (cell.spacer) continue;  // (printed with its left half)
             toe::term::append_utf8(runs.back().text, cell.cp);
+            runs.back().text += cell.marks;
         }
         out.rows.push_back(std::move(runs));
     }

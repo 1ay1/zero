@@ -175,10 +175,7 @@ int Canvas::text(int x, int y, std::string_view s, Style st, Target t, int max_x
         i += decode(s, i, cp);
         const int cw = cp_width(cp);
         if (cw == 0) {
-            if (lead >= 0 && draws_on_base(cp)) {
-                Cell& c = cells_[static_cast<std::size_t>(y * w_ + lead)];
-                c.tail = intern_tail(c.tail, cp);
-            }
+            if (lead >= 0) mark(lead, y, cp);
             continue;
         }
         if (x + cw > max_x) break;
@@ -192,6 +189,21 @@ int Canvas::text(int x, int y, std::string_view s, Style st, Target t, int max_x
         x += cw;
     }
     return x;
+}
+
+void Canvas::mark(int x, int y, char32_t cp) {
+    if (x < 0 || y < 0 || x >= w_ || y >= h_ || !draws_on_base(cp)) return;
+    Cell& c = cells_[static_cast<std::size_t>(y * w_ + x)];
+    if (c.width == 0) return;  // (the right half of a wide glyph: its left half wears it)
+    c.tail = intern_tail(c.tail, cp);
+}
+
+void Canvas::mark(int x, int y, std::string_view utf8) {
+    for (std::size_t i = 0; i < utf8.size();) {
+        char32_t cp;
+        i += decode(utf8, i, cp);
+        mark(x, y, cp);
+    }
 }
 
 void Canvas::put(int x, int y, char32_t cp, int width, Style st) {
@@ -327,7 +339,8 @@ struct View {
             return maya::placed::kIndexed |
                    maya::color::nearest_256(static_cast<int>(v >> 16), static_cast<int>((v >> 8) & 255), static_cast<int>(v & 255));
         };
-        return {col(c.st.fg), col(c.st.bg), c.st.bold, c.st.dim, c.st.italic, c.st.underline};
+        return {col(c.st.fg), col(c.st.bg), c.st.bold, c.st.dim, c.st.italic, c.st.underline,
+                c.st.underline_style, c.st.strike, c.st.overline, col(c.st.underline_color)};
     }
     static char32_t glyph(const Canvas::Cell& c) { return c.cp; }
     static std::string_view tail(const Canvas::Cell& c) { return tails()[c.tail]; }

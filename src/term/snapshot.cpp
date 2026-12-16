@@ -498,6 +498,7 @@ std::uint8_t attr_of(const Pen& p) {
     if (has(p.attr, Attr::Underline)) a |= proto::run_underline;
     if (has(p.attr, Attr::Strike)) a |= proto::run_strike;
     if (has(p.attr, Attr::Reverse)) a |= proto::run_reverse;
+    if (has(p.attr, Attr::Overline)) a |= proto::run_overline;
     return a;
 }
 
@@ -515,8 +516,12 @@ std::vector<proto::Run> runs_of(const Screen& s, std::span<const Cell> row, int 
         const std::uint32_t fg = rgb_of(cell.pen.fg), bg = rgb_of(cell.pen.bg);
         const std::uint8_t at = attr_of(cell.pen);
         const std::string_view link = s.link_uri(cell.link);
-        if (runs.empty() || runs.back().fg != fg || runs.back().bg != bg || runs.back().attr != at || runs.back().link != link)
-            runs.push_back({{}, fg, bg, at, std::string(link)});
+        const bool under = has(cell.pen.attr, Attr::Underline);
+        const std::uint8_t ul = under ? static_cast<std::uint8_t>(cell.pen.underline) : 0;
+        const std::uint32_t ulc = under ? rgb_of(cell.pen.underline_color) : proto::kDefaultColor;
+        if (runs.empty() || runs.back().fg != fg || runs.back().bg != bg || runs.back().attr != at || runs.back().link != link ||
+            runs.back().ul != ul || runs.back().ul_color != ulc)
+            runs.push_back({{}, fg, bg, at, std::string(link), ul, ulc});
         append_utf8(runs.back().text, cell.cp < 0x20 || (cell.cp >= 0x7f && cell.cp <= 0x9f) ? U' ' : cell.cp);
         for (char32_t mk : s.marks_of(cell)) append_utf8(runs.back().text, mk);
     }

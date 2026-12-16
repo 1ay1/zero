@@ -56,6 +56,9 @@ struct Target {
 struct Style {
     std::uint32_t fg = 0xcdd6f4, bg = 0x1e1e2e;
     bool bold = false, dim = false, italic = false, underline = false;
+    std::uint8_t underline_style = 0;  // SGR 4:N: 0/1 single, 2 double, 3 curly, 4 dotted, 5 dashed
+    bool strike = false, overline = false;
+    std::uint32_t underline_color = proto::kDefaultColor;  // the text's, when default
     constexpr bool operator==(const Style&) const = default;
 };
 
@@ -77,6 +80,10 @@ public:
     int text(int x, int y, std::string_view s, Style st, Target t = {}, int max_x = -1);
     void fill(int x, int y, int w, Style st, Target t = {});
     void hit_rect(int x, int y, int w, int h, Target t);
+    /// A nonspacing mark (an accent) drawn on the glyph in cell (x, y); anything
+    /// else (a joiner, a variation selector) is ignored.
+    void mark(int x, int y, char32_t cp);
+    void mark(int x, int y, std::string_view utf8);  // each code point of it
     /// Put one cell (`width` 2: a wide glyph, its right half follows).
     void put(int x, int y, char32_t cp, int width, Style st);
     /// Recolour foregrounds / backgrounds along a horizontal gradient.

@@ -5,6 +5,24 @@
 using zero::ui::fit_path;
 using zero::ui::text_width;
 
+TEST("canvas: curly underline, its colour, strike and overline reach the terminal") {
+    using zero::ui::Canvas;
+    using zero::ui::Style;
+    Style st;
+    st.underline = true;
+    st.underline_style = 3;
+    st.underline_color = 0x010203;
+    st.strike = st.overline = true;
+    Canvas cv(4, 1, Style{});
+    cv.text(0, 0, "ab", st);
+    const std::string out = cv.render(0);
+    CHECK(out.find(";4:3") != std::string::npos && out.find(";58;2;1;2;3") != std::string::npos);
+    CHECK(out.find(";9") != std::string::npos && out.find(";53") != std::string::npos);
+    Canvas plain(4, 1, Style{});
+    plain.text(0, 0, "ab", Style{});
+    CHECK(plain.render(0).find(";58;") == std::string::npos);
+}
+
 TEST("canvas: an accent stays on its letter (a decomposed name, a CJK name, a mark after a wide glyph)") {
     using zero::ui::Canvas;
     using zero::ui::Style;
@@ -140,6 +158,29 @@ std::string bar_text(int width, int current = 2, int tab_count = 6, int others =
 }
 bool has(const std::string& s, std::string_view part) { return s.find(part) != std::string::npos; }
 }  // namespace
+
+TEST("bar: a decomposed tab name keeps its accent, in the bar and on the next cell") {
+    zero::proto::WindowInfo w;
+    w.name = "w";
+    for (std::uint32_t id = 1; id <= 2; ++id) {
+        zero::proto::TabInfo t;
+        t.id = id;
+        t.name = id == 1 ? "cafe\xcc\x81" : "next";
+        t.label = t.name;
+        t.program = "bash";
+        t.cwd = "/work/x";
+        w.tabs.push_back(t);
+    }
+    zero::ui::BarView v;
+    v.window = &w;
+    v.current_tab = 1;
+    v.menu_word = false;
+    const auto cv = zero::ui::bar(v, 80);
+    const std::string out = cv.render(0);
+    CHECK(out.find("e\xcc\x81") != std::string::npos);  // the accent is on its e
+    CHECK(out.find("\xcc\x81 ") != std::string::npos || out.find("\xcc\x81\x1b") != std::string::npos);
+    CHECK(cv.width() == 80);
+}
 
 TEST("bar: visible tabs keep readable names and scroll when they do not fit") {
     // wide: every name whole

@@ -124,12 +124,14 @@ using ClientMsg = std::variant<Hello, Input, Resize, SelectTab, NewTab, NewWindo
 /// A run of cells in one style, for previews. Colours are 0xRRGGBB, or
 /// kDefaultColor for the terminal's own default (the viewer picks it).
 inline constexpr std::uint32_t kDefaultColor = 0x1000000;
-enum RunAttr : std::uint8_t { run_bold = 1, run_dim = 2, run_italic = 4, run_underline = 8, run_strike = 16, run_reverse = 32 };
+enum RunAttr : std::uint8_t { run_bold = 1, run_dim = 2, run_italic = 4, run_underline = 8, run_strike = 16, run_reverse = 32, run_overline = 64 };
 struct Run {
     std::string text;
     std::uint32_t fg = kDefaultColor, bg = kDefaultColor;
     std::uint8_t attr = 0;
     std::string link = {};  // the OSC 8 hyperlink these cells carry, if any (history views)
+    std::uint8_t ul = 0;               // how the underline is drawn: SGR 4:N (0/1 single, 2 double, 3 curly, 4 dotted, 5 dashed)
+    std::uint32_t ul_color = kDefaultColor;  // ...and in what colour (the text's, when default)
 };
 /// What a tab's screen shows right now: its rows (trailing blanks trimmed)
 /// and where the cursor is. Sent only to terminals with the panel open.

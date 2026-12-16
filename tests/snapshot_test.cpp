@@ -89,6 +89,20 @@ TEST("snapshot: colours, attrs, wide chars, combining marks") {
     check_mirror(a, b);
 }
 
+TEST("snapshot: a preview keeps curly underline, its colour, strike and overline") {
+    Model a = make(30, 3);
+    feed(a, "\x1b[4:3;58;2;1;2;3mcurly\x1b[0m \x1b[53mover\x1b[0m \x1b[9mgone\x1b[0m \x1b[4mplain\x1b[0m");
+    const auto shot = term::screen_shot(a, 3, 30);
+    bool curly = false, over = false, strike = false, plain = false;
+    for (const auto& run : shot.rows.at(0)) {
+        if (run.ul == 3 && run.ul_color == 0x010203 && run.text == "curly") curly = true;
+        if ((run.attr & proto::run_overline) && run.text == "over") over = true;
+        if ((run.attr & proto::run_strike) && run.text == "gone") strike = true;
+        if (run.ul == 1 && run.ul_color == proto::kDefaultColor && run.text == "plain") plain = true;
+    }
+    CHECK(curly && over && strike && plain);
+}
+
 TEST("snapshot: grapheme clusters (ZWJ, flags, skin tones, keycaps, VS16) survive a resync") {
     Model a = make(30, 6);
     feed(a, "fam: \xf0\x9f\x91\xa8\xe2\x80\x8d\xf0\x9f\x91\xa9\xe2\x80\x8d\xf0\x9f\x91\xa7 |\r\n");  // man+ZWJ+woman+ZWJ+girl

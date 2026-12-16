@@ -108,6 +108,7 @@ inline Canvas raster(const Element& root, int w, int h, std::uint32_t fg0, std::
     if (w <= 0 || h <= 0) return cv;
     m::StylePool pool;
     m::Canvas mc{w, h, &pool};
+    mc.keep_marks(true);  // an accent stays on its letter (read back below)
     std::vector<m::layout::LayoutNode> nodes;
     m::render_tree(root, mc, pool, m::theme::native, nodes, false);
     for (int y = 0; y < h; ++y) {
@@ -119,6 +120,7 @@ inline Canvas raster(const Element& root, int w, int h, std::uint32_t fg0, std::
             if (st.inverse) std::swap(s.fg, s.bg);
             const char32_t cp = cell.character == U'\0' ? U' ' : cell.character;
             cv.put(x, y, cp, cell.width == 1 ? 2 : 1, s);
+            if (const auto marks = mc.marks_at(x, y); !marks.empty()) cv.mark(x, y, marks);
         }
     }
     for (const auto& r : m::detail::hit_regions()) cv.hit_rect(r.x, r.y, r.w, r.h, target_of(r.id));
