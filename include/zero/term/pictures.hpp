@@ -13,6 +13,8 @@
 
 #include <toe/term/update.hpp>
 
+#include <zero/proto/protocol.hpp>
+
 #include <cstdint>
 #include <map>
 #include <string>
@@ -53,7 +55,8 @@ struct Pictures {
     std::map<Image, Sent> sent;
     std::size_t sent_bytes = 0;      // all of them
     std::map<std::uint32_t, std::vector<Placed>> placed;  // by frame
-    std::uint32_t next_image = 0x5a000000u, next_place = 1;
+    std::uint32_t next_image = proto::kPictureIdBase, next_place = 1;
+    std::map<Image, int> refused;  // how often the terminal turned a picture away (it is sent again, twice)
 };
 
 /// Where a frame is: its rectangle on the terminal (cells, 0-based), which of
@@ -83,6 +86,12 @@ void install_image_decoders();
 /// Free the terminal's copy of the images this buffer's screens no longer
 /// have (a program deleted them, toe's quota evicted them).
 [[nodiscard]] std::string prune_pictures(Pictures& p, const toe::term::Model& m, std::uint32_t buffer);
+
+/// The terminal turned picture `id` away (it answered with an error): forget
+/// that it has it and where it was placed, so the next sync sends it again --
+/// twice at most (a terminal that keeps refusing is left alone). True when
+/// the frames showing it need painting.
+[[nodiscard]] bool refuse_picture(Pictures& p, std::uint32_t id);
 
 /// Free every image of a buffer that is gone (its tab closed).
 [[nodiscard]] std::string drop_pictures(Pictures& p, std::uint32_t buffer);

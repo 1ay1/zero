@@ -30,7 +30,17 @@ std::size_t decode(std::string_view s, std::size_t i, char32_t& cp) {
     return n;
 }
 
+/// The halves of a flag (regional indicators) and the skin tones. Whether a
+/// terminal draws "🇩🇪" as one glyph of two cells or as two of two, and "👍🏽" as
+/// one or two, is up to its grapheme clustering -- and a row drawn here must
+/// not drift either way. So a half is drawn as its letter (a flag reads "DE":
+/// what a terminal that can't draw it shows), and a tone is left out.
+constexpr bool flag_half(char32_t cp) noexcept { return cp >= 0x1F1E6 && cp <= 0x1F1FF; }
+constexpr bool skin_tone(char32_t cp) noexcept { return cp >= 0x1F3FB && cp <= 0x1F3FF; }
+
 int cp_width(char32_t cp) {
+    if (flag_half(cp)) return 1;
+    if (skin_tone(cp)) return 0;
     const int w = toe::term::codepoint_width(cp);
     return w <= 0 ? 0 : w;
 }
@@ -42,7 +52,7 @@ int cp_width(char32_t cp) {
 /// the row would drift.)
 bool draws_on_base(char32_t cp) {
     namespace g = toe::term::grapheme;
-    return cp != 0xFE0E && cp != 0xFE0F && g::props(cp).gb == g::Gb::Extend;
+    return cp != 0xFE0E && cp != 0xFE0F && !skin_tone(cp) && g::props(cp).gb == g::Gb::Extend;
 }
 
 /// Marks are kept as text in a table shared by every canvas (a cell holds an
@@ -184,6 +194,7 @@ int Canvas::text(int x, int y, std::string_view s, Style st, Target t, int max_x
         }
         if (x + cw > max_x) break;
         lead = -1;
+        if (flag_half(cp)) cp = U'A' + (cp - 0x1F1E6);
         if (x >= 0) {
             put(x, y, cp, cw, st);
             hits_[static_cast<std::size_t>(y * w_ + x)] = t;

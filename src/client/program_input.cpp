@@ -646,6 +646,11 @@ void live_input(Model& m, std::string_view input, Fx& fx) {
 // whenever they come. What's held as a reply's start and never finishes is
 // let through after a moment: it was Alt+] or Esc P after all.
 
+/// A graphics answer that is about zero's own questions: the probe, or a picture it sent.
+static bool zero_graphics_id(int id) {
+    return id == maya::replies::kGraphicsProbeId || (id >= 0 && static_cast<std::uint32_t>(id) >= proto::kPictureIdBase);
+}
+
 /// Take every complete reply out of `in`; an incomplete one at the end is
 /// held (and let through by ReplyFlush if it never finishes).
 void strip_replies(Model& m, std::string& in, Fx& fx) {
@@ -673,11 +678,14 @@ void strip_replies(Model& m, std::string& in, Fx& fx) {
         }
         // a late "yes" to passive mouse tracking still counts
         const auto said = maya::replies::decode(rest.substr(0, n));
-        if (said.kind == maya::replies::Reply::Kind::graphics && said.mode != maya::replies::kGraphicsProbeId) {
+        if (said.kind == maya::replies::Reply::Kind::graphics && !zero_graphics_id(said.mode)) {
             out.append(rest.substr(0, n));  // (a program's own question, answered by the terminal that shows its pictures: the program's)
             i = e + n;
             continue;
         }
+        if (said.kind == maya::replies::Reply::Kind::graphics && said.mode >= 0 && static_cast<std::uint32_t>(said.mode) >= proto::kPictureIdBase &&
+            said.mode_value == 0)
+            fx.send(proto::PictureLost{static_cast<std::uint32_t>(said.mode)});  // (a picture of ours the terminal turned away)
         if (said.kind == maya::replies::Reply::Kind::mode && said.mode == 2029 && (said.mode_value == 1 || said.mode_value == 2) &&
             !m.outer.passive_mouse() && !std::getenv("ZERO_NO_PASSIVE_MOUSE") && !m.asking.on) {
             m.outer.set_passive(true);
@@ -731,7 +739,7 @@ void attach_settle(Model& m, Fx& fx) {
             m.late_cpr_until = 0;
             m.answers_cursor = true;  // (a resize asks it again: resize_told)
         }
-        if (said.kind == K::other || (said.kind == K::graphics && said.mode != maya::replies::kGraphicsProbeId))
+        if (said.kind == K::other || (said.kind == K::graphics && !zero_graphics_id(said.mode)))
             g.append(got, i, n);  // (someone else's answer: strip_replies below)
         i += n;
     }

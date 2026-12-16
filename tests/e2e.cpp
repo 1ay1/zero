@@ -2857,6 +2857,19 @@ int main() {
         EXPECT(p.until([&] { return p.images() == 0; }, 4000), "a picture stayed over the panel");
         p.type("\x1b");
         EXPECT(p.until([&] { return p.images() > 0; }, 6000), "the picture didn't come back when the panel closed");
+        // the terminal refuses it (an error answer naming it): it is sent again, under another id
+        if (p.images() > 0) {
+            const std::uint32_t was = p.placements().front().image_id;
+            EXPECT(was >= 0x5a000000u, "the picture's id (%u) isn't one of zero's", was);
+            p.type("\x1b_Gi=" + std::to_string(was) + ";ENOENT:gone\x1b\\");
+            EXPECT(p.until([&] {
+                       for (const auto& pl : p.placements())
+                           if (pl.image_id != was && pl.image_id >= 0x5a000000u) return true;
+                       return false;
+                   }, 6000),
+                   "a picture the terminal refused wasn't sent again");
+            EXPECT(p.count_rows("ENOENT") == 0, "the terminal's answer was typed into the shell:\n%s", p.screen_text().c_str());
+        }
     }
 
     if (want("inline is native: images show in the terminal itself, and a flood of output streams at the terminal's pace")) {

@@ -120,10 +120,18 @@ struct Scroll  { std::int32_t offset = 0; std::uint16_t rows = 0; std::string fi
 /// frame stay unseen (a program's own pass through, one frame, as ever).
 struct Pixels { std::uint16_t cell_w = 0, cell_h = 0; bool kitty = false; };
 
+/// The ids zero gives the pictures it puts on a terminal start here (a program's
+/// own are small): an answer carrying one is zero's to take, not the program's.
+inline constexpr std::uint32_t kPictureIdBase = 0x5a000000u;
+
+/// The terminal refused picture `id` (an error answer: it was never there, was
+/// freed to make room, didn't take the pixels). The server sends it again.
+struct PictureLost { std::uint32_t id = 0; };
+
 using ClientMsg = std::variant<Hello, Input, Resize, SelectTab, NewTab, NewWindow, Open, Rename, Close, Cycle,
                                Detach, List, Redraw, Shutdown, Watch, MoveTab, SetMode, Scroll, Split, FocusFrame,
                                CloseFrame, ZoomFrame, FrameMouse, ResizeFrame, WantDirect, Typed, Look, RestartReady,
-                               ShowNumbers, FrameWheel, Use, Pixels>;
+                               ShowNumbers, FrameWheel, Use, Pixels, PictureLost>;
 
 // ── server → client ───────────────────────────────────────────────────────
 

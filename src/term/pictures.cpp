@@ -53,7 +53,7 @@ void apc(std::string& out, std::string_view keys, std::string_view payload = {})
     out += "\x1b\\";
 }
 
-/// The pixels, as raw RGBA in chunks (q=2: the terminal answers nothing).
+/// The pixels, as raw RGBA in chunks (q=1: the terminal says nothing unless it refused them).
 void transmit(std::string& out, std::uint32_t id, const toe::term::Image& img) {
     std::string b;
     b.reserve((img.rgba.size() + 2) / 3 * 4);
@@ -62,7 +62,7 @@ void transmit(std::string& out, std::uint32_t id, const toe::term::Image& img) {
         const bool last = at + kChunk >= b.size();
         std::string keys;
         if (at == 0)
-            keys = "a=t,f=32,s=" + std::to_string(img.width) + ",v=" + std::to_string(img.height) + ",i=" + std::to_string(id) + ",q=2,";
+            keys = "a=t,f=32,s=" + std::to_string(img.width) + ",v=" + std::to_string(img.height) + ",i=" + std::to_string(id) + ",q=1,";
         keys += last ? "m=0" : "m=1";
         apc(out, keys, std::string_view(b).substr(at, kChunk));
     }
@@ -114,7 +114,7 @@ void put(std::string& out, const Pictures::Placed& n) {
     if (n.y) k += ",Y=" + std::to_string(n.y);
     if (n.c) k += ",c=" + std::to_string(n.c) + ",r=" + std::to_string(n.r);
     if (n.z) k += ",z=" + std::to_string(n.z);
-    k += ",C=1,q=2";  // (the cursor stays; no answer)
+    k += ",C=1,q=1";  // (the cursor stays; an answer only if it refuses)
     apc(out, k);
 }
 
@@ -233,6 +233,17 @@ std::string prune_pictures(Pictures& p, const toe::term::Model& m, std::uint32_t
         }
     }
     return out;
+}
+
+bool refuse_picture(Pictures& p, std::uint32_t id) {
+    const auto it = std::ranges::find_if(p.sent, [&](const auto& kv) { return kv.second.id == id; });
+    if (it == p.sent.end()) return false;  // (an answer to what was already replaced or freed)
+    constexpr int kRetries = 2;
+    if (++p.refused[it->first] > kRetries) return false;
+    for (auto& [_, list] : p.placed) std::erase_if(list, [&](const Pictures::Placed& o) { return o.image == id; });
+    p.sent_bytes -= it->second.bytes;
+    p.sent.erase(it);
+    return true;
 }
 
 std::string drop_pictures(Pictures& p, std::uint32_t buffer) {

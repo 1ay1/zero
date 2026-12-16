@@ -1909,6 +1909,11 @@ struct OnClient {
         if (Tab* t = current(); t && is_split(*t) && c.synced) c.dirty = true;  // (its pictures are shown, or not, in the next paint)
     }
 
+    /// The terminal refused a picture sent to it: sent again with the next paint.
+    void operator()(const proto::PictureLost& lost) {
+        if (term::refuse_picture(c.pics, lost.id) && c.synced) c.dirty = true;
+    }
+
     // ready: the last one hands over now (not on the next tick)
     void operator()(const proto::RestartReady&) {
         c.restart_ready = true;
@@ -2542,7 +2547,7 @@ Cmd Server::update(Model& m, FromClient f) {
         !std::holds_alternative<proto::SetMode>(f.msg) && !std::holds_alternative<proto::FrameMouse>(f.msg) &&
         !std::holds_alternative<proto::ResizeFrame>(f.msg) && !std::holds_alternative<proto::WantDirect>(f.msg) &&
         !std::holds_alternative<proto::Typed>(f.msg) && !std::holds_alternative<proto::Look>(f.msg) &&
-        !std::holds_alternative<proto::Pixels>(f.msg))
+        !std::holds_alternative<proto::Pixels>(f.msg) && !std::holds_alternative<proto::PictureLost>(f.msg))
         m.dirty = m.layout_dirty = true;
     tell_sizing(m, fx);
     return fx.done();

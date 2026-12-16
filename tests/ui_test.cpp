@@ -43,6 +43,13 @@ TEST("canvas: an accent stays on its letter (a decomposed name, a CJK name, a ma
     Canvas j(6, 1, Style{});
     j.text(0, 0, "\xe2\x9d\xa4\xef\xb8\x8f", Style{});
     CHECK(j.render(0).find("\xef\xb8\x8f") == std::string::npos);
+    // a flag and a skin tone: a terminal that clusters them draws fewer cells than one that doesn't, so a flag is its two letters and a tone isn't drawn
+    Canvas f(12, 1, Style{});
+    CHECK(f.text(0, 0, "\xf0\x9f\x87\xa9\xf0\x9f\x87\xaa x \xf0\x9f\x91\x8d\xf0\x9f\x8f\xbd", Style{}) == 7);  // "DE x " and a thumb (the tone adds no cell)
+    const std::string fr = f.render(0);
+    CHECK(fr.find("DE x") != std::string::npos);
+    CHECK(fr.find("\xf0\x9f\x8f\xbd") == std::string::npos && fr.find("\xf0\x9f\x87") == std::string::npos);
+    CHECK(text_width("\xf0\x9f\x87\xa9\xf0\x9f\x87\xaa") == 2 && text_width("\xf0\x9f\x91\x8d\xf0\x9f\x8f\xbd") == 2);
 }
 
 TEST("colour depth: macOS Terminal gets palette colours, every 24-bit terminal its RGB") {

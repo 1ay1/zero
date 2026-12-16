@@ -173,6 +173,37 @@ TEST("pictures: pixels the model decoded from a PNG are sent as RGBA") {
     EXPECT(out.find("a=t,f=32,s=1,v=1,") != std::string::npos, "the PNG wasn't decoded and sent: '%s'", out.c_str());
 }
 
+namespace {
+/// The id the first transmission in `out` names.
+std::uint32_t sent_id(const std::string& out) {
+    const auto at = out.find("a=t,");
+    const auto i = at == std::string::npos ? at : out.find(",i=", at);
+    return i == std::string::npos ? 0 : static_cast<std::uint32_t>(std::strtoul(out.c_str() + i + 3, nullptr, 10));
+}
+}  // namespace
+
+TEST("pictures: one the terminal refused is sent again, under a new id -- twice at most") {
+    Model m = make(40, 10);
+    feed(m, kPlace);
+    term::Pictures p = terminal();
+    std::string out = term::sync_pictures(p, m, kBox);
+    std::uint32_t id = sent_id(out);
+    EXPECT(id >= proto::kPictureIdBase, "id %u isn't one of ours", id);
+    EXPECT(out.find("q=1") != std::string::npos, "the terminal wouldn't say it refused");
+    EXPECT(!term::refuse_picture(p, id + 1000), "an answer about another picture changed something");
+    for (int k = 0; k < 2; ++k) {
+        EXPECT(term::refuse_picture(p, id), "refusal %d wasn't taken", k + 1);
+        EXPECT(!term::refuse_picture(p, id), "the same refusal counted twice");
+        out = term::sync_pictures(p, m, kBox);
+        const std::uint32_t again = sent_id(out);
+        EXPECT(again != 0 && again != id, "not sent again under a new id: %s", out.c_str());
+        EXPECT(out.find("a=p,") != std::string::npos, "not placed again");
+        id = again;
+    }
+    EXPECT(!term::refuse_picture(p, id), "a third refusal still asked for it again");
+    EXPECT(term::sync_pictures(p, m, kBox).empty(), "the picture the terminal won't take is sent again and again");
+}
+
 TEST("replies: a terminal's kitty graphics answer is an answer, never typing") {
     namespace r = maya::replies;
     const std::string_view ok = "\x1b_Gi=31;OK\x1b\\", bad = "\x1b_Gi=31;ENOTSUPPORTED:no\x1b\\";
@@ -184,6 +215,8 @@ TEST("replies: a terminal's kitty graphics answer is an answer, never typing") {
     CHECK(r::decode(ok).mode == 31 && r::decode(r::ask_graphics).mode == r::kGraphicsProbeId);  // (whose question: a program's is the program's)
     CHECK(r::reply_length("\x1b_Xjunk\x1b\\") == r::kNotAReply);  // (someone else's APC)
     CHECK(r::reply_length("\x1b_") == 0);
+    const std::string_view lost = "\x1b_Gi=1510000001,p=3;ENOENT:gone\x1b\\";  // (an error for a picture of zero's: its id, from `i=`)
+    CHECK(r::reply_length(lost) == lost.size() && r::decode(lost).mode == 1510000001 && r::decode(lost).mode_value == 0);
 }
 
 TEST("png: a picture over the caller's pixel budget is refused before its pixels are made") {
