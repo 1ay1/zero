@@ -232,7 +232,7 @@ public:
     /// the Windows shell), with its own session and no tty -- it can't touch
     /// this terminal. ZERO_OPENER overrides.
     void handle(OpenUrl o) {
-        if (o.url.empty() || o.url.size() > 4096 || o.url.find_first_of(std::string_view("\0\n\r", 3)) != std::string::npos) return;
+        if (o.url.empty() || o.url.size() > 4096 || std::ranges::any_of(o.url, [](char c) { return static_cast<unsigned char>(c) < 0x20 || c == 0x7f; })) return;
         const char* env = std::getenv("ZERO_OPENER");
         helper(env && *env ? std::vector<std::string>{env, o.url} : mp::opener_argv(o.url), {});
     }
@@ -487,6 +487,7 @@ int attach(const AttachOptions& opt) {
     const auto tsz = tty.size();
     proto::Size full{static_cast<std::uint16_t>(tsz.cols), static_cast<std::uint16_t>(tsz.rows)};
     if (full.rows < 4) full.rows = 24;
+    if (full.cols < 10) full.cols = 80;  // (a terminal that hasn't said its size yet: Winch sets the real one)
     // Take the terminal -- inside the program: here zero only asks the
     // terminal its questions (where's the cursor, what can you do); the
     // answers arrive as input, and Client::update settles the window on them

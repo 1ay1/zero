@@ -272,7 +272,7 @@ void sync_mouse(Model& m, Fx& fx) {
 }
 
 int sel_last_row(const Model& m) {
-    return m.outer.bar_floating() ? m.outer.bar_row() - 1 : m.outer.program_size().rows - 1;
+    return std::max(0, m.outer.bar_floating() ? m.outer.bar_row() - 1 : m.outer.program_size().rows - 1);
 }
 
 Outer::Span ordered(Outer::Span a, Outer::Span b) {

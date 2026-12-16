@@ -590,7 +590,7 @@ void edit_line(std::string& s, const Key& k) {
     } else if (k.ctrl && k.cp == U'w') {
         while (!s.empty() && s.back() == ' ') s.pop_back();
         while (!s.empty() && s.back() != ' ') s.pop_back();
-    } else if (!k.ctrl && !k.alt && k.special == Special::none && k.cp >= 0x20 && s.size() < 64) {
+    } else if (!k.ctrl && !k.alt && k.special == Special::none && k.cp >= 0x20 && keys::typable(k.cp) && s.size() < 64) {
         toe::term::append_utf8(s, k.cp);
     }
 }

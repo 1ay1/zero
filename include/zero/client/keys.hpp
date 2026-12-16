@@ -20,6 +20,11 @@
 
 namespace zero::keys {
 
+/// A character a key can type: a Unicode scalar value that isn't a control
+/// (not a surrogate, nothing past U+10FFFF, no C1 -- which a name must not hold).
+constexpr bool typable(unsigned long cp) { return cp <= 0x10FFFF && !(cp >= 0xD800 && cp <= 0xDFFF) && !(cp >= 0x7f && cp <= 0x9f); }
+
+
 // ── decoded keys ──────────────────────────────────────────────────────────
 
 enum class Special : std::uint8_t { none, up, down, left, right, home, end, page_up, page_down, del, enter, tab, backtab, backspace, escape };

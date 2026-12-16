@@ -6,17 +6,27 @@ namespace zero::keys {
 
 namespace {
 
-/// Decode one UTF-8 codepoint; returns its length (0 = incomplete).
+/// Decode one UTF-8 codepoint; returns its length (0 = incomplete). Bytes
+/// that aren't well-formed UTF-8 (a stray continuation, an overlong form, a
+/// surrogate) come back one at a time, as themselves: never a character
+/// that swallows the escape after it.
 std::size_t utf8(std::string_view s, char32_t& cp) {
     const auto b = static_cast<unsigned char>(s[0]);
-    std::size_t n = b < 0x80 ? 1 : (b >> 5) == 6 ? 2 : (b >> 4) == 14 ? 3 : (b >> 3) == 30 ? 4 : 1;
-    if (s.size() < n) return 0;
+    const std::size_t n = b < 0x80 ? 1 : (b >> 5) == 6 ? 2 : (b >> 4) == 14 ? 3 : (b >> 3) == 30 ? 4 : 1;
     if (n == 1) {
         cp = b;
         return 1;
     }
-    cp = b & (0x7f >> n);
-    for (std::size_t i = 1; i < n; ++i) cp = (cp << 6) | (static_cast<unsigned char>(s[i]) & 0x3f);
+    char32_t v = b & (0x7f >> n);
+    for (std::size_t i = 1; i < n && i < s.size(); ++i) {
+        const auto c = static_cast<unsigned char>(s[i]);
+        if ((c & 0xC0) != 0x80) { cp = b; return 1; }  // (not a continuation: this isn't a character)
+        v = (v << 6) | (c & 0x3f);
+    }
+    if (s.size() < n) return 0;
+    constexpr char32_t least[] = {0, 0, 0x80, 0x800, 0x10000};
+    if (v < least[n] || v > 0x10FFFF || (v >= 0xD800 && v <= 0xDFFF)) { cp = b; return 1; }  // overlong, out of range, surrogate
+    cp = v;
     return n;
 }
 
@@ -41,7 +51,7 @@ std::vector<int> params(std::string_view p) {
         } else if (ch == ':') {
             sub = true;
         } else if (!sub && ch >= '0' && ch <= '9') {
-            v = v * 10 + (ch - '0');
+            if (v <= 1'000'000) v = v * 10 + (ch - '0');  // (saturates, far past any key: a long run of digits is not an overflow)
             any = true;
         }
     }
@@ -58,7 +68,7 @@ char32_t shifted_of(std::string_view body) {
     const auto s = f0.substr(c1 + 1, f0.find(':', c1 + 1) - c1 - 1);
     unsigned v = 0;
     if (s.empty() || std::from_chars(s.data(), s.data() + s.size(), v).ec != std::errc{}) return 0;
-    return static_cast<char32_t>(v);
+    return typable(v) ? static_cast<char32_t>(v) : 0;
 }
 
 /// ...and the text the key typed, its first codepoint (0: not sent).
@@ -70,7 +80,7 @@ char32_t text_of(std::string_view body) {
     const auto s = body.substr(b + 1, body.find(':', b + 1) - b - 1);
     unsigned v = 0;
     if (s.empty() || std::from_chars(s.data(), s.data() + s.size(), v).ec != std::errc{}) return 0;
-    return v >= 0x20 ? static_cast<char32_t>(v) : 0;
+    return v >= 0x20 && typable(v) ? static_cast<char32_t>(v) : 0;
 }
 
 /// CSI sequence → key. `body` is between ESC [ and the final byte.
@@ -100,7 +110,10 @@ std::optional<Key> csi_key(std::string_view body, char final) {
                         case 9: k.special = Special::tab; return k;
                         case 27: k.special = Special::escape; return k;
                         case 127: k.special = Special::backspace; return k;
-                        default: k.cp = static_cast<char32_t>(ps[2]); return k;
+                        default:
+                            if (!typable(static_cast<unsigned long>(ps[2]))) return std::nullopt;
+                            k.cp = static_cast<char32_t>(ps[2]);
+                            return k;
                     }
                 default: return std::nullopt;
             }
@@ -113,7 +126,10 @@ std::optional<Key> csi_key(std::string_view body, char final) {
                 case 9: k.special = Special::tab; return k;
                 case 27: k.special = Special::escape; return k;
                 case 127: k.special = Special::backspace; return k;
-                default: k.cp = static_cast<char32_t>(code); break;
+                default:
+                    if (!typable(static_cast<unsigned long>(code))) return std::nullopt;
+                    k.cp = static_cast<char32_t>(code);
+                    break;
             }
             // The code is the key's own, unshifted ("/" for ?, "\" for |):
             // what it typed is the text it carries (flag 16: a third field),
@@ -163,11 +179,18 @@ std::vector<Key> decode(std::string_view in, std::string& rest, bool final_flush
                 continue;
             }
             if (k == '[' || k == 'O') {
+                // parameters and intermediates (0x20-0x3f), then a final byte (0x40-0x7e).
+                // Anything else ends it unfinished -- a control (an Enter, the next ESC) is a
+                // key of its own, not part of this -- and a long run of parameters is no key.
                 std::size_t j = i + 2;
-                while (j < in.size() && (static_cast<unsigned char>(in[j]) < 0x40 || static_cast<unsigned char>(in[j]) > 0x7e)) ++j;
+                while (j < in.size() && static_cast<unsigned char>(in[j]) >= 0x20 && static_cast<unsigned char>(in[j]) <= 0x3f) ++j;
                 if (j >= in.size()) {
-                    if (!final_flush) break;
+                    if (!final_flush && j - i <= 64) break;  // (more may come)
                     i = in.size();
+                    continue;
+                }
+                if (static_cast<unsigned char>(in[j]) < 0x40 || static_cast<unsigned char>(in[j]) > 0x7e || j - i > 64) {
+                    i = j;  // (what stopped it is read as itself)
                     continue;
                 }
                 const auto body = in.substr(i + 2, j - i - 2);

@@ -1,6 +1,7 @@
 // The client's pure logic: each message, and what it does (the helpers
 // are in program_*.cpp, declared in program_detail.hpp).
 
+#include <charconv>
 #include "program_detail.hpp"
 
 namespace zero::client {
@@ -34,6 +35,7 @@ Cmd Client::update(Model& m, Stdin s) {
     Fx fx;
     // After an inline resize, the terminal's answer to "where's the cursor?"
     // (ESC [ row ; col R): zero's, not typing. The last one counts.
+    if (m.resize_wait.queries > 0 && !m.key_rest.empty() && m.key_rest.starts_with("\x1b[")) s.bytes.insert(0, std::exchange(m.key_rest, {}));  // (a reply cut in two by the read: the start was held)
     for (std::size_t at = 0; m.resize_wait.queries > 0 && (at = s.bytes.find("\x1b[", at)) != std::string::npos;) {
         std::size_t j = at + 2, semi = 0;
         while (j < s.bytes.size() && (std::isdigit(static_cast<unsigned char>(s.bytes[j])) || s.bytes[j] == ';')) semi += s.bytes[j++] == ';';
@@ -41,13 +43,17 @@ Cmd Client::update(Model& m, Stdin s) {
             at += 2;
             continue;
         }
-        m.resize_wait.answered_row = std::atoi(s.bytes.c_str() + at + 2) - 1;
+        int row = 0;
+        (void)std::from_chars(s.bytes.data() + at + 2, s.bytes.data() + j, row);  // (the digits up to the ';': a long run is no overflow)
+        m.resize_wait.answered_row = row - 1;
         s.bytes.erase(at, j + 1 - at);
         if (--m.resize_wait.queries == 0) resize_told(m, m.resize_wait.answered_row, fx);
     }
     if (s.bytes.empty()) return fx.done(m);
     if (!m.restarting.empty()) {  // the server's restarting: the new zero here takes these
-        m.typed_hold += s.bytes;
+        // (hex in an environment variable across the exec: a long paste would
+        // make it too big to exec at all, and the window would be lost)
+        if (m.typed_hold.size() < 16384) m.typed_hold.append(s.bytes, 0, 16384 - m.typed_hold.size());
         return fx.done(m);
     }
     if (m.asking.on) {  // attaching: the terminal's answers (and anything typed meanwhile)
@@ -252,6 +258,10 @@ Cmd Client::update(Model& m, FromServer f) {
         [&]<class T>(T& msg) {
             if constexpr (std::is_same_v<T, proto::Output>) {
                 program_output(m, msg.bytes, fx);
+                if (m.resize_wait.queries > 0 && m.held_output.size() > kMaxHeld) {  // (waiting on a terminal that won't say: not for megabytes)
+                    m.late_cpr_until = m.now_ms + 3000;
+                    resize_told(m, -1, fx);
+                }
                 if (!m.painted && m.window && !m.outer.screen().sync_active()) {
                     m.painted = true;  // the window is on screen: now it can be offered over
                     if ((m.welcome && !m.windows.list.empty()) || !m.tour_path.empty()) offer_waiting(m, fx);
