@@ -265,6 +265,13 @@ public:
             if (row(r).find(s) != std::string::npos) return true;
         return false;
     }
+    /// Is there a cell on the screen holding `base` with exactly `marks` joined to it (a cluster drawn whole)?
+    bool has_cluster(char32_t base, std::u32string_view marks) const {
+        for (int r = 0; r < model_.screen.size().rows; ++r)
+            for (const auto& c : model_.screen.abs_row_cells(model_.screen.viewport_to_abs(r)))
+                if (!c.spacer() && c.cp == base && model_.screen.marks_of(c) == marks) return true;
+        return false;
+    }
     /// Does the terminal's OWN history (above the screen) contain `s`?
     bool history_has(std::string_view s) const {
         const auto top = model_.screen.viewport_to_abs(0);
@@ -2870,6 +2877,27 @@ int main() {
                    "a picture the terminal refused wasn't sent again");
             EXPECT(p.count_rows("ENOENT") == 0, "the terminal's answer was typed into the shell:\n%s", p.screen_text().c_str());
         }
+    }
+
+    if (want("clusters: a window named with a family emoji and a flag shows whole in the panel, on a terminal that draws clusters")) {
+        section("clusters: a window named with a family emoji and a flag shows whole in the panel, on a terminal that draws clusters");
+        // (this terminal is toe's: it answers DECRQM 2027 as set, so zero draws a cluster as one glyph)
+        const std::string name = "a\xf0\x9f\x91\xa8\xe2\x80\x8d\xf0\x9f\x91\xa9\xe2\x80\x8d\xf0\x9f\x91\xa7\xf0\x9f\x87\xa9\xf0\x9f\x87\xaa"
+                                 "b";
+        Term c({zero_bin(), "open", "famly"}, 100, 30);
+        EXPECT(c.wait_text("$"), "no prompt");
+        run_zero({"rename", "famly", name});
+        c.type(kPrefix);
+        c.type("s");
+        EXPECT(c.until([&] { return c.screen_has("a\xf0\x9f\x91\xa8\xf0\x9f\x87\xa9" "b"); }, 6000),
+               "the clusters aren't one cell each in the panel:\n%s", c.screen_text().c_str());
+        EXPECT(c.has_cluster(0x1F468, U"\u200d\U0001F469\u200d\U0001F467"), "the family wasn't drawn whole");
+        EXPECT(c.has_cluster(0x1F1E9, U"\U0001F1EA"), "the flag wasn't drawn whole");
+        c.type("\x1b");
+        c.type(kPrefix);
+        c.type("d");
+        EXPECT(c.until([&] { return c.exited(); }), "detach should end it");
+        run_zero({"close", name});
     }
 
     if (want("inline is native: images show in the terminal itself, and a flood of output streams at the terminal's pace")) {

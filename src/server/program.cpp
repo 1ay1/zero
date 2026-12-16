@@ -20,6 +20,7 @@
 #include <ctime>
 
 #include "zero/core/frame_key.hpp"
+#include "zero/core/glyph.hpp"
 #include "zero/core/paths.hpp"
 #include "zero/core/shells.hpp"
 #include "zero/core/text.hpp"
@@ -621,19 +622,19 @@ proto::ScreenShot split_shot(const Model& m, const Tab& root) {
             int x = 0;
             for (const auto& run : ps.rows[static_cast<std::size_t>(y)]) {
                 for (std::size_t i = 0; i < run.text.size();) {
-                    const auto b = static_cast<unsigned char>(run.text[i]);
-                    std::size_t n = b < 0x80 ? 1 : (b >> 5) == 6 ? 2 : (b >> 4) == 14 ? 3 : 4;
-                    n = std::min(n, run.text.size() - i);
-                    char32_t cp = n == 1 ? b : b & (0x7f >> n);
-                    for (std::size_t k = 1; k < n; ++k) cp = (cp << 6) | (static_cast<unsigned char>(run.text[i + k]) & 0x3f);
-                    i += n;
-                    const int cw = toe::term::codepoint_width(cp);
+                    const glyph::Glyph gl = glyph::next(run.text, i);  // (a cluster: the cells its screen gave it)
+                    i += gl.len;
+                    const int cw = gl.width;
                     if (cw <= 0) {  // a mark: on the cell before it
-                        if (x > 0 && x <= r.w) toe::term::append_utf8(g[static_cast<std::size_t>((r.y + y) * W + r.x + x - 1)].marks, cp);
+                        if (x > 0 && x <= r.w) {
+                            auto& before = g[static_cast<std::size_t>((r.y + y) * W + r.x + x - 1)].marks;
+                            toe::term::append_utf8(before, gl.cp);
+                            before.append(gl.marks);
+                        }
                         continue;
                     }
                     if (x + cw <= r.w) {
-                        g[static_cast<std::size_t>((r.y + y) * W + r.x + x)] = {cp, run.fg, run.bg, run.attr, run.ul, run.ul_color, {}, false};
+                        g[static_cast<std::size_t>((r.y + y) * W + r.x + x)] = {gl.cp, run.fg, run.bg, run.attr, run.ul, run.ul_color, std::string(gl.marks), false};
                         if (cw == 2) g[static_cast<std::size_t>((r.y + y) * W + r.x + x + 1)] = {U' ', run.fg, run.bg, run.attr, run.ul, run.ul_color, {}, true};
                     }
                     x += cw;

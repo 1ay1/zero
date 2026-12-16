@@ -9,6 +9,7 @@
 
 #include <maya/render/placed.hpp>  // the bytes: maya draws zero's cells
 #include <maya/style/quantize.hpp>  // 24-bit to the 256-colour palette, perceptually
+#include "zero/core/glyph.hpp"
 #include <toe/term/grapheme.hpp>
 #include <toe/term/width.hpp>
 
@@ -98,12 +99,122 @@ std::vector<Item> panel_items(const proto::Windows& ws, std::uint32_t only_windo
 
 int text_width(std::string_view s) {
     int w = 0;
+    if (glyph::clusters()) {
+        for (std::size_t i = 0; i < s.size();) {
+            const glyph::Glyph g = glyph::next(s, i);
+            i += g.len;
+            w += g.width;
+        }
+        return w;
+    }
     for (std::size_t i = 0; i < s.size();) {
         char32_t cp;
         i += decode(s, i, cp);
         w += cp_width(cp);
     }
     return w;
+}
+
+Unit next_unit(std::string_view s, std::size_t i) {
+    if (glyph::clusters()) {
+        const glyph::Glyph g = glyph::next(s, i);
+        return {g.len, g.width};
+    }
+    char32_t cp;
+    const std::size_t n = decode(s, i, cp);
+    return {n, cp_width(cp)};
+}
+
+namespace {
+// Wide clusters, for the layout: each is a code point of plane 3, whose
+// unassigned code points are two cells wide (East Asian Width W) and never drawn.
+constexpr char32_t kStandIn = 0x3F000;
+constexpr std::size_t kStandIns = 1024;
+std::vector<std::string>& stand_ins() {
+    static std::vector<std::string> t;
+    return t;
+}
+}  // namespace
+
+bool cluster_of(char32_t stand_in, char32_t& base, std::string_view& marks) {
+    if (stand_in < kStandIn || stand_in >= kStandIn + kStandIns) return false;
+    const auto& t = stand_ins();
+    const std::size_t k = stand_in - kStandIn;
+    if (k >= t.size()) return false;
+    const std::string_view s = t[k];
+    const std::size_t n = decode(s, 0, base);
+    marks = s.substr(n);
+    return true;
+}
+
+std::string for_layout(std::string_view s) {
+    // (the UI's own text -- ASCII, accents, box drawing and shapes -- has nothing to join or be a flag)
+    bool plain = true;
+    for (std::size_t i = 0; i < s.size() && plain; ++i) {
+        const auto b = static_cast<unsigned char>(s[i]);
+        if (b < 0xE1) continue;
+        if (b == 0xE2 && i + 2 < s.size() && static_cast<unsigned char>(s[i + 1]) >= 0x94 && static_cast<unsigned char>(s[i + 1]) <= 0x97) {
+            i += 2;
+            continue;
+        }
+        plain = false;
+    }
+    if (plain) return std::string(s);
+    std::string out;
+    out.reserve(s.size());
+    if (!glyph::clusters()) {
+        for (std::size_t i = 0; i < s.size();) {
+            char32_t cp;
+            const std::size_t n = decode(s, i, cp);
+            if (flag_half(cp)) {
+                out += static_cast<char>('A' + (cp - 0x1F1E6));
+            } else if (!skin_tone(cp)) {
+                out.append(s.substr(i, n));
+            }
+            i += n;
+        }
+        return out;
+    }
+    for (std::size_t i = 0; i < s.size();) {
+        const glyph::Glyph g = glyph::next(s, i);
+        const std::string_view whole = s.substr(i, g.len);
+        i += g.len;
+        // marks that draw ON a letter, on every terminal, are the layout's own business
+        bool joined = false;
+        for (std::size_t k = 0; k < g.marks.size();) {
+            char32_t cp;
+            k += decode(g.marks, k, cp);
+            joined = joined || !draws_on_base(cp);
+        }
+        const auto base_and_accents = [&] {  // (what a terminal that joins nothing here would draw, and no more cells)
+            char32_t b;
+            out.append(whole.substr(0, decode(whole, 0, b)));
+            for (std::size_t k = 0; k < g.marks.size();) {
+                char32_t cp;
+                const std::size_t n = decode(g.marks, k, cp);
+                if (draws_on_base(cp)) out.append(g.marks.substr(k, n));
+                k += n;
+            }
+        };
+        if (!joined) {
+            out.append(whole);
+        } else if (g.width == 2) {
+            auto& t = stand_ins();
+            std::size_t k = 0;
+            while (k < t.size() && t[k] != whole) ++k;
+            if (k == t.size() && k < kStandIns) t.emplace_back(whole);
+            if (k < t.size()) {
+                const char32_t c = kStandIn + static_cast<char32_t>(k);
+                out += {static_cast<char>(0xF0 | (c >> 18)), static_cast<char>(0x80 | ((c >> 12) & 0x3F)), static_cast<char>(0x80 | ((c >> 6) & 0x3F)),
+                        static_cast<char>(0x80 | (c & 0x3F))};
+            } else {
+                base_and_accents();  // (the table is full)
+            }
+        } else {
+            base_and_accents();
+        }
+    }
+    return out;
 }
 
 std::string fit_path(std::string_view path, int w) {
@@ -184,6 +295,29 @@ int Canvas::text(int x, int y, std::string_view s, Style st, Target t, int max_x
     if (y < 0 || y >= h_) return x;
     if (max_x < 0 || max_x > w_) max_x = w_;
     int lead = -1;  // the cell the last glyph went in: marks that follow are drawn on it
+    if (glyph::clusters()) {  // (a terminal that draws a cluster whole: it takes the cells toe counts for it)
+        for (std::size_t i = 0; i < s.size();) {
+            const glyph::Glyph g = glyph::next(s, i);
+            i += g.len;
+            if (g.width == 0) {
+                if (lead >= 0) {
+                    mark(lead, y, g.cp);
+                    mark(lead, y, g.marks);
+                }
+                continue;
+            }
+            if (x + g.width > max_x) break;
+            lead = -1;
+            if (x >= 0) {
+                put_glyph(x, y, g.cp, g.width, g.marks, st);
+                hits_[static_cast<std::size_t>(y * w_ + x)] = t;
+                if (g.width == 2) hits_[static_cast<std::size_t>(y * w_ + x + 1)] = t;
+                lead = x;
+            }
+            x += g.width;
+        }
+        return x;
+    }
     for (std::size_t i = 0; i < s.size();) {
         char32_t cp;
         i += decode(s, i, cp);
@@ -219,6 +353,32 @@ void Canvas::mark(int x, int y, std::string_view utf8) {
         i += decode(utf8, i, cp);
         mark(x, y, cp);
     }
+}
+
+void Canvas::join(int x, int y, std::string_view utf8) {
+    if (x < 0 || y < 0 || x >= w_ || y >= h_) return;
+    Cell& c = cells_[static_cast<std::size_t>(y * w_ + x)];
+    if (c.width == 0) return;
+    for (std::size_t i = 0; i < utf8.size();) {
+        char32_t cp;
+        i += decode(utf8, i, cp);
+        c.tail = intern_tail(c.tail, cp);
+    }
+}
+
+void Canvas::put_glyph(int x, int y, char32_t cp, int width, std::string_view marks, Style st) {
+    if (glyph::clusters() || width != 2 || toe::term::codepoint_width(cp) == 2) {
+        put(x, y, cp, width, st);
+        if (marks.empty()) return;
+        if (glyph::clusters()) join(x, y, marks);
+        else mark(x, y, marks);
+        return;
+    }
+    // (a cluster that is two cells wide only as a whole -- a heart and its emoji
+    // selector -- on a terminal that draws the parts: its narrow glyph, and a gap)
+    put(x, y, cp, 1, st);
+    put(x + 1, y, U' ', 1, st);
+    mark(x, y, marks);
 }
 
 void Canvas::put(int x, int y, char32_t cp, int width, Style st) {

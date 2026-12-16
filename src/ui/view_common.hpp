@@ -81,7 +81,7 @@ inline Target target_of(m::HitId id) {
 
 /// One run of text in one style, optionally a click target.
 inline Element span(std::string s, m::Style st, Target t = {}) {
-    Element e = m::dsl::text(std::move(s), st, m::TextWrap::NoWrap).build();
+    Element e = m::dsl::text(for_layout(s), st, m::TextWrap::NoWrap).build();
     if (t.hit == Hit::none) return e;
     return (std::move(e) | m::dsl::hit(hid(t))).build();
 }
@@ -119,6 +119,12 @@ inline Canvas raster(const Element& root, int w, int h, std::uint32_t fg0, std::
             Style s{rgb_of(st.fg, fg0), rgb_of(st.bg, bg0), st.bold, st.dim, st.italic, st.underline};
             if (st.inverse) std::swap(s.fg, s.bg);
             const char32_t cp = cell.character == U'\0' ? U' ' : cell.character;
+            char32_t base;
+            std::string_view joined;
+            if (cluster_of(cp, base, joined)) {  // (a cluster, drawn whole: for_layout put it in as one wide character)
+                cv.put_glyph(x, y, base, 2, joined, s);
+                continue;
+            }
             cv.put(x, y, cp, cell.width == 1 ? 2 : 1, s);
             if (const auto marks = mc.marks_at(x, y); !marks.empty()) cv.mark(x, y, marks);
         }
@@ -136,13 +142,9 @@ inline std::string fit(std::string_view s, int w) {
     std::string out;
     int used = 0;
     for (std::size_t i = 0; i < s.size();) {
-        std::size_t n = 1;
-        const auto b = static_cast<unsigned char>(s[i]);
-        if (b >= 0xF0) n = 4;
-        else if (b >= 0xE0) n = 3;
-        else if (b >= 0xC0) n = 2;
-        n = std::min(n, s.size() - i);
-        const int cw = text_width(s.substr(i, n));
+        const Unit u = next_unit(s, i);  // (a cluster is cut whole or not at all)
+        const std::size_t n = u.len;
+        const int cw = u.width;
         if (used + cw > w - 1) break;
         out.append(s.substr(i, n));
         used += cw;

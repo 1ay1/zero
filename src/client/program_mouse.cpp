@@ -410,12 +410,10 @@ std::vector<std::string> hv_cells(const Model& m, int y) {
     int col = 0;
     for (const auto& run : m.hview->shot.rows[static_cast<std::size_t>(y)])
         for (std::size_t i = 0; i < run.text.size() && col < cols;) {
-            const auto b = static_cast<unsigned char>(run.text[i]);
-            std::size_t n = b < 0x80 ? 1 : b >= 0xF0 ? 4 : b >= 0xE0 ? 3 : b >= 0xC0 ? 2 : 1;
-            n = std::min(n, run.text.size() - i);
-            const std::string g = run.text.substr(i, n);
-            i += n;
-            const int w = ui::text_width(g);
+            const glyph::Glyph cl = glyph::next(run.text, i);  // (a cluster is one cell to select, and one to copy)
+            const std::string g = run.text.substr(i, cl.len);
+            i += cl.len;
+            const int w = cl.width;
             if (w == 0 && col > 0) {  // a combining mark: on the glyph before
                 out[static_cast<std::size_t>(col - 1)] += g;
                 continue;

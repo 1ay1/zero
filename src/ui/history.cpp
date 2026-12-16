@@ -3,6 +3,8 @@
 
 #include "view_common.hpp"
 
+#include "zero/core/glyph.hpp"
+
 namespace zero::ui {
 using namespace detail;
 
@@ -51,18 +53,19 @@ void paint_screen(Canvas& cv, const proto::ScreenShot& shot, int W, int H) {
                      (run.attr & proto::run_underline) != 0};
             decorate(st, run);
             for (std::size_t i = 0; i < run.text.size();) {
-                char32_t cp;
-                const std::size_t len = next_cp(run.text, i, cp);
-                const int tw = text_width(run.text.substr(i, len));
-                i += len;
-                if (tw == 0) {  // a mark: drawn on the glyph before it
-                    if (col - left - 1 >= 0 && col - left <= std::min(W, cols)) cv.mark(col - left - 1, r, cp);
+                const glyph::Glyph g = glyph::next(run.text, i);  // (a cluster: the cells the program's screen gave it)
+                i += g.len;
+                if (g.width == 0) {  // a mark: drawn on the glyph before it
+                    if (col - left - 1 >= 0 && col - left <= std::min(W, cols)) {
+                        cv.mark(col - left - 1, r, g.cp);
+                        cv.mark(col - left - 1, r, g.marks);
+                    }
                     continue;
                 }
-                const int cw = tw;
+                const int cw = g.width;
                 const int x = col - left;
                 col += cw;
-                if (x >= 0 && x + cw <= std::min(W, cols)) cv.put(x, r, cp, cw, st);
+                if (x >= 0 && x + cw <= std::min(W, cols)) cv.put_glyph(x, r, g.cp, cw, g.marks, st);
             }
         }
     }
@@ -94,16 +97,17 @@ Canvas history(const proto::HistoryView& hv, int width, int height, std::uint32_
                      (run.attr & proto::run_italic) != 0, (run.attr & proto::run_underline) != 0};
             decorate(st, run);
             for (std::size_t i = 0; i < run.text.size();) {
-                char32_t cp;
-                const std::size_t len = next_cp(run.text, i, cp);
-                const int cw = text_width(run.text.substr(i, len));
-                i += len;
-                if (cw == 0) {  // a mark: drawn on the glyph before it
-                    if (col > 0 && col <= width) cv.mark(col - 1, r, cp);
+                const glyph::Glyph g = glyph::next(run.text, i);
+                i += g.len;
+                if (g.width == 0) {  // a mark: drawn on the glyph before it
+                    if (col > 0 && col <= width) {
+                        cv.mark(col - 1, r, g.cp);
+                        cv.mark(col - 1, r, g.marks);
+                    }
                     continue;
                 }
-                if (col + cw <= width) cv.put(col, r, cp, cw, st);
-                col += cw;
+                if (col + g.width <= width) cv.put_glyph(col, r, g.cp, g.width, g.marks, st);
+                col += g.width;
             }
         }
     }

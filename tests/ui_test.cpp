@@ -1,6 +1,7 @@
 #include "zero/core/frame_key.hpp"
 #include "zero/ui/inline.hpp"
 #include "zt.hpp"
+#include "zero/core/glyph.hpp"
 
 using zero::ui::fit_path;
 using zero::ui::text_width;
@@ -50,6 +51,54 @@ TEST("canvas: an accent stays on its letter (a decomposed name, a CJK name, a ma
     CHECK(fr.find("DE x") != std::string::npos);
     CHECK(fr.find("\xf0\x9f\x8f\xbd") == std::string::npos && fr.find("\xf0\x9f\x87") == std::string::npos);
     CHECK(text_width("\xf0\x9f\x87\xa9\xf0\x9f\x87\xaa") == 2 && text_width("\xf0\x9f\x91\x8d\xf0\x9f\x8f\xbd") == 2);
+}
+
+TEST("clusters: on a terminal that draws them whole, a family, a flag, a tone and a heart's emoji form each take the cells toe counts for them") {
+    using zero::ui::Canvas;
+    using zero::ui::Style;
+    namespace gl = zero::glyph;
+    const std::string family = "\xf0\x9f\x91\xa8\xe2\x80\x8d\xf0\x9f\x91\xa9\xe2\x80\x8d\xf0\x9f\x91\xa7";  // man ZWJ woman ZWJ girl
+    const std::string flag = "\xf0\x9f\x87\xa9\xf0\x9f\x87\xaa";                                               // DE
+    const std::string thumb = "\xf0\x9f\x91\x8d\xf0\x9f\x8f\xbd";                                              // thumbs up, medium skin
+    const std::string heart = "\xe2\x9d\xa4\xef\xb8\x8f";                                                        // red heart + VS16
+    // toe's count (what a program's screen holds) never depends on the terminal
+    for (const auto* s : {&family, &flag, &thumb, &heart}) {
+        const auto g = gl::next(*s, 0);
+        CHECK(g.len == s->size() && g.width == 2);
+    }
+    CHECK(gl::next("e\xcc\x81x", 0).len == 3 && gl::next("e\xcc\x81x", 0).width == 1);  // (an accent joins its letter, not the next)
+    CHECK(gl::next("ab", 0).len == 1);
+    gl::set_clusters(true);
+    CHECK(text_width(family) == 2 && text_width(flag) == 2 && text_width(thumb) == 2 && text_width(heart) == 2);
+    Canvas cv(12, 1, Style{});
+    CHECK(cv.text(0, 0, family + " " + flag + " " + thumb + " " + heart, Style{}) == 11);
+    const std::string out = cv.render(0);
+    CHECK(out.find(family) != std::string::npos && out.find(flag) != std::string::npos);  // (whole: the terminal joins them)
+    CHECK(out.find(thumb) != std::string::npos && out.find(heart) != std::string::npos);
+    // a cluster cut by the edge isn't half drawn
+    Canvas tight(3, 1, Style{});
+    CHECK(tight.text(0, 0, "a" + family + family, Style{}) == 3);
+    gl::set_clusters(false);
+    // the same text where it doesn't: a row of the cells zero counted, nothing joined
+    Canvas plain(20, 1, Style{});
+    plain.put_glyph(0, 0, 0x2764, 2, "\xef\xb8\x8f", Style{});  // a heart a screen made two cells wide
+    plain.put(2, 0, U'x', 1, Style{});
+    const std::string pr = plain.render(0);
+    CHECK(pr.find("\xef\xb8\x8f") == std::string::npos);
+    CHECK(plain.cp_at(1, 0) == U' ' && plain.cp_at(2, 0) == U'x');
+    // on its way to maya's layout: a flag is its letters and a tone is gone; where clusters are drawn whole a wide one is a single wide stand-in
+    CHECK(zero::ui::for_layout("a" + flag + "b" + thumb) == "aDEb\xf0\x9f\x91\x8d");
+    CHECK(zero::ui::for_layout("plain \xe2\x94\x80 \xc3\xa9") == "plain \xe2\x94\x80 \xc3\xa9");
+    gl::set_clusters(true);
+    const std::string lay = zero::ui::for_layout("a" + family + "b");
+    CHECK(lay.size() == 6 && lay[0] == 'a' && lay[5] == 'b');  // (a, one 4-byte stand-in, b)
+    char32_t base = 0;
+    std::string_view joined;
+    const auto cp = static_cast<char32_t>(((static_cast<unsigned char>(lay[1]) & 7) << 18) | ((static_cast<unsigned char>(lay[2]) & 63) << 12) |
+                                          ((static_cast<unsigned char>(lay[3]) & 63) << 6) | (static_cast<unsigned char>(lay[4]) & 63));
+    CHECK(zero::ui::cluster_of(cp, base, joined) && base == 0x1F468 && joined == family.substr(4));
+    CHECK(zero::ui::next_unit(family + "x", 0).len == family.size() && zero::ui::next_unit(family + "x", 0).width == 2);
+    gl::set_clusters(false);
 }
 
 TEST("colour depth: macOS Terminal gets palette colours, every 24-bit terminal its RGB") {

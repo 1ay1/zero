@@ -86,6 +86,10 @@ public:
     void mark(int x, int y, std::string_view utf8);  // each code point of it
     /// Put one cell (`width` 2: a wide glyph, its right half follows).
     void put(int x, int y, char32_t cp, int width, Style st);
+    /// One cluster (glyph::next): its base in `width` cells, and what joins it
+    /// -- all of it on a terminal that draws clusters whole (glyph::clusters),
+    /// only the accents otherwise.
+    void put_glyph(int x, int y, char32_t cp, int width, std::string_view marks, Style st);
     /// Recolour foregrounds / backgrounds along a horizontal gradient.
     void tint_fg(int x, int y, int w, std::uint32_t from, std::uint32_t to);
     void tint_bg(int x, int y, int w, std::uint32_t from, std::uint32_t to);
@@ -120,6 +124,7 @@ public:
     };
 
 private:
+    void join(int x, int y, std::string_view utf8);  // every code point of it, on the glyph in (x, y)
     int w_ = 0, h_ = 0;
     std::vector<Cell> cells_;
     std::vector<Target> hits_;
@@ -127,6 +132,20 @@ private:
 
 /// Display width of UTF-8 text in cells.
 [[nodiscard]] int text_width(std::string_view s);
+
+/// The next thing to draw or cut at: one code point, or on a terminal that draws
+/// clusters whole (glyph::clusters) one cluster -- how many bytes, how many cells.
+struct Unit { std::size_t len = 1; int width = 0; };
+[[nodiscard]] Unit next_unit(std::string_view s, std::size_t i);
+
+/// Text on its way to maya's layout (which counts code points, one cell each as
+/// the table says): as zero will draw and count it. Where the terminal draws
+/// clusters whole, a wide cluster goes in as ONE stand-in character that is
+/// two cells wide (restored by `cluster_of` where the layout is read back);
+/// where it doesn't, a flag is its letters and a skin tone is left out.
+[[nodiscard]] std::string for_layout(std::string_view s);
+/// What a stand-in of for_layout stands for: its base, and what joins it.
+bool cluster_of(char32_t stand_in, char32_t& base, std::string_view& marks);
 
 /// A path in at most `w` cells, keeping what tells folders apart -- the
 /// end: "~/Projects/zero" → "~/P/zero" → "~/…/zero" → "…ero".

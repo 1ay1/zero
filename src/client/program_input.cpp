@@ -721,7 +721,7 @@ void attach_settle(Model& m, Fx& fx) {
     std::string g;  // what isn't an answer: typed while we connected
     std::string version;
     int passive = 0, sgr = -1, row = -1;
-    bool kitty = false;
+    bool kitty = false, clusters = false;
     for (std::size_t i = 0; i < got.size();) {
         const std::size_t n = got[i] == '\x1b' ? maya::replies::reply_length(std::string_view(got).substr(i), row < 0) : maya::replies::kNotAReply;
         if (n == 0 || n == maya::replies::kNotAReply) {
@@ -733,6 +733,7 @@ void attach_settle(Model& m, Fx& fx) {
         if (said.kind == K::version) version = said.version;
         if (said.kind == K::mode && said.mode == 2029) passive = said.mode_value == 1 || said.mode_value == 2 ? said.mode_value : 0;
         if (said.kind == K::mode && said.mode == 1006) sgr = said.mode_value;
+        if (said.kind == K::mode && said.mode == 2027) clusters = said.mode_value == 1 || said.mode_value == 3;  // (already on, or always: it draws clusters whole)
         if (said.kind == K::graphics && said.mode == maya::replies::kGraphicsProbeId) kitty = said.mode_value == 1;
         if (said.kind == K::cursor) {
             row = said.row;
@@ -779,6 +780,8 @@ void attach_settle(Model& m, Fx& fx) {
     }
     fx.send(std::move(a.hello));
     m.kitty = kitty;
+    if (const char* force = std::getenv("ZERO_CLUSTERS")) clusters = std::string_view(force) == "1";  // (the terminal's say-so, overruled)
+    glyph::set_clusters(clusters);
     send_pixels(m, fx);
     fx.send(look(m));
     fx.send(proto::List{});

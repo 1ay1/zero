@@ -70,3 +70,9 @@ ZERO_SOCKET=/tmp/other.sock zero
 ## Does it work on Windows?
 
 Yes, natively: no WSL or Cygwin. Each shell has a ConPTY; it can run PowerShell, cmd, Git Bash or WSL. Closing Windows Terminal doesn't stop those shells; bare `zero` opens the most recently used window. See [zero on Windows](windows.md).
+
+## Emoji, flags and accents in names and previews
+
+zero asks your terminal whether it draws a grapheme cluster as one glyph (DECRQM 2027: those that answer "set" or "always on" do). If it does, a family emoji, a flag, a skin tone or an emoji with its selector is one glyph two cells wide, in tab names, panels and a split tab's history, and rows line up. If it doesn't, zero draws code point by code point: a flag is its two letters ("DE"), a skin tone is left out and a joined emoji shows as the emoji it joins, so a row never drifts.
+
+`ZERO_CLUSTERS=1` or `ZERO_CLUSTERS=0` overrules the terminal's answer. Right-to-left text is left in logical order for the terminal to shape.
