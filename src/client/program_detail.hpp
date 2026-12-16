@@ -37,6 +37,10 @@ using keys::Special;
 using ui::Hit;
 using ui::PanelMode;
 constexpr std::size_t kMaxHeld = 8u << 20;
+
+/// Is there output the program wrote under a menu or a history view, to show when it goes?
+[[nodiscard]] inline bool held_any(const Model& m) { return !m.held_output.empty() || m.held_lost; }
+
 struct Fx {
     std::vector<Cmd> cmds;
     std::string out;  // terminal bytes, flushed as one frame
@@ -105,6 +109,8 @@ proto::Look look(const Model& m);
 /// Tell the server this terminal's cell in px and whether it draws kitty
 /// graphics, when that changed (pictures in split frames).
 void send_pixels(Model& m, Fx& fx);
+/// Show what the program wrote under a menu or a history view: in order; or, if there was more than is worth holding, the server's picture of the screen.
+void release_held(Model& m, Fx& fx);
 void apply_setting(Model& m, Opt o, Fx& fx);
 void change_setting(Model& m, Opt o, int i, Fx& fx);
 void draw_bar(Model& m, Fx& fx, bool relayout = true);

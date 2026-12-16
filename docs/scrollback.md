@@ -37,8 +37,8 @@ A program's `clear` clears its screen. It doesn't empty your terminal's scrollba
 Set `mouse.wheel` to `zero`, or use fullscreen mode. The wheel (or Shift+PgUp) scrolls back in place, drawn by zero. In a split tab, the wheel scrolls the shell in the frame under the pointer; the other frames stay visible. There is no copy mode.
 
 - A slim scrollbar and `↑ 18 lines up · type or click to return` say where you are.
-- Output keeps coming while you read. The lines you're looking at stay put and `● new output ↓` says there's more.
-- Selection, links and middle-click paste work. Shift+arrows move a selection; <kbd>↵</kbd> or <kbd>y</kbd> copies.
+- Output keeps coming while you read, however much. The lines you're looking at stay put (with a selection on them) and `● new output ↓` says there's more. Only typing, a click, <kbd>esc</kbd> or scrolling to the bottom takes you back, and the screen is then the program's as it is.
+- Selection, links and middle-click paste work. Shift+arrows move a selection; <kbd>↵</kbd> or <kbd>y</kbd> copies. A selection stays while its rows are on screen, even if the program rewrites them (a spinner, a streamed answer): it ends when they scroll away, or the screen is cleared.
 - Typing, a click, <kbd>esc</kbd> or scrolling to the bottom takes you back.
 
 ## Search history

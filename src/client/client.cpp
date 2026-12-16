@@ -504,8 +504,8 @@ int attach(const AttachOptions& opt) {
         // cells further if it does (kitty clusters and says "unknown" to DECRQM 2027, so its word can't
         // be taken). The cursor is put back and the cells blanked: a blink on a line that's empty.
         model.asking.cprs = apc_safe ? 2 : 1;
-        const std::string probe = apc_safe ? "\x1b7" + std::string(q::ask_cursor) + "\xf0\x9f\x91\xa8\xe2\x80\x8d\xf0\x9f\x91\xa9\xe2\x80\x8d\xf0\x9f\x91\xa7" +
-                                                  std::string(q::ask_cursor) + "\x1b8\x1b[6X"
+        const std::string probe = apc_safe ? "\0337" + std::string(q::ask_cursor) + "\xf0\x9f\x91\xa8\xe2\x80\x8d\xf0\x9f\x91\xa9\xe2\x80\x8d\xf0\x9f\x91\xa7" +
+                                                  std::string(q::ask_cursor) + "\0338\033[6X"
                                             : std::string(q::ask_cursor);
         tty.write(std::string(q::ask_version) + q::ask_mode(2029) + q::ask_mode(1006) + q::ask_mode(2027) + (apc_safe ? std::string(q::ask_graphics) : std::string{}) +
                   probe);

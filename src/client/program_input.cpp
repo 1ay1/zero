@@ -812,16 +812,17 @@ void program_output(Model& m, std::string_view bytes, Fx& fx) {
         return;
     }
     if (m.open || m.history) {  // the program's rows are covered: keep it for later
-        const bool first = m.held_output.empty();
-        m.held_output.append(bytes);
+        const bool first = !held_any(m);
+        if (!m.held_lost) m.held_output.append(bytes);
         if (m.history && !m.open) {  // the view stays on what you read; what's new flows in below it
             if (first) draw_history(m, fx, false);  // "● new output ↓"
             if (m.hist_inflight) m.hist_stale = true;
             else refresh_history(m, fx);
         }
-        if (m.held_output.size() > kMaxHeld) {  // don't sit on megabytes: back to live
-            close_panel(m, fx);
-            end_scroll(m, fx);
+        if (m.held_output.size() > kMaxHeld) {  // don't sit on megabytes: drop them, and draw the screen again from the server when it shows
+            m.held_output.clear();
+            m.held_output.shrink_to_fit();
+            m.held_lost = true;
         }
         return;
     }

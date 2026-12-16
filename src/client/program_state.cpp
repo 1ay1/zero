@@ -222,6 +222,17 @@ proto::Look look(const Model& m) {
     return {a.a, a.b, p.crust, p.surface1, p.overlay1};
 }
 
+void release_held(Model& m, Fx& fx) {
+    if (std::exchange(m.held_lost, false)) {  // (more came than was held: the screen is drawn whole again)
+        m.held_output.clear();
+        fx.send(proto::Redraw{});
+        return;
+    }
+    if (m.held_output.empty()) return;
+    fx.out += m.outer.program(m.held_output);
+    m.held_output.clear();
+}
+
 void send_pixels(Model& m, Fx& fx) {
     const sys::PixelSize px = sys::tty_cell_px(1);
     const proto::Pixels now{px.w, px.h, m.kitty && px.w > 0 && px.h > 0};

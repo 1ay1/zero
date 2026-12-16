@@ -122,10 +122,7 @@ void close_panel(Model& m, Fx& fx) {
     if (!m.settings.mouse()) fx.out += reset_pointer(m) + m.outer.set_capture(false);  // the terminal keeps the mouse
     // What the program wrote meanwhile, now that its rows are uncovered
     // (unless the history view still covers them: it delivers it).
-    if (!m.held_output.empty() && !m.history) {
-        fx.out += m.outer.program(m.held_output);
-        m.held_output.clear();
-    }
+    if (held_any(m) && !m.history) release_held(m, fx);
     show_pictures(m, fx);
     draw_bar(m, fx);
 }

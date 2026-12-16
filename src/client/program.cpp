@@ -311,7 +311,7 @@ Cmd Client::update(Model& m, FromServer f) {
                     m.selected_any = m.selecting = false;
                     m.link.reset();  // (the new tab's repaint covers both)
                     settle_input(m, fx);
-                    if (!m.open) m.held_output.clear();
+                    if (!m.open) m.held_output.clear(), m.held_lost = false;
                 }
                 m.window = msg.window;
                 m.window_name = msg.name;
@@ -523,10 +523,7 @@ Cmd Client::update(Model& m, Winch w) {
         return fx.done(m);
     } else {
         fx.out += m.outer.adopt();  // (before the repaint covers them: up into the scrollback, kept)
-        if (!m.held_output.empty() && !was_open) {
-            fx.out += m.outer.program(m.held_output);
-            m.held_output.clear();
-        }
+        if (held_any(m) && !was_open) release_held(m, fx);
         fx.send(proto::Resize{m.outer.program_size(), 0});
         send_pixels(m, fx);  // (a font size changes the cell)
         fx.send(proto::Redraw{});
@@ -562,10 +559,7 @@ void resize_told(Model& m, int row, Fx& fx) {
     else moved -= extra;                               // (it pushed more than the mirror did)
     fx.out += m.outer.erase_under(extra < 0 ? row : rw.expect_row);  // (the old bar, rewrapped, under the cursor)
     fx.out += m.outer.adopt();  // (rows from before zero: up into the scrollback, before the repaint covers them)
-    if (!m.held_output.empty() && !m.open && !m.history) {
-        fx.out += m.outer.program(m.held_output);
-        m.held_output.clear();
-    }
+    if (held_any(m) && !m.open && !m.history) release_held(m, fx);
     fx.send(proto::Resize{m.outer.program_size(), static_cast<std::int16_t>(std::clamp(moved, -4096, 4096))});
     send_pixels(m, fx);
     fx.send(proto::Redraw{});

@@ -26,6 +26,7 @@
 #include <fcntl.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#include <fstream>
 #if defined(__APPLE__)
 #include <libproc.h>     // proc_listallpids
 #include <sys/sysctl.h>  // KERN_PROCARGS2: a process's argv and environment
@@ -1374,6 +1375,22 @@ int main() {
             a.type("x\x7f");  // typing ends it
             a.drain(150);
             EXPECT(r2 < 0 || !lit(r2, bc - 1), "typing didn't clear the selection");
+            // a program that rewrites the selected row as it goes (a spinner, a streamed answer): the selection stays on it
+            a.type("printf 'SEL-aaaa\\n'; sleep 1.2; printf '\\033[1A\\rSEL-bbbb\\n'; echo REWROTE\r");
+            a.drain(100);
+            int rs = -1;
+            for (int k = 0; k < a.rows(); ++k)
+                if (a.row(k).starts_with("SEL-aaaa")) rs = k;
+            EXPECT(rs >= 0, "no line to select");
+            if (rs >= 0) {
+                a.click(3, rs + 1);
+                a.click(3, rs + 1);
+                a.drain(150);
+                EXPECT(lit(rs, 2), "double click didn't select the word");
+                EXPECT(a.until([&] { return a.row(rs).starts_with("SEL-bbbb"); }, 4000), "the program didn't rewrite the line");
+                a.drain(200);
+                EXPECT(lit(rs, 2), "the selection ended when the text under it changed");
+            }
         }
 
         section("inline mouse: alt+drag selects a block; a link underlines under the pointer and opens");
@@ -2182,6 +2199,60 @@ int main() {
         w.type("d");
         EXPECT(w.until([&] { return w.exited(); }), "detach should end it");
         run_zero({"close", "wz"});
+        set_config("");
+    }
+
+    if (want("history: output while you read leaves the view and a selection where they were, however much comes")) {
+        section("history: output while you read leaves the view and a selection where they were, however much comes");
+        set_config("mouse { owner zero wheel zero }\n");
+        Term w({zero_bin(), "open", "flood"});
+        EXPECT(w.wait_text("$"), "no prompt");
+        // 80 lines; then, once you've had time to scroll up and select, 3000 more; then 9 MB (more than the client holds back
+        // for a view it's covered by -- what's read is out of the server's history by then, but the view stays)
+        const std::string go = "/tmp/zero-e2e-flood-" + std::to_string(::getpid());
+        std::filesystem::remove(go + "1");
+        std::filesystem::remove(go + "2");
+        w.type("for i in $(seq 1 80); do echo fl$i; done; until [ -e " + go + "1 ]; do sleep 0.1; done; seq 1 3000 | sed 's/^/mid /'; "
+               "until [ -e " + go + "2 ]; do sleep 0.1; done; "
+               "yes 'flood 0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567' | head -n 90000; echo FLOOD-END\r");
+        EXPECT(w.until([&] { return w.screen_has("fl80"); }), "no output");
+        w.drain();
+        for (int k = 0; k < 4; ++k) w.type("\x1b[<64;10;5M");  // wheel up
+        EXPECT(w.until([&] { return w.screen_has("12 lines up"); }), "the wheel didn't open zero's history, four turns up");
+        w.drain(300);
+        int hr = -1;
+        for (int k = 1; k < w.rows() - 1 && hr < 0; ++k)
+            if (w.row(k).starts_with("fl")) hr = k;
+        EXPECT(hr > 0, "no history row");
+        const std::string reading = hr > 0 ? w.row(hr) : std::string{};
+        // select a word there (a double click), and see its cells change
+        const auto plain = w.cells(hr)[2].pen;
+        w.click(2, hr + 1);
+        w.click(2, hr + 1);
+        EXPECT(w.until([&] { return !(w.cells(hr)[2].pen == plain); }), "the double click didn't highlight the word");
+        const auto lit = w.cells(hr)[2].pen;
+        // the 3000 lines come: the same lines stay under the pointer, and the selection on them
+        std::ofstream{go + "1"} << "go";
+        EXPECT(w.until([&] { return w.screen_has("new output"); }, 8000), "no note of the new output");
+        w.drain(800);
+        EXPECT(w.row(hr) == reading, "the lines being read moved: '%s' became '%s'", reading.c_str(), w.row(hr).c_str());
+        EXPECT(w.cells(hr)[2].pen == lit, "the selection didn't stay on its word as output came");
+        // the 9 MB: still reading
+        std::ofstream{go + "2"} << "go";
+        for (int k = 0; k < 30; ++k) {
+            w.drain(200);
+            EXPECT(w.screen_has("lines up"), "the view left the history for a flood (poll %d)", k);
+            if (!w.screen_has("lines up")) break;
+        }
+        // back to the program (esc): its screen is as it is
+        w.type("\x1b");
+        EXPECT(w.until([&] { return w.screen_has("FLOOD-END"); }, 15000), "the screen after the flood isn't the program's:\n%s", w.screen_text().c_str());
+        w.type(kPrefix);
+        w.type("d");
+        EXPECT(w.until([&] { return w.exited(); }), "detach should end it");
+        run_zero({"close", "flood"});
+        std::filesystem::remove(go + "1");
+        std::filesystem::remove(go + "2");
         set_config("");
     }
 

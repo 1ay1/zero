@@ -188,8 +188,11 @@ std::string goodbye(Model& m) {
 }
 
 /// Output went by under a selection: follow it up the screen as the rows
-/// scrolled, and paint it again -- unless its text changed (or left the
-/// screen), which ends it, as in any terminal.
+/// scrolled, and paint it again. It stays while its rows are on the screen, even
+/// as what is on them changes (a program that draws as it goes -- a spinner, a
+/// streamed answer, a status line -- must not take away what you were selecting;
+/// it was copied when you let go). It ends when its rows left the screen, or the
+/// screen was cleared under it.
 void keep_selection(Model& m, Fx& fx) {
     const std::uint64_t now = m.outer.pushed_rows();
     const int shift = static_cast<int>(std::min<std::uint64_t>(now - m.sel_pushed, 1u << 20));
@@ -200,11 +203,15 @@ void keep_selection(Model& m, Fx& fx) {
     }
     if (m.selecting && m.sel_anchor.r0 < 0) m.selecting = false;  // its anchor scrolled away mid-drag
     if (!m.selected_any) return;
-    if (m.sel.r0 < 0 || m.sel.r1 > sel_last_row(m) || m.outer.selection_text(m.sel) != m.sel_text) {
+    const auto blank = [](std::string_view t) { return t.find_first_not_of(" \t\r\n") == std::string_view::npos; };
+    std::string text;
+    if (m.sel.r0 >= 0 && m.sel.r1 <= sel_last_row(m)) text = m.outer.selection_text(m.sel);
+    if (m.sel.r0 < 0 || m.sel.r1 > sel_last_row(m) || (blank(text) && !blank(m.sel_text))) {
         m.selected_any = m.selecting = false;  // (its rows were given back before the output)
         m.sel_text.clear();
         return;
     }
+    m.sel_text = std::move(text);
     fx.out += m.outer.ui_begin() + m.outer.paint_selection(m.sel) + m.outer.ui_end();
 }
 
@@ -374,10 +381,7 @@ void end_scroll(Model& m, Fx& fx) {
     m.find_typing = false;
     m.find_at = -1;
     fx.out += m.outer.ui_begin() + m.outer.restore_rows(0, m.outer.program_size().rows - 1) + m.outer.ui_end();
-    if (!m.held_output.empty() && !m.open) {
-        fx.out += m.outer.program(m.held_output);
-        m.held_output.clear();
-    }
+    if (held_any(m) && !m.open) release_held(m, fx);
     show_pictures(m, fx);
     draw_bar(m, fx);
 }
@@ -543,12 +547,12 @@ void draw_history(Model& m, Fx& fx, bool whole) {
         if (const toe::term::Model* base = m.outer.model()) {
             const proto::ScreenShot background = term::screen_shot(*base, H, W);
             cv = ui::history_frame(*m.hview, background, W, H, m.history_x, m.history_y, view_w, view_h,
-                                   m.settings.accent(), m.find, m.find_typing, mark, !m.held_output.empty());
+                                   m.settings.accent(), m.find, m.find_typing, mark, held_any(m));
         } else {
-            cv = ui::history(*m.hview, W, H, m.settings.accent(), m.find, m.find_typing, mark, !m.held_output.empty());
+            cv = ui::history(*m.hview, W, H, m.settings.accent(), m.find, m.find_typing, mark, held_any(m));
         }
     } else {
-        cv = ui::history(*m.hview, W, H, m.settings.accent(), m.find, m.find_typing, mark, !m.held_output.empty());
+        cv = ui::history(*m.hview, W, H, m.settings.accent(), m.find, m.find_typing, mark, held_any(m));
     }
     fx.out += m.outer.ui_begin() + (whole ? cv.render(0) : cv.render_diff(m.hist_cv, 0)) + m.outer.ui_end() + "\x1b[?25l";
     m.hist_cv = std::move(cv);
