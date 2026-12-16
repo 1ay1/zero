@@ -22,7 +22,7 @@ jobs:
     steps:
       - name: toolchain
         run: pacman -Syu --noconfirm --needed base-devel gcc cmake ninja git bash zsh less  # (less: e2e runs a pager through a restart; zsh: its shell integration is tested)
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with: { submodules: recursive }
       - name: zero -> maya -> jaal
         run: sh tools/hierarchy.sh
@@ -44,7 +44,7 @@ jobs:
           su tester -c "cd ~ && timeout 600 $PWD/build/release/tests/zero_e2e"
       - name: keep what failed
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: e2e-failure
           path: /home/tester/e2e-failed-*
@@ -63,7 +63,7 @@ jobs:
           echo "CXX=$GXX" >> "$GITHUB_ENV"
           echo "CC=${GXX/g++/gcc}" >> "$GITHUB_ENV"
           "$GXX" --version | head -1
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with: { submodules: recursive }
       - name: build
         run: |
@@ -91,7 +91,7 @@ jobs:
       run:
         shell: msys2 {0}
     steps:
-      - uses: msys2/setup-msys2@v2
+      - uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c # v2
         with:
           msystem: UCRT64
           update: true
@@ -100,7 +100,7 @@ jobs:
             mingw-w64-ucrt-x86_64-gcc
             mingw-w64-ucrt-x86_64-cmake
             mingw-w64-ucrt-x86_64-ninja
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with: { submodules: recursive }
       - name: zero -> maya -> jaal
         run: sh tools/hierarchy.sh
@@ -155,7 +155,7 @@ jobs:
           if ($LASTEXITCODE) { exit 1 }
           (Get-FileHash -Algorithm SHA256 zero-windows-x86_64-setup.exe).Hash.ToLower() + ' *zero-windows-x86_64-setup.exe' |
               Out-File -Encoding ascii -NoNewline zero-windows-x86_64-setup.exe.sha256
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         if: startsWith(github.ref, 'refs/tags/v')
         with:
           files: |
@@ -180,7 +180,7 @@ jobs:
         run: |
           sed -i 's/^#\?DisableSandbox.*/DisableSandbox/' /etc/pacman.conf; grep -q '^DisableSandbox' /etc/pacman.conf || sed -i '/^\[options\]/a DisableSandbox' /etc/pacman.conf
           pacman -Syu --noconfirm --needed base-devel gcc cmake ninja git
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with: { submodules: recursive }
       - name: static build
         run: |
@@ -196,17 +196,22 @@ jobs:
       - name: packages (deb, rpm, apk, arch)
         run: |
           v=${GITHUB_REF_NAME#v}
-          case ${{ matrix.arch }} in x86_64) a=amd64; n=x86_64 ;; aarch64) a=arm64; n=arm64 ;; esac
-          curl -fsSL https://github.com/goreleaser/nfpm/releases/download/v2.43.0/nfpm_2.43.0_Linux_$n.tar.gz | tar xz nfpm
+          case ${{ matrix.arch }} in
+            x86_64) a=amd64; n=x86_64; sum=a80d5f724ed70b192ffa8a2bde469c013cef559c8afa3441eb51dd9a918beb6b ;;
+            aarch64) a=arm64; n=arm64; sum=cfafa3bee852c45a52f2ebbfb063d715235f934d082dc64301a1b9957f3a4032 ;;
+          esac
+          curl -fsSLO --proto '=https' --tlsv1.2 https://github.com/goreleaser/nfpm/releases/download/v2.43.0/nfpm_2.43.0_Linux_$n.tar.gz
+          echo "$sum  nfpm_2.43.0_Linux_$n.tar.gz" | sha256sum -c -
+          tar xzf nfpm_2.43.0_Linux_$n.tar.gz nfpm
           mkdir -p dist pkgs && cp zero-linux-${{ matrix.arch }} dist/zero
           for f in deb rpm apk archlinux; do VERSION=$v ARCH=$a ./nfpm pkg -f packaging/nfpm.yaml -p $f -t pkgs/; done
           (cd pkgs && sha256sum * > SHA256SUMS-${{ matrix.arch }})
           ls -l pkgs
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: pkgs-${{ matrix.arch }}
           path: pkgs/
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           files: |
             zero-linux-${{ matrix.arch }}
@@ -235,7 +240,7 @@ jobs:
           GXX=$(ls "$(brew --prefix)"/bin/g++-[0-9]* | sort -V | tail -1)
           echo "CXX=$GXX" >> "$GITHUB_ENV"
           echo "CC=${GXX/g++/gcc}" >> "$GITHUB_ENV"
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with: { submodules: recursive }
       - name: build
         run: |
@@ -253,7 +258,7 @@ jobs:
           python3 tools/smoke.py out/zero
           cp out/zero zero-macos-${{ matrix.arch }}
           shasum -a 256 zero-macos-${{ matrix.arch }} > zero-macos-${{ matrix.arch }}.sha256
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           files: |
             zero-macos-${{ matrix.arch }}
@@ -269,7 +274,7 @@ jobs:
         runner: [macos-15, macos-latest, macos-15-intel]
     runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - name: no GCC runtime on this Mac
         run: brew uninstall --ignore-dependencies --force gcc || true; rm -rf "$(brew --prefix)/opt/gcc"
       - name: install.sh
@@ -306,7 +311,7 @@ jobs:
     runs-on: ubuntu-latest
     container: ${{ matrix.distro }}
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with: { name: pkgs-x86_64, path: pkgs }
       - name: install
         run: ${{ matrix.install }}
@@ -324,7 +329,7 @@ jobs:
   nix:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: cachix/install-nix-action@v31
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
       - name: nix run
         run: nix run . -- version
