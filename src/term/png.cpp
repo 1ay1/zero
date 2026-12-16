@@ -276,6 +276,7 @@ struct Pass {
 
 struct Meta {
     Header hdr;
+    std::uint64_t max_pixels = ~std::uint64_t{0};
     std::vector<std::uint8_t> idat;
     std::uint8_t pal[256 * 3] = {};
     int npal = 0;
@@ -304,11 +305,11 @@ bool depth_ok(int ctype, int depth) {
     }
 }
 
-bool parse_ihdr(const std::uint8_t* d, std::size_t n, Header& h) {
+bool parse_ihdr(const std::uint8_t* d, std::size_t n, Header& h, std::uint64_t max_pixels) {
     if (n != 13) return false;
     std::uint32_t w = be32(d), ht = be32(d + 4);
     if (w < 1 || ht < 1 || w > kMaxSide || ht > kMaxSide) return false;
-    if (static_cast<std::uint64_t>(w) * ht > kMaxPixels) return false;
+    if (static_cast<std::uint64_t>(w) * ht > std::min(max_pixels, kMaxPixels)) return false;
     h.w = static_cast<int>(w);
     h.h = static_cast<int>(ht);
     h.depth = d[8];
@@ -342,7 +343,7 @@ bool parse_trns(const std::uint8_t* d, std::size_t n, Meta& m) {
 bool take_chunk(const std::uint8_t* type, const std::uint8_t* d, std::size_t n, Meta& m) {
     auto is = [&](const char* s) { return std::memcmp(type, s, 4) == 0; };
     if (!m.have_ihdr) {
-        if (!is("IHDR") || !parse_ihdr(d, n, m.hdr)) return false;
+        if (!is("IHDR") || !parse_ihdr(d, n, m.hdr, m.max_pixels)) return false;
         m.have_ihdr = true;
         return true;
     }
@@ -551,9 +552,10 @@ bool inflate_zlib(const std::uint8_t* data, std::size_t len, std::vector<std::ui
     return be32(b.p + b.pos) == adler32(out.data(), out.size());
 }
 
-bool decode_png(const std::uint8_t* data, std::size_t len, int& w, int& h, std::vector<std::uint8_t>& rgba) {
+bool decode_png(const std::uint8_t* data, std::size_t len, int& w, int& h, std::vector<std::uint8_t>& rgba, std::uint64_t max_pixels) {
     if (data == nullptr) return false;
     Meta m;
+    m.max_pixels = max_pixels;
     if (!read_chunks(data, len, m)) return false;
     if (m.hdr.ctype == 3 && !m.have_plte) return false;
     if (m.hdr.ctype == 3 && m.trns.size() > static_cast<std::size_t>(m.npal)) return false;

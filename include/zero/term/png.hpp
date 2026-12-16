@@ -19,7 +19,9 @@ bool inflate_zlib(const std::uint8_t* data, std::size_t len, std::vector<std::ui
 /// Decode a PNG to tightly packed RGBA8, top-left origin. Colour types 0, 2,
 /// 3, 4, 6 at their valid depths, PLTE + tRNS, every filter, Adam7. 16-bit
 /// samples keep their high byte; no gamma. Every chunk's CRC is checked.
-/// False on any problem (the outputs are then unspecified).
-bool decode_png(const std::uint8_t* data, std::size_t len, int& w, int& h, std::vector<std::uint8_t>& rgba);
+/// False on any problem, or a picture of more than `max_pixels` (the outputs
+/// are then unspecified).
+bool decode_png(const std::uint8_t* data, std::size_t len, int& w, int& h, std::vector<std::uint8_t>& rgba,
+                std::uint64_t max_pixels = 64ull << 20);
 
 }  // namespace zero::term

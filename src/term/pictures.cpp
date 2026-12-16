@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <set>
 #include <string_view>
 
 namespace zero::term {
@@ -14,7 +15,8 @@ namespace zero::term {
 namespace {
 
 constexpr std::size_t kChunk = 4096;                // base64 bytes in one APC (kitty's own limit)
-constexpr std::size_t kMaxRgba = 64u << 20;         // a picture bigger than this stays unshown (it'd cost seconds on a slow link)
+constexpr std::size_t kMaxRgba = 32u << 20;         // a picture bigger than this is never decoded or shown (it'd cost seconds on a slow link)
+constexpr std::size_t kSentBudget = 192u << 20;     // pixels one terminal is asked to hold (kitty keeps about 320 MB; unplaced ones go first)
 constexpr std::size_t kMaxPlaced = 64;              // placements a frame shows (the rest are unseen)
 
 void base64_into(std::string& out, const std::uint8_t* d, std::size_t n) {
@@ -97,6 +99,9 @@ bool place_of(const Pictures& p, const PictureBox& box, const toe::term::Picture
     const bool native = std::abs((x1 - x0) - out.sw) <= 1.0 && std::abs((y1 - y0) - out.sh) <= 1.0;
     out.c = native ? 0 : std::max(1, static_cast<int>(std::lround((x1 - x0) / cw)));
     out.r = native ? 0 : std::max(1, static_cast<int>(std::lround((y1 - y0) / ch)));
+    // (rounded up, it must not run past the frame's edge, onto its border)
+    while (out.c > 1 && ix + out.c * p.cell_w > box.w * p.cell_w) --out.c;
+    while (out.r > 1 && iy + out.r * p.cell_h > box.h * p.cell_h) --out.r;
     out.z = d.z;
     return true;
 }
@@ -117,13 +122,33 @@ void erase(std::string& out, const Pictures::Placed& o) {
     apc(out, "a=d,d=i,i=" + std::to_string(o.image) + ",p=" + std::to_string(o.place) + ",q=2");
 }
 
+/// Over what a terminal is asked to hold: the images no frame shows go, the
+/// oldest first (ids rise), until it's under.
+std::string evict_unplaced(Pictures& p) {
+    std::set<std::uint32_t> shown;
+    for (const auto& [_, list] : p.placed)
+        for (const auto& pl : list) shown.insert(pl.image);
+    std::vector<std::map<Pictures::Image, Pictures::Sent>::iterator> idle;
+    for (auto it = p.sent.begin(); it != p.sent.end(); ++it)
+        if (!shown.contains(it->second.id)) idle.push_back(it);
+    std::ranges::sort(idle, {}, [](const auto& it) { return it->second.id; });
+    std::string out;
+    for (const auto& it : idle) {
+        if (p.sent_bytes <= kSentBudget) break;
+        apc(out, "a=d,d=I,i=" + std::to_string(it->second.id) + ",q=2");
+        p.sent_bytes -= it->second.bytes;
+        p.sent.erase(it);
+    }
+    return out;
+}
+
 }  // namespace
 
 void install_image_decoders() {
     toe::term::set_png_decoder([](const std::uint8_t* d, std::size_t n, int& w, int& h, std::vector<std::uint8_t>& rgba) {
-        return decode_png(d, n, w, h, rgba);
+        return decode_png(d, n, w, h, rgba, kMaxRgba / 4);
     });
-    toe::term::set_zlib_inflater([](const std::uint8_t* d, std::size_t n, std::vector<std::uint8_t>& out) { return inflate_zlib(d, n, out); });
+    toe::term::set_zlib_inflater([](const std::uint8_t* d, std::size_t n, std::vector<std::uint8_t>& out) { return inflate_zlib(d, n, out, kMaxRgba); });
     toe::term::set_graphics_media_allowed(false);
 }
 
@@ -153,6 +178,8 @@ std::string sync_pictures(Pictures& p, const toe::term::Model& m, const PictureB
                 for (auto& [_, list] : p.placed) std::erase_if(list, [&](const Pictures::Placed& o) { return o.image == sent.id; });
             transmit(out, sent.id, *img);
             sent.version = img->version + 1;
+            p.sent_bytes = p.sent_bytes - sent.bytes + img->rgba.size();
+            sent.bytes = img->rgba.size();
         }
         pl.image = sent.id;
         now.push_back(pl);
@@ -177,6 +204,7 @@ std::string sync_pictures(Pictures& p, const toe::term::Model& m, const PictureB
         }
     if (now.empty()) p.placed.erase(box.frame);
     else before = std::move(now);
+    if (p.sent_bytes > kSentBudget) out += evict_unplaced(p);
     return out;
 }
 
@@ -194,8 +222,11 @@ std::string prune_pictures(Pictures& p, const toe::term::Model& m, std::uint32_t
     const bool alt = m.screen.on_alt_screen();
     const auto& g = m.screen.graphics();
     for (auto it = p.sent.begin(); it != p.sent.end();) {
-        if (it->first.buffer == buffer && it->first.alt == alt && !g.image_by_key(it->first.key)) {
+        // (the alternate screen's pictures end with it: a program leaving it takes its images along)
+        const bool dead = it->first.alt == alt ? !g.image_by_key(it->first.key) : (it->first.alt && !alt);
+        if (it->first.buffer == buffer && dead) {
             apc(out, "a=d,d=I,i=" + std::to_string(it->second.id) + ",q=2");
+            p.sent_bytes -= it->second.bytes;
             it = p.sent.erase(it);
         } else {
             ++it;
@@ -209,6 +240,7 @@ std::string drop_pictures(Pictures& p, std::uint32_t buffer) {
     for (auto it = p.sent.begin(); it != p.sent.end();) {
         if (it->first.buffer == buffer) {
             apc(out, "a=d,d=I,i=" + std::to_string(it->second.id) + ",q=2");
+            p.sent_bytes -= it->second.bytes;
             it = p.sent.erase(it);
         } else {
             ++it;

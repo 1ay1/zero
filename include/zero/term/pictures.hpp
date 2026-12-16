@@ -32,6 +32,7 @@ struct Pictures {
     struct Sent {
         std::uint32_t id = 0;        // what the terminal knows it as
         std::uint64_t version = 0;   // toe's, bumped when its pixels change
+        std::size_t bytes = 0;       // what it costs the terminal to hold
     };
     /// One placement on the terminal.
     struct Placed {
@@ -50,6 +51,7 @@ struct Pictures {
     bool kitty = false;              // the terminal draws kitty graphics, and its cell is known
     int cell_w = 0, cell_h = 0;      // ...in px
     std::map<Image, Sent> sent;
+    std::size_t sent_bytes = 0;      // all of them
     std::map<std::uint32_t, std::vector<Placed>> placed;  // by frame
     std::uint32_t next_image = 0x5a000000u, next_place = 1;
 };

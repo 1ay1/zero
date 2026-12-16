@@ -5,6 +5,7 @@
 #include <cstring>
 
 #include <maya/terminal/replies.hpp>
+#include "zero/term/png.hpp"
 #include <toe/term/graphics.hpp>
 #include <toe/term/update.hpp>
 
@@ -183,4 +184,27 @@ TEST("replies: a terminal's kitty graphics answer is an answer, never typing") {
     CHECK(r::decode(ok).mode == 31 && r::decode(r::ask_graphics).mode == r::kGraphicsProbeId);  // (whose question: a program's is the program's)
     CHECK(r::reply_length("\x1b_Xjunk\x1b\\") == r::kNotAReply);  // (someone else's APC)
     CHECK(r::reply_length("\x1b_") == 0);
+}
+
+TEST("png: a picture over the caller's pixel budget is refused before its pixels are made") {
+    // a 1x1 red PNG
+    const std::string b64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==";
+    std::string png;
+    std::uint32_t acc = 0;
+    int bits = 0;
+    for (const char c : b64) {
+        const char* at = c == '=' ? nullptr : std::strchr("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/", c);
+        if (!at) continue;
+        acc = (acc << 6) | static_cast<std::uint32_t>(at - "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/");
+        bits += 6;
+        if (bits >= 8) {
+            bits -= 8;
+            png += static_cast<char>((acc >> bits) & 255);
+        }
+    }
+    int w = 0, h = 0;
+    std::vector<std::uint8_t> rgba;
+    const auto* d = reinterpret_cast<const std::uint8_t*>(png.data());
+    CHECK(term::decode_png(d, png.size(), w, h, rgba, 1));
+    CHECK(!term::decode_png(d, png.size(), w, h, rgba, 0));
 }

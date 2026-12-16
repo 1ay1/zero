@@ -764,6 +764,9 @@ std::string frame_update(Model& m, Tab& root, Tab& pane, Client& c) {
             body += term::paint_region(*pane.term(), r.x, r.y, r.w, r.h, &c.frame_rows[r.frame], crop_top(pane, r.h));
             body += frame_pictures(c, pane, r);
         }
+    // (a picture sent anew drops the terminal's placements of it in every frame showing this buffer: those that went before get theirs back)
+    for (const auto& r : l.frames)
+        if (r.buffer == pane.id) body += frame_pictures(c, pane, r);
     if (!any) return {};  // hidden (another pane is zoomed)
     // a title changes with what runs in it (a command starts, ends): only then
     if (l.titled) {
