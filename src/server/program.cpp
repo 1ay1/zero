@@ -202,15 +202,24 @@ std::string percent_decoded(std::string_view s) {
     return out;
 }
 
+/// The end of `s`, at most `n` bytes, starting on a character.
+std::string_view tail_of(std::string_view s, std::size_t n) {
+    if (s.size() <= n) return s;
+    s.remove_prefix(s.size() - n);
+    while (!s.empty() && (static_cast<unsigned char>(s.front()) & 0xC0) == 0x80) s.remove_prefix(1);
+    return s;
+}
+
 std::string tab_cwd(const Tab& t) {
-    std::string cwd = t.working_dir().empty() ? t.cwd : t.working_dir();
+    // (a program sets OSC 7: megabytes of it would cost every redraw of every panel; a folder's end is what's read)
+    std::string cwd(tail_of(t.working_dir().empty() ? std::string_view(t.cwd) : std::string_view(t.working_dir()), 16384));
     if (cwd.starts_with("file://")) {  // OSC 7 gives a URI: file://host/path
         const auto slash = cwd.find('/', 7);
         cwd = slash == cwd.npos ? std::string{} : percent_decoded(std::string_view(cwd).substr(slash));
         // (Windows: file://host/C:/Users/... -- the drive, not a root slash)
         if (cwd.size() > 2 && cwd[0] == '/' && cwd[2] == ':' && paths::is_sep('\\')) cwd.erase(0, 1);
     }
-    return cwd;
+    return std::string(tail_of(cwd, 4096));
 }
 
 bool is_shell(std::string_view p) { return is_shell_name(p); }

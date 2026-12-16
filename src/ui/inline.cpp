@@ -98,6 +98,10 @@ int text_width(std::string_view s) {
 
 std::string fit_path(std::string_view path, int w) {
     if (w <= 0) return {};
+    if (path.size() > 4096) {  // (a path from a program: its end is what's read, and the work below follows its length)
+        path.remove_prefix(path.size() - 4096);
+        while (!path.empty() && (static_cast<unsigned char>(path.front()) & 0xC0) == 0x80) path.remove_prefix(1);
+    }
     if (text_width(path) <= w) return std::string(path);
     // its folders: the first ("~", or "" for /) and the last stay whole
     std::vector<std::string> parts;

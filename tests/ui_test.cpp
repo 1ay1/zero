@@ -70,6 +70,13 @@ TEST("fit_path: a path of thousands of folders (a program's OSC 7) costs nothing
     CHECK(r.ends_with("dir4999"));
 }
 
+TEST("fit_path: megabytes of slashes cost what the last 4 KiB do") {
+    const std::string p = "~" + std::string(8u << 20, '/') + "last";
+    const std::string r = fit_path(p, 30);
+    CHECK(text_width(r) <= 30);
+    CHECK(r.ends_with("last"));
+}
+
 TEST("fit_path: the last folder survives, whatever the width") {
     CHECK(fit_path("~/Projects/zero", 40) == "~/Projects/zero");
     CHECK(fit_path("~/Projects/zero", 15) == "~/Projects/zero");
