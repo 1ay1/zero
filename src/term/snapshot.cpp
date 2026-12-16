@@ -10,6 +10,8 @@
 
 #include "zero/term/snapshot.hpp"
 
+#include "zero/core/text.hpp"
+
 namespace zero::term {
 
 using toe::term::Attr;
@@ -25,8 +27,8 @@ namespace {
 /// The window title, with the window's name in front ("[work] vim").
 void title(std::string& out, const toe::term::Model& m, std::string_view prefix) {
     out += "\x1b]2;";
-    out += prefix;
-    out += m.title;
+    out += text::plain(prefix);
+    out += text::plain(m.title);
     out += "\x1b\\";
 }
 
@@ -291,7 +293,7 @@ std::string rebuild(const toe::term::Model& m) {
     }
     toe::term::paint_modes(out, s);
     toe::term::paint_cursor_state(out, s);
-    if (!m.title.empty()) out += "\x1b]2;" + m.title + "\x1b\\";
+    if (!m.title.empty()) out += "\x1b]2;" + text::plain(m.title) + "\x1b\\";
     return out;
 }
 

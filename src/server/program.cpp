@@ -22,6 +22,7 @@
 #include "zero/core/frame_key.hpp"
 #include "zero/core/paths.hpp"
 #include "zero/core/shells.hpp"
+#include "zero/core/text.hpp"
 
 #include "zero/server/server.hpp"
 
@@ -185,11 +186,27 @@ std::string unique_window_name(Model& m, std::string want, std::string_view cwd)
     }
 }
 
+/// %XX escapes undone (a URI's path); anything that isn't a valid escape stays as it is.
+std::string percent_decoded(std::string_view s) {
+    const auto hex = [](char c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1; };
+    std::string out;
+    out.reserve(s.size());
+    for (std::size_t i = 0; i < s.size(); ++i) {
+        if (s[i] == '%' && i + 2 < s.size() && hex(s[i + 1]) >= 0 && hex(s[i + 2]) >= 0) {
+            out.push_back(static_cast<char>(hex(s[i + 1]) * 16 + hex(s[i + 2])));
+            i += 2;
+        } else {
+            out.push_back(s[i]);
+        }
+    }
+    return out;
+}
+
 std::string tab_cwd(const Tab& t) {
     std::string cwd = t.working_dir().empty() ? t.cwd : t.working_dir();
     if (cwd.starts_with("file://")) {  // OSC 7 gives a URI: file://host/path
         const auto slash = cwd.find('/', 7);
-        cwd = slash == cwd.npos ? std::string{} : cwd.substr(slash);
+        cwd = slash == cwd.npos ? std::string{} : percent_decoded(std::string_view(cwd).substr(slash));
         // (Windows: file://host/C:/Users/... -- the drive, not a root slash)
         if (cwd.size() > 2 && cwd[0] == '/' && cwd[2] == ':' && paths::is_sep('\\')) cwd.erase(0, 1);
     }
@@ -216,7 +233,7 @@ std::string where(const Model& m, const Tab& t) {
 
 std::string title_prefix(const Model& m, const Tab& t) {
     const auto it = m.windows.find(t.window);
-    return it == m.windows.end() ? std::string{} : "[" + it->second.name + "] ";
+    return it == m.windows.end() ? std::string{} : "[" + text::plain(it->second.name) + "] ";
 }
 
 // ── split panes ───────────────────────────────────────────────────────────
@@ -1132,7 +1149,7 @@ void recap_some(Model& m) {
 Tab& create_tab(Model& m, Window& w, proto::Size size, std::string cwd, std::vector<std::string> command,
                 const Client& who, std::int64_t now, Fx& fx, bool listed, const Server::Adopted* live) {
     const TabId id{m.next_tab++};
-    if (size.cols < 2 || size.rows < 2) size = {80, 24};
+    if (size.cols < 2 || size.rows < 2 || size.cols > 2000 || size.rows > 1000) size = {80, 24};  // (a damaged save can't ask for a 65535² screen)
     toe::term::Config cfg;
     m.history_cap = history_cap_for(m.tabs.size() + 1);
     cfg.scrollback_lines = static_cast<int>(m.history_cap);
@@ -1190,7 +1207,7 @@ Window& create_window(Model& m, std::string name, std::string_view cwd, std::int
     const WindowId id{m.next_window++};
     Window w;
     w.id = id;
-    w.name = unique_window_name(m, std::move(name), cwd);
+    w.name = unique_window_name(m, text::plain(name), cwd);
     w.created_ms = now;
     w.used = ++m.clock;
     m.dirty = m.layout_dirty = true;
@@ -1910,7 +1927,7 @@ struct OnClient {
             Tab* t = find_tab(m, TabId{rn.tab});
             if (!t) return fx.notice(c, proto::Level::error, "", "no such tab");
             if (t->name != rn.to) {
-                t->name = rn.to;  // empty: back to the automatic label
+                t->name = text::plain(rn.to);  // empty: back to the automatic label
                 m.dirty = m.layout_dirty = true;
             }
             return;
@@ -1919,7 +1936,7 @@ struct OnClient {
         if (!w) return fx.notice(c, proto::Level::error, rn.window, "no window named '" + rn.window + "'");
         if (rn.to.empty() || (find_window(m, rn.to) && find_window(m, rn.to) != w))
             return fx.notice(c, proto::Level::error, rn.to, "name '" + rn.to + "' is taken or empty");
-        w->name = rn.to;
+        w->name = text::plain(rn.to);
         m.dirty = m.layout_dirty = true;
         each_client_of(m, w->id, [&](Client& o) {
             if (Tab* t = find_tab(m, o.tab)) {
@@ -2079,6 +2096,14 @@ struct OnClient {
         if (!root || !w) return;
         Tab* f = focused(m, *root);
         if (!f) return;
+        // Too small to share: two shells and the border between them need 5 cells.
+        {
+            int room = sp.down ? c.size.rows : c.size.cols;
+            if (is_split(*root))
+                for (const auto& fr : lay(*root).frames)
+                    if (fr.frame == root->focus_frame) room = sp.down ? fr.h : fr.w;
+            if (room < 5) return;
+        }
         // A new frame runs a new shell, in the focused frame's folder.
         if (!is_split(*root)) {
             each_viewer(m, root->id, [&](Client& o) { leaving_inline(m, o, *root); });  // (before it reflows into a frame)
@@ -2181,7 +2206,7 @@ struct OnClient {
         // the nearest split around the focused pane that runs this way moves
         // its border this way, 5% at a time
         Tab* root = current();
-        if (!root || !is_split(*root) || root->zoom) return;
+        if (!root || !is_split(*root) || root->zoom || rp.dir > 3) return;
         auto& L = root->layout;
         std::vector<int> parent(L.size(), -1);
         for (int i = 0; i < static_cast<int>(L.size()); ++i)
@@ -2893,7 +2918,7 @@ std::pair<Server::Model, Server::Cmd> Server::adopt(handoff::State h, std::int64
     std::vector<Adopted> live;
     std::vector<std::string> packs;  // (each tab whole, toe-packed: no parsing)
     std::vector<const handoff::Tab*> carried;  // (in the order from_saved makes them)
-    for (const auto& w : h.windows) {
+    for (auto& w : h.windows) {
         proto::SavedWindow& sw = st.windows.emplace_back();
         sw.name = w.name;
         sw.term = w.term;
@@ -3269,6 +3294,7 @@ std::pair<Server::Model, Server::Cmd> Server::from_saved(const proto::Saved& st,
                     root->layout[static_cast<std::size_t>(at)].buffer = all_made[win][idx];
                     return at;
                 }
+                if (lay[pos] != '|' && lay[pos] != '-') return ok = false, -1;
                 const bool across = lay[pos++] == '|';
                 const int pct = static_cast<int>(std::min<std::size_t>(num(), 100));
                 if (pos >= lay.size() || lay[pos++] != '(') return ok = false, -1;
@@ -3280,6 +3306,7 @@ std::pair<Server::Model, Server::Cmd> Server::from_saved(const proto::Saved& st,
                 return at;
             };
             parse(parse);
+            ok = ok && pos == lay.size();
             std::vector<TabId> leaves = ok ? frames_of(*root) : std::vector<TabId>{};
             ok = ok && !leaves.empty();
             for (const TabId p : leaves) ok = ok && find_tab(m, p);

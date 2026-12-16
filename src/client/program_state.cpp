@@ -98,7 +98,8 @@ bool frame_busy(const proto::TabInfo& t, int f) {
 }
 
 std::string osc_notify(const Model& m, std::string_view title, std::string_view body) {
-    std::string t{title}, b{body};
+    std::string t = text::plain(title), b = text::plain(body);
+    if (m.notify_style == "777") std::ranges::replace(t, ';', ',');  // (a field separator there)
     if (m.notify_style == "99") return "\x1b]99;i=zero:d=0;" + t + "\x1b\\\x1b]99;i=zero:d=1:p=body;" + b + "\x1b\\";
     if (m.notify_style == "777") return "\x1b]777;notify;" + t + ";" + b + "\x1b\\";
     return "\x1b]9;" + t + ": " + b + "\x1b\\";

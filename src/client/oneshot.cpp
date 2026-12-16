@@ -5,6 +5,7 @@
 #include <cstdio>
 
 #include "zero/client/settings.hpp"
+#include "zero/core/text.hpp"
 #include "zero/oneshot.hpp"
 #include "zero/sys/sys.hpp"
 #include "zero/ui/overlay.hpp"
@@ -67,7 +68,7 @@ public:
                 const bool bad = n->level == proto::Level::error;
                 if (bad && errors) ++*errors;
                 std::fprintf(bad ? stderr : stdout, "%s%s\x1b[0m\n", bad ? "\x1b[31mzero: " : "\x1b[32m✓ ",
-                             n->text.c_str());
+                             text::plain(n->text).c_str());
             }
         }
     }
@@ -95,11 +96,7 @@ int fail(const std::string& e) {
 }  // namespace
 
 namespace {
-std::string clean(std::string s) {
-    for (char& ch : s)
-        if (ch == '\t' || ch == '\n' || ch == '\r') ch = ' ';
-    return s;
-}
+std::string clean(const std::string& s) { return text::plain(s); }  // (a name or a folder is never a control)
 }  // namespace
 
 int list(bool tsv) {

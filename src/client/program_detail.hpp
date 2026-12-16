@@ -14,6 +14,7 @@
 
 #include "zero/core/frame_key.hpp"
 #include "zero/core/paths.hpp"
+#include "zero/core/text.hpp"
 #include "zero/sys/sys.hpp"
 #include "zero/ui/fuzzy.hpp"
 

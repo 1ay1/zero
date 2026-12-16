@@ -43,8 +43,9 @@ else
 fi
 builtin unset __zero_f
 __zero_prompt() {
-  local s=$?
-  builtin printf '\e]133;D;%s\a\e]7;file://%s%s\a\e]133;A\a' "$s" "$HOSTNAME" "$PWD"
+  local s=$? p=${PWD//\%/%25}
+  p=${p//[[:cntrl:]]/?}  # (a folder's name is data: never an escape that ends this one early)
+  builtin printf '\e]133;D;%s\a\e]7;file://%s%s\a\e]133;A\a' "$s" "$HOSTNAME" "$p"
   return $s
 }
 if [[ "$(builtin declare -p PROMPT_COMMAND 2>/dev/null)" == "declare -a"* ]]; then
@@ -74,8 +75,9 @@ unset ZERO_ZDOTDIR
 if [[ -o interactive ]]; then
   autoload -Uz add-zsh-hook
   __zero_precmd() {
-    local s=$?
-    print -n "\e]133;D;$s\a\e]7;file://${HOST}${PWD}\a\e]133;A\a"
+    local s=$? p=${PWD//\%/%25}
+    p=${p//[[:cntrl:]]/?}  # (a folder's name is data: never an escape that ends this one early)
+    builtin printf '\e]133;D;%s\a\e]7;file://%s%s\a\e]133;A\a' "$s" "$HOST" "$p"
     return $s
   }
   __zero_preexec() { print -n "\e]133;C\a" }
@@ -89,8 +91,6 @@ void write_shell_hooks() {
     if (std::getenv("ZERO_NO_SHELL_INTEGRATION")) return;
     // (only when changed: a shell reading one mid-write must never see half)
     const auto put = [](const std::string& path, std::string_view text) {
-        std::error_code ec;
-        std::filesystem::create_directories(std::filesystem::path(path).parent_path(), ec);
         std::ifstream in(path, std::ios::binary);
         const std::string now((std::istreambuf_iterator<char>(in)), {});
         if (now != text) (void)write_private(path, std::string(text));

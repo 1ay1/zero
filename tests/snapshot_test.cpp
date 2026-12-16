@@ -89,6 +89,32 @@ TEST("snapshot: colours, attrs, wide chars, combining marks") {
     check_mirror(a, b);
 }
 
+TEST("snapshot: grapheme clusters (ZWJ, flags, skin tones, keycaps, VS16) survive a resync") {
+    Model a = make(30, 6);
+    feed(a, "fam: \xf0\x9f\x91\xa8\xe2\x80\x8d\xf0\x9f\x91\xa9\xe2\x80\x8d\xf0\x9f\x91\xa7 |\r\n");  // man+ZWJ+woman+ZWJ+girl
+    feed(a, "flag: \xf0\x9f\x87\xa9\xf0\x9f\x87\xaa \xf0\x9f\x87\xaf\xf0\x9f\x87\xb5 |\r\n");  // DE JP
+    feed(a, "tone: \xf0\x9f\x91\x8d\xf0\x9f\x8f\xbd | key: 1\xef\xb8\x8f\xe2\x83\xa3 | \xe2\x9d\xa4\xef\xb8\x8f |\r\n");
+    feed(a, "hangul: \xe1\x84\x92\xe1\x85\xa1\xe1\x86\xab \xe0\xa4\x95\xe0\xa5\x8d\xe0\xa4\xb7 |\r\n");
+    Model b = make(30, 6);
+    feed(b, term::render_full(a, {}));
+    check_mirror(a, b);
+    // (check_mirror compares each cell's base glyph; the cluster's other code points are the cell's marks)
+    const auto full = [](const Model& m, std::int64_t abs) {
+        std::string out;
+        for (const auto& c : m.screen.abs_row_cells(abs)) {
+            if (c.spacer()) continue;
+            toe::term::append_utf8(out, c.cp);
+            for (char32_t mk : m.screen.marks_of(c)) toe::term::append_utf8(out, mk);
+        }
+        return out;
+    };
+    for (int r = 0; r < 4; ++r) {
+        const std::string x = full(a, a.screen.viewport_to_abs(0) + r), y = full(b, b.screen.viewport_to_abs(0) + r);
+        if (x != y) ::zt::check(false, "row " + std::to_string(r) + " lost part of a cluster: '" + x + "' vs '" + y + "'");
+    }
+    CHECK(full(b, b.screen.viewport_to_abs(0)).find("\xf0\x9f\x91\xa8\xe2\x80\x8d\xf0\x9f\x91\xa9\xe2\x80\x8d\xf0\x9f\x91\xa7") != std::string::npos);
+}
+
 TEST("snapshot: soft wraps survive (terminal can reflow them)") {
     Model a = make(20, 5);
     feed(a, std::string(55, 'x') + "\r\nshort\r\n" + std::string(20, 'y') + "z\r\n");

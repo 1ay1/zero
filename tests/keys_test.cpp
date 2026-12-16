@@ -51,3 +51,42 @@ TEST("decode: modifier-only kitty events are not keys") {
     const auto mok = keys::decode("\x1b[27;5;98~", rest, true);  // modifyOtherKeys ctrl+b
     CHECK(mok.size() == 1 && mok[0].cp == U'b' && mok[0].ctrl);
 }
+
+#include "zero/core/text.hpp"
+
+TEST("text: a name that came from elsewhere is never a control sequence") {
+    using zero::text::plain;
+    CHECK(plain("work") == "work");
+    CHECK(plain("héllo ✓") == "héllo ✓");
+    CHECK(plain(std::string("a\x1b]52;c;x\a b")) == "a ]52;c;x  b");
+    CHECK(plain("a\tb\nc\x7f") == "a b c ");
+    CHECK(plain("x\xC2\x9b" "31m") == "x 31m");      // C1 CSI, as UTF-8
+    CHECK(plain("\xC2\xA9 ok") == "\xC2\xA9 ok");    // © is not a control
+}
+
+TEST("keys: input that isn't a key never becomes a character, an overflow or a swallowed Enter") {
+    std::string rest;
+    // a digit run far past any code point: saturates, and isn't a character
+    auto k = keys::decode("\x1b[99999999999999999999u", rest, true);
+    CHECK(k.empty());
+    // a surrogate and a C1 control, as CSI u
+    CHECK(keys::decode("\x1b[55296u", rest, true).empty());
+    CHECK(keys::decode("\x1b[1114112u", rest, true).empty());
+    CHECK(keys::decode("\x1b[155u", rest, true).empty());
+    // a plain letter still is one
+    k = keys::decode("\x1b[97u", rest, true);
+    CHECK(k.size() == 1 && k[0].cp == U'a');
+    // a CSI cut short by Enter: the Enter is still a key
+    k = keys::decode("\x1b[1\ry", rest, true);
+    CHECK(k.size() == 2 && k[0].special == keys::Special::enter && k[1].cp == U'y');
+    // a lead byte whose continuation is an escape: two things, not one
+    k = keys::decode("\xC3\x1b[A", rest, true);
+    CHECK(k.size() == 2 && k[1].special == keys::Special::up);
+    // an overlong "/" is no character
+    k = keys::decode("\xC0\xAF", rest, true);
+    CHECK(k.size() == 2 && k[0].cp == 0xC0);
+    // a long run of parameters never waits for its end
+    keys::decode(std::string("\x1b[") + std::string(200, '1'), rest, false);
+    CHECK(rest.empty());
+    CHECK(keys::typable(U'x') && !keys::typable(0x9b) && !keys::typable(0xD800) && !keys::typable(0x110000));
+}
