@@ -656,8 +656,10 @@ Canvas panel(const PanelView& v, int width, int height) {
                 const std::string num = " " + std::to_string(it.tab + 1) + " ";
                 k.push_back(span("  ", ink(c::text, rb)));
                 k.push_back(span(num, ink(cur ? c::crust : sel ? c::text : c::subtext0, cur ? acc : sel ? c::surface1 : c::surface0, true)));
-                if (num.size() == 3) k.push_back(span(" ", ink(c::text, rb)));  // (two digits: the column stays)
-                k.push_back(span(" ", ink(c::text, rb)));
+                // (two digits: the column stays; three: the gap goes, so the name
+                // still starts where it did)
+                if (num.size() == 3) k.push_back(span(" ", ink(c::text, rb)));
+                if (num.size() <= 4) k.push_back(span(" ", ink(c::text, rb)));
                 k.push_back(cell_box(name_w + 1, rb, {span(fit(tab->label, name_w), ink(cur || sel ? c::text : c::subtext1, rb, cur || sel))}));
                 if (show_act) {
                     const Status st = status_beside(*tab);

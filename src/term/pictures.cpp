@@ -16,7 +16,7 @@ namespace {
 
 constexpr std::size_t kChunk = 4096;                // base64 bytes in one APC (kitty's own limit)
 constexpr std::size_t kMaxRgba = 32u << 20;         // a picture bigger than this is never decoded or shown (it'd cost seconds on a slow link)
-constexpr std::size_t kSentBudget = 192u << 20;     // pixels one terminal is asked to hold (kitty keeps about 320 MB; unplaced ones go first)
+constexpr std::size_t kSentBudget = 128u << 20;     // pixels one terminal is asked to hold (kitty keeps about 320 MB; unplaced ones go first); as base64 it stays well under a client's 256 MiB of owed output
 constexpr std::size_t kMaxPlaced = 64;              // placements a frame shows (the rest are unseen)
 
 void base64_into(std::string& out, const std::uint8_t* d, std::size_t n) {
