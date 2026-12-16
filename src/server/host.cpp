@@ -7,11 +7,13 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <map>
 #include <memory>
 #include <set>
 #include <sstream>
+#include <system_error>
 #include <thread>
 
 #include "zero/server/server.hpp"
@@ -30,10 +32,27 @@ constexpr std::uint64_t kPtyBit = 2ull << 32;     // a terminal's output (and, w
 constexpr std::uint64_t kPtyInBit = 4ull << 32;   // a terminal's input, where it's a handle of its own (ConPTY)
 constexpr std::size_t kPauseAt = 1u << 20;    // pause a pty when a client lags by 1 MiB
 constexpr std::size_t kResumeAt = 256u << 10;  // ...and resume once it's under 256 KiB
+constexpr std::size_t kPtyOutMax = 64u << 20;  // keys waiting for a shell that isn't reading: no more than this
+constexpr std::size_t kClientOutMax = 256u << 20;  // output owed to a client that isn't reading: past this it's dropped (it comes back, resynced)
 
 std::int64_t now_ms() {
     using namespace std::chrono;
     return duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
+}
+
+/// An absolute path to a regular file the owner may execute.
+bool runnable(const std::string& exe) {
+    if (exe.empty() || exe.find('\0') != exe.npos) return false;
+    std::error_code ec;
+    const std::filesystem::path p{exe};
+    if (!p.is_absolute()) return false;
+    const auto st = std::filesystem::status(p, ec);
+    if (ec || !std::filesystem::is_regular_file(st)) return false;
+#if MAYA_OS_WINDOWS
+    return true;  // (no execute bit there)
+#else
+    return (st.permissions() & std::filesystem::perms::owner_exec) != std::filesystem::perms::none;
+#endif
 }
 
 bool would_block(const auto& r) { return !r && r.error().code == std::errc::operation_would_block; }
@@ -117,6 +136,10 @@ public:
         c.tab = t.tab;
         c.out.append(t.frames);
         flush(c);
+        if (c.pending() > kClientOutMax) {  // not reading, and everything pauses for it already: let it go
+            if (cx_) gone(*cx_, t.id);
+            return;
+        }
         // A lagging client slows whatever is producing right now (a pane of
         // a split tab has its own pty): that pty pauses until it catches up.
         if (c.pending() > kPauseAt) {
@@ -150,7 +173,7 @@ public:
             flush(c);
         };
         if (!mp::can_pass_handles() || pt == ptys_.end() || !pt->second.term || c.pending() > 0
-            || !pt->second.out.empty() || pt->second.paused)
+            || !pt->second.idle() || pt->second.paused)
             return refuse();
         auto n = c.s.send_with(pt->second.term->input(), g.frame.data(), g.frame.size());
         if (!n || *n == 0) return refuse();  // nothing went
@@ -164,8 +187,11 @@ public:
         sys::lat("s.topty");
         auto it = ptys_.find(t.id);
         if (it == ptys_.end()) return;
-        it->second.out.append(t.bytes);
-        flush_pty(it->second);
+        Pty& p = it->second;
+        // (what a shell that isn't reading can be owed is bounded: a client
+        // that keeps pasting at a stopped program mustn't grow the server)
+        if (p.out.size() - p.out_off < kPtyOutMax) p.out.append(t.bytes, 0, kPtyOutMax - (p.out.size() - p.out_off));
+        flush_pty(p);
     }
 
     void handle(SizePty s) {
@@ -234,9 +260,10 @@ public:
         Pty& p = ptys_[a.id];
         p.term.emplace(std::move(*t));
         p.out = std::move(a.pending);  // keys the zero before had yet to give it: first
+        p.out_off = 0;
         watch_pty(a.id, p);
         if (held(a.id)) set_paused(a.id, true);  // (its window's terminal is still coming back)
-        if (!p.out.empty()) flush_pty(p);
+        if (!p.idle()) flush_pty(p);
     }
 
     /// A restart is under way: the shells' output waits in their terminals
@@ -276,14 +303,15 @@ public:
         trace_step("hand-off: built (old server)");
         if (!sys::can_hand_over()) return restart_as(std::move(h));
         // Every client gets what it's owed first (its last output, Restarting):
-        // briefly blocking, at the very end of this process's life.
+        // briefly blocking, at the very end of this process's life (a client
+        // that has stopped reading is waited for 5 s at most: write_all's own limit).
         for (auto& [_, c] : conns_)
             if (c.pending() > 0) (void)c.s.write_all(c.out.data() + c.out_off, c.pending());
         for (auto& w : h.state.windows)
             for (auto& t : w.tabs)
                 if (const auto it = ptys_.find(TabId{t.id}); it != ptys_.end() && it->second.term) {
                     t.fd = sys::handle_number(it->second.term->output());
-                    t.pending = it->second.out;  // keys the shell hasn't taken yet: the next zero gives them
+                    t.pending = it->second.out.substr(it->second.out_off);  // keys the shell hasn't taken yet: the next zero gives them
                 }
         h.state.listen_fd = sys::handle_number(listen_.handle());
         h.state.lock_fd = sys::server_lock_fd();
@@ -376,15 +404,24 @@ private:
         std::optional<Registration> in_reg;  // input, while a write waits (where it's its own handle)
         bool paused = false;
         bool watching_write = false;
-        std::string out;
+        std::string out;            // keys for the shell, from out_off on (written from the front: never moved per write)
+        std::size_t out_off = 0;
         TabId id{};
+        [[nodiscard]] bool idle() const noexcept { return out_off >= out.size(); }
         [[nodiscard]] bool one_handle() const noexcept { return term && term->input() == term->output(); }
     };
 
     void accept_all(Cx& cx) {
         for (;;) {
             auto got = listen_.accept();
-            if (!got || !*got) return;  // none waiting (or out of handles): the next wake tries again
+            if (!got) {
+                // Out of handles (or the like): the connection stays queued and the
+                // listener stays readable, so the loop would spin on it. Stop
+                // watching until something closes (listen_again).
+                listen_reg_.reset();
+                return;
+            }
+            if (!*got) return;  // none waiting: the next wake tries again
             sys::Stream s = std::move(**got);
             sys::bigger_buffers(s);
             const ClientId id{next_client_++};
@@ -427,6 +464,7 @@ private:
                 // the magic, a length, a path
                 c.hs.append(data);
                 data = {};
+                if (c.hs.size() > 16 + proto::kHandoffPathMax) { gone(cx, id); return false; }  // (a greeting is 16 bytes, a request a path more: nothing else waits here)
                 if (c.hs.size() < 16) continue;
                 if (c.hs.starts_with(std::string_view(proto::kHandoffMagic, 8))) {
                     std::uint64_t len = 0;
@@ -436,6 +474,12 @@ private:
                     if (c.hs.size() < 16 + len) continue;
                     std::string exe = c.hs.substr(16, len);
                     gone(cx, id);
+                    // Only a program this user could run anyway: the real file of one, not
+                    // a name that isn't, a folder, or something that isn't ours to start.
+                    if (!runnable(exe)) {
+                        std::fprintf(stderr, "zero: refusing to hand over to %s: not an executable file\n", exe.c_str());
+                        return false;
+                    }
                     cx.emit(HandoffAsked{std::move(exe)});
                     return false;
                 }
@@ -469,6 +513,13 @@ private:
         conns_.erase(it);
         cx.emit(ClientGone{id});
         maybe_resume(sid);
+        listen_again(cx);
+    }
+
+    /// A handle came free: listen again, if accepting had to stop for want of one.
+    void listen_again(Cx& cx) {
+        if (listen_reg_ || !listen_.handle().get() || handed_off_) return;
+        if (auto reg = cx.watch(listen_.handle().get(), mp::interest::read, kListen)) listen_reg_.emplace(std::move(*reg));
     }
 
     void flush(Conn& c) {
@@ -497,13 +548,13 @@ private:
     void watch_pty(TabId id, Pty& p) {
         if (!cx_ || p.paused || !p.term) return;
         const bool one = p.one_handle();
-        const auto what = one && !p.out.empty() ? mp::interest::read_write : mp::interest::read;
+        const auto what = one && !p.idle() ? mp::interest::read_write : mp::interest::read;
         p.reg.reset();
         auto reg = cx_->watch(p.term->output().get(), what, kPtyBit | id.v);
         if (reg) p.reg.emplace(std::move(*reg));
-        p.watching_write = one && !p.out.empty();
+        p.watching_write = one && !p.idle();
         p.id = id;
-        if (!one && !p.out.empty()) watch_input(p, true);
+        if (!one && !p.idle()) watch_input(p, true);
     }
 
     /// Where input is a handle of its own: watched for write only while a
@@ -582,13 +633,20 @@ private:
 
     void flush_pty(Pty& p) {
         if (!p.term) return;
-        while (!p.out.empty()) {
-            auto n = p.term->write_some(p.out.data(), p.out.size());
-            if (n && *n > 0) { p.out.erase(0, *n); continue; }
-            if (!n && !would_block(n)) p.out.clear();  // the terminal is going: its end is on the read side
+        while (!p.idle()) {
+            auto n = p.term->write_some(p.out.data() + p.out_off, p.out.size() - p.out_off);
+            if (n && *n > 0) { p.out_off += *n; continue; }
+            if (!n && !would_block(n)) p.out.clear(), p.out_off = 0;  // the terminal is going: its end is on the read side
             break;
         }
-        const bool want = !p.out.empty();
+        if (p.idle()) {
+            p.out.clear();
+            p.out_off = 0;
+        } else if (p.out_off > (1u << 20)) {
+            p.out.erase(0, p.out_off);
+            p.out_off = 0;
+        }
+        const bool want = !p.idle();
         if (p.one_handle()) {
             if (want != p.watching_write && p.reg &&
                 p.reg->modify(want ? mp::interest::read_write : mp::interest::read))
@@ -645,7 +703,10 @@ int run_server(bool foreground, int handoff_fd) {
             mp::set_close_on_exec(sys::native_of(taken->lock_fd));
             sys::adopt_server_lock(taken->lock_fd);
         } else {
-            sys::take_server_lock(*path);   // (it went with the exec: take it again)
+            if (!sys::take_server_lock(*path)) {  // (it went with the exec: take it again)
+                std::fprintf(stderr, "zero: another server holds %s; not taking over\n", path->c_str());
+                return 1;
+            }
         }
         listener = sys::Listener::adopt(sys::native_of(taken->listen_fd));
     } else {

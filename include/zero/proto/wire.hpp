@@ -82,6 +82,31 @@ consteval bool encodable() {
 template <class T>
 concept Wire = encodable<T>();
 
+/// The fewest bytes a T takes on the wire. A vector of n of them needs at
+/// least n times this many bytes left, so a count that couldn't possibly fit
+/// is refused before anything is allocated.
+template <class T>
+consteval std::size_t min_encoded() {
+    using U = std::remove_cv_t<T>;
+    if constexpr (std::same_as<U, bool>) {
+        return 1;
+    } else if constexpr (Scalar<U>) {
+        return sizeof(U);
+    } else if constexpr (std::same_as<U, std::string> || is_vector_v<U>) {
+        return 4;
+    } else if constexpr (is_optional_v<U>) {
+        return 1;
+    } else if constexpr (is_variant_v<U>) {
+        return 1;  // (the index, then at least what the smallest alternative takes: 1 is a safe floor)
+    } else {
+        std::size_t n = 0;
+        template for (constexpr auto m : std::define_static_array(detail::members_of(^^U))) {
+            n += min_encoded<typename[:std::meta::type_of(m):]>();
+        }
+        return n;
+    }
+}
+
 // ── fingerprint ───────────────────────────────────────────────────────────
 
 namespace detail {
@@ -262,10 +287,16 @@ std::expected<void, DecodeError> decode(Reader& r, T& v) {
         auto n = detail::get_len(r);
         if (!n) return std::unexpected(n.error());
         if (*n > r.left()) return std::unexpected(DecodeError::truncated);  // every element is >= 1 byte
+        constexpr std::size_t kMin = min_encoded<typename U::value_type>() > 0 ? min_encoded<typename U::value_type>() : 1;
+        if (static_cast<std::size_t>(*n) > r.left() / kMin) return std::unexpected(DecodeError::truncated);
+        // (grown as elements are read, never sized up front: what's held is
+        // what actually arrived)
         v.clear();
-        v.resize(*n);
-        for (auto& e : v)
+        v.reserve(std::min<std::size_t>(*n, 1024));
+        for (std::uint32_t i = 0; i < *n; ++i) {
+            auto& e = v.emplace_back();
             if (auto ok = decode(r, e); !ok) return ok;
+        }
     } else if constexpr (is_optional_v<U>) {
         bool has = false;
         if (auto ok = decode(r, has); !ok) return ok;

@@ -2,7 +2,9 @@
 
 #include "zero/server/handoff.hpp"
 
+#include <algorithm>
 #include <charconv>
+#include <vector>
 
 namespace zero::handoff {
 
@@ -80,6 +82,25 @@ std::string encode(const State& s) {
     return o;
 }
 
+/// Descriptors a hand-off names are this process's own, inherited across the
+/// exec: -1 (none) or a real one past stdin/stdout/stderr, and never the same
+/// twice -- else a damaged or hostile file would have zero close its own
+/// terminal, or adopt one descriptor as two shells.
+static bool fds_sane(const State& s) {
+    std::vector<int> seen;
+    const auto ok = [&](int fd) {
+        if (fd == -1) return true;
+        if (fd < 3 || std::ranges::find(seen, fd) != seen.end()) return false;
+        seen.push_back(fd);
+        return true;
+    };
+    if (!ok(s.listen_fd) || !ok(s.lock_fd)) return false;
+    for (const auto& w : s.windows)
+        for (const auto& t : w.tabs)
+            if (!ok(t.fd)) return false;
+    return true;
+}
+
 std::optional<State> decode(std::string_view in) {
     if (!in.starts_with(kHeader)) return std::nullopt;
     in.remove_prefix(kHeader.size());
@@ -93,11 +114,12 @@ std::optional<State> decode(std::string_view in) {
         const std::string_view key = in.substr(0, sp);
         std::size_t len = 0;
         if (std::from_chars(in.data() + sp + 1, in.data() + nl, len).ec != std::errc{}) return std::nullopt;
-        if (in.size() < nl + 1 + len + 1 || in[nl + 1 + len] != '\n') return std::nullopt;
+        const std::size_t after = in.size() - nl - 1;  // (bytes past the header line: len is checked against it, never added to it)
+        if (len > after || after - len < 1 || in[nl + 1 + len] != '\n') return std::nullopt;
         const std::string_view v = in.substr(nl + 1, len);
         in.remove_prefix(nl + 1 + len + 1);
 
-        if (key == "end") return s;
+        if (key == "end") return fds_sane(s) ? std::optional<State>{std::move(s)} : std::nullopt;
         if (key == "listen") num(v, s.listen_fd);
         else if (key == "lock") num(v, s.lock_fd);
         else if (key == "resuming") num(v, s.resuming);

@@ -196,6 +196,27 @@ int main(int argc, char** argv) {
     const int many = argc > 1 ? std::max(2, std::atoi(argv[1])) : 200;
     const int kHistory = argc > 2 ? std::atoi(argv[2]) : 10'500;  // past the 10000 a tab keeps
 
+    // A frame too small to share (a 6-column terminal split once, then its
+    // 3-column frame split again) is refused, not laid outside its parent.
+    {
+        Server::Model m;
+        const ClientId me{1};
+        m.state_path = "/nonexistent/zero-scale.state";
+        (void)Server::update(m, server::Accepted{me, now_ms});
+        proto::Hello h;
+        h.size = {6, 20};
+        h.window = "w";
+        h.cwd = "/tmp";
+        (void)Server::update(m, server::FromClient{me, h, now_ms});
+        const auto split = [&] { (void)Server::update(m, server::FromClient{me, proto::Split{false, {}}, now_ms}); };
+        const auto nodes = [&] { return m.tabs.at(m.clients.at(me).tab).layout.size(); };
+        split();
+        const std::size_t once = nodes();
+        split();
+        EXPECT(once == 3, "a split of a 6-column tab made %zu layout nodes, not 3", once);
+        EXPECT(nodes() == once, "a 3-column frame was split again (%zu nodes)", nodes());
+    }
+
     // State from a zero that let frames share shells: one shell in two frames,
     // a frame showing another tab's shell, a frame's shell shown nowhere
     // (hidden). Read back, every frame runs its own shell, and nothing is lost:

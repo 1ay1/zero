@@ -95,3 +95,20 @@ TEST("wire: corrupt input is an error, never UB") {
     auto r2 = fr2.next();
     CHECK(!r2 && r2.error() == wire::DecodeError::too_large);
 }
+
+TEST("wire: a count that can't fit in the frame is refused before anything is allocated") {
+    // a Windows message: a vector of WindowInfo, claiming 50 million of them in a handful of bytes
+    std::string body;
+    body.push_back(static_cast<char>(proto::ServerMsg{proto::Windows{}}.index()));
+    const std::uint32_t n = 50'000'000;
+    body.append(reinterpret_cast<const char*>(&n), 4);
+    body.append(16, '\0');
+    std::string framed(4, '\0');
+    const std::uint32_t len = static_cast<std::uint32_t>(body.size());
+    std::memcpy(framed.data(), &len, 4);
+    framed += body;
+    wire::FrameReader<proto::ServerMsg> fr;
+    fr.feed(framed);
+    const auto r = fr.next();
+    CHECK(!r.has_value());  // truncated, at once
+}

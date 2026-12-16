@@ -102,3 +102,20 @@ TEST("handoff: a newer zero's fields are skipped; a file cut short is refused") 
     CHECK(!handoff::decode(full.substr(0, full.size() - 8)).has_value());  // no `end`
     CHECK(!handoff::decode("zero-handoff 2\n").has_value());              // not this format
 }
+
+TEST("handoff: descriptors that aren't this process's own are refused") {
+    const auto with = [](std::string_view listen, std::string_view tab_fd) {
+        return std::string("zero-handoff 1\n") + rec("listen", listen) + rec("lock", "-1") + rec("window", "w") + rec("tab", "") +
+               rec("fd", tab_fd) + rec("end", "");
+    };
+    CHECK(handoff::decode(with("7", "9")).has_value());
+    CHECK(handoff::decode(with("-1", "-1")).has_value());  // (none: a new shell)
+    CHECK(!handoff::decode(with("1", "9")).has_value());   // stdout is not a socket to adopt
+    CHECK(!handoff::decode(with("7", "7")).has_value());   // one descriptor, two owners
+    CHECK(!handoff::decode(with("7", "0")).has_value());
+}
+
+TEST("handoff: a length that wraps is refused, not read") {
+    const std::string huge = std::string("zero-handoff 1\n") + "listen 18446744073709551615\n7\n" + rec("end", "");
+    CHECK(!handoff::decode(huge).has_value());
+}

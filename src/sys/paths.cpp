@@ -5,7 +5,9 @@
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <optional>
+#include <system_error>
 #include <thread>
 
 #include "zero/sys/sys.hpp"
@@ -104,6 +106,15 @@ Result<Listener> listen_at(const std::string& path) {
     mp::remove_socket_path(path);
     auto l = Listener::listen(path);
     if (!l) return std::unexpected(describe("listen on " + path, l.error()));
+#if !MAYA_OS_WINDOWS
+    // Whoever may write to the socket may talk to the server -- and ask it to
+    // start another program. The default folder is private to you; a socket
+    // of your own choosing (ZERO_SOCKET) may sit anywhere, so it is closed to
+    // everyone else itself.
+    std::error_code ec;
+    std::filesystem::permissions(path, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write,
+                                 std::filesystem::perm_options::replace, ec);
+#endif
     return std::move(*l);
 }
 
