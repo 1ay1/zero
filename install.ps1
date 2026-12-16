@@ -48,7 +48,7 @@ try {
                                icon = [string][char]0x26A1; startingDirectory = "%USERPROFILE%" }) } | ConvertTo-Json -Depth 4
     [IO.File]::WriteAllText((Join-Path $frag "zero.json"), $json, (New-Object Text.UTF8Encoding $false))
 
-    $path = [Environment]::GetEnvironmentVariable("Path", "User")
+    $path = [string][Environment]::GetEnvironmentVariable("Path", "User")  # ("" when the user has none: not $null)
     if (-not (($path -split ';') -contains $bin)) {
         [Environment]::SetEnvironmentVariable("Path", ($path.TrimEnd(';') + ";" + $bin).TrimStart(';'), "User")
         $env:Path += ";$bin"

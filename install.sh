@@ -7,6 +7,10 @@
 # ZERO_VERSION=v0.2.0 picks a release; ZERO_BIN=/usr/local/bin puts it elsewhere.
 set -eu
 
+# (all of it in one function, run on the last line: a download cut short
+# partway never runs half a script)
+main() {
+
 repo=1ay1/zero
 bin=${ZERO_BIN:-$HOME/.local/bin}
 version=${ZERO_VERSION:-latest}
@@ -37,13 +41,13 @@ else
 fi
 
 fetch() {
-    if command -v curl >/dev/null 2>&1; then curl -fsSL "$1" -o "$2"
+    if command -v curl >/dev/null 2>&1; then curl --proto '=https' --tlsv1.2 -fsSL "$1" -o "$2"
     elif command -v wget >/dev/null 2>&1; then wget -qO "$2" "$1"
     else echo "zero: need curl or wget" >&2; exit 1; fi
 }
 
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
+trap 'rm -rf "$tmp"; rm -f "$bin/.zero.$$"' EXIT
 echo "zero: downloading $asset ($version)"
 fetch "$url" "$tmp/zero"
 fetch "$url.sha256" "$tmp/zero.sha256"
@@ -58,9 +62,15 @@ chmod +x "$tmp/zero"
 # would; either way the binary is ad-hoc signed, which is all arm64 needs.
 [ "$os" = macos ] && xattr -d com.apple.quarantine "$tmp/zero" 2>/dev/null || true
 mkdir -p "$bin"
-mv "$tmp/zero" "$bin/zero"
+# next to where it goes, then renamed over it: one atomic step on one
+# filesystem, and fine while a zero is running (a copy over it is "text file busy")
+cp "$tmp/zero" "$bin/.zero.$$"
+mv -f "$bin/.zero.$$" "$bin/zero"
 echo "zero: installed $("$bin/zero" version) → $bin/zero"
 case ":$PATH:" in
     *":$bin:"*) echo "zero: run \`zero\` to start" ;;
     *) echo "zero: add $bin to your PATH, then run \`zero\`" ;;
 esac
+}
+
+main "$@"
