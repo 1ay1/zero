@@ -2171,11 +2171,11 @@ int main() {
         w.drain();
         for (int k = 0; k < 6; ++k) w.type("\x1b[<64;10;5M");  // wheel up
         EXPECT(w.until([&] { return w.screen_has("lines up"); }), "the wheel didn't open zero's history");
-        EXPECT(w.until([&] { return w.screen_has("18 lines up"); }), "six quick wheel turns should be 18 rows up (some were lost)");
+        EXPECT(w.until([&] { return w.screen_has("↑ 18 of "); }), "six quick wheel turns should be 18 rows up (some were lost)");
         {  // output while you read: the view stays on the same lines, as native scrollback does
             const std::string reading = w.row(3);
             EXPECT(w.until([&] { return w.screen_has("new output"); }, 4000), "no note of the new output");
-            EXPECT(w.until([&] { return w.screen_has("58 lines up"); }, 3000), "the view didn't follow its text up as output came");
+            EXPECT(w.until([&] { return w.screen_has("↑ 58 of "); }, 3000), "the view didn't follow its text up as output came");
             EXPECT(w.row(3) == reading, "the lines being read moved: '%s' became '%s'", reading.c_str(), w.row(3).c_str());
         }
         EXPECT(w.mouse_on(), "zero should keep the mouse (nothing lent)");
@@ -2218,7 +2218,7 @@ int main() {
         EXPECT(w.until([&] { return w.screen_has("fl80"); }), "no output");
         w.drain();
         for (int k = 0; k < 4; ++k) w.type("\x1b[<64;10;5M");  // wheel up
-        EXPECT(w.until([&] { return w.screen_has("12 lines up"); }), "the wheel didn't open zero's history, four turns up");
+        EXPECT(w.until([&] { return w.screen_has("↑ 12 of "); }), "the wheel didn't open zero's history, four turns up");
         w.drain(300);
         int hr = -1;
         for (int k = 1; k < w.rows() - 1 && hr < 0; ++k)

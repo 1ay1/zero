@@ -126,7 +126,10 @@ Canvas history(const proto::HistoryView& hv, int width, int height, std::uint32_
     }
 
     // the pill, top right: where you are, the search, how to get back
-    std::string where = hv.offset ? " ↑ " + std::to_string(hv.offset) + (hv.offset == 1 ? " line up " : " lines up ") : " at the bottom ";
+    // (of how many there are: the history's rows, all of them, not just those in view)
+    const std::string all_rows = std::to_string(hv.total);
+    std::string where = hv.offset ? " ↑ " + std::to_string(hv.offset) + " of " + all_rows + (hv.total == 1 ? " line up " : " lines up ")
+                                  : " at the bottom · " + all_rows + (hv.total == 1 ? " line back " : " lines back ");
     std::string how = width >= 70 ? " type or click to return · / search " : " esc back ";
     std::string q;
     if (typing || !query.empty()) {
