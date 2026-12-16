@@ -113,7 +113,8 @@ std::vector<std::string> base_env() {
 
 class Term {
 public:
-    Term(std::vector<std::string> argv, int cols = 100, int rows = 30)
+    /// px_w x px_h: one cell in pixels (the window size says it: a terminal that draws pictures says so).
+    Term(std::vector<std::string> argv, int cols = 100, int rows = 30, int px_w = 0, int px_h = 0)
         : model_{[] {
                      toe::term::Config c;
                      c.scrollback_lines = 20000;
@@ -125,6 +126,8 @@ public:
         winsize ws{};
         ws.ws_col = static_cast<unsigned short>(cols);
         ws.ws_row = static_cast<unsigned short>(rows);
+        ws.ws_xpixel = static_cast<unsigned short>(cols * px_w);
+        ws.ws_ypixel = static_cast<unsigned short>(rows * px_h);
         std::vector<char*> cargv;
         for (auto& a : args) cargv.push_back(a.data());
         cargv.push_back(nullptr);
@@ -351,6 +354,7 @@ public:
     /// and the kitty levels pushed on the screen it shows.
     int kitty_flags() const { return model_.screen.kitty_keyboard_flags(); }
     std::size_t images() const { return model_.screen.graphics().placements().size(); }
+    const std::vector<toe::term::Placement>& placements() const { return model_.screen.graphics().placements(); }
     int modify_other_keys() const { return model_.screen.modify_other_keys(); }
     std::size_t kitty_depth() const { return model_.screen.kitty_keyboard_stack(on_alt()).size() - 1; }
     /// The window was resized: the terminal reflows, the program gets SIGWINCH.
@@ -2823,6 +2827,36 @@ int main() {
         EXPECT(c.kitty_flags() == 0 && c.modify_other_keys() == 0, "a crash left the key modes on (kitty %d, modifyOtherKeys %d)",
                c.kitty_flags(), c.modify_other_keys());
         run_zero({"close", "keys2"});
+    }
+
+    if (want("pictures in frames: a split tab shows an image its program placed, where it is, and drops it when the program does")) {
+        section("pictures in frames: a split tab shows an image its program placed, where it is, and drops it when the program does");
+        // (a terminal that says its cell in pixels, and answers the graphics query: this one's toe)
+        Term p({zero_bin(), "open", "pics"}, 100, 30, 10, 20);
+        EXPECT(p.wait_text("$"), "no prompt");
+        p.type(kPrefix);
+        p.type("|");
+        EXPECT(p.until([&] { return p.on_alt() && p.row(5).find("│") != std::string::npos; }), "no split: %s", p.row(5).c_str());
+        p.drain(300);
+        EXPECT(p.images() == 0, "a picture before any was placed");
+        // 2x1 pixels, over 3x2 cells, at the right frame's cursor
+        p.type("printf '\\033_Ga=T,f=24,s=2,v=1,i=9,c=3,r=2;/wAA/wAA\\033\\\\'; echo PLACED\r");
+        EXPECT(p.until([&] { return p.count_rows("PLACED") >= 2 && p.images() > 0; }, 6000),
+               "the picture didn't reach the terminal (%zu placements)\n%s", p.images(), p.screen_text().c_str());
+        if (p.images() > 0) {
+            const auto& pl = p.placements().front();
+            EXPECT(pl.col >= 50 && pl.col < 100 && pl.row >= 0 && pl.row < 30, "the picture is at column %d row %d: not in the right frame", pl.col, pl.row);
+        }
+        p.type("printf '\\033_Ga=d,d=a\\033\\\\'; echo GONE\r");
+        EXPECT(p.until([&] { return p.count_rows("GONE") >= 2 && p.images() == 0; }, 6000), "the picture stayed after the program deleted it (%zu)", p.images());
+        p.type("printf '\\033_Ga=T,f=24,s=2,v=1,i=9,c=3,r=2;/wAA/wAA\\033\\\\'; echo AGAIN\r");
+        EXPECT(p.until([&] { return p.count_rows("AGAIN") >= 2 && p.images() > 0; }, 6000), "a picture placed again didn't show");
+        // a panel over the frames: the picture comes off (it'd be drawn over the panel's text), and is back when the panel closes
+        p.type(kPrefix);
+        p.type("s");
+        EXPECT(p.until([&] { return p.images() == 0; }, 4000), "a picture stayed over the panel");
+        p.type("\x1b");
+        EXPECT(p.until([&] { return p.images() > 0; }, 6000), "the picture didn't come back when the panel closed");
     }
 
     if (want("inline is native: images show in the terminal itself, and a flood of output streams at the terminal's pace")) {

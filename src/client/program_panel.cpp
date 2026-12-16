@@ -54,6 +54,21 @@ void copy(Model& m, std::string text, Fx& fx) {
     fx.cmds.emplace_back(Clipboard{std::move(text)});
 }
 
+/// Pictures in a split tab's frames are drawn over text: a panel or the
+/// history over the frames takes them off, and the server paints them back
+/// (Redraw) once the frames are showing again.
+void hide_pictures(Model& m, Fx& fx) {
+    if (!m.pixels.kitty || !m.split || m.pics_hidden) return;
+    m.pics_hidden = true;
+    fx.out += "\x1b_Ga=d,d=a,q=2\x1b\\";
+}
+
+void show_pictures(Model& m, Fx& fx) {
+    if (!m.pics_hidden || m.open || m.history) return;
+    m.pics_hidden = false;
+    fx.send(proto::Redraw{});
+}
+
 void open_panel(Model& m, Fx& fx, PanelMode mode) {
     m.keys_direct = !m.open && (mode == PanelMode::keys || mode == PanelMode::settings);
     if (mode == PanelMode::keys) m.scroll = 0;  // (the keys page from its top)
@@ -68,6 +83,7 @@ void open_panel(Model& m, Fx& fx, PanelMode mode) {
         fx.out += clear_selection(m);
         fx.out += m.outer.ui_begin() + m.outer.place_bar() + m.outer.ui_end();  // settle the bar first
         fx.out += m.outer.set_capture(true);
+        hide_pictures(m, fx);
         end_scroll(m, fx);             // one thing over the program's rows at a time
         fx.send(proto::Watch{true});  // live screen previews while the panel is open
         m.watch_sent = 0;  // (draw_panel names the window it looks at)
@@ -110,6 +126,7 @@ void close_panel(Model& m, Fx& fx) {
         fx.out += m.outer.program(m.held_output);
         m.held_output.clear();
     }
+    show_pictures(m, fx);
     draw_bar(m, fx);
 }
 

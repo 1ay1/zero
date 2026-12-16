@@ -8,6 +8,10 @@
 
 #include "zero/sys/sys.hpp"
 
+#if !MAYA_OS_WINDOWS
+#include <sys/ioctl.h>
+#endif
+
 namespace zero::sys {
 
 namespace mp = maya::platform;
@@ -63,6 +67,19 @@ proto::Size tty_size(int which) noexcept {
     const auto c = mp::std_terminal_size(which);
     if (c.cols <= 0 || c.rows <= 0) return {};
     return {static_cast<decltype(proto::Size{}.cols)>(c.cols), static_cast<decltype(proto::Size{}.rows)>(c.rows)};
+}
+
+PixelSize tty_cell_px(int which) noexcept {
+#if MAYA_OS_WINDOWS
+    (void)which;
+    return {};
+#else
+    struct winsize ws{};
+    if (::ioctl(which, TIOCGWINSZ, &ws) != 0 || ws.ws_col == 0 || ws.ws_row == 0 || ws.ws_xpixel == 0 || ws.ws_ypixel == 0) return {};
+    const unsigned w = ws.ws_xpixel / ws.ws_col, h = ws.ws_ypixel / ws.ws_row;
+    if (w == 0 || h == 0 || w > 511 || h > 511) return {};
+    return {static_cast<std::uint16_t>(w), static_cast<std::uint16_t>(h)};
+#endif
 }
 
 namespace {

@@ -68,6 +68,8 @@ add_library(zero_core STATIC
     src/sys/paths_view.cpp
     src/sys/shell_hooks.cpp
     src/term/snapshot.cpp
+    src/term/pictures.cpp
+    src/term/png.cpp
 )
 target_include_directories(zero_core PUBLIC include)
 target_compile_options(zero_core PUBLIC -freflection -Wall -Wextra)

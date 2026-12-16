@@ -222,6 +222,14 @@ proto::Look look(const Model& m) {
     return {a.a, a.b, p.crust, p.surface1, p.overlay1};
 }
 
+void send_pixels(Model& m, Fx& fx) {
+    const sys::PixelSize px = sys::tty_cell_px(1);
+    const proto::Pixels now{px.w, px.h, m.kitty && px.w > 0 && px.h > 0};
+    if (now.cell_w == m.pixels.cell_w && now.cell_h == m.pixels.cell_h && now.kitty == m.pixels.kitty) return;
+    m.pixels = now;
+    fx.send(now);
+}
+
 /// Apply what setting `o` now says: the parts of zero that follow it change now.
 void apply_setting(Model& m, Opt o, Fx& fx) {
     switch (o) {

@@ -114,10 +114,16 @@ struct ShowNumbers { bool on = false; };
 // output since then moved the text up, and the server moves `offset` with it.
 struct Scroll  { std::int32_t offset = 0; std::uint16_t rows = 0; std::string find; std::int8_t dir = 0; std::int64_t from = -1; std::uint64_t pushed = 0; };
 
+/// What this terminal can show beyond text: its cell in pixels, and whether it
+/// draws kitty graphics (it answered the query). Sent after Hello and again
+/// when its cell changes (a font size). 0 x 0, or no kitty: pictures in a
+/// frame stay unseen (a program's own pass through, one frame, as ever).
+struct Pixels { std::uint16_t cell_w = 0, cell_h = 0; bool kitty = false; };
+
 using ClientMsg = std::variant<Hello, Input, Resize, SelectTab, NewTab, NewWindow, Open, Rename, Close, Cycle,
                                Detach, List, Redraw, Shutdown, Watch, MoveTab, SetMode, Scroll, Split, FocusFrame,
                                CloseFrame, ZoomFrame, FrameMouse, ResizeFrame, WantDirect, Typed, Look, RestartReady,
-                               ShowNumbers, FrameWheel, Use>;
+                               ShowNumbers, FrameWheel, Use, Pixels>;
 
 // ── server → client ───────────────────────────────────────────────────────
 

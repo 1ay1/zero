@@ -378,6 +378,7 @@ void end_scroll(Model& m, Fx& fx) {
         fx.out += m.outer.program(m.held_output);
         m.held_output.clear();
     }
+    show_pictures(m, fx);
     draw_bar(m, fx);
 }
 
@@ -657,6 +658,7 @@ void scroll_by(Model& m, int delta, Fx& fx) {
     if (!m.history) fx.out += m.outer.adopt();  // (zero's view takes every row: the terminal's go up, kept)
     if (m.history && m.scroll_total > 0 && want > m.scroll_total && m.scroll_off == m.scroll_total) return;
     if (want == 0 && m.find.empty() && !m.find_typing) return end_scroll(m, fx);  // the bottom: live again
+    hide_pictures(m, fx);
     m.history = true;
     m.scroll_off = m.scroll_total > 0 ? std::min(want, m.scroll_total) : want;
     refresh_history(m, fx);
@@ -675,6 +677,7 @@ void find_next(Model& m, int dir, Fx& fx) {
 /// ⌃B h (or / while scrolled): search the tab's history.
 void begin_find(Model& m, Fx& fx) {
     if (!m.history) fx.out += m.outer.adopt();
+    hide_pictures(m, fx);
     m.history = true;
     m.find_typing = true;
     m.find.clear();

@@ -101,6 +101,9 @@ struct Client {
         // how many rows it really pushed or pulled -- the mirror only knows
         // the program's lines, not your scrollback from before zero. Output
         // waits meanwhile, so the answer and the mirror describe one moment.
+        bool kitty = false;           // the terminal answered the kitty graphics query: pictures in split frames (proto::Pixels)
+        bool pics_hidden = false;     // a panel or the history covers the frames: their pictures are off until it closes
+        proto::Pixels pixels{};       // ...what the server was last told of its cell
         bool answers_cursor = false;  // the terminal answered "where's the cursor?" when zero started
         struct ResizeWait {
             int queries = 0;          // cursor questions asked, not answered yet

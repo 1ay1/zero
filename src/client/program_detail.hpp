@@ -101,6 +101,9 @@ void ensure_mode(Model& m, Fx& fx);
 bool menu_timing(const Model& m);
 void schedule_menu_tick(const Model& m, Fx& fx);
 proto::Look look(const Model& m);
+/// Tell the server this terminal's cell in px and whether it draws kitty
+/// graphics, when that changed (pictures in split frames).
+void send_pixels(Model& m, Fx& fx);
 void apply_setting(Model& m, Opt o, Fx& fx);
 void change_setting(Model& m, Opt o, int i, Fx& fx);
 void draw_bar(Model& m, Fx& fx, bool relayout = true);
@@ -114,6 +117,8 @@ std::string osc52(std::string_view text);
 void copy(Model& m, std::string text, Fx& fx);
 void open_panel(Model& m, Fx& fx, PanelMode mode = PanelMode::list);
 void repin(Model& m);
+void hide_pictures(Model& m, Fx& fx);
+void show_pictures(Model& m, Fx& fx);
 void close_panel(Model& m, Fx& fx);
 void begin_input(Model& m, PanelMode mode, int target, std::string initial, Fx& fx);
 void select_tab(Model& m, int i, Fx& fx);

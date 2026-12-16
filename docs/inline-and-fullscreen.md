@@ -48,3 +48,5 @@ In fullscreen mode every tab is fullscreen, split or not.
 
 - **Inline** if you want your terminal to feel like your terminal: native scrolling, search, selection, links and images.
 - **Fullscreen** if you prefer the tmux layout: a fixed screen with the bar at the bottom, and history drawn by zero.
+
+Images (kitty graphics, sixel, iTerm2) pass straight to your terminal in a tab with one frame. In a split tab zero draws each frame itself, so on a terminal that draws kitty graphics (kitty, WezTerm, Ghostty and others: zero asks at start) it shows a frame's images in the frame, cut to its edges, and takes them off with a panel or the history over them. Other terminals show text only in split frames.

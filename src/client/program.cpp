@@ -528,6 +528,7 @@ Cmd Client::update(Model& m, Winch w) {
             m.held_output.clear();
         }
         fx.send(proto::Resize{m.outer.program_size(), 0});
+        send_pixels(m, fx);  // (a font size changes the cell)
         fx.send(proto::Redraw{});
     }
     if (was_open) {
@@ -566,6 +567,7 @@ void resize_told(Model& m, int row, Fx& fx) {
         m.held_output.clear();
     }
     fx.send(proto::Resize{m.outer.program_size(), static_cast<std::int16_t>(std::clamp(moved, -4096, 4096))});
+    send_pixels(m, fx);
     fx.send(proto::Redraw{});
     if (m.open) {  // the menu stays: laid out for the new size, over the program's rows as they are
         m.panel_cv = {};

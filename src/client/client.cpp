@@ -497,7 +497,11 @@ int attach(const AttachOptions& opt) {
     model.late_cpr_until = now_ms() + 5000;  // (answers that come later still aren't typing)
     {  // (the cursor last: when its answer is in, every answer is)
         namespace q = maya::replies;
-        tty.write(std::string(q::ask_version) + q::ask_mode(2029) + q::ask_mode(1006) + std::string(q::ask_cursor));
+        // (the graphics query is an APC: a terminal that knows none ignores it, the Linux console prints it)
+        const char* te = std::getenv("TERM");
+        const bool apc_safe = te && std::string_view(te) != "dumb" && !std::string_view(te).starts_with("linux");
+        tty.write(std::string(q::ask_version) + q::ask_mode(2029) + q::ask_mode(1006) + (apc_safe ? std::string(q::ask_graphics) : std::string{}) +
+                  std::string(q::ask_cursor));
     }
 
     proto::Hello& hello = model.asking.hello;

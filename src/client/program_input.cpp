@@ -673,6 +673,11 @@ void strip_replies(Model& m, std::string& in, Fx& fx) {
         }
         // a late "yes" to passive mouse tracking still counts
         const auto said = maya::replies::decode(rest.substr(0, n));
+        if (said.kind == maya::replies::Reply::Kind::graphics && said.mode != maya::replies::kGraphicsProbeId) {
+            out.append(rest.substr(0, n));  // (a program's own question, answered by the terminal that shows its pictures: the program's)
+            i = e + n;
+            continue;
+        }
         if (said.kind == maya::replies::Reply::Kind::mode && said.mode == 2029 && (said.mode_value == 1 || said.mode_value == 2) &&
             !m.outer.passive_mouse() && !std::getenv("ZERO_NO_PASSIVE_MOUSE") && !m.asking.on) {
             m.outer.set_passive(true);
@@ -708,6 +713,7 @@ void attach_settle(Model& m, Fx& fx) {
     std::string g;  // what isn't an answer: typed while we connected
     std::string version;
     int passive = 0, sgr = -1, row = -1;
+    bool kitty = false;
     for (std::size_t i = 0; i < got.size();) {
         const std::size_t n = got[i] == '\x1b' ? maya::replies::reply_length(std::string_view(got).substr(i), row < 0) : maya::replies::kNotAReply;
         if (n == 0 || n == maya::replies::kNotAReply) {
@@ -719,12 +725,14 @@ void attach_settle(Model& m, Fx& fx) {
         if (said.kind == K::version) version = said.version;
         if (said.kind == K::mode && said.mode == 2029) passive = said.mode_value == 1 || said.mode_value == 2 ? said.mode_value : 0;
         if (said.kind == K::mode && said.mode == 1006) sgr = said.mode_value;
+        if (said.kind == K::graphics && said.mode == maya::replies::kGraphicsProbeId) kitty = said.mode_value == 1;
         if (said.kind == K::cursor) {
             row = said.row;
             m.late_cpr_until = 0;
             m.answers_cursor = true;  // (a resize asks it again: resize_told)
         }
-        if (said.kind == K::other) g.append(got, i, n);  // (someone else's answer: strip_replies below)
+        if (said.kind == K::other || (said.kind == K::graphics && said.mode != maya::replies::kGraphicsProbeId))
+            g.append(got, i, n);  // (someone else's answer: strip_replies below)
         i += n;
     }
     const proto::Size full = a.full;
@@ -762,6 +770,8 @@ void attach_settle(Model& m, Fx& fx) {
         a.hello.in_use = m.resume_in_use;
     }
     fx.send(std::move(a.hello));
+    m.kitty = kitty;
+    send_pixels(m, fx);
     fx.send(look(m));
     fx.send(proto::List{});
     fx.cmds.push_back(Cmd::cancel("probe-end"));

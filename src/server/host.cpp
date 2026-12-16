@@ -673,6 +673,7 @@ private:
 };
 
 int run_server(bool foreground, int handoff_fd) {
+    term::install_image_decoders();  // (pictures in a split tab's frames: the model decodes what its programs send)
     trace_step("server: started");
     sys::write_shell_hooks();  // (zsh's: the tabs' shells read them; bash's travel in its environment)
     if (!foreground) mp::log_crashes("zero: server");

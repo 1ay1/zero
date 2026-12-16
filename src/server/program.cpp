@@ -709,10 +709,25 @@ std::string numbers_overlay(const Tab& root, const Client& c) {
     return out;
 }
 
+/// What a tab's screen keeps of the pictures its program sent (each screen, primary and alternate).
+constexpr std::size_t kPictureBytes = 48u << 20;
+
+/// The pictures one frame shows on this terminal, as they are now (what
+/// changed since the last time: term/pictures.hpp).
+std::string frame_pictures(Client& c, Tab& buffer, const FrameRect& r) {
+    if (!c.pics.kitty) return {};
+    const term::PictureBox box{r.frame, buffer.id.v, r.x, r.y, r.w, r.h, crop_top(buffer, r.h)};
+    return term::sync_pictures(c.pics, *buffer.term(), box) + term::prune_pictures(c.pics, *buffer.term(), buffer.id.v);
+}
+
+/// A terminal leaving a split tab (or repainting it whole) takes its
+/// pictures off first: they're drawn over text, and nothing else clears them.
+std::string pictures_off(Client& c) { return c.pics.kitty ? term::clear_pictures(c.pics) : std::string{}; }
+
 /// The whole split tab, for a terminal that needs it all.
 std::string composed(Model& m, Tab& root, Client& c) {
     const Laid l = lay(root);
-    std::string out = "\x1b[?2026h\x1b[?25l\x1b[0m\x1b[H\x1b[2J";
+    std::string out = "\x1b[?2026h\x1b[?25l\x1b[0m\x1b[H\x1b[2J" + pictures_off(c);
     c.frame_rows.clear();
     out += borders(root, l);
     c.titles_painted = titles(m, root, l, c);
@@ -720,6 +735,8 @@ std::string composed(Model& m, Tab& root, Client& c) {
     for (const auto& r : l.frames)
         if (Tab* p = find_tab(m, r.buffer))
             out += term::paint_region(*p->term(), r.x, r.y, r.w, r.h, &c.frame_rows[r.frame], crop_top(*p, r.h));
+    for (const auto& r : l.frames)
+        if (Tab* p = find_tab(m, r.buffer)) out += frame_pictures(c, *p, r);
     Tab* f = focused(m, root);
     if (const FrameRect* fr = rect_of(l, root.focus_frame)) out += term::frame_focus(*f->term(), fr->x, fr->y - crop_top(*f, fr->h), title_prefix(m, root));
     out += "\x1b[?2026l";
@@ -736,6 +753,7 @@ std::string frame_update(Model& m, Tab& root, Tab& pane, Client& c) {
         if (r.buffer == pane.id) {
             any = true;
             body += term::paint_region(*pane.term(), r.x, r.y, r.w, r.h, &c.frame_rows[r.frame], crop_top(pane, r.h));
+            body += frame_pictures(c, pane, r);
         }
     if (!any) return {};  // hidden (another pane is zoomed)
     // a title changes with what runs in it (a command starts, ends): only then
@@ -897,6 +915,7 @@ void resync(Model& m, Client& c, Tab& t, bool clear, Fx& fx, bool switched = fal
     // what the terminal shows of the tab: its one frame's shell, else --
     // several frames -- the server composes them
     Tab& b = *shown_of(m, t);
+    if (!is_split(t)) fx.output(c, pictures_off(c));  // (a split tab's pictures don't follow it out)
     if (c.resume_exact && !is_split(t)) {
         // Back after an upgrade: the terminal shows the tab already, byte for
         // byte, its scrollback too. Paint its rows where they are (nothing
@@ -1536,7 +1555,10 @@ void close_tab(Model& m, Tab& r, std::string_view why, Fx& fx) {
     for (const TabId p : std::vector<TabId>(r.owned)) {
         fx.cmds.emplace_back(Hangup{p});
         m.tabs.erase(p);
-        for (auto& [_, c] : m.clients) c.shown.erase(p.v);
+        for (auto& [_, c] : m.clients) {
+            c.shown.erase(p.v);
+            if (c.pics.kitty) fx.output(c, term::drop_pictures(c.pics, p.v));
+        }
     }
     r.owned.clear();
     r.layout.clear();
@@ -1558,7 +1580,10 @@ void end_tab(Model& m, TabId tid, std::string_view why, Fx& fx) {
         }
         if (it != m.tabs.end()) m.tabs.erase(it);
         m.dirty = m.layout_dirty = true;
-        for (auto& [_, c] : m.clients) c.shown.erase(tid.v);
+        for (auto& [_, c] : m.clients) {
+            c.shown.erase(tid.v);
+            if (c.pics.kitty) fx.output(c, term::drop_pictures(c.pics, tid.v));
+        }
         return;
     }
     if (!it->second.owned.empty()) {
@@ -1624,7 +1649,10 @@ void end_tab(Model& m, TabId tid, std::string_view why, Fx& fx) {
 /// and its shell lives on elsewhere): the window shows a neighbour; a window
 /// with no tabs left closes, and its terminals are told.
 void left_window(Model& m, WindowId wid, TabId tid, const std::string& ref, std::string_view why, Fx& fx) {
-    for (auto& [_, c] : m.clients) c.shown.erase(tid.v);  // (what each terminal remembered of it: gone with it)
+    for (auto& [_, c] : m.clients) {
+            c.shown.erase(tid.v);
+            if (c.pics.kitty) fx.output(c, term::drop_pictures(c.pics, tid.v));
+        }  // (what each terminal remembered of it: gone with it)
     m.dirty = m.layout_dirty = true;
     if (Window* w = find_window(m, wid)) {
         auto pos = std::ranges::find(w->tabs, tid);
@@ -1729,7 +1757,10 @@ void drop_frames(Model& m, Tab& root, Fx& fx) {
         if (find_tab(m, p)) {
             fx.cmds.emplace_back(Hangup{p});
             m.tabs.erase(p);
-            for (auto& [_, c] : m.clients) c.shown.erase(p.v);
+            for (auto& [_, c] : m.clients) {
+            c.shown.erase(p.v);
+            if (c.pics.kitty) fx.output(c, term::drop_pictures(c.pics, p.v));
+        }
         }
     for (auto& [_, c] : m.clients)
         if (c.tab == root.id) c.drag_node = -1;
@@ -1847,6 +1878,24 @@ struct OnClient {
     }
 
     void operator()(const proto::Look& l) { c.look = l; }
+
+    /// Its cell in px, and whether it draws kitty graphics: pictures in a
+    /// split tab's frames show (term/pictures.hpp). Pictures a program
+    /// placed are laid out in cells, from the cell size told last.
+    void operator()(const proto::Pixels& px) {
+        const bool known = px.cell_w > 0 && px.cell_h > 0 && px.cell_w < 512 && px.cell_h < 512;
+        if (known) {
+            m.cell_w = px.cell_w;
+            m.cell_h = px.cell_h;
+        }
+        const bool kitty = known && px.kitty;
+        if (kitty == c.pics.kitty && (!kitty || (c.pics.cell_w == px.cell_w && c.pics.cell_h == px.cell_h))) return;
+        c.pics.kitty = kitty;
+        c.pics.cell_w = kitty ? px.cell_w : 0;
+        c.pics.cell_h = kitty ? px.cell_h : 0;
+        if (!kitty) c.pics.placed.clear();
+        if (Tab* t = current(); t && is_split(*t) && c.synced) c.dirty = true;  // (its pictures are shown, or not, in the next paint)
+    }
 
     // ready: the last one hands over now (not on the next tick)
     void operator()(const proto::RestartReady&) {
@@ -2397,7 +2446,7 @@ struct OnClient {
         if (Tab* t = current()) {
             if (is_split(*t)) fx.output(c, composed(m, *t, c));
             else {
-                std::string lead;
+                std::string lead = pictures_off(c);
                 if (const int k = std::exchange(c.lead_scroll, 0); k > 0)  // (at the region's foot: it scrolls, up into the scrollback)
                     lead = "\x1b[" + std::to_string(c.size.rows) + ";1H" + std::string(static_cast<std::size_t>(k), '\n');
                 fx.output(c, lead + term::render_viewport(*shown_of(m, *t)->term(), c.size));
@@ -2480,7 +2529,8 @@ Cmd Server::update(Model& m, FromClient f) {
         !std::holds_alternative<proto::Watch>(f.msg) && !std::holds_alternative<proto::Scroll>(f.msg) &&
         !std::holds_alternative<proto::SetMode>(f.msg) && !std::holds_alternative<proto::FrameMouse>(f.msg) &&
         !std::holds_alternative<proto::ResizeFrame>(f.msg) && !std::holds_alternative<proto::WantDirect>(f.msg) &&
-        !std::holds_alternative<proto::Typed>(f.msg) && !std::holds_alternative<proto::Look>(f.msg))
+        !std::holds_alternative<proto::Typed>(f.msg) && !std::holds_alternative<proto::Look>(f.msg) &&
+        !std::holds_alternative<proto::Pixels>(f.msg))
         m.dirty = m.layout_dirty = true;
     tell_sizing(m, fx);
     return fx.done();
@@ -2522,6 +2572,8 @@ Cmd Server::update(Model& m, PtyData d) {
             m.dirty = true;
         }
     }
+    tm.screen.set_cell_size(m.cell_w, m.cell_h);
+    tm.screen.set_graphics_quota(kPictureBytes);
     for (auto& cmd : toe::term::feed_output(tm, d.bytes, d.now_ms)) {
         if (auto* w = std::get_if<toe::WriteChild>(&cmd)) {
             // (an image's answer is the terminal's -- it's the one showing it,
@@ -2657,7 +2709,7 @@ Cmd Server::update(Model& m, Tick) {
                 if (in_use(m, t->window) == &c) resize_tab(m, *t, c.size, fx);
                 fx.output(c, composed(m, *t, c));
             } else {
-                fx.output(c, term::render_viewport(*shown_of(m, *t)->term(), c.size));
+                fx.output(c, pictures_off(c) + term::render_viewport(*shown_of(m, *t)->term(), c.size));
             }
         }
     }

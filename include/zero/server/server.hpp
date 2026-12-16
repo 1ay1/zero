@@ -30,6 +30,7 @@
 #include "zero/proto/protocol.hpp"
 #include "zero/server/handoff.hpp"
 #include "zero/sys/sys.hpp"
+#include "zero/term/pictures.hpp"
 #include "zero/term/snapshot.hpp"
 
 namespace toe::term {
@@ -269,6 +270,7 @@ struct Client {
     proto::Sizing told_sizing{}; // what it was last told about the tab's size
     std::string term, colorterm;
     std::shared_ptr<term::PassFilter> filter = std::make_shared<term::PassFilter>();
+    term::Pictures pics;         // what pictures its terminal shows in a split tab's frames (Pixels says it can)
 };
 
 struct Server {
@@ -278,6 +280,7 @@ struct Server {
         std::map<ClientId, Client> clients;
         std::uint32_t next_tab = 1, next_window = 1;
         std::uint64_t clock = 0;
+        int cell_w = 8, cell_h = 16;  // a terminal's cell in px, as last told (Pixels): what an image's size in cells comes from
         bool shutting_down = false;
         bool dirty = false;  // the window/tab list changed: tell attached clients (the whole list)
         std::vector<TabId> changed;  // only these tabs' activity changed: just them (TabsChanged)
