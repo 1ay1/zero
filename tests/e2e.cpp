@@ -527,6 +527,26 @@ int run_zero(std::vector<std::string> args, std::string* out = nullptr) {
     return 0;
 }
 
+/// Close a window and make sure it's gone: right after a detach the server may
+/// not have let go of the terminal yet (a slow machine), and a window left
+/// behind would be the one a later section's bare `zero` opens.
+void close_window(const std::string& name) {
+    for (int i = 0; i < 40; ++i) {
+        run_zero({"close", name});
+        std::string listed;
+        run_zero({"ls"}, &listed);
+        bool there = false;
+        for (std::size_t at = 0; at < listed.size() && !there;) {
+            while (at < listed.size() && std::isspace(static_cast<unsigned char>(listed[at]))) ++at;
+            std::size_t end = at;
+            while (end < listed.size() && !std::isspace(static_cast<unsigned char>(listed[end]))) ++end;
+            there = listed.compare(at, end - at, name) == 0 && end > at;
+            at = end;
+        }
+        if (!there) return;
+    }
+}
+
 void set_config(const std::string& text) {
     std::filesystem::create_directories(sock_dir + "/.config/zero");
     const std::string p = sock_dir + "/.config/zero/zero.vibe";
@@ -681,7 +701,7 @@ int main() {
         t.type(kPrefix);
         t.type("d");
         EXPECT(t.until([&] { return t.exited(); }), "detach should end it");
-        run_zero({"close", "keep"});
+        close_window("keep");
     }
 
     if (want("inline: after `clear`, the menu dropping over what was there before zero leaves nothing behind")) {
@@ -705,7 +725,7 @@ int main() {
         t.type(kPrefix);
         t.type("d");
         EXPECT(t.until([&] { return t.exited(); }), "detach should end it");
-        run_zero({"close", "cleared"});
+        close_window("cleared");
     }
 
     if (want("inline: settings, and switching to fullscreen and back with them open, never hide or wipe what's on screen")) {
@@ -743,7 +763,7 @@ int main() {
         t.type(kPrefix);
         t.type("d");
         EXPECT(t.until([&] { return t.exited(); }), "detach should end it");
-        run_zero({"close", "roomy"});
+        close_window("roomy");
         set_config("");
     }
 
@@ -835,7 +855,7 @@ int main() {
         t.type(kPrefix);
         t.type("d");
         EXPECT(t.until([&] { return t.exited(); }), "detach should end it");
-        run_zero({"close", "picks"});
+        close_window("picks");
     }
 
     if (want("the map keeps its size and place while you name a new window, rename a tab, or answer a close question")) {
@@ -874,7 +894,7 @@ int main() {
         t.type(kPrefix);
         t.type("d");
         EXPECT(t.until([&] { return t.exited(); }), "detach should end it");
-        run_zero({"close", "steady"});
+        close_window("steady");
     }
 
     if (want("inline: opening a tab with a huge history replays its newest ~2 MB, says what stayed behind; a plain log replays whole")) {
@@ -919,8 +939,8 @@ int main() {
             q.type("d");
             EXPECT(q.until([&] { return q.exited(); }), "detach should end it");
         }
-        run_zero({"close", "heavy"});
-        run_zero({"close", "plainlog"});
+        close_window("heavy");
+        close_window("plainlog");
     }
 
     if (want("bash and zsh tabs say how each command went (✓ ✗), with nothing set up and the user's own startup files intact")) {
@@ -960,7 +980,7 @@ int main() {
             t.type(kPrefix);
             t.type("d");
             EXPECT(t.until([&] { return t.exited(); }), "detach should end it");
-            run_zero({"close", name});
+            close_window(name);
         }
         std::remove((sock_dir + "/.bash_profile").c_str());
         std::remove((sock_dir + "/.zshrc").c_str());
@@ -990,7 +1010,7 @@ int main() {
         t.type(kPrefix);
         t.type("d");
         EXPECT(t.until([&] { return t.exited(); }), "detach should end it");
-        run_zero({"close", "moves"});
+        close_window("moves");
     }
 
     if (want("on a phone (40x20), the keys page scrolls to every key, and says there's more")) {
@@ -1015,7 +1035,7 @@ int main() {
         t.type(kPrefix);
         t.type("d");
         EXPECT(t.until([&] { return t.exited(); }), "detach should end it");
-        run_zero({"close", "phone"});
+        close_window("phone");
     }
 
     if (want("out of the box, inline: the bar answers the mouse any time; the wheel is the terminal's own scrollback; the mouse always comes back")) {
@@ -1093,7 +1113,7 @@ int main() {
         o.type("d");
         EXPECT(o.until([&] { return o.exited(); }), "detach should end it");
         EXPECT(!o.mouse_on(), "leaving should give the terminal its mouse back");
-        run_zero({"close", "native"});
+        close_window("native");
     }
 
     if (want("a terminal with passive mouse tracking (2029): zero holds clicks, the wheel and selection never leave the terminal")) {
@@ -1127,7 +1147,7 @@ int main() {
         o.type("d");
         EXPECT(o.until([&] { return o.exited(); }), "detach should end it");
         EXPECT(!o.mouse_on() && !o.mouse_passive(), "leaving should turn passive tracking off");
-        run_zero({"close", "passive"});
+        close_window("passive");
     }
 
     if (want("an answer that comes late or out of order (tmux, slow ssh) is never typed -- and a late yes to passive tracking counts")) {
@@ -1158,7 +1178,7 @@ int main() {
         o.type(kPrefix);
         o.type("d");
         EXPECT(o.until([&] { return o.exited(); }), "detach should end it");
-        run_zero({"close", "late"});
+        close_window("late");
     }
 
     if (want("a terminal without SGR mouse (the Linux console): the classic encoding, clicks still work")) {
@@ -1178,7 +1198,7 @@ int main() {
         o.type("d");
         EXPECT(o.until([&] { return o.exited(); }), "detach should end it");
         setenv_for_terms.clear();
-        run_zero({"close", "console"});
+        close_window("console");
     }
 
     if (want("Mouse = terminal: the terminal keeps the mouse while zero is idle; zero takes it only while it's used")) {
@@ -1195,7 +1215,7 @@ int main() {
         o.type(kPrefix);
         o.type("d");
         EXPECT(o.until([&] { return o.exited(); }), "detach should end it");
-        run_zero({"close", "native2"});
+        close_window("native2");
         set_config("");
     }
 
@@ -2051,7 +2071,7 @@ int main() {
             EXPECT(!std::filesystem::exists(sock_dir + "/.config/kitty/kitty.conf") && !std::filesystem::exists(sock_dir + "/.wezterm.lua") &&
                        !std::filesystem::exists(sock_dir + "/.config/wezterm/wezterm.lua"),
                    "zero wrote a terminal's config");
-            run_zero({"close", "kit"});
+            close_window("kit");
         }
     }
 
@@ -2075,7 +2095,7 @@ int main() {
         g.type(kPrefix);
         g.type("d");
         EXPECT(g.until([&] { return g.exited(); }), "detach should end it");
-        run_zero({"close", "tour"});
+        close_window("tour");
     }
 
     if (want("any other terminal: the lend ends on a click back into the window (focus), a key, or a moment")) {
@@ -2095,7 +2115,7 @@ int main() {
         w.type(kPrefix);
         w.type("d");
         EXPECT(w.until([&] { return w.exited(); }), "detach should end it");
-        run_zero({"close", "focus"});
+        close_window("focus");
     }
 
     if (want("zero.vibe: saved from an editor, applied at once; a mistake is named and the rest still applies")) {
@@ -2114,7 +2134,7 @@ int main() {
         c.type(kPrefix);
         c.type("d");
         EXPECT(c.until([&] { return c.exited(); }), "detach should end it");
-        run_zero({"close", "cfg"});
+        close_window("cfg");
         set_config("");
     }
 
@@ -2157,7 +2177,7 @@ int main() {
         w.type(kPrefix);
         w.type("d");
         EXPECT(w.until([&] { return w.exited(); }), "detach should end it");
-        run_zero({"close", "wt"});
+        close_window("wt");
         set_config("");
     }
 
@@ -2198,7 +2218,7 @@ int main() {
         w.type(kPrefix);
         w.type("d");
         EXPECT(w.until([&] { return w.exited(); }), "detach should end it");
-        run_zero({"close", "wz"});
+        close_window("wz");
         set_config("");
     }
 
@@ -2250,7 +2270,7 @@ int main() {
         w.type(kPrefix);
         w.type("d");
         EXPECT(w.until([&] { return w.exited(); }), "detach should end it");
-        run_zero({"close", "flood"});
+        close_window("flood");
         std::filesystem::remove(go + "1");
         std::filesystem::remove(go + "2");
         set_config("");
@@ -2300,7 +2320,7 @@ int main() {
             s.type("x");
             s.until([&] { return s.exited(); });
         }
-        run_zero({"close", "leak"});
+        close_window("leak");
     }
 
     if (want("split frames: ⌃B | and ⌃B -, each a shell; click to focus, drag a border, ⌃B x closes one")) {
@@ -2469,7 +2489,7 @@ int main() {
         p.type(kPrefix);
         p.type("d");
         EXPECT(p.until([&] { return p.exited(); }), "detach should end it");
-        run_zero({"close", "frame-history"});
+        close_window("frame-history");
     }
 
     if (want("frames take the window, one frame gives it back: split -> fullscreen, joined -> inline, per tab")) {
@@ -2575,7 +2595,7 @@ int main() {
         p.type(kPrefix);
         p.type("d");
         EXPECT(p.until([&] { return p.exited(); }), "detach should end it");
-        run_zero({"close", "modes"});
+        close_window("modes");
     }
 
     if (want("fullscreen map: the panel with a live preview; enter opens, esc gives the screen back")) {
@@ -2608,7 +2628,7 @@ int main() {
         p.type(kPrefix);
         p.type("d");
         EXPECT(p.until([&] { return p.exited(); }), "detach should end it");
-        run_zero({"close", "fullscreen-map"});
+        close_window("fullscreen-map");
         set_config("");
     }
 
@@ -2646,7 +2666,7 @@ int main() {
         p.type(kPrefix);
         p.type("d");
         EXPECT(p.until([&] { return p.exited(); }), "detach should end it");
-        run_zero({"close", "menukeys"});
+        close_window("menukeys");
     }
 
     if (want("settings down continues across sections to the final option")) {
@@ -2669,7 +2689,7 @@ int main() {
         p.type(kPrefix);
         p.type("d");
         EXPECT(p.until([&] { return p.exited(); }), "detach should end it");
-        run_zero({"close", "settings-down"});
+        close_window("settings-down");
     }
 
     if (want("fullscreen settings panel fills terminal width")) {
@@ -2695,7 +2715,7 @@ int main() {
         p.type(kPrefix);
         p.type("d");
         EXPECT(p.until([&] { return p.exited(); }), "detach should end it");
-        run_zero({"close", "settings-width"});
+        close_window("settings-width");
         set_config("");
     }
 
@@ -2777,7 +2797,7 @@ int main() {
         p.type(kPrefix);
         p.type("d");
         EXPECT(p.until([&] { return p.exited(); }), "detach should end it");
-        run_zero({"close", "titled"});
+        close_window("titled");
     }
 
     if (want("zero inside zero (over ssh): the prefix goes to the inner one, twice is the outer's")) {
@@ -2860,7 +2880,7 @@ int main() {
         d.type(kPrefix);
         d.type("d");
         EXPECT(d.until([&] { return d.exited(); }), "detach should end it");
-        run_zero({"close", "cards"});
+        close_window("cards");
         set_config("");
     }
 
@@ -2904,7 +2924,7 @@ int main() {
         EXPECT(c.until([&] { return c.exited(); }, 4000), "zero didn't die of the crash");
         EXPECT(c.kitty_flags() == 0 && c.modify_other_keys() == 0, "a crash left the key modes on (kitty %d, modifyOtherKeys %d)",
                c.kitty_flags(), c.modify_other_keys());
-        run_zero({"close", "keys2"});
+        close_window("keys2");
     }
 
     if (want("pictures in frames: a split tab shows an image its program placed, where it is, and drops it when the program does")) {
@@ -2975,7 +2995,7 @@ int main() {
         c.type(kPrefix);
         c.type("d");
         EXPECT(c.until([&] { return c.exited(); }), "detach should end it");
-        run_zero({"close", name});
+        close_window(name);
     }
 
     if (want("inline is native: images show in the terminal itself, and a flood of output streams at the terminal's pace")) {
@@ -3022,7 +3042,7 @@ int main() {
         k.type(kPrefix);
         k.type("d");
         EXPECT(k.until([&] { return k.exited(); }), "detach should end it");
-        run_zero({"close", "native"});
+        close_window("native");
     }
 
     // ── inline, the hard cases: what real programs do on the main screen ──
@@ -3067,7 +3087,7 @@ int main() {
         t.type(kPrefix);
         t.type("d");
         EXPECT(t.until([&] { return t.exited(); }), "detach should end it");
-        run_zero({"close", "region"});
+        close_window("region");
     }
 
     if (want("inline, a program asks where its cursor is (zsh, fish, readline): the answer is its own screen's")) {
@@ -3090,7 +3110,7 @@ int main() {
         t.type(kPrefix);
         t.type("d");
         EXPECT(t.until([&] { return t.exited(); }), "detach should end it");
-        run_zero({"close", "cpr"});
+        close_window("cpr");
     }
 
     if (want("inline, the last column, wide characters and a resize mid-stream: lines wrap as the terminal's, nothing doubles, one bar")) {
@@ -3173,7 +3193,7 @@ int main() {
         t.type(kPrefix);
         t.type("d");
         EXPECT(t.until([&] { return t.exited(); }), "detach should end it");
-        run_zero({"close", "edges"});
+        close_window("edges");
     }
 
     if (want("inline, a fresh tab over a long scrollback, resized smaller and bigger: not a line of the scrollback lost or doubled")) {
@@ -3201,7 +3221,7 @@ int main() {
         t.type(kPrefix);
         t.type("d");
         EXPECT(t.until([&] { return t.exited(); }), "detach should end it");
-        run_zero({"close", "resized"});
+        close_window("resized");
     }
 
     if (want("inline, the wheel in a flood: lent at once, no mouse report ever reaches the shell, a key brings it back")) {
@@ -3230,7 +3250,7 @@ int main() {
         t.type(kPrefix);
         t.type("d");
         EXPECT(t.until([&] { return t.exited(); }), "detach should end it");
-        run_zero({"close", "flood"});
+        close_window("flood");
     }
 
     if (want("inline, a program's clear: its screen clears, your scrollback stays")) {
@@ -3252,7 +3272,7 @@ int main() {
         t.type(kPrefix);
         t.type("d");
         EXPECT(t.until([&] { return t.exited(); }), "detach should end it");
-        run_zero({"close", "clearing"});
+        close_window("clearing");
     }
 
     if (want("a phone over ssh (40 columns): the bar, the menu, and settings all fit and work")) {
@@ -3282,7 +3302,7 @@ int main() {
         p.type(kPrefix);
         p.type("d");
         EXPECT(p.until([&] { return p.exited(); }), "detach should end it");
-        run_zero({"close", "phone"});
+        close_window("phone");
     }
 
     if (want("the menu says what each tab last ran, and how it went")) {
@@ -3302,7 +3322,7 @@ int main() {
         d.type(kPrefix);
         d.type("d");
         EXPECT(d.until([&] { return d.exited(); }), "detach should end it");
-        run_zero({"close", "cmds"});
+        close_window("cmds");
     }
 
     if (want("a tab streaming output out of sight spins on the bar, and stops when it does")) {
@@ -3326,7 +3346,7 @@ int main() {
         d.type(kPrefix);
         d.type("d");
         EXPECT(d.until([&] { return d.exited(); }), "detach should end it");
-        run_zero({"close", "spin"});
+        close_window("spin");
     }
 
     if (want("the bar is a browser's: a ✓ for a command that finished out of sight, drag to reorder, middle-click to close")) {
@@ -3491,7 +3511,7 @@ int main() {
         d.type(kPrefix);
         d.type("d");
         EXPECT(d.until([&] { return d.exited(); }), "detach should end it");
-        run_zero({"close", "direct"});
+        close_window("direct");
     }
 
     if (want("restart-server, twice in a row: a window nobody showed keeps every line of its history and its running program")) {
@@ -3526,8 +3546,8 @@ int main() {
         b.type(kPrefix);
         b.type("d");
         EXPECT(b.until([&] { return b.exited(); }), "detach should end it");
-        run_zero({"close", "quietbg"});
-        run_zero({"close", "front"});
+        close_window("quietbg");
+        close_window("front");
     }
 
     if (want("zero restart-server (an upgrade): the server restarts as this zero, and every window keeps its own running shell")) {
@@ -3608,7 +3628,7 @@ int main() {
         w.type(kPrefix);
         w.type("d");
         EXPECT(w.until([&] { return w.exited(); }), "detach should end it");
-        run_zero({"close", "live"});
+        close_window("live");
     }
 
     if (want("bare zero opens the most recently used window from any terminal, after detach and server death")) {
@@ -3691,8 +3711,8 @@ int main() {
             EXPECT(leave(d), "didn't detach");
         }
         setenv_for_terms.clear();
-        run_zero({"close", "left-a"});
-        run_zero({"close", "left-b"});
+        close_window("left-a");
+        close_window("left-b");
     }
 
     if (want("two terminals of different sizes on one window: the one in use sizes the tab, the other mirrors it and says so")) {
@@ -3751,19 +3771,19 @@ int main() {
         small.type(kPrefix);
         small.type("d");
         EXPECT(small.until([&] { return small.exited(); }), "didn't detach");
-        run_zero({"close", "sizes"});
+        close_window("sizes");
     }
 
     if (!skip("many tabs, much output")) {
         section("the last tab closes and `zero` comes right after: a fresh server answers, never the one going");
         for (int k = 0; k < 20; ++k) {
             run_zero({"new", "-d", "brief", "--", "sh", "-c", "exec sleep 30"});
-            run_zero({"close", "brief"});
+            close_window("brief");
             std::string out;
             run_zero({"new", "-d", "next", "--", "sh", "-c", "exec sleep 30"}, &out);
             EXPECT(out.find("closed the connection") == std::string::npos && out.find("opened window next") != std::string::npos,
                    "round %d: a `zero` right after the last tab closed was dropped:\n%s", k, out.c_str());
-            run_zero({"close", "next"});
+            close_window("next");
         }
     }
 
@@ -3798,7 +3818,7 @@ int main() {
         a.type(kPrefix);
         a.type("d");
         EXPECT(a.until([&] { return a.exited(); }), "detach should end it");
-        run_zero({"close", "scale"});
+        close_window("scale");
         for (int k = 0; k < 150; ++k) run_zero({"close", "bulk" + std::to_string(k)});
         // (gone for good before what follows: a server still closing 150 windows is a busy one)
         std::string ls = "bulk";
@@ -3974,7 +3994,7 @@ int main() {
             r.type(kPrefix);
             r.type("d");
             r.until([&] { return r.exited(); });
-            run_zero({"close", "boot"});
+            close_window("boot");
         }
 
         section("two terminals restart the server at the same moment: one server, every window back once");
@@ -4041,7 +4061,7 @@ int main() {
             w.type("d");
             w.until([&] { return w.exited(); });
         }
-        run_zero({"close", "bg"});
+        close_window("bg");
         run_zero({"ls"}, &out);
         EXPECT(out.find(" bg ") == std::string::npos, "kill didn't remove:\n%s", out.c_str());
         run_zero({"kill-server"});
