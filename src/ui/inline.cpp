@@ -9,6 +9,7 @@
 
 #include <maya/render/placed.hpp>  // the bytes: maya draws zero's cells
 #include <maya/style/quantize.hpp>  // 24-bit to the 256-colour palette, perceptually
+#include <toe/term/grapheme.hpp>
 #include <toe/term/width.hpp>
 
 namespace zero::ui {
@@ -32,6 +33,39 @@ std::size_t decode(std::string_view s, std::size_t i, char32_t& cp) {
 int cp_width(char32_t cp) {
     const int w = toe::term::codepoint_width(cp);
     return w <= 0 ? 0 : w;
+}
+
+/// A zero-width code point that is drawn ON the glyph before it and changes
+/// nothing about the cells it takes, on every terminal: an accent, a Hebrew
+/// point, a nonspacing vowel sign. (Not a joiner or a variation selector: a
+/// terminal that clusters them draws fewer cells than one that doesn't, and
+/// the row would drift.)
+bool draws_on_base(char32_t cp) {
+    namespace g = toe::term::grapheme;
+    return cp != 0xFE0E && cp != 0xFE0F && g::props(cp).gb == g::Gb::Extend;
+}
+
+/// Marks are kept as text in a table shared by every canvas (a cell holds an
+/// index: it stays a small value that copies and compares). A name has a
+/// handful of accents; the table is capped, past it the mark is dropped.
+std::vector<std::string>& tails() {
+    static std::vector<std::string> t{std::string{}};
+    return t;
+}
+
+std::uint16_t intern_tail(std::uint16_t was, char32_t cp) {
+    auto& t = tails();
+    std::string s = t[was];
+    if (s.size() > 32) return was;  // (a stack of marks long enough to be noise)
+    if (cp < 0x80) s += static_cast<char>(cp);
+    else if (cp < 0x800) s += {static_cast<char>(0xC0 | (cp >> 6)), static_cast<char>(0x80 | (cp & 0x3F))};
+    else if (cp < 0x10000) s += {static_cast<char>(0xE0 | (cp >> 12)), static_cast<char>(0x80 | ((cp >> 6) & 0x3F)), static_cast<char>(0x80 | (cp & 0x3F))};
+    else s += {static_cast<char>(0xF0 | (cp >> 18)), static_cast<char>(0x80 | ((cp >> 12) & 0x3F)), static_cast<char>(0x80 | ((cp >> 6) & 0x3F)), static_cast<char>(0x80 | (cp & 0x3F))};
+    for (std::size_t k = 1; k < t.size(); ++k)
+        if (t[k] == s) return static_cast<std::uint16_t>(k);
+    if (t.size() >= 4096) return was;
+    t.push_back(std::move(s));
+    return static_cast<std::uint16_t>(t.size() - 1);
 }
 
 }  // namespace
@@ -131,16 +165,25 @@ Canvas::Canvas(int w, int h, Style fill)
 int Canvas::text(int x, int y, std::string_view s, Style st, Target t, int max_x) {
     if (y < 0 || y >= h_) return x;
     if (max_x < 0 || max_x > w_) max_x = w_;
+    int lead = -1;  // the cell the last glyph went in: marks that follow are drawn on it
     for (std::size_t i = 0; i < s.size();) {
         char32_t cp;
         i += decode(s, i, cp);
         const int cw = cp_width(cp);
-        if (cw == 0) continue;
+        if (cw == 0) {
+            if (lead >= 0 && draws_on_base(cp)) {
+                Cell& c = cells_[static_cast<std::size_t>(y * w_ + lead)];
+                c.tail = intern_tail(c.tail, cp);
+            }
+            continue;
+        }
         if (x + cw > max_x) break;
+        lead = -1;
         if (x >= 0) {
             put(x, y, cp, cw, st);
             hits_[static_cast<std::size_t>(y * w_ + x)] = t;
             if (cw == 2) hits_[static_cast<std::size_t>(y * w_ + x + 1)] = t;
+            lead = x;
         }
         x += cw;
     }
@@ -230,8 +273,10 @@ void Canvas::blit(const Canvas& src, int x, int y) {
             if (tx < 0 || tx >= w_) continue;
             auto& dst = cells_[static_cast<std::size_t>(ty * w_ + tx)];
             // landing on half of a wide glyph: blank its other half
-            if (c == 0 && dst.width == 0 && tx > 0) cells_[static_cast<std::size_t>(ty * w_ + tx - 1)].cp = U' ',
-                                                    cells_[static_cast<std::size_t>(ty * w_ + tx - 1)].width = 1;
+            if (c == 0 && dst.width == 0 && tx > 0) {
+                auto& left = cells_[static_cast<std::size_t>(ty * w_ + tx - 1)];
+                left = {U' ', 1, left.st};
+            }
             dst = src.cells_[static_cast<std::size_t>(r * src.w_ + c)];
             hits_[static_cast<std::size_t>(ty * w_ + tx)] = src.hits_[static_cast<std::size_t>(r * src.w_ + c)];
         }
@@ -281,6 +326,7 @@ struct View {
         return {col(c.st.fg), col(c.st.bg), c.st.bold, c.st.dim, c.st.italic, c.st.underline};
     }
     static char32_t glyph(const Canvas::Cell& c) { return c.cp; }
+    static std::string_view tail(const Canvas::Cell& c) { return tails()[c.tail]; }
     static int width(const Canvas::Cell& c) { return c.width; }
 };
 }  // namespace

@@ -108,6 +108,7 @@ public:
         char32_t cp = U' ';
         std::uint8_t width = 1;  // 0 = right half of a wide glyph
         Style st;
+        std::uint16_t tail = 0;  // the marks drawn on cp (an accent: width 0), interned; 0: none
         constexpr bool operator==(const Cell&) const = default;
     };
 

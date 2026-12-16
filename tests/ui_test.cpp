@@ -5,6 +5,28 @@
 using zero::ui::fit_path;
 using zero::ui::text_width;
 
+TEST("canvas: an accent stays on its letter (a decomposed name, a CJK name, a mark after a wide glyph)") {
+    using zero::ui::Canvas;
+    using zero::ui::Style;
+    Canvas cv(12, 1, Style{});
+    // café with e + U+0301, then a wide glyph with U+3099 (a dakuten) after it, then "a" + U+0323 + U+0302
+    const int end = cv.text(0, 0, "cafe\xcc\x81 \xe3\x81\x8b\xe3\x82\x99 a\xcc\xa3\xcc\x82", Style{});
+    CHECK(end == 9);  // marks add no cells
+    const std::string out = cv.render(0);
+    CHECK(out.find("e\xcc\x81") != std::string::npos);
+    CHECK(out.find("\xe3\x81\x8b\xe3\x82\x99") != std::string::npos);
+    CHECK(out.find("a\xcc\xa3\xcc\x82") != std::string::npos);
+    // a canvas drawn over again, differently: only the rows that changed come out, and the accent is part of the change
+    Canvas plain(12, 1, Style{});
+    plain.text(0, 0, "cafe ", Style{});
+    CHECK(cv.render_diff(plain, 0).find("e\xcc\x81") != std::string::npos);
+    CHECK(cv.render_diff(cv, 0).empty());
+    // a variation selector and a joiner are not drawn on (a terminal that clusters them takes fewer cells)
+    Canvas j(6, 1, Style{});
+    j.text(0, 0, "\xe2\x9d\xa4\xef\xb8\x8f", Style{});
+    CHECK(j.render(0).find("\xef\xb8\x8f") == std::string::npos);
+}
+
 TEST("colour depth: macOS Terminal gets palette colours, every 24-bit terminal its RGB") {
     using zero::ui::wants_256;
     CHECK(wants_256("Apple_Terminal", ""));             // Terminal before macOS 26: 256 colours
