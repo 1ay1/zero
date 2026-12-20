@@ -2,6 +2,8 @@
 
 #include "program_detail.hpp"
 
+#include <maya/style/terminal_colors.hpp>  // the terminal's own colours: asked at attach, kept by maya
+
 namespace zero::client::detail {
 
 void live_mouse(Model& m, const Mouse& ev, std::string& out, Fx& fx) {
@@ -561,6 +563,9 @@ void live_input(Model& m, std::string_view input, Fx& fx) {
                 fx.cmds.push_back(Cmd::after("focus-stays", std::chrono::milliseconds(kFocusStaysMs), FocusStayed{}));
             else if (rest[2] == 'O')
                 fx.cmds.push_back(Cmd::cancel("focus-stays"));
+            // back from elsewhere -- where a theme is usually changed: ask again
+            // (an answer that's the same is no news: tell_colors sends nothing)
+            if (rest[2] == 'I' && maya::theme::terminal_answered()) fx.out += maya::theme::terminal_colors_query();
             if (!m.outer.screen().report_focus(rest[2] == 'I').empty()) out.append(rest.substr(0, 3));
             i += 3;
             continue;
@@ -652,6 +657,32 @@ static bool zero_graphics_id(int id) {
     return id == maya::replies::kGraphicsProbeId || (id >= 0 && static_cast<std::uint32_t>(id) >= proto::kPictureIdBase);
 }
 
+/// An OSC 10 / 11 / 4 answer (`ESC ] 11 ; rgb:… ST`): this terminal's own
+/// colours, which zero asks for at attach. maya keeps them. True if it was one.
+static bool take_color_answer(std::string_view r) {
+    if (r.size() < 4 || r[1] != ']') return false;
+    std::string_view body = r.substr(2);
+    if (body.ends_with('\a')) body.remove_suffix(1);
+    else if (body.ends_with("\x1b\\")) body.remove_suffix(2);
+    return maya::theme::take_color_reply(body);
+}
+
+/// The server hears what this terminal's colours are (once known, and again
+/// when they change): a program in a tab that asks is told them, not a
+/// scheme the server made up -- so its fades and tints land on YOUR background.
+void tell_colors(Model& m, Fx& fx) {
+    const auto& tc = maya::theme::terminal_colors();
+    if (tc.generation == m.colors_told || !tc.have_fgbg || m.asking.on) return;  // (asking: Hello goes first)
+    m.colors_told = tc.generation;
+    const auto rgb = [](maya::LitColor c) {
+        return (static_cast<std::uint32_t>(c.r()) << 16) | (static_cast<std::uint32_t>(c.g()) << 8) | c.b();
+    };
+    proto::Colors c{rgb(tc.fg), rgb(tc.bg), std::vector<std::uint32_t>(16, proto::kNoRgb)};
+    for (int k = 0; k < 16; ++k)
+        if (tc.have_palette & (1u << k)) c.palette[static_cast<std::size_t>(k)] = rgb(tc.palette[k]);
+    fx.send(std::move(c));
+}
+
 /// Take every complete reply out of `in`; an incomplete one at the end is
 /// held (and let through by ReplyFlush if it never finishes).
 void strip_replies(Model& m, std::string& in, Fx& fx) {
@@ -679,6 +710,11 @@ void strip_replies(Model& m, std::string& in, Fx& fx) {
         }
         // a late "yes" to passive mouse tracking still counts
         const auto said = maya::replies::decode(rest.substr(0, n));
+        if (said.kind == maya::replies::Reply::Kind::other && take_color_answer(rest.substr(0, n))) {  // (a late one, or after a change)
+            tell_colors(m, fx);
+            i = e + n;
+            continue;
+        }
         if (said.kind == maya::replies::Reply::Kind::graphics && !zero_graphics_id(said.mode)) {
             out.append(rest.substr(0, n));  // (a program's own question, answered by the terminal that shows its pictures: the program's)
             i = e + n;
@@ -732,6 +768,10 @@ void attach_settle(Model& m, Fx& fx) {
         }
         using K = maya::replies::Reply::Kind;
         const auto said = maya::replies::decode(std::string_view(got).substr(i, n));
+        if (said.kind == K::other && take_color_answer(std::string_view(got).substr(i, n))) {  // (its colours: told to the server after Hello)
+            i += n;
+            continue;
+        }
         if (said.kind == K::version) version = said.version;
         if (said.kind == K::mode && said.mode == 2029) passive = said.mode_value == 1 || said.mode_value == 2 ? said.mode_value : 0;
         if (said.kind == K::mode && said.mode == 1006) sgr = said.mode_value;
@@ -791,6 +831,7 @@ void attach_settle(Model& m, Fx& fx) {
     glyph::set_clusters(clusters);
     send_pixels(m, fx);
     fx.send(look(m));
+    tell_colors(m, fx);
     fx.send(proto::List{});
     fx.cmds.push_back(Cmd::cancel("probe-end"));
 }

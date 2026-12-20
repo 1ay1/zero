@@ -17,6 +17,7 @@ namespace zero::sys {
 namespace mp = maya::platform;
 
 Result<Pty> spawn_pty(const SpawnSpec& spec) {
+    use_bundled_conpty();
     mp::pty_spec ps;
     ps.argv = spec.argv;
     ps.cwd = spec.cwd;

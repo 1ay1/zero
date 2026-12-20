@@ -64,6 +64,7 @@ set_target_properties(vibe PROPERTIES C_STANDARD 11 POSITION_INDEPENDENT_CODE ON
 # ui/*.cpp so editing the server or the protocol never recompiles it.
 add_library(zero_core STATIC
     src/sys/pty.cpp
+    src/sys/conpty.cpp
     src/sys/paths.cpp
     src/sys/paths_view.cpp
     src/sys/shell_hooks.cpp
@@ -73,6 +74,42 @@ add_library(zero_core STATIC
 )
 target_include_directories(zero_core PUBLIC include)
 target_compile_options(zero_core PUBLIC -freflection -Wall -Wextra)
+
+# Windows: Microsoft's current pseudoconsole host, carried in zero.exe
+# (src/sys/conpty.cpp). OpenConsole.exe from Microsoft.Windows.Console.ConPTY
+# (MIT; what Windows Terminal and WezTerm ship): the inbox conhost swallows a
+# program's colour queries (OSC 10/11/4), so a TUI in a tab never learns your
+# background. Fetched once at configure, pinned by hash; without it (offline,
+# ZERO_CONPTY_VERSION="") the inbox host is used, as before.
+if(WIN32)
+    set(ZERO_CONPTY_VERSION "1.25.261109001" CACHE STRING "Microsoft.Windows.Console.ConPTY embedded in zero.exe ('' = none)")
+    set(ZERO_CONPTY_SHA256 "3D77F535DF848E44225C2A8912AC844FECB23F3057732B639F3034B587496F09" CACHE STRING "SHA-256 of that .nupkg")
+    if(ZERO_CONPTY_VERSION)
+        set(_cp ${CMAKE_BINARY_DIR}/_deps/conpty-${ZERO_CONPTY_VERSION})
+        if(CMAKE_SYSTEM_PROCESSOR MATCHES "ARM64|aarch64")
+            set(_arch arm64)
+        else()
+            set(_arch x64)
+        endif()
+        set(_host ${_cp}/build/native/runtimes/${_arch}/OpenConsole.exe)
+        if(NOT EXISTS ${_host})
+            # TLS_VERIFY OFF for intercepting proxies; the hash is the check.
+            file(DOWNLOAD https://www.nuget.org/api/v2/package/Microsoft.Windows.Console.ConPTY/${ZERO_CONPTY_VERSION}
+                 ${_cp}.zip STATUS _st TLS_VERIFY OFF EXPECTED_HASH SHA256=${ZERO_CONPTY_SHA256})
+            list(GET _st 0 _code)
+            if(_code EQUAL 0)
+                file(ARCHIVE_EXTRACT INPUT ${_cp}.zip DESTINATION ${_cp})
+            else()
+                message(WARNING "zero: could not fetch ConPTY ${ZERO_CONPTY_VERSION} (${_st}); tabs use the inbox conhost")
+            endif()
+        endif()
+        if(EXISTS ${_host})
+            set_source_files_properties(src/sys/conpty.cpp PROPERTIES
+                COMPILE_DEFINITIONS "ZERO_CONPTY_VERSION=\"${ZERO_CONPTY_VERSION}\";ZERO_OPENCONSOLE=\"${_host}\""
+                OBJECT_DEPENDS ${_host})
+        endif()
+    endif()
+endif()
 # zero -> maya -> jaal, strictly: zero's code names maya (its runtime is
 # maya::runtime, its view maya::maya); jaal is maya's implementation and
 # never zero's dependency. tools/hierarchy.sh keeps it true.

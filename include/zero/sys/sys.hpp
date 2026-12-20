@@ -51,6 +51,11 @@ struct SpawnSpec {
 
 using Pty = maya::platform::native_pty;
 
+/// Windows: host tabs in the OpenConsole zero carries (src/sys/conpty.cpp),
+/// not the inbox conhost, which keeps colour queries to itself. Once; before
+/// the first spawn (spawn_pty does it). Elsewhere, and ZERO_CONPTY=inbox: nothing.
+void use_bundled_conpty();
+
 /// A shell on a fresh pty, its output non-blocking.
 [[nodiscard]] Result<Pty> spawn_pty(const SpawnSpec& spec);
 /// Across a hand-off (POSIX: the server execs another zero and keeps its

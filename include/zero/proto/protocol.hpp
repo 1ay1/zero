@@ -128,10 +128,17 @@ inline constexpr std::uint32_t kPictureIdBase = 0x5a000000u;
 /// freed to make room, didn't take the pixels). The server sends it again.
 struct PictureLost { std::uint32_t id = 0; };
 
+/// This terminal's own colours, as it answered OSC 10 / 11 / 4: what a program
+/// in a tab hears when it asks for them (nvim's background, a TUI's tints and
+/// fades), instead of a scheme the server made up. 0xRRGGBB, or kNoRgb where
+/// the terminal didn't say. Sent when the answer comes, and again if it changes.
+inline constexpr std::uint32_t kNoRgb = 0xFFFFFFFFu;
+struct Colors { std::uint32_t fg = kNoRgb, bg = kNoRgb; std::vector<std::uint32_t> palette; };  // palette: slots 0-15
+
 using ClientMsg = std::variant<Hello, Input, Resize, SelectTab, NewTab, NewWindow, Open, Rename, Close, Cycle,
                                Detach, List, Redraw, Shutdown, Watch, MoveTab, SetMode, Scroll, Split, FocusFrame,
                                CloseFrame, ZoomFrame, FrameMouse, ResizeFrame, WantDirect, Typed, Look, RestartReady,
-                               ShowNumbers, FrameWheel, Use, Pixels, PictureLost>;
+                               ShowNumbers, FrameWheel, Use, Pixels, PictureLost, Colors>;
 
 // ── server → client ───────────────────────────────────────────────────────
 

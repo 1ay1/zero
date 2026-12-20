@@ -1161,6 +1161,8 @@ void mark_stale(Model& m, Tab& t) {
     m.stale.push_back(t.id);
 }
 
+void tell_colors(Tab& t, const proto::Colors& c, Fx& fx);  // (below, with make_active)
+
 Tab& create_tab(Model& m, Window& w, proto::Size size, std::string cwd, std::vector<std::string> command,
                 const Client& who, std::int64_t now, Fx& fx, bool listed = true, const Server::Adopted* live = nullptr);
 
@@ -1211,6 +1213,7 @@ Tab& create_tab(Model& m, Window& w, proto::Size size, std::string cwd, std::vec
     t.window = w.id;
     t.term_ = std::make_shared<toe::term::Model>(cfg, toe::Extent{size.cols, size.rows});
     t.term()->title.clear();  // toe's default title is "toe"; ours is the program's, or nothing
+    if (who.colors.fg != proto::kNoRgb) tell_colors(t, who.colors, fx);  // (before its program can ask)
     t.cwd = cwd;
     t.size = size;
     t.created_ms = t.active_ms = now;
@@ -1712,8 +1715,38 @@ void left_window(Model& m, WindowId wid, TabId tid, const std::string& ref, std:
     }
 }
 
+/// A tab's colours are the terminal's it is used in: what a program in it is
+/// told when it asks (OSC 10/11/4) -- its background to fade into, its palette
+/// to tint with. toe would answer with a scheme of its own; the server draws
+/// nothing in RGB from these, so only the answers change. A program told
+/// about scheme changes (mode 2031) hears of a new one. Unchanged: nothing.
+void tell_colors(Tab& t, const proto::Colors& c, Fx& fx) {
+    if (c.fg == proto::kNoRgb || c.bg == proto::kNoRgb) return;  // (the terminal didn't say: keep toe's, as before)
+    const auto rgb_of = [](std::uint32_t v) {
+        return toe::rgb(static_cast<std::uint8_t>(v >> 16), static_cast<std::uint8_t>(v >> 8), static_cast<std::uint8_t>(v));
+    };
+    auto& s = t.term_->screen;  // (term_, not term(): a tab whose past is still coming needn't be fed for this)
+    const auto& p = s.palette();
+    std::array<toe::Rgb, 16> ansi{};
+    for (std::uint8_t i = 0; i < 16; ++i)
+        ansi[i] = i < c.palette.size() && c.palette[i] != proto::kNoRgb ? rgb_of(c.palette[i]) : p.base_index(i);
+    const toe::Rgb fg = rgb_of(c.fg), bg = rgb_of(c.bg);
+    bool same = p.base_fg() == fg && p.base_bg() == bg;
+    for (std::uint8_t i = 0; same && i < 16; ++i) same = p.base_index(i) == ansi[i];
+    if (same) return;  // (set again, it would drop the program's own OSC 4/10/11 edits)
+    s.set_base_palette(ansi, fg, bg);
+    if (std::string r = s.take_color_scheme_report(); !r.empty()) fx.cmds.emplace_back(ToPty{t.id, std::move(r)});
+}
+
+/// Every shell in window `wid` (its tabs and their frames' buffers) takes `c`'s colours.
+void tell_colors(Model& m, WindowId wid, const Client& c, Fx& fx) {
+    for (auto& [_, t] : m.tabs)
+        if (t.window == wid) tell_colors(t, c.colors, fx);
+}
+
 /// The terminal used last (a key, focus, click or scroll), or attached with a size, is now in charge.
 void make_active(Model& m, Client& c, Tab& t, Fx& fx) {
+    tell_colors(t, c.colors, fx);  // (its colours too: two terminals with two schemes on one window)
     if (c.synced && c.size == tab_size(m, t)) return;
     resize_tab(m, t, c.size, fx);
     resync(m, c, t, true, fx);
@@ -1894,6 +1927,14 @@ struct OnClient {
     }
 
     void operator()(const proto::Look& l) { c.look = l; }
+
+    /// Its terminal's own colours: the tabs it's in charge of answer with them.
+    void operator()(const proto::Colors& col) {
+        c.colors = col;
+        if (!c.attach_mode || !c.window) return;
+        if (Client* u = in_use(m, c.window); u && u != &c) return;  // (another terminal is in charge there: its colours stand)
+        tell_colors(m, c.window, c, fx);
+    }
 
     /// Its cell in px, and whether it draws kitty graphics: pictures in a
     /// split tab's frames show (term/pictures.hpp). Pictures a program
@@ -2557,7 +2598,8 @@ Cmd Server::update(Model& m, FromClient f) {
         !std::holds_alternative<proto::SetMode>(f.msg) && !std::holds_alternative<proto::FrameMouse>(f.msg) &&
         !std::holds_alternative<proto::ResizeFrame>(f.msg) && !std::holds_alternative<proto::WantDirect>(f.msg) &&
         !std::holds_alternative<proto::Typed>(f.msg) && !std::holds_alternative<proto::Look>(f.msg) &&
-        !std::holds_alternative<proto::Pixels>(f.msg) && !std::holds_alternative<proto::PictureLost>(f.msg))
+        !std::holds_alternative<proto::Pixels>(f.msg) && !std::holds_alternative<proto::PictureLost>(f.msg) &&
+        !std::holds_alternative<proto::Colors>(f.msg))
         m.dirty = m.layout_dirty = true;
     tell_sizing(m, fx);
     return fx.done();

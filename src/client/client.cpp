@@ -11,6 +11,7 @@
 #include <functional>
 #include <memory>
 
+#include <maya/style/terminal_colors.hpp>
 #include <maya/terminal/replies.hpp>
 
 #include "zero/client/client.hpp"
@@ -508,6 +509,8 @@ int attach(const AttachOptions& opt) {
                                                   std::string(q::ask_cursor) + "\0338\033[6X"
                                             : std::string(q::ask_cursor);
         tty.write(std::string(q::ask_version) + q::ask_mode(2029) + q::ask_mode(1006) + q::ask_mode(2027) + (apc_safe ? std::string(q::ask_graphics) : std::string{}) +
+                  // its own colours (OSC 10/11/4): what a program in a tab is told when it asks (proto::Colors)
+                  (apc_safe ? maya::theme::terminal_colors_query() : std::string{}) +
                   probe);
     }
 

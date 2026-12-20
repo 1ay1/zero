@@ -71,6 +71,9 @@ int main(int argc, char** argv) {
     // (Windows: argv arrives in the ANSI code page; every path and name in
     // zero is UTF-8, so take the command line as the OS has it.)
     const auto args = maya::platform::utf8_args(argc, argv);
+    // (and what it prints is UTF-8: "·" and "⌃B" as themselves, not as the
+    // console's code page reads them -- put back as it was at exit)
+    maya::platform::utf8_console();
     argc = static_cast<int>(args.size());
     std::vector<char*> av;
     for (const auto& a : args) av.push_back(const_cast<char*>(a.c_str()));

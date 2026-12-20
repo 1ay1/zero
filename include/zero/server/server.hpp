@@ -245,6 +245,7 @@ struct Client {
     TabId fresh_tab{};           // a tab started at this terminal's cursor: it already shows it
     bool mode_fullscreen = false;  // its Mode setting; with the tab's shape: proto::shows_fullscreen
     proto::Look look{};          // its zero theme's colours (0: none told: the terminal's own)
+    proto::Colors colors{};      // its terminal's own colours (OSC 10/11/4): what its tabs answer a program that asks
     bool told_split = false;     // the shape this terminal was last told its tab has (Attached / TabShape)
     TabId told_buffer{};         // ...and the buffer its one frame shows (a change is told too: DirectInput ends)
     // Fullscreen for a while (a split, the Mode setting): the tab it left
