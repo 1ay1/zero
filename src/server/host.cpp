@@ -34,6 +34,7 @@ constexpr std::size_t kPauseAt = 1u << 20;    // pause a pty when a client lags 
 constexpr std::size_t kResumeAt = 256u << 10;  // ...and resume once it's under 256 KiB
 constexpr std::size_t kPtyOutMax = 64u << 20;  // keys waiting for a shell that isn't reading: no more than this
 constexpr std::size_t kClientOutMax = 256u << 20;  // output owed to a client that isn't reading: past this it's dropped (it comes back, resynced)
+constexpr std::int64_t kFgSampleMs = 250;  // a printing tab's foreground job, looked up at most this often (FgTick covers a quiet one)
 
 std::int64_t now_ms() {
     using namespace std::chrono;
@@ -405,6 +406,7 @@ private:
         std::optional<sys::Pty> term;
         std::uint64_t fg = 0;
         int cwd_age = 0;
+        std::int64_t fg_at = 0;  // when a read burst last sampled the foreground job
         std::string fg_name, fg_cwd;
         std::optional<Registration> reg;     // output (+ input, where they're one handle)
         std::optional<Registration> in_reg;  // input, while a write waits (where it's its own handle)
@@ -626,8 +628,14 @@ private:
         }
         std::string data(buf_.get(), got);
         // The foreground job (and where it is) changes when a command starts
-        // or ends: cheap to sample per read burst, no shell integration needed.
-        sample(cx, id, it->second, false);
+        // or ends: sampled as the tab prints, no shell integration needed --
+        // at most every kFgSampleMs. Asking isn't free everywhere: Windows has
+        // no foreground group, so it's a snapshot of every process on the
+        // machine; a tab animating at 60 fps made that hundreds a second.
+        if (const std::int64_t t = now_ms(); t - it->second.fg_at >= kFgSampleMs) {
+            it->second.fg_at = t;
+            sample(cx, id, it->second, false);
+        }
         if (!data.empty()) {
             cx.emit(PtyData{id, std::move(data), now_ms()});
         }
