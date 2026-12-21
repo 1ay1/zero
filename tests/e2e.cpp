@@ -106,7 +106,11 @@ std::vector<std::string> base_env() {
     std::vector<std::string> extra = setenv_for_terms;
     std::vector<std::string> env = {"ZERO_SOCKET=" + sock_dir + "/sock", "SHELL=/bin/sh", "TERM=xterm-256color", "PS1=$ ",
             "ENV=", "HOME=" + sock_dir, "ZERO_WINDOW=", "ZERO_PREFIX=", "ZERO_OPENER=" + sock_dir + "/opener", "ZERO_NO_TOUR=1",
-            "ZERO_COPIER=" + sock_dir + "/copier"};
+            "ZERO_COPIER=" + sock_dir + "/copier",
+            // (the shells are login shells: /etc/profile.d runs. A terminal's
+            // integration installed system-wide -- WezTerm's, on Arch -- would add
+            // OSC 133 marks of its own to the ones these tests write)
+            "WEZTERM_SHELL_SKIP_ALL=1"};
     if (const char* off = std::getenv("ZERO_NO_SHELL_INTEGRATION")) env.push_back(std::string("ZERO_NO_SHELL_INTEGRATION=") + off);
     env.insert(env.end(), extra.begin(), extra.end());
     return env;
