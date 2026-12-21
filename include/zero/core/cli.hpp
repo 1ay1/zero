@@ -217,7 +217,9 @@ std::expected<Command, std::string> parse(int argc, char** argv) {
     std::expected<Command, std::string> out = std::unexpected(std::string{});
     bool found = false;
 
-    if (!args.empty() && !args[0].starts_with('-')) {
+    if (!args.empty()) {
+        // (a command's alias may be dashed -- `-h`, `--help` -- so look it up
+        // too; any other option goes to the first command, below)
         const std::string_view word = args[0];
         [&]<class... C>(std::type_identity<std::variant<C...>>) {
             ((!found && detail::matches<C>(word)
@@ -228,8 +230,8 @@ std::expected<Command, std::string> parse(int argc, char** argv) {
                   : 0),
              ...);
         }(std::type_identity<Command>{});
-        if (!found) return std::unexpected("unknown command '" + std::string(word) + "' (try 'help')");
-        return out;
+        if (found) return out;
+        if (!word.starts_with('-')) return std::unexpected("unknown command '" + std::string(word) + "' (try 'help')");
     }
     using First = std::variant_alternative_t<0, Command>;
     return detail::parse_into<First>(std::move(args)).transform([](First c) { return Command{std::move(c)}; });

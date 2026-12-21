@@ -55,7 +55,7 @@ struct [[= doc("restart the server (programs survive on Linux/macOS; Windows res
 
 struct [[= doc("print every command, key and setting as Markdown (the manual's reference)")]] reference {};
 
-struct [[= doc("show the version")]] version {};
+struct [[= doc("show the version"), = alias("--version")]] version {};
 struct [[= doc("show this help"), = alias("-h"), = alias("--help")]] help {};
 
 using Command = std::variant<open, new_, list, close, rename, kill_server, restart_server, server, reference, version, help>;

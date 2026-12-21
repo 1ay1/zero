@@ -12,7 +12,8 @@ struct [[= cli::doc("attach to a session"), = cli::alias("a")]] attach {
 struct [[= cli::doc("run a command")]] run_cmd {
     [[= cli::positional{}]] std::vector<std::string> argv;
 };
-using Cmd = std::variant<attach, run_cmd>;
+struct [[= cli::doc("show this help"), = cli::alias("-h"), = cli::alias("--help")]] help {};
+using Cmd = std::variant<attach, run_cmd, help>;
 
 template <std::size_t N>
 std::expected<Cmd, std::string> parse(const char* const (&a)[N]) {
@@ -47,4 +48,14 @@ TEST("cli: errors are values") {
     CHECK(h.find("attach to a session") != std::string::npos);
     CHECK(h.find("--history") != std::string::npos);
     CHECK(h.find("run-cmd") != std::string::npos);
+}
+
+TEST("cli: a dashed alias picks its command; other options still go to the first") {
+    auto r = parse({"zero", "--help"});
+    CHECK(r && std::holds_alternative<help>(*r));
+    auto r2 = parse({"zero", "-h"});
+    CHECK(r2 && std::holds_alternative<help>(*r2));
+    auto r3 = parse({"zero", "-x"});
+    CHECK(r3 && std::get<attach>(*r3).no_create);
+    CHECK(!parse({"zero", "--nope"}));
 }

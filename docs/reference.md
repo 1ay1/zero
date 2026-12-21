@@ -84,7 +84,7 @@ print every command, key and setting as Markdown (the manual's reference).
 
 ### `zero version`
 
-show the version.
+show the version. Also: `--version`
 
 ### `zero help`
 
