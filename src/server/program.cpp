@@ -1787,9 +1787,11 @@ std::string welcome_back(const Model& m, const Window& w) {
         const auto it = m.tabs.find(id);
         if (it == m.tabs.end()) continue;
         const Tab* t = &it->second;
-        if (t->done == 1) s += " · " + tab_ref(m, *t) + " ✓";
+        // (a bell first, as on the bar: the command that rang it has usually
+        // finished too, and its ✓ would hide that it asked for you)
+        if (t->bell) s += " · " + tab_ref(m, *t) + " !";
+        else if (t->done == 1) s += " · " + tab_ref(m, *t) + " ✓";
         else if (t->done == 2) s += " · " + tab_ref(m, *t) + " ✗";
-        else if (t->bell) s += " · " + tab_ref(m, *t) + " !";
         else if (t->unseen_ms > 0) ++quiet_output;
     }
     if (quiet_output == 1) s += " · 1 tab has new output";
