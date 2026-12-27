@@ -170,38 +170,11 @@ Cmd Client::update(Model& m, Recapture r) {
     return fx.done(m);
 }
 
-/// Every second: was zero.vibe saved (from an editor, another zero)? Read it,
-/// apply what changed, say what. A file that doesn't parse keeps the
-/// settings as they were and says where it broke; on the settings page too.
+/// Every second: zero.vibe, watched.
 Cmd Client::update(Model& m, ConfigCheck) {
     Fx fx;
     fx.cmds.push_back(Cmd::after("config", std::chrono::milliseconds(1000), ConfigCheck{}));
-    const std::uint64_t now = config_stamp();
-    if (now == m.config_stamp) return fx.done(m);
-    m.config_stamp = now;
-    const auto text = sys::read_file(Settings::path());
-    if (!text) return fx.done(m);  // gone: keep what we have (the next change writes it again)
-    Settings::Report rep;
-    const Settings next = Settings::parse(*text, Settings{}, &rep);
-    m.config_problem = rep.problems.empty() ? std::string{} : rep.problems.front() + (rep.problems.size() > 1 ? " (+" + std::to_string(rep.problems.size() - 1) + " more)" : "");
-    if (!rep.ok) {
-        toast(m, "zero.vibe kept as it was: " + rep.problems.front(), fx);
-        if (m.open) draw(m, fx);
-        return fx.done(m);
-    }
-    int changed = 0;
-    std::string what;
-    const Settings before = m.settings;
-    m.settings = next;
-    for (int o = 0; o < static_cast<int>(Opt::count); ++o)
-        if (before.get(static_cast<Opt>(o)) != next.get(static_cast<Opt>(o))) {
-            ++changed;
-            what = options()[static_cast<std::size_t>(o)].label;
-            apply_setting(m, static_cast<Opt>(o), fx);
-        }
-    if (changed) toast(m, "zero.vibe: " + (changed == 1 ? what : std::to_string(changed) + " settings") + " applied", fx);
-    else if (!m.config_problem.empty()) toast(m, "zero.vibe: " + m.config_problem, fx);
-    draw(m, fx);
+    read_config(m, fx);
     return fx.done(m);
 }
 

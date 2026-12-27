@@ -282,8 +282,41 @@ void apply_setting(Model& m, Opt o, Fx& fx) {
     }
 }
 
+/// Was zero.vibe saved (from an editor, another zero)? Read it, apply what
+/// changed, say what. A file that doesn't parse keeps the settings as they
+/// were and says where it broke; on the settings page too.
+void read_config(Model& m, Fx& fx) {
+    const std::uint64_t now = config_stamp();
+    if (now == m.config_stamp) return;
+    m.config_stamp = now;
+    const auto text = sys::read_file(Settings::path());
+    if (!text) return;  // gone: keep what we have (the next change writes it again)
+    Settings::Report rep;
+    const Settings next = Settings::parse(*text, Settings{}, &rep);
+    m.config_problem = rep.problems.empty() ? std::string{} : rep.problems.front() + (rep.problems.size() > 1 ? " (+" + std::to_string(rep.problems.size() - 1) + " more)" : "");
+    if (!rep.ok) {
+        toast(m, "zero.vibe kept as it was: " + rep.problems.front(), fx);
+        if (m.open) draw(m, fx);
+        return;
+    }
+    int changed = 0;
+    std::string what;
+    const Settings before = m.settings;
+    m.settings = next;
+    for (int o = 0; o < static_cast<int>(Opt::count); ++o)
+        if (before.get(static_cast<Opt>(o)) != next.get(static_cast<Opt>(o))) {
+            ++changed;
+            what = options()[static_cast<std::size_t>(o)].label;
+            apply_setting(m, static_cast<Opt>(o), fx);
+        }
+    if (changed) toast(m, "zero.vibe: " + (changed == 1 ? what : std::to_string(changed) + " settings") + " applied", fx);
+    else if (!m.config_problem.empty()) toast(m, "zero.vibe: " + m.config_problem, fx);
+    draw(m, fx);
+}
+
 /// Pick choice `i` of setting `o`: apply it now, save it, say so.
 void change_setting(Model& m, Opt o, int i, Fx& fx) {
+    read_config(m, fx);  // (saved elsewhere since the last look: the whole file is written below, theirs included)
     m.settings.set(o, i);
     apply_setting(m, o, fx);
     const bool saved = m.settings.save();

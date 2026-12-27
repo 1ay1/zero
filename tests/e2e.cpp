@@ -975,6 +975,10 @@ int main() {
             EXPECT(t.until([&] { return t.screen_has("MINE=yes-6"); }), "%s: the user's own startup file didn't run", sh);
             t.type("(exit 3)\r");
             EXPECT(t.until([&] { return t.screen_has("[3]$"); }), "%s: the prompt doesn't show the command's status any more", sh);
+            if (std::string_view(sh).ends_with("bash")) {
+                t.type("echo \"${HISTFILE##*/}+$(shopt -q login_shell && echo login)\"\r");
+                EXPECT(t.until([&] { return t.screen_has(".bash_history+login"); }), "%s: not the login bash you'd have, with the history you have", sh);
+            }
 #if !defined(__APPLE__)  // (macOS's bash is 3.2: no PS0, so no mark as a command starts)
             const bool marks_start = true;
 #else
@@ -2176,6 +2180,18 @@ int main() {
         set_config("bar { colour red position bottom }\n");
         EXPECT(c.until([&] { return c.bar().find("no such setting") != std::string::npos; }, 4000),
                "an unknown key wasn't named: '%s'", c.bar().c_str());
+        c.type(kPrefix);
+        c.type("o");
+        EXPECT(c.until([&] { return c.screen_has("settings"); }), "settings didn't open");
+        c.type("G");  // the last one: Notifications
+        c.drain(200);
+        set_config("bar { position bottom }\nlook { accent teal }\n");
+        c.type("l");  // at once: before the file is next looked at
+        EXPECT(c.until([&] { return read_config().find("\n  desktop off") != std::string::npos; }, 4000), "the menu didn't write the setting: %s", read_config().c_str());
+        EXPECT(read_config().find("\n  accent teal") != std::string::npos, "a change in the menu undid one just saved from an editor: %s", read_config().c_str());
+        set_config("bar { colour red position bottom }\n");
+        c.type("\x1b");
+        c.drain(300);
         c.type(kPrefix);
         c.type("d");
         EXPECT(c.until([&] { return c.exited(); }), "detach should end it");

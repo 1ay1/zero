@@ -27,11 +27,14 @@ std::string bash_rc() { return join(join(join(state_dir(), "shell"), "bash"), "r
 // not -- and only THEN adds the hooks, so a .bashrc that sets PROMPT_COMMAND
 // outright (starship, oh-my-bash) can't drop them. The hooks run first at each
 // prompt and hand the command's status on, untouched.
+// (What starting in POSIX mode leaves behind is put back first: a history file
+// of its own, ~/.sh_history, inherit_errexit, and $ENV -- yours, if you have one.)
 constexpr std::string_view kBashRc = R"BASH(# zero's shell integration (written by zero)
 builtin set +o posix
-builtin unset ENV
-if [[ -n "$ZERO_BASH_LOGIN" ]]; then
-  builtin unset ZERO_BASH_LOGIN
+builtin shopt -u inherit_errexit 2>/dev/null
+if [[ -n "${ZERO_ENV+x}" ]]; then ENV="$ZERO_ENV"; builtin unset ZERO_ENV; else builtin unset ENV; fi
+[[ "$HISTFILE" == ~/.sh_history ]] && HISTFILE=~/.bash_history
+if builtin shopt -q login_shell; then
   [[ -r /etc/profile ]] && builtin source /etc/profile
   for __zero_f in ~/.bash_profile ~/.bash_login ~/.profile; do
     if [[ -r "$__zero_f" ]]; then builtin source "$__zero_f"; break; fi
@@ -110,9 +113,9 @@ void add_shell_hooks(std::vector<std::string>& argv, std::vector<std::string>& e
         if (std::filesystem::equivalent(sh, "/bin/bash", ec)) return;
 #endif
         const bool login = argv.size() != 2 || argv[1] != "-i";  // (zero starts login shells)
-        argv = {sh, "--posix"};
+        argv = {sh, "--posix", login ? "-l" : "-i"};
+        if (const char* e = std::getenv("ENV")) env.push_back(std::string("ZERO_ENV=") + e);
         env.push_back("ENV=" + bash_rc());
-        if (login) env.push_back("ZERO_BASH_LOGIN=1");
     } else if (name == "zsh") {
         // (only with the file there: a ZDOTDIR without it would skip your .zshrc)
         if (!std::filesystem::exists(join(hooks_dir(), ".zshenv"), ec)) return;

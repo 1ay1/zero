@@ -130,7 +130,7 @@ TEST("config: settings zero no longer has are skipped quietly") {
 }
 
 #if !MAYA_OS_WINDOWS
-TEST("config: saving goes through a link, and keeps a file that didn't parse") {
+TEST("config: saving goes through a link, and keeps a file it couldn't read all of") {
     namespace fs = std::filesystem;
     const char* had = std::getenv("XDG_CONFIG_HOME");
     const std::string before = had ? had : "";
@@ -148,6 +148,12 @@ TEST("config: saving goes through a link, and keeps a file that didn't parse") {
     CHECK(Settings::load().value(Opt::accent) == "teal");
     std::ifstream kept(dir / "dotfiles" / "zero.vibe.broken");
     CHECK(std::string(std::istreambuf_iterator<char>(kept), {}) == typo);
+    kept.close();
+    const std::string other = "tabs { shell no-such-shell }\n";  // (another machine's, by dotfiles)
+    std::ofstream(dir / "dotfiles" / "zero.vibe") << other;
+    CHECK(s.save());
+    kept.open(dir / "dotfiles" / "zero.vibe.broken");
+    CHECK(std::string(std::istreambuf_iterator<char>(kept), {}) == other);
     if (had) ::setenv("XDG_CONFIG_HOME", before.c_str(), 1);
     else ::unsetenv("XDG_CONFIG_HOME");
     fs::remove_all(dir);

@@ -321,11 +321,12 @@ bool Settings::save() const {
     std::error_code ec;
     if (const auto real = std::filesystem::canonical(p, ec); !ec) p = real.string();
 #endif
-    // a file of yours that doesn't parse isn't lost to a click: it's kept beside
+    // a file of yours that zero can't read all of (a typo, a shell another
+    // machine has) isn't lost to a click: it's kept beside
     if (const auto was = sys::read_file(p)) {
         Report r;
         (void)parse(*was, Settings{}, &r);
-        if (!r.ok && !sys::write_private(p + ".broken", *was)) return false;
+        if (!r.problems.empty() && !sys::write_private(p + ".broken", *was)) return false;
     }
     return sys::write_private(p, render());  // atomic: never a half-written file
 }

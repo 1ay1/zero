@@ -111,6 +111,7 @@ proto::Look look(const Model& m);
 void send_pixels(Model& m, Fx& fx);
 /// Show what the program wrote under a menu or a history view: in order; or, if there was more than is worth holding, the server's picture of the screen.
 void release_held(Model& m, Fx& fx);
+void read_config(Model& m, Fx& fx);
 void apply_setting(Model& m, Opt o, Fx& fx);
 void change_setting(Model& m, Opt o, int i, Fx& fx);
 void draw_bar(Model& m, Fx& fx, bool relayout = true);
