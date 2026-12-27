@@ -22,6 +22,8 @@ TEST("decode: ESC then a control key, in one read, is Alt+Ctrl+letter (esc ⌃B 
     const auto ks = keys::decode("\x1b\x02", rest, true);
     CHECK(ks.size() == 1 && rest.empty());
     CHECK(ks.size() == 1 && ks[0].cp == U'b' && ks[0].ctrl && ks[0].alt);
+    const auto bracket = keys::decode("\x1d", rest, true);  // ⌃], a prefix Settings offers
+    CHECK(bracket.size() == 1 && bracket[0].cp == U']' && bracket[0].ctrl);
     const auto enter = keys::decode("\x1b\r", rest, true);  // (Alt+Enter stays itself)
     CHECK(enter.size() == 1 && !enter[0].ctrl);
 }

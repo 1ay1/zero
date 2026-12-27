@@ -73,7 +73,19 @@ bool runnable(const std::string& exe) {
 bool starts(const std::string& exe) {
     if (!runnable(exe)) return false;
 #if MAYA_OS_WINDOWS
-    return true;  // (no exec there: the server before stays until the next one is up)
+    // (no exec there, but this server ends once the next one is started: the same question)
+    maya::platform::process_spec spec;
+    spec.argv = {exe, "version"};
+    spec.stdout_to = spec.stderr_to = maya::platform::stream_to::null;
+    auto proc = maya::platform::native_process::spawn(spec);
+    if (!proc) return false;
+    auto wait = maya::platform::native_reactor::create();
+    if (!wait) return true;  // (couldn't ask: what was checked above stands)
+    auto reg = wait->watch(proc->exit_handle().get(), mp::interest::read, 1);
+    if (!reg) return true;
+    if (auto r = wait->wait(std::chrono::seconds(8)); !r || r->timeout) return false;  // it hangs: not one to become (~process stops it)
+    const auto st = proc->reap();
+    return st && st->ok();
 #else
     if (::access(exe.c_str(), X_OK) != 0) return false;
     char* const argv[] = {const_cast<char*>(exe.c_str()), const_cast<char*>("version"), nullptr};
@@ -853,7 +865,7 @@ int run_server(bool foreground, int handoff_fd) {
     } else {
         // (After a Windows hand-off the server before is still on its way
         // out, holding the lock: wait for it, briefly.)
-        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(taken ? 5 : 0);
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(handoff_fd == 0 ? 5 : 0);  // (its hand-off unreadable, too)
         for (;;) {
             listener = sys::listen_at(*path);
             if (listener || std::chrono::steady_clock::now() >= until) break;

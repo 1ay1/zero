@@ -2167,6 +2167,29 @@ int main() {
         close_window("focus");
     }
 
+    if (want("the prefix ⌃], as Settings offers it: pressed twice it's typed, and a file with it bare still reads")) {
+        section("the prefix ⌃], as Settings offers it: pressed twice it's typed, and a file with it bare still reads");
+        set_config("general {\n  prefix ]\n}\nbar {\n  position bottom\n}\n");
+        Term b({zero_bin(), "open", "bracket"});
+        EXPECT(b.wait_text("$"), "no prompt");
+        EXPECT(b.until([&] { return b.bar_row() == b.rows() - 1 && b.bar().find("⌃]") != std::string::npos; }), "the file's settings aren't in use: '%s'", b.bar().c_str());
+        b.type("cat -v\r");
+        b.drain(300);
+        b.type("\x1d");
+        EXPECT(b.until([&] { return b.bar().find("detach") != std::string::npos; }), "⌃] didn't arm: '%s'", b.bar().c_str());
+        b.type("\x1d");
+        EXPECT(b.until([&] { return b.bar().find("detach") == std::string::npos; }), "⌃] twice opened something: '%s'", b.bar().c_str());
+        b.type("x\r");
+        EXPECT(b.until([&] { return b.screen_has("^]x"); }), "⌃] twice should type one");
+        b.type("\x04");
+        b.drain(200);
+        b.type("\x1d");
+        b.type("d");
+        EXPECT(b.until([&] { return b.exited(); }), "detach should end it");
+        close_window("bracket");
+        set_config("");
+    }
+
     if (want("zero.vibe: saved from an editor, applied at once; a mistake is named and the rest still applies")) {
         section("zero.vibe: saved from an editor, applied at once; a mistake is named and the rest still applies");
         Term c({zero_bin(), "open", "cfg"});

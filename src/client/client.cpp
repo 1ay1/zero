@@ -289,7 +289,8 @@ public:
     void handle(OpenUrl o) {
         if (o.url.empty() || o.url.size() > 4096 || std::ranges::any_of(o.url, [](char c) { return static_cast<unsigned char>(c) < 0x20 || c == 0x7f; })) return;
         const char* env = std::getenv("ZERO_OPENER");
-        helper(env && *env ? std::vector<std::string>{env, o.url} : mp::opener_argv(o.url), {});
+        helper(env && *env ? std::vector<std::string>{env, o.url} : mp::opener_argv(o.url), {},
+               true);  // (the browser it starts may be its own child, and stays when zero goes)
     }
     /// Copied text, onto this machine's own clipboard too (OSC 52 already
     /// went to the terminal): macOS's Terminal ignores OSC 52 and iTerm2
@@ -335,18 +336,19 @@ public:
         std::string in;
         std::size_t in_off = 0;
     };
-    void helper(std::vector<std::string> argv, std::string input) {
+    void helper(std::vector<std::string> argv, std::string input, bool outlives = false) {
         if (!watch_any_) return;
         maya::platform::process_spec spec;
         spec.argv = std::move(argv);
         spec.stdin_from = input.empty() ? maya::platform::stream_to::null : maya::platform::stream_to::pipe;
         spec.stdout_to = spec.stderr_to = maya::platform::stream_to::null;
         spec.new_session = true;
+        spec.outlives = outlives;
         auto proc = maya::platform::native_process::spawn(spec);
         if (!proc) return;
         const std::uint64_t token = kHelperBase + 2 * next_helper_++;
         auto exit_reg = watch_any_(proc->exit_handle().get(), maya::platform::interest::read, token + 1);
-        if (!exit_reg) return;  // (~process stops it)
+        if (!exit_reg) return;  // (~process stops it; an opener goes on)
         Helper h{std::move(*proc), std::nullopt, std::move(*exit_reg), std::move(input), 0};
         if (!h.in.empty()) {
             const auto in = h.proc.stdin_handle();
@@ -476,7 +478,6 @@ std::string terminal_place() {
 /// (an upgrade in place), and that one can't: the terminal goes back to the
 /// shell as the shell had it, the cursor under what's shown.
 void give_back(std::string_view token) {
-    if (token.empty()) return;
     maya::SharedTty tty;
     if (!tty.open(0, 1, token)) return;
     const proto::Size sz = sys::tty_size(1);
@@ -500,7 +501,7 @@ int attach(const AttachOptions& opt) {
     }
     auto sock = sys::connect_server();  // (a server of another version hands over to this one: windows kept)
     if (!sock) {
-        if (const char* t = std::getenv("ZERO_TTY")) give_back(t);
+        if (const char* t = std::getenv("ZERO_TTY"); t && *t) give_back(t);
         std::fprintf(stderr, "zero: %s\n", sock.error().c_str());
         return 1;
     }
@@ -636,9 +637,10 @@ int attach(const AttachOptions& opt) {
             // screen, keys typed meanwhile still unread) goes to the new zero
             token = tty.pass_on();
             if (!token.empty()) maya::platform::set_env("ZERO_TTY", token);
+            else tty.cooked();  // (Windows: this process stays under the next one, which takes the console anew -- as the shell had it, not raw)
         }
         auto r = mp::exec_replace(host.exec());
-        give_back(token);  // (no new zero to take it)
+        if (host.keeps_terminal()) give_back(token);  // (no new zero to take it)
         std::fprintf(stderr, "zero: %s\n", sys::describe("exec " + host.exec().front(), r.error()).c_str());
         return 1;
     }

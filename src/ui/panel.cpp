@@ -184,7 +184,8 @@ void paint_card(Canvas& cv, int x, int y, int cw, int ch, const proto::TabInfo& 
         }
         const int first = std::max(0, last + 1 - (ch - 2));
         last = std::min(last, static_cast<int>(shot.rows.size()) - 1);  // (a cursor below the last row: those rows were blank, and dropped)
-        tail.rows.assign(shot.rows.begin() + first, shot.rows.begin() + std::max(first, last + 1));
+        const int from = std::min(first, static_cast<int>(shot.rows.size()));
+        tail.rows.assign(shot.rows.begin() + from, shot.rows.begin() + std::max(from, last + 1));
         tail.cursor_row = static_cast<std::uint16_t>(std::max(0, static_cast<int>(shot.cursor_row) - first));
         tail.cursor = shot.cursor && static_cast<int>(shot.cursor_row) >= first;
         Canvas inner(cw - 2, ch - 2, Style{proto::kDefaultColor, proto::kDefaultColor});
@@ -870,8 +871,8 @@ Canvas panel(const PanelView& v, int width, int height) {
         // scroll hints on the list's right edge
         {
             const int total = search ? nfound : n + 1;
-            if (v.scroll > 0) cv.text(list_w - 1, 1, "▲", Style{c::overlay0, c::base});
-            if (v.scroll + L.list_rows < total) cv.text(list_w - 1, L.list_rows, "▼", Style{c::overlay0, c::base});
+            if (v.scroll > 0) cv.text(list_w - 1, L.list_y, "▲", Style{c::overlay0, c::base});
+            if (v.scroll + L.list_rows < total) cv.text(list_w - 1, L.list_y + L.list_rows - 1, "▼", Style{c::overlay0, c::base});
         }
         if (L.pv_w > 0) {
             // the separator, then the live screen of what's selected

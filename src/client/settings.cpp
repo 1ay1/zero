@@ -148,10 +148,13 @@ std::string choices_text(const Option& o) {
     return can;
 }
 
+/// A value as the file says it: a word, quoted where VIBE needs it.
+std::string written(std::string_view v) { return v == "]" ? "\"]\"" : std::string(v); }
+
 std::string config_dir() { return sys::config_dir(); }
 
 /// The value as the file would hold it (a word: VIBE's unquoted strings
-/// can't hold `{}[]#"` or spaces; zero's values never do).
+/// can't hold `{}[]#"` or spaces; of zero's values only ⌃]'s does: see written).
 std::string word_of(const VibeValue* v) {
     if (!v) return {};
     switch (v->type) {
@@ -222,7 +225,9 @@ Settings Settings::parse(std::string_view text, const Settings& base, Report* re
     Report& r = report ? *report : local;
     r = {};
     VibeError err{};
-    const std::string buf(text);
+    std::string buf(text);
+    // (⌃] as zero once wrote it, bare: a bracket to VIBE, and the whole file unreadable)
+    if (const auto at = buf.find("prefix ]"); at != buf.npos) buf.replace(at, 8, "prefix \"]\"");
     VibeValue* root = vibe_parse(buf.data(), buf.size(), &err);
     if (!root) {
         r.ok = false;
@@ -306,7 +311,7 @@ std::string Settings::render() const {
             // zero's default changes, you get the new one -- only what you
             // picked is pinned
             if (get(static_cast<Opt>(o)) == 0) out << "  # " << opts[o].key << " " << value(static_cast<Opt>(o)) << "   (default)\n";
-            else out << "  " << opts[o].key << " " << value(static_cast<Opt>(o)) << "\n";
+            else out << "  " << opts[o].key << " " << written(value(static_cast<Opt>(o))) << "\n";
         }
         if (any) out << "}\n";
     }

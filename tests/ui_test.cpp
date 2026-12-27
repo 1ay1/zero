@@ -395,6 +395,25 @@ TEST("window and shell panels: live preview stays above a full-width list") {
     CHECK(panel_height(4, 4, 20, false) == 4);  // (a terminal shorter than a panel: what it has)
 }
 
+TEST("the map: the scroll arrows stand on the list's first and last row, under the preview") {
+    using namespace zero::ui;
+    zero::proto::Windows ws;
+    for (std::uint32_t i = 1; i <= 30; ++i) {
+        zero::proto::WindowInfo w;
+        w.id = i;
+        w.name = "w" + std::to_string(i);
+        ws.list.push_back(std::move(w));
+    }
+    PanelView v;
+    v.windows = &ws;
+    v.selected = v.scroll = 5;
+    const PanelLayout L = panel_layout(100, 30, map_rows(v.mode, 30), true);
+    CHECK(L.preview_above && L.list_y > 1);
+    const Canvas cv = panel(v, 100, 30);
+    CHECK(cv.cp_at(L.list_w - 1, L.list_y) == U'▲');
+    CHECK(cv.cp_at(L.list_w - 1, L.list_y + L.list_rows - 1) == U'▼');
+}
+
 TEST("preview: the cursor on a wide glyph takes both its cells, and moves nothing") {
     zero::proto::ScreenShot shot;
     shot.rows = {{{"中" "e\u0301x"}}};

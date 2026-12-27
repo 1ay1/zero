@@ -6,6 +6,9 @@ namespace zero::keys {
 
 namespace {
 
+/// The key a control byte is ctrl with: 0x02 is b, 0x1D is ] (0 is space).
+char32_t ctrl_key(unsigned char b) { return b == 0 ? U' ' : static_cast<char32_t>(b < 0x1b ? b + 0x60 : b + 0x40); }
+
 /// Decode one UTF-8 codepoint; returns its length (0 = incomplete). Bytes
 /// that aren't well-formed UTF-8 (a stray continuation, an overlong form, a
 /// surrogate) come back one at a time, as themselves: never a character
@@ -205,7 +208,7 @@ std::vector<Key> decode(std::string_view in, std::string& rest, bool final_flush
             if (n == 0) break;
             Key key{.cp = cp, .alt = true};
             if (cp == 0x7f) key = {.special = Special::backspace, .alt = true};
-            else if (cp > 0 && cp < 0x20 && cp != '\r' && cp != '\t') key = {.cp = cp + 0x60, .ctrl = true, .alt = true};  // ESC ⌃B: Alt+⌃B
+            else if (cp > 0 && cp < 0x20 && cp != '\r' && cp != '\t') key = {.cp = ctrl_key(static_cast<unsigned char>(cp)), .ctrl = true, .alt = true};  // ESC ⌃B: Alt+⌃B
             out.push_back(key);
             i += 1 + n;
             continue;
@@ -214,7 +217,7 @@ std::vector<Key> decode(std::string_view in, std::string& rest, bool final_flush
         if (b == '\t') { out.push_back({.special = Special::tab}); ++i; continue; }
         if (b == 0x7f || b == 0x08) { out.push_back({.special = Special::backspace}); ++i; continue; }
         if (b < 0x20) {
-            out.push_back({.cp = static_cast<char32_t>(b == 0 ? ' ' : b + 0x60), .ctrl = true});
+            out.push_back({.cp = ctrl_key(static_cast<unsigned char>(b)), .ctrl = true});
             ++i;
             continue;
         }

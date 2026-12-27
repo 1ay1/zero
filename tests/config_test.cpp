@@ -91,6 +91,21 @@ TEST("config: what zero writes, zero reads back the same") {
     CHECK(text.find("# Accent: mauve | blue") != std::string::npos);  // it says what each can be
 }
 
+TEST("config: every choice of every setting reads back from the file") {
+    for (int o = 0; o < static_cast<int>(Opt::count); ++o)
+        for (int i = 0; i < static_cast<int>(options()[static_cast<std::size_t>(o)].choices.size()); ++i) {
+            Settings s;
+            s.set(static_cast<Opt>(o), i);
+            Settings::Report r;
+            const Settings back = Settings::parse(s.render(), Settings{}, &r);
+            CHECK(r.ok && r.problems.empty());
+            CHECK(back.get(static_cast<Opt>(o)) == i);
+        }
+    Settings::Report r;  // (⌃] as zero once wrote it)
+    CHECK(Settings::parse("general {\n  prefix ]\n}\nlook { accent teal }\n", Settings{}, &r).prefix() == ']');
+    CHECK(r.ok && r.problems.empty());
+}
+
 TEST("config: a default isn't pinned -- written commented out, it follows zero's default") {
     Settings s;
     s.set(Opt::accent, 2);  // a choice

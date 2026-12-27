@@ -324,7 +324,7 @@ inline Element choice(std::string_view key, std::string_view label, bool danger,
     return (std::move(e) | m::dsl::hit(hid(t))).build();
 }
 
-inline std::string prefix_label(char prefix) { return std::string("⌃") + static_cast<char>(prefix - 32); }
+inline std::string prefix_label(char prefix) { return std::string("⌃") + (prefix >= 'a' && prefix <= 'z' ? static_cast<char>(prefix - 32) : prefix); }
 
 inline std::string folder_label(const proto::TabInfo& tab) {
     if (tab.cwd.empty()) return tab.label;
