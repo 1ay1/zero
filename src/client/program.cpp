@@ -123,6 +123,7 @@ Cmd Client::update(Model& m, EscTimeout) {
     // The panel: a lone ESC is the Esc key; a sequence that never finished
     // (half an arrow over a slow link, half a mouse report) is dropped --
     // its pieces must not become keys ('[', '1' would pick tab 1).
+    if (m.in_paste) return fx.done(m);  // (half a paste's end marker: still text, and still awaited)
     std::string held = std::exchange(m.key_rest, {});
     if (held == "\x1b") {
         panel_key(m, Key{.special = Special::escape}, fx);
@@ -260,6 +261,7 @@ Cmd Client::update(Model& m, FromServer f) {
                 program_output(m, msg.bytes, fx);
                 if (m.resize_wait.queries > 0 && m.held_output.size() > kMaxHeld) {  // (waiting on a terminal that won't say: not for megabytes)
                     m.late_cpr_until = m.now_ms + 3000;
+                    m.late_cpr_more = m.resize_wait.queries - 1;  // (one per question asked)
                     resize_told(m, -1, fx);
                 }
                 if (!m.painted && m.window && !m.outer.screen().sync_active()) {
@@ -576,7 +578,12 @@ void resize_told(Model& m, int row, Fx& fx) {
 Cmd Client::update(Model& m, ResizeAnswer a) {
     if (m.resize_wait.queries == 0 || a.gen != m.resize_wait.gen) return Cmd::none();
     Fx fx;
-    m.late_cpr_until = m.now_ms + 3000;  // (should it come after all: not typing)
+    // (should it come after all: not typing. From the clock as it is now --
+    // m.now_ms is the last key's or the server's last word, which after a
+    // quiet minute is long before this; and one for every question asked)
+    m.now_ms = std::max<std::int64_t>(m.now_ms, std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count());
+    m.late_cpr_until = m.now_ms + 3000;
+    m.late_cpr_more = m.resize_wait.queries - 1;
     resize_told(m, -1, fx);
     return fx.done(m);
 }

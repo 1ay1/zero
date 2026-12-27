@@ -121,7 +121,8 @@ void draw(Model& m, Fx& fx);
 void toast(Model& m, std::string text, Fx& fx);
 std::string clear_selection(Model& m);
 std::string osc52(std::string_view text);
-void copy(Model& m, std::string text, Fx& fx);
+inline constexpr std::size_t kCopyMax = 64u << 20;  // the most one copy holds (client.cpp's copier stops there too)
+bool copy(Model& m, std::string text, Fx& fx);
 void open_panel(Model& m, Fx& fx, PanelMode mode = PanelMode::list);
 void repin(Model& m);
 void hide_pictures(Model& m, Fx& fx);

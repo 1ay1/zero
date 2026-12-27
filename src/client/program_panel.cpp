@@ -48,10 +48,18 @@ std::string osc52(std::string_view text) {
 /// Copy: to the terminal's clipboard (OSC 52, which reaches your own
 /// machine even over ssh), and to this machine's (pbcopy on a Mac: Terminal
 /// ignores OSC 52, iTerm2 too unless allowed). A middle click pastes it.
-void copy(Model& m, std::string text, Fx& fx) {
+/// More than a clipboard takes (the copier this machine runs stops there, and
+/// a terminal drops an OSC 52 that long): said, and false -- not a "copied"
+/// that wasn't.
+bool copy(Model& m, std::string text, Fx& fx) {
+    if (text.size() > kCopyMax) {
+        toast(m, "too much to copy (" + std::to_string(text.size() >> 20) + " MB)", fx);
+        return false;
+    }
     fx.out += osc52(text);
     m.clip = text;
     fx.cmds.emplace_back(Clipboard{std::move(text)});
+    return true;
 }
 
 /// Pictures in a split tab's frames are drawn over text: a panel or the
@@ -856,16 +864,61 @@ std::size_t sgr_report_len(std::string_view s) {
     return s[j] == 'M' || s[j] == 'm' ? j + 1 : std::string_view::npos;
 }
 
+/// Pasted text, in the menu: it goes into the line being typed (a search, a
+/// name) as text -- its control characters dropped -- and nowhere else. What's
+/// left of a character cut in two by the read is returned.
+static std::string panel_paste(Model& m, std::string_view text, Fx& fx) {
+    if (m.mode != PanelMode::search && m.mode != PanelMode::input_new && m.mode != PanelMode::input_rename) return {};
+    std::string plain;
+    for (const char ch : text)
+        if (static_cast<unsigned char>(ch) >= 0x20 && ch != 0x7f) plain += ch;
+    std::string rest;
+    for (const Key& k : keys::decode(plain, rest, false)) {
+        if (m.input.size() >= 64 || !m.open) break;  // (edit_line's limit: no more fits)
+        if (!k.ctrl && !k.alt && k.special == Special::none) panel_key(m, k, fx);
+    }
+    return rest.size() < 4 ? rest : std::string{};
+}
+
 void panel_input(Model& m, std::string_view in, Fx& fx) {
+    static constexpr std::string_view paste_on = "\x1b[200~", paste_off = "\x1b[201~";
     std::string buf = std::exchange(m.key_rest, {});
     buf.append(in);
     std::string_view s = buf;
     std::size_t i = 0;
     while (i < s.size()) {
+        // A paste (bracketed: every terminal zero asks) is text, never the
+        // menu's keys -- pasted "x" would close a tab, "y" say yes to it.
+        if (m.in_paste) {
+            const auto e = s.find(paste_off, i);
+            std::string_view text = s.substr(i, e == s.npos ? s.npos : e - i);
+            std::string_view half;  // the end marker, cut in two by the read
+            if (e == s.npos)
+                for (std::size_t n = std::min(text.size(), paste_off.size() - 1); n > 0; --n)
+                    if (paste_off.starts_with(text.substr(text.size() - n))) {
+                        half = text.substr(text.size() - n);
+                        text.remove_suffix(n);
+                        break;
+                    }
+            std::string cut = panel_paste(m, text, fx);
+            if (e == s.npos) {
+                m.key_rest = half.empty() ? std::move(cut) : std::string(half);
+                return;
+            }
+            m.in_paste = false;
+            i = e + paste_off.size();
+            continue;
+        }
         auto ms = s.find("\x1b[<", i);
         const auto cs = s.find("\x1b[M", i);  // the classic encoding (no SGR here)
-        const bool classic = cs != s.npos && cs < ms;
+        bool classic = cs != s.npos && cs < ms;
         if (classic) ms = cs;
+        const auto ps = s.find(paste_on, i);
+        const bool paste = ps != s.npos && ps < ms;
+        if (paste) {
+            ms = ps;
+            classic = false;
+        }
         const std::string_view keys_part = s.substr(i, ms == s.npos ? s.npos : ms - i);
         if (!keys_part.empty()) {
             std::string rest;
@@ -899,6 +952,11 @@ void panel_input(Model& m, std::string_view in, Fx& fx) {
             }
         }
         if (ms == s.npos) break;
+        if (paste) {
+            m.in_paste = true;
+            i = ms + paste_on.size();
+            continue;
+        }
         if (classic) {
             if (s.size() - ms < 6) {
                 m.key_rest.assign(s.substr(ms));

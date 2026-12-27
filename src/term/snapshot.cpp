@@ -674,8 +674,12 @@ bool PassFilter::emit_sequence(std::string_view seq, std::string& out) {
 void PassFilter::feed(std::string_view in, std::string& out) {
     // inside a long string sequence (OSC 52, an image): until a byte that
     // could end it arrives, just keep it -- rescanning would be quadratic
-    if (pending_.size() > 64 && pending_[0] == '\x1b' && toe::vt::opens_string(pending_[1]) &&
-        in.find_first_of("\x1b\a") == std::string_view::npos && pending_.size() + in.size() < toe::vt::kMaxString) {
+    // (not when what's kept ends in ESC: that may be half of ST, and this
+    // chunk's first byte decides -- kept unread, the finished string and all
+    // the plain output after it waited for the next escape; CAN, SUB and the
+    // 8-bit ST end a string too)
+    if (pending_.size() > 64 && pending_[0] == '\x1b' && toe::vt::opens_string(pending_[1]) && pending_.back() != '\x1b' &&
+        in.find_first_of("\x1b\a\x18\x1a\x9c") == std::string_view::npos && pending_.size() + in.size() < toe::vt::kMaxString) {
         pending_.append(in);
         return;
     }

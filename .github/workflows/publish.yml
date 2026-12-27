@@ -27,26 +27,42 @@ concurrency: publish
 
 jobs:
   publish:
+    # Only a tag pushed to this repository: a pull request's branch can be
+    # named anything ("v1", or a line of shell), and its ci run ends here
+    # too -- with a token that writes to main and the AUR key.
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_repository.full_name == github.repository &&
        startsWith(github.event.workflow_run.head_branch, 'v'))
     runs-on: ubuntu-latest
     container: archlinux:latest
     env:
       TAG: ${{ inputs.tag || github.event.workflow_run.head_branch }}
     steps:
+      - name: a release tag, and nothing else
+        run: |
+          case "$TAG" in
+            v[0-9]*.[0-9]*.[0-9]*) ;;
+            *) echo "::error::not a release tag: $TAG"; exit 1 ;;
+          esac
+          if printf '%s' "$TAG" | LC_ALL=C grep -q '[^v0-9.]'; then
+            echo "::error::not a release tag: $TAG"; exit 1
+          fi
       - name: tools
         run: pacman -Syu --noconfirm --needed base-devel git curl perl openssh
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with: { ref: main, fetch-depth: 0 }
-      - name: point the packages at ${{ env.TAG }}
+      - name: point the packages at the tag
         run: |
           git config --global --add safe.directory '*'
+          git rev-parse -q --verify "refs/tags/$TAG" >/dev/null || { echo "::error::no tag $TAG here"; exit 1; }
           # makepkg (the AUR's .SRCINFO) won't run as root
           useradd -m builder
           chown -R builder "$PWD"
-          su builder -c "git config --global --add safe.directory '*' && sh tools/aur-bump.sh '$TAG'"
+          # (the tag from the environment, never pasted into the command)
+          su builder -c 'git config --global --add safe.directory "*" && sh tools/aur-bump.sh "$TAG"'
           chown -R root "$PWD"
           git diff --stat
       - name: commit to main

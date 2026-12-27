@@ -1660,7 +1660,7 @@ int main() {
         section("everything by mouse: click a tab on the bar, click a tab in the panel");
         b.type(kPrefix);
         b.type("s");
-        EXPECT(b.until([&] { return b.screen_has("windows"); }), "panel not shown");
+        EXPECT(b.until([&] { return b.screen_has("New window"); }), "panel not shown");  // (the keys' strip says "windows" too)
         {
             // the bar's tab 2
             const int col = b.column_of(b.bar_row(), "2 ");
@@ -1671,7 +1671,7 @@ int main() {
         }
         b.type(kPrefix);
         b.type("s");
-        EXPECT(b.until([&] { return b.screen_has("windows"); }), "panel not shown");
+        EXPECT(b.until([&] { return b.screen_has("New window"); }), "panel not shown");  // (the keys' strip says "windows" too)
         {
             // a tab row in the panel: click tab 1 of this window
             int r = -1, col = 0;
@@ -1690,7 +1690,7 @@ int main() {
         b.drain();
         b.type(kPrefix);
         b.type("s");
-        EXPECT(b.until([&] { return b.screen_has("windows"); }), "panel not shown");
+        EXPECT(b.until([&] { return b.screen_has("New window"); }), "panel not shown");  // (the keys' strip says "windows" too)
         if (const int r = b.find_row("✎"); r >= 0) {
             b.click(b.column_of(r, "✎") + 1, r + 1);
             b.drain(200);
@@ -3923,6 +3923,169 @@ int main() {
         };
         for (int i = 0; i < 100 && state_has_bulk(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(50));
         EXPECT(!state_has_bulk(), "closed windows are still in the saved state");
+    }
+
+    if (want("hardened: a tab has your umask, a paste is never the menu's keys, a folder's name is never an escape, more frames than rows, a damaged save is kept")) {
+        section("hardened: a tab has your umask, a paste is never the menu's keys, a folder's name is never an escape, more frames than rows, a damaged save is kept");
+        const mode_t was = ::umask(027);  // (this terminal's: the server's own is a daemon's, 077)
+        {
+            Term p({zero_bin(), "open", "hard"}, 100, 30);
+            EXPECT(p.wait_text("$"), "no prompt");
+            p.type("echo UMASK-$(umask)\r");
+            EXPECT(p.until([&] { return p.screen_has("UMASK-0027"); }), "a tab's shell doesn't have its terminal's umask");
+            if (!p.screen_has("UMASK-0027")) p.dump();
+            // a second tab, something running in it, the menu open: what's
+            // pasted there is text -- never its keys (x closes a tab, y says yes)
+            p.type(kPrefix);
+            p.type("c");
+            EXPECT(p.until([&] { return p.bar().find("2 ") != std::string::npos; }), "no second tab");
+            p.type("sleep 300\r");
+            p.drain(1500);  // (zero looks at what runs in each shell every 600 ms)
+            p.type(kPrefix);
+            p.type("s");
+            p.drain(500);
+            p.type("\x1b[200~xy\x1b[201~");
+            p.drain(500);
+            p.type("\x1b");
+            p.drain(300);
+            if (p.screen_has("New window")) {  // (the paste went into the menu's filter: the first esc cleared it)
+                p.type("\x1b");
+                p.drain(300);
+            }
+            // ...nor the answer to a question: ⌃B x asks (sleep is running), and a pasted y isn't a yes
+            p.type(kPrefix);
+            p.type("x");
+            EXPECT(p.until([&] { return p.screen_has("Keep it open"); }), "⌃B x on a busy tab didn't ask");
+            if (!p.screen_has("Keep it open")) p.dump();
+            p.type("\x1b[200~y\ry\x1b[201~");
+            p.drain(500);
+            EXPECT(!p.screen_has("Keep it open"), "a paste left the question standing");
+            p.type("\x1b");
+            p.drain(300);
+            EXPECT(p.bar().find("2 ") != std::string::npos, "a paste closed a tab: '%s'", p.bar().c_str());
+            p.type(kPrefix);
+            p.type("d");
+            EXPECT(p.until([&] { return p.exited(); }), "detach should end it");
+        }
+        {
+            Term p({zero_bin(), "open", "hard"}, 100, 30);
+            EXPECT(p.until([&] { return p.bar().find("2 ") != std::string::npos; }), "a paste into the menu closed a tab: '%s'", p.bar().c_str());
+            // (the tab shown is the one with sleep in it: its terminal is this
+            // client's to type into directly.) A switch and what's typed right
+            // behind it, in one read: the keys are the new tab's
+            p.drain(400);
+            p.type(std::string(kPrefix) + "1echo DIRECT-$((40+2))\r");
+            EXPECT(p.until([&] { return p.screen_has("DIRECT-42"); }), "keys typed right behind a tab switch went to the tab just left");
+            if (!p.screen_has("DIRECT-42")) p.dump();
+            p.drain(400);
+            // a program names its folder (OSC 7), with an escape sequence in the
+            // name (a clipboard write, OSC 52): a frame's title shows the name,
+            // and the sequence never reaches the terminal
+            p.type("printf '\\033]7;file:///tmp/%%1b]52;c;WkVS''TyE=%%07\\a'\r");
+            p.drain(400);
+            p.clear_raw();
+            p.type(kPrefix);
+            p.type("-");
+            EXPECT(p.until([&] { return p.on_alt() && p.bar().find("⊞2") != std::string::npos; }), "no split");
+            EXPECT(p.until([&] { return p.screen_has("]52;c;WkVSTyE="); }), "the frame's title doesn't show the folder's name");
+            EXPECT(p.raw().find("\x1b]52;c;WkVSTyE=") == std::string::npos, "a folder's name reached the terminal as an escape sequence");
+            // more frames than a short terminal has rows for, then everything
+            // that draws them: the menu's preview, the list, a click past the edge
+            for (int k = 0; k < 2; ++k) {
+                p.type(kPrefix);
+                p.type("-");
+                p.drain(500);
+            }
+            EXPECT(p.until([&] { return p.bar().find("⊞4") != std::string::npos; }), "no four frames: '%s'", p.bar().c_str());
+            const auto server_pid = [&] {
+                for (const auto& pr : processes())
+                    if (pr.pid != ::getpid() && pr.cmd.find("server") != std::string::npos && pr.env.find("ZERO_SOCKET=" + sock_dir + "/sock" + '\0') != std::string::npos)
+                        return pr.pid;
+                return 0;
+            };
+            const int server_before = server_pid();
+            p.resize(100, 5);
+            p.drain(500);
+            p.type(kPrefix);
+            p.type("s");
+            p.drain(700);
+            p.type("\x1b");
+            p.drain(300);
+            p.click(50, 4);
+            p.drain(300);
+            std::string out;
+            run_zero({"ls", "--tsv"}, &out);
+            EXPECT(out.find("hard") != std::string::npos && server_before != 0 && server_pid() == server_before,
+                   "the server didn't survive frames past the bottom of a 5-row terminal (pid %d, now %d):\n%s", server_before, server_pid(), out.c_str());
+            p.resize(100, 30);
+            p.drain(300);
+            EXPECT(!p.exited(), "the terminal was dropped");
+        }
+        close_window("hard");
+        // a save that can't be read (damaged, or another zero's): kept beside
+        // it, never just written over. On a socket of its own: the windows
+        // of the sections around this one stay.
+        {
+            const std::string sock2 = sock_dir + "/sock2";
+            setenv_for_terms = {"ZERO_SOCKET=" + sock2};
+            const auto read = [](const std::string& path) {
+                std::string st;
+                if (FILE* f = std::fopen(path.c_str(), "rb")) {
+                    char buf[65536];
+                    for (std::size_t n; (n = std::fread(buf, 1, sizeof buf, f)) > 0;) st.append(buf, n);
+                    std::fclose(f);
+                }
+                return st;
+            };
+            const auto kill_it = [&] {
+                for (const auto& pr : processes())
+                    if (pr.pid != ::getpid() && pr.cmd.find("server") != std::string::npos && pr.env.find("ZERO_SOCKET=" + sock2 + '\0') != std::string::npos) {
+                        ::kill(pr.pid, SIGKILL);
+                        for (int i = 0; i < 300 && ::kill(pr.pid, 0) == 0 && !read("/proc/" + std::to_string(pr.pid) + "/cmdline").empty(); ++i)
+                            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                    }
+            };
+            {
+                Term w({zero_bin(), "open", "saved"});
+                EXPECT(w.wait_text("$"), "no prompt");
+                w.type("echo UMASK-$(umask)\r");  // (a server started from this terminal: its shells have its umask from the start)
+                EXPECT(w.until([&] { return w.screen_has("UMASK-0027"); }), "a new server's first shell doesn't have the terminal's umask");
+                w.type("echo WORTH-KEEPING\r");
+                bool on_disk = false;
+                for (int i = 0; i < 100 && !on_disk; ++i) {
+                    on_disk = read(sock2 + ".state").find("WORTH-KEEPING") != std::string::npos;
+                    if (!on_disk) w.pump(50);
+                }
+                EXPECT(on_disk, "the state was never saved");
+                w.type(kPrefix);
+                w.type("d");
+                w.until([&] { return w.exited(); });
+            }
+            kill_it();
+            std::string st = read(sock2 + ".state");
+            EXPECT(st.size() > 16, "no saved state to damage");
+            if (st.size() > 16) {
+                st[9] = static_cast<char>(st[9] ^ 0x5a);  // (its format's fingerprint: another zero's, as far as this one can tell)
+                if (FILE* f = std::fopen((sock2 + ".state").c_str(), "wb")) {
+                    std::fwrite(st.data(), 1, st.size(), f);
+                    std::fclose(f);
+                }
+                {
+                    Term w({zero_bin(), "open", "fresh"});
+                    EXPECT(w.wait_text("$"), "no prompt after a damaged save");
+                    w.type(kPrefix);
+                    w.type("d");
+                    w.until([&] { return w.exited(); });
+                }
+                EXPECT(read(sock2 + ".state.unread") == st, "a save that couldn't be read wasn't kept beside the new one");
+                EXPECT(read(sock2 + ".log").find("couldn't be read") != std::string::npos, "the log doesn't say the save couldn't be read");
+            }
+            std::string out;
+            run_zero({"kill-server"}, &out);
+            kill_it();
+            setenv_for_terms.clear();
+        }
+        ::umask(was);
     }
 
     if (want("after a crash, every window's shell starts in time: keys typed the moment a window opens reach it")) {

@@ -3,6 +3,7 @@
 // a detached daemon, a file lock).
 
 #include <chrono>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -11,6 +12,13 @@
 #include <thread>
 
 #include "zero/sys/sys.hpp"
+
+#if !MAYA_OS_WINDOWS
+#include <cerrno>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 namespace zero::sys {
 
@@ -40,7 +48,39 @@ std::string state_dir() { return join(mp::state_dir(), "zero"); }
 std::string config_dir() { return join(mp::config_dir(), "zero"); }
 
 bool write_private(const std::string& path, const std::string& bytes) noexcept {
+#if MAYA_OS_WINDOWS
     return mp::write_file_atomic(path, bytes).has_value();
+#else
+    // Beside it, then renamed over it -- and on disk first: a rename the
+    // disk has, of a file it hasn't, is an empty file after a power cut
+    // (and what was there before is gone).
+    for (std::size_t i = 1; i < path.size(); ++i)
+        if (path[i] == '/') ::mkdir(path.substr(0, i).c_str(), 0700);
+    const std::string tmp = path + ".tmp";
+    const int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600);
+    if (fd < 0) return false;
+    bool ok = true;
+    for (std::size_t off = 0; ok && off < bytes.size();) {
+        const ssize_t n = ::write(fd, bytes.data() + off, bytes.size() - off);
+        if (n > 0) off += static_cast<std::size_t>(n);
+        else if (n == 0 || errno != EINTR) ok = false;
+    }
+    if (ok && ::fsync(fd) != 0) ok = false;
+    if (::close(fd) != 0) ok = false;  // (a full disk or a quota can say so only here)
+    if (ok && ::rename(tmp.c_str(), path.c_str()) != 0) ok = false;
+    if (!ok) {
+        ::unlink(tmp.c_str());
+        return false;
+    }
+    // ...and the name: its folder's entry
+    const auto slash = path.rfind('/');
+    const std::string dir = slash == path.npos ? std::string(".") : slash == 0 ? std::string("/") : path.substr(0, slash);
+    if (const int d = ::open(dir.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC); d >= 0) {
+        (void)::fsync(d);
+        ::close(d);
+    }
+    return true;
+#endif
 }
 
 Result<std::string> socket_path() {
@@ -48,6 +88,14 @@ Result<std::string> socket_path() {
     const std::string dir = mp::runtime_dir("zero");
     if (auto ok = mp::ensure_private_dir(dir); !ok)
         return std::unexpected(dir + " is not private to you; refusing to use it (" + describe("", ok.error()) + ")");
+#if !MAYA_OS_WINDOWS
+    // The folder itself, not what a link there points at: in /tmp (no
+    // XDG_RUNTIME_DIR) anyone can leave a link under our name, to a folder of
+    // ours today and of theirs tomorrow -- and be the server we connect to.
+    struct stat st{};
+    if (::lstat(dir.c_str(), &st) != 0 || !S_ISDIR(st.st_mode) || st.st_uid != ::getuid() || (st.st_mode & 077) != 0)
+        return std::unexpected(dir + " is not a folder of your own; refusing to use it");
+#endif
     return join(dir, "default.sock");
 }
 
@@ -71,6 +119,15 @@ void release_server_lock() noexcept {
         (void)mp::owned_handle{native_of(g_lock_fd)};  // (closed: the lock goes with it)
         g_lock_fd = -1;
     }
+}
+
+void drop_inherited() noexcept {
+#if !MAYA_OS_WINDOWS
+    g_lock_fd = -1;
+    long most = ::sysconf(_SC_OPEN_MAX);
+    if (most < 0 || most > 65536) most = 65536;
+    for (int fd = 3; fd < most; ++fd) ::close(fd);
+#endif
 }
 
 bool take_server_lock(const std::string& path) {
@@ -198,7 +255,15 @@ Result<Stream> connect_or_spawn_server() {
     // waiting is by connecting, not a fixed sleep. (Before any loop: the
     // client has nothing else to do yet.)
     const std::string log = log_path();
-    auto pid = mp::spawn_detached({self_exe(), "server"}, log);
+    // (the server's own mask is a daemon's; its shells get the one this
+    // terminal's shell has: sys::spawn_pty)
+    std::vector<std::pair<std::string, std::string>> extra;
+    if (const int um = current_umask(); um >= 0) {
+        char oct[16];
+        std::snprintf(oct, sizeof oct, "%03o", static_cast<unsigned>(um) & 0777u);
+        extra.emplace_back("ZERO_UMASK", oct);
+    }
+    auto pid = mp::spawn_detached({self_exe(), "server"}, log, extra);
     if (!pid) return std::unexpected(describe("starting the server", pid.error()));
     for (int i = 0; i < 500; ++i) {  // up to ~5 s
         if (auto s = connect_at(*path)) return s;

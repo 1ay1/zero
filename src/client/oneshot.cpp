@@ -35,6 +35,7 @@ public:
         proto::Hello h;
         h.mode = proto::HelloMode::query;
         h.size = sys::tty_size(1);
+        if (const int um = sys::current_umask(); um >= 0) h.umask = static_cast<std::uint16_t>(um);  // (`zero new -d`: its shell is this one's kind)
         c.send(h);
         return c;
     }

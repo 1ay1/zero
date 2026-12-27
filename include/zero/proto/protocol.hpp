@@ -57,6 +57,9 @@ struct Hello {
     bool resume = false;
     std::int32_t keep_rows = 0;  // resume: the top rows that are the terminal's own (from before zero)
     bool in_use = true;          // resume: this terminal was the one in use (it sized the tab)
+    // The file mode mask this terminal's shell has (POSIX umask): what a new
+    // tab's shell starts with. 0xFFFF: not known.
+    std::uint16_t umask = 0xFFFF;
 };
 struct Input   { std::string bytes; };
 /// This terminal's look, for what the server draws into it (the divider a

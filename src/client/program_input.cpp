@@ -311,6 +311,16 @@ void live_input(Model& m, std::string_view input, Fx& fx) {
         fx.out += clear_selection(m);
     };
     while (i < in.size()) {
+        // A paste is text for the program: never the answer to the bar's
+        // question (a pasted "y" would close the tab), never the key after
+        // the prefix (a pasted "x" would ask to). Both are let go, and it
+        // goes on as pasted.
+        if ((m.confirm_tab || m.armed) && !m.in_paste && in.substr(i).starts_with("\x1b[200~")) {
+            m.confirm_tab = 0;
+            m.armed = false;
+            if (std::exchange(m.picking_frame, false)) fx.send(proto::ShowNumbers{false});
+            draw_bar(m, fx);
+        }
         // the bar asks to close a tab: y / ↵ close it, n / esc keep it, any
         // other key keeps it and goes on as typed (mouse reports go on: the
         // bar's buttons answer too)
@@ -818,8 +828,7 @@ void attach_settle(Model& m, Fx& fx) {
     fx.out += setup;
     // (what came with the answers: a late reply from whoever ran here before
     // zero isn't typing either)
-    strip_replies(m, g, fx);
-    m.reply_hold.clear();
+    strip_replies(m, g, fx);  // (a reply cut in two by the read stays held: its end, or ReplyFlush, follows)
     m.key_rest = std::exchange(m.typed_hold, {}) + std::move(g);  // typed while we connected (or while the zero before restarted): it goes first, once the window is there (Attached)
     // the window, sized for what's left above the bar
     a.hello.size = m.outer.program_size();

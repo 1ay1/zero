@@ -47,6 +47,9 @@ struct SpawnSpec {
     std::string cwd;
     proto::Size size{};
     std::vector<std::string> env;   // extra KEY=VALUE pairs
+    // The file mode mask its shell starts with (POSIX umask). -1: the one the
+    // server was started from ($ZERO_UMASK), else the server's own.
+    int umask = -1;
 };
 
 using Pty = maya::platform::native_pty;
@@ -58,6 +61,8 @@ void use_bundled_conpty();
 
 /// A shell on a fresh pty, its output non-blocking.
 [[nodiscard]] Result<Pty> spawn_pty(const SpawnSpec& spec);
+/// This process's file mode mask (POSIX umask); -1 where there is none (Windows).
+[[nodiscard]] int current_umask() noexcept;
 /// Across a hand-off (POSIX: the server execs another zero and keeps its
 /// shells' terminals): give a pty's terminal up as a descriptor, and take
 /// one back. Not available where can_hand_over() is false.
@@ -90,7 +95,8 @@ void add_shell_hooks(std::vector<std::string>& argv, std::vector<std::string>& e
 [[nodiscard]] std::string home_dir();
 [[nodiscard]] std::string current_dir();
 [[nodiscard]] Pid current_pid() noexcept;
-/// Replace `path` with `bytes` atomically, private to the user.
+/// Replace `path` with `bytes` atomically, private to the user: on disk
+/// before it takes the name (a power cut leaves the old file or the new).
 bool write_private(const std::string& path, const std::string& bytes) noexcept;
 /// a/b with this OS's separator.
 [[nodiscard]] std::string join(const std::string& a, const std::string& b);
@@ -113,6 +119,11 @@ void bigger_buffers(Stream& s) noexcept;
 void adopt_server_lock(int fd) noexcept;
 /// Let it go: the server is ending, and the next one may start now.
 void release_server_lock() noexcept;
+/// A server that was exec'd into and can't read what it was handed: close
+/// every descriptor that came with the exec (the socket, its lock, the
+/// shells' terminals), so it can start as any server does. Before it opens
+/// anything of its own. (Windows: nothing comes with a new process.)
+void drop_inherited() noexcept;
 /// Take the lock for `path` (false: someone else holds it).
 bool take_server_lock(const std::string& path);
 /// Start a server if none answers, and connect to it.

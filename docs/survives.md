@@ -42,6 +42,8 @@ If the server dies while you're attached, your terminal restarts it and you're i
 
 The command starts over; its old output and working folder return, but its in-memory state does not.
 
+A save zero can't read (a damaged file, or one written by a zero whose format this one doesn't know) is never written over: it is kept beside the new one as `state.unread`, and the server's log says so.
+
 ## Upgrading
 
 When a new zero meets a server of another version, the server hands everything over: the same process execs the new binary, keeping your shells (its children), their terminals and the socket. Attached terminals reconnect to the same window and tab.

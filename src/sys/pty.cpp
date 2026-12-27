@@ -10,12 +10,36 @@
 
 #if !MAYA_OS_WINDOWS
 #include <sys/ioctl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #endif
 
 namespace zero::sys {
 
 namespace mp = maya::platform;
+
+int current_umask() noexcept {
+#if MAYA_OS_WINDOWS
+    return -1;
+#else
+    const mode_t m = ::umask(0);  // (there's no asking without setting)
+    ::umask(m);
+    return static_cast<int>(m);
+#endif
+}
+
+#if !MAYA_OS_WINDOWS
+namespace {
+/// The mask of whoever started the server ($ZERO_UMASK, octal), or -1.
+int started_umask() noexcept {
+    const char* v = std::getenv("ZERO_UMASK");
+    if (!v || !*v) return -1;
+    char* end = nullptr;
+    const long m = std::strtol(v, &end, 8);
+    return *end == '\0' && m >= 0 && m <= 0777 ? static_cast<int>(m) : -1;
+}
+}  // namespace
+#endif
 
 Result<Pty> spawn_pty(const SpawnSpec& spec) {
     use_bundled_conpty();
@@ -28,7 +52,19 @@ Result<Pty> spawn_pty(const SpawnSpec& spec) {
         const auto eq = kv.find('=');
         if (eq != std::string::npos) ps.env.emplace_back(kv.substr(0, eq), kv.substr(eq + 1));
     }
+#if !MAYA_OS_WINDOWS
+    // The server's own mask is a daemon's (077: what it writes is nobody
+    // else's). A shell gets its user's -- the terminal's that asked for the
+    // tab, else the one the server was started from -- or every file made in
+    // a tab would be private. (Set around the fork: the loop's thread, and
+    // whatever else writes meanwhile names its modes.)
+    const int um = spec.umask >= 0 && spec.umask <= 0777 ? spec.umask : started_umask();
+    const mode_t was = um >= 0 ? ::umask(static_cast<mode_t>(um)) : 0;
+#endif
     auto p = Pty::spawn(ps);
+#if !MAYA_OS_WINDOWS
+    if (um >= 0) ::umask(was);
+#endif
     if (!p) return std::unexpected(describe("starting " + (ps.argv.empty() ? mp::default_shell() : ps.argv[0]), p.error()));
     return std::move(*p);
 }

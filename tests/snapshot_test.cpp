@@ -183,6 +183,48 @@ TEST("filter: ESC ESC and a lone ESC at the end are held or passed, never read p
     CHECK(out.find("[w] t") != std::string::npos);
 }
 
+TEST("filter: a long string cut between ESC and its backslash goes on when it ends, not at the next escape") {
+    const std::string body = "\x1b_Ga=T,f=100,m=1;" + std::string(200, 'A');  // (long: past where it's kept without rescanning)
+    {
+        // ST in two reads: the string ends with the next byte, and what follows passes
+        term::PassFilter f;
+        std::string out;
+        f.feed("ab" + body + "\x1b", out);
+        CHECK(out == "ab");  // (what came before it went; the string waits for its end)
+        f.feed("\\plain text, no escape in it", out);
+        CHECK(out == "ab" + body + "\x1b\\plain text, no escape in it");
+        f.feed("more", out);
+        CHECK(out == "ab" + body + "\x1b\\plain text, no escape in it" "more");
+    }
+    {
+        // not ST after all: the string is abandoned where it stood -- nothing lost, nothing twice
+        term::PassFilter f;
+        std::string out;
+        f.feed(body + "\x1b", out);
+        CHECK(out.empty());
+        f.feed("[0mplain", out);
+        CHECK(out == body + "\x1b" "[0mplain");
+    }
+    {
+        // the 8-bit ST ends it too
+        term::PassFilter f;
+        std::string out;
+        f.feed(body, out);
+        CHECK(out.empty());
+        f.feed("\x9c" "after", out);
+        CHECK(out == body + "\x9c" "after");
+    }
+    {
+        // a lone ESC outside any string: that one byte waits, no more
+        term::PassFilter f;
+        std::string out;
+        f.feed("text\x1b", out);
+        CHECK(out == "text");
+        f.feed("[1mX", out);
+        CHECK(out == "text\x1b[1mX");
+    }
+}
+
 TEST("filter: images reach the terminal untouched -- it shows them, and it answers for them") {
     term::PassFilter f;
     std::string out;
@@ -284,4 +326,99 @@ TEST("saved output kept in pieces is a fresh pack of the tab, byte for byte, wha
     CHECK(settle(400, 5));
     feed(a, "\x1b[?1049l");
     CHECK(settle(400, 5));
+}
+
+TEST("term: a command's rows stay on its line as a full history drops rows off the top (in pieces, in one read, through a clear and a full-screen program)") {
+    const auto mark = [](char k, std::string_view arg = {}) {
+        return std::string("\x1b]133;") + k + (arg.empty() ? std::string{} : ";" + std::string(arg)) + "\x1b\\";
+    };
+    for (const bool one_read : {false, true}) {
+        toe::term::Config cfg;
+        cfg.scrollback_lines = 50;
+        Model m{cfg, toe::Extent{40, 10}};
+        std::string all;
+        const auto put = [&](const std::string& s) {
+            if (one_read) all += s;
+            else feed(m, s);
+        };
+        const auto flush = [&] { feed(m, std::exchange(all, {})); };
+        const auto run = [&](const std::string& cmd, int lines, bool done = true) {
+            put(mark('A') + "$ " + mark('B') + cmd + "\r\n" + mark('C'));  // (C after Enter's newline, as shells send it)
+            for (int i = 0; i < lines; ++i) put("out " + std::to_string(i) + "\r\n");
+            if (done) put(mark('D', "0"));
+        };
+        const auto typed = [&](const toe::term::CommandBlock& b) {  // as a host reads it back: from the block's rows
+            std::string s = m.screen.text_between_abs(b.input_row, b.output_row, b.input_col);
+            while (!s.empty() && (s.back() == ' ' || s.back() == '\n')) s.pop_back();
+            return s;
+        };
+        run("first", 5);
+        run("second", 200);  // far more than the history holds
+        run("third", 3);
+        flush();
+        {
+            const auto* b = m.commands.last_completed();
+            CHECK(b != nullptr);
+            if (b) CHECK(typed(*b) == "third");
+        }
+        run("fourth", 30, false);  // still running, its line still in the history
+        flush();
+        {
+            const auto* b = m.commands.in_progress();
+            CHECK(b != nullptr);
+            if (b) CHECK(typed(*b) == "fourth");
+        }
+        for (int i = 0; i < 100; ++i) put("more " + std::to_string(i) + "\r\n");  // ...and gone from it: running all the same
+        flush();
+        {
+            const auto* b = m.commands.in_progress();
+            CHECK(b != nullptr);
+            if (b) CHECK(b->line == "fourth" && b->prompt_row == 0 && b->output_row == 0);
+            CHECK(m.commands.size() == 1);  // (nothing of the ones before it is left)
+        }
+        put(mark('D', "0"));
+        run("fifth", 2);
+        put("\x1b[3J");  // the history, cleared: what's on the screen keeps its rows
+        flush();
+        {
+            const auto* b = m.commands.last_completed();
+            CHECK(b != nullptr);
+            if (b) CHECK(typed(*b) == "fifth");
+        }
+        put("\x1b[?1049hfull\r\nscreen\r\n\x1b[?1049l");  // a full-screen program, and back
+        run("sixth", 80);
+        run("seventh", 1);
+        flush();
+        {
+            const auto* b = m.commands.last_completed();
+            CHECK(b != nullptr);
+            if (b) CHECK(typed(*b) == "seventh");
+        }
+        toe::term::resize(m, toe::Extent{30, 8});  // a resize remaps them itself: not twice
+        run("eighth", 70);
+        run("ninth", 1);
+        flush();
+        {
+            const auto* b = m.commands.last_completed();
+            CHECK(b != nullptr);
+            if (b) CHECK(typed(*b) == "ninth");
+        }
+        run("tenth", 20);
+        run("eleventh", 1);
+        flush();
+        toe::term::set_max_history(m, 12);  // a smaller history: its oldest rows go
+        {
+            const auto* b = m.commands.last_completed();
+            CHECK(b != nullptr);
+            if (b) CHECK(typed(*b) == "eleventh");
+        }
+        run("twelfth", 40);
+        run("last", 1);
+        flush();
+        {
+            const auto* b = m.commands.last_completed();
+            CHECK(b != nullptr);
+            if (b) CHECK(typed(*b) == "last");
+        }
+    }
 }

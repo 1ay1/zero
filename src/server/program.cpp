@@ -67,6 +67,14 @@ struct Fx {
         cmds.emplace_back(ToClient{c.id, c.tab, std::move(f), source});
     }
     void output(const Client& c, std::string bytes) {
+        // (a frame carries 64 MiB at most, wire::kMaxLen: more -- a tab of big
+        // pictures, sent whole to a terminal that just opened it -- goes as
+        // several; to the terminal they're one stream, as a shell's output is)
+        constexpr std::size_t kMost = 32u << 20;
+        if (bytes.size() > kMost) {
+            for (std::size_t at = 0; at < bytes.size(); at += kMost) send(c, proto::Output{bytes.substr(at, kMost)});
+            return;
+        }
         if (!bytes.empty()) send(c, proto::Output{std::move(bytes)});
     }
     void notice(const Client& c, proto::Level lv, std::string where, std::string text) {
@@ -257,8 +265,10 @@ bool is_shell(std::string_view p) { return is_shell_name(p); }
 /// else where it is -- like a terminal emulator's tab title.
 std::string label_of(const Tab& t) {
     if (!t.name.empty()) return t.name;
-    if (!is_shell(t.program)) return t.program;
-    std::string b = base_name(tab_cwd(t));
+    // (a program's name, a folder's: whatever they hold, never a control --
+    // a label is written into a terminal)
+    if (!is_shell(t.program)) return text::plain(t.program);
+    std::string b = text::plain(base_name(tab_cwd(t)));
     if (paths::is_home(tab_cwd(t))) b = "~";
     return b.empty() ? std::string("shell") : b;
 }
@@ -436,6 +446,14 @@ Laid lay(const Tab& root) {
     }
     out.area.resize(root.layout.size());
     if (!root.layout.empty()) lay_node(root.layout, 0, 0, top, w, std::max(h - top, 1), out);
+    // A tab too small for its splits (every frame is given a row, even past
+    // the bottom): what's past the edge isn't drawn, and no frame says it's
+    // wider or taller than the tab has room for -- its shell keeps the size it had.
+    std::erase_if(out.frames, [&](const FrameRect& r) { return r.x >= w || r.y >= h; });
+    for (auto& r : out.frames) {
+        r.w = std::min(r.w, w - r.x);
+        r.h = std::min(r.h, h - r.y);
+    }
     return out;
 }
 
@@ -466,6 +484,15 @@ void normalize(Model&, Tab& t) {
     }
     if (t.layout.empty()) t.focus_frame = 0;
 }
+
+/// The most a screen is across and down: no terminal is 65535 cells wide, and
+/// a grid that size is 4 billion cells (a damaged save or a hello can't ask for one).
+constexpr std::uint16_t kMaxCols = 2000, kMaxRows = 1000;
+proto::Size sane(proto::Size s) { return {std::min(s.cols, kMaxCols), std::min(s.rows, kMaxRows)}; }
+
+/// A mouse report's column or row (from 1) as a cell (from 0): whatever
+/// number came, one a screen could have.
+int cell_of(std::int32_t at) { return std::clamp<std::int32_t>(at, 0, 1 << 16) - 1; }
 
 /// The cell a terminal said, for the shells' pixel sizes ({} until one has).
 std::uint16_t cell_px(const Model& m, bool tall = false) { return m.cell_known ? static_cast<std::uint16_t>(tall ? m.cell_h : m.cell_w) : std::uint16_t{0}; }
@@ -558,15 +585,52 @@ FrameTitle frame_title(const Model& m, const Tab& root, const FrameRect& r);
 std::string tab_ref(const Model& m, const Tab& t);
 std::string first_line(std::string s, std::size_t max);
 
+/// A command's line as it was typed: kept with its block from the moment the
+/// shell said it began (the rows it stood on may have been drawn over, or
+/// gone out of the history since); for a block without it (carried over a
+/// restart), read back from those rows.
+std::string typed_line(const toe::term::CommandBlock& b, const toe::term::Screen& scr, std::size_t max) {
+    if (std::string line = first_line(b.line, max); !line.empty()) return line;
+    if (b.input_row >= 0 && b.output_row > b.input_row) return first_line(scr.text_between_abs(b.input_row, b.output_row, b.input_col), max);
+    return {};
+}
+
 /// What runs in a shell's tab right now, to offer again after a restart: the
 /// command line the shell marked (OSC 133), else the program in front; ""
 /// at a prompt, or for a tab that runs a program of its own (it starts again).
 std::string running_in(const Tab& t) {
     if (is_shell(t.program) || (!t.command.empty() && !is_shell(base_name(t.command.front())))) return {};
     const auto& log = t.term()->commands;
-    if (const auto* b = log.in_progress(); b && b->input_row >= 0 && b->output_row > b->input_row)
-        if (std::string line = first_line(t.term()->screen.text_between_abs(b->input_row, b->output_row, b->input_col), 400); !line.empty()) return line;
+    if (const auto* b = log.in_progress())
+        if (std::string line = typed_line(*b, t.term()->screen, 400); !line.empty()) return line;
     return t.program;
+}
+
+/// The cells `s` takes on a screen: a wide glyph two, a mark none.
+int cells_of(std::string_view s) {
+    int w = 0;
+    for (std::size_t i = 0; i < s.size();) {
+        const glyph::Glyph g = glyph::next(s, i);
+        i += g.len;
+        w += g.width;
+    }
+    return w;
+}
+
+/// `s` in `n` cells at most: cut between characters (never inside one, nor
+/// through a wide glyph), with "…" where the rest was.
+std::string cut_to(std::string_view s, int n) {
+    if (cells_of(s) <= n) return std::string(s);
+    std::string o;
+    int w = 0;
+    for (std::size_t i = 0; i < s.size();) {
+        const glyph::Glyph g = glyph::next(s, i);
+        if (w + g.width > std::max(0, n - 1)) break;
+        o += s.substr(i, g.len);
+        i += g.len;
+        w += g.width;
+    }
+    return o + "…";
 }
 
 /// Every frame's title, on the line above it -- the focused frame's lit,
@@ -594,25 +658,8 @@ std::string titles(const Model& m, const Tab& root, const Laid& l, const Client&
         std::string head = key ? std::string(1, static_cast<char>(key)) + " " : std::string{};
         std::string name = t.name;
         std::string note = t.note.empty() ? std::string{} : "  " + t.note;
-        const auto width = [](std::string_view s) {
-            int w = 0;
-            for (std::size_t i = 0; i < s.size(); ++i)
-                if ((static_cast<unsigned char>(s[i]) & 0xC0) != 0x80) ++w;
-            return w;
-        };
-        const auto cut = [&](std::string s, int n) {
-            if (width(s) <= n) return s;
-            std::string o;
-            int w = 0;
-            for (std::size_t i = 0; i < s.size() && w < std::max(0, n - 1);) {
-                std::size_t k = 1;
-                while (i + k < s.size() && (static_cast<unsigned char>(s[i + k]) & 0xC0) == 0x80) ++k;
-                o += s.substr(i, k);
-                i += k;
-                ++w;
-            }
-            return o + "…";
-        };
+        const auto width = [](std::string_view s) { return cells_of(s); };
+        const auto cut = [](const std::string& s, int n) { return cut_to(s, n); };
         const int dot = t.busy ? 2 : 0;
         if (width(head) + dot + width(name) + width(note) > room) note = t.note_short.empty() ? std::string{} : "  " + t.note_short;
         if (width(head) + dot + width(name) + width(note) > room) note.clear();
@@ -676,7 +723,11 @@ proto::ScreenShot split_shot(const Model& m, const Tab& root) {
     for (const auto& b : l.borders)
         for (int k = 0; k < b.len; ++k) {
             const int x = b.vertical ? b.x : b.x + k, y = b.vertical ? b.y + k : b.y;
-            if (x >= 0 && x < W && y >= 0 && y < H) g[static_cast<std::size_t>(y * W + x)] = {b.vertical ? U'│' : U'─', 0x585b70, proto::kDefaultColor, 0};
+            if (x < 0 || x >= W || y < 0 || y >= H) continue;
+            C c;
+            c.cp = b.vertical ? U'│' : U'─';
+            c.fg = 0x585b70;
+            g[static_cast<std::size_t>(y * W + x)] = std::move(c);
         }
     proto::ScreenShot out;
     out.cols = static_cast<std::uint16_t>(W);
@@ -1219,7 +1270,9 @@ void recap_some(Model& m) {
             m.recap_pending = 0;
             return;
         }
-        worst->term()->screen.set_max_history(m.history_cap);
+        // (through toe: a smaller cap drops the oldest rows, and the commands'
+        // rows, counted from the oldest one, move up by as many)
+        toe::term::set_max_history(*worst->term(), m.history_cap);
         worst->history_cap = m.history_cap;
         mark_stale(m, *worst);
         --m.recap_pending;
@@ -1229,7 +1282,7 @@ void recap_some(Model& m) {
 Tab& create_tab(Model& m, Window& w, proto::Size size, std::string cwd, std::vector<std::string> command,
                 const Client& who, std::int64_t now, Fx& fx, bool listed, const Server::Adopted* live) {
     const TabId id{m.next_tab++};
-    if (size.cols < 2 || size.rows < 2 || size.cols > 2000 || size.rows > 1000) size = {80, 24};  // (a damaged save can't ask for a 65535² screen)
+    if (size.cols < 2 || size.rows < 2 || size.cols > kMaxCols || size.rows > kMaxRows) size = {80, 24};  // (a damaged save can't ask for a 65535² screen)
     toe::term::Config cfg;
     m.history_cap = history_cap_for(m.tabs.size() + 1);
     cfg.scrollback_lines = static_cast<int>(m.history_cap);
@@ -1254,6 +1307,7 @@ Tab& create_tab(Model& m, Window& w, proto::Size size, std::string cwd, std::vec
     spec.argv = std::move(command);
     spec.cwd = std::move(cwd);
     spec.size = size;
+    spec.umask = m.umask;
     spec.env.push_back("ZERO_WINDOW=" + w.name);
     // Bytes reach the user's real terminal untouched, so programs must target
     // THAT terminal: its TERM, not an emulator's lowest common denominator.
@@ -1401,8 +1455,8 @@ proto::TabInfo tab_info(const Model& m, const Tab& t, bool preview) {
         const auto& log = lead->peek().commands;
         const auto* b = log.in_progress() ? log.in_progress() : log.last_completed();
         const auto& scr = lead->peek().screen;
-        if (b && b->input_row >= 0 && b->output_row > b->input_row) {
-            i.command = first_line(scr.text_between_abs(b->input_row, b->output_row, b->input_col), 160);
+        if (b && (!b->line.empty() || (b->input_row >= 0 && b->output_row > b->input_row))) {
+            i.command = typed_line(*b, scr, 160);
             if (b->finished()) {
                 i.exit = static_cast<std::int16_t>(std::clamp(*b->exit_code, 0, 255));
                 i.took_ms = b->duration_ms();
@@ -1574,9 +1628,8 @@ FrameTitle frame_title(const Model& m, const Tab& root, const FrameRect& r) {
     // editor isn't "running" the way a build is)
     t.busy = s.peek().commands.in_progress() != nullptr || (busy(s) && !s.peek().screen.on_alt_screen());
     // the command running, when the name doesn't already say it
-    if (std::string line = running_in(s); !line.empty() && line != t.name) {
-        if (line.size() > 40) line = line.substr(0, 39) + "…";
-        t.note = line;
+    if (std::string line = text::plain(running_in(s)); !line.empty() && line != t.name) {
+        t.note = cut_to(line, 40);
     }
     const auto add = [&](std::string words, std::string sym) {
         t.note += (t.note.empty() ? "" : " · ") + words;
@@ -1881,12 +1934,13 @@ struct OnClient {
 
     void operator()(const proto::Hello& h) {
         c.hello = true;
-        c.size = h.size;
+        c.size = sane(h.size);
         c.term = h.term;
         c.colorterm = h.colorterm;
         c.history = h.history;
         c.mode_fullscreen = h.fullscreen;
         c.place = h.place;
+        if (h.umask <= 0777) m.umask = h.umask;
         if (h.mode != proto::HelloMode::attach) return;
         c.attach_mode = true;
         c.input_ms = now;  // (just opened: the terminal in use)
@@ -2016,13 +2070,13 @@ struct OnClient {
     }
 
     void operator()(const proto::Resize& r) {
-        c.size = r.size;
+        c.size = sane(r.size);
         Tab* t = current();
         if (!t) return;
         if (c.synced && in_use(m, t->window) == &c) {  // it has the size: the tab follows it
             Tab& b = *shown_of(m, *t);
             const std::int64_t top = term::screen_top(*b.term());
-            resize_tab(m, *t, r.size, fx);
+            resize_tab(m, *t, c.size, fx);
             // Inline, the terminal reflowed too, its bar with it (as wide as
             // the window: narrower, it wraps): its screen moved against its
             // scrollback by `r.moved` rows, the tab's copy by `mine`. Where the
@@ -2040,7 +2094,7 @@ struct OnClient {
             // up into its scrollback before the repaint (Redraw), not under it
             if (!is_split(*t) && !fullscreen_now(c, *t) && !b.term()->screen.on_alt_screen() && r.moved < mine)
                 c.lead_scroll = std::min<int>(mine - r.moved, b.size.rows);
-        } else if (r.size == tab_size(m, *t)) {
+        } else if (c.size == tab_size(m, *t)) {
             resync(m, c, *t, true, fx);
         } else {
             c.synced = false;  // (another terminal sizes it: this one mirrors)
@@ -2105,7 +2159,7 @@ struct OnClient {
         each_client_of(m, w->id, [&](Client& o) {
             if (Tab* t = find_tab(m, o.tab)) {
                 o.filter->set_title_prefix(title_prefix(m, *t));
-                fx.output(o, "\x1b]2;" + title_prefix(m, *t) + t->term()->title + "\x1b\\");
+                fx.output(o, "\x1b]2;" + title_prefix(m, *t) + text::plain(t->term()->title) + "\x1b\\");
             }
             if (Tab* ot = find_tab(m, o.tab)) attached(o, *ot, w->name, fx);
         });
@@ -2263,9 +2317,11 @@ struct OnClient {
         // Too small to share: two shells and the border between them need 5 cells.
         {
             int room = sp.down ? c.size.rows : c.size.cols;
-            if (is_split(*root))
+            if (is_split(*root)) {
+                room = 0;  // (a frame laid out past the tab's edge: no room at all)
                 for (const auto& fr : lay(*root).frames)
                     if (fr.frame == root->focus_frame) room = sp.down ? fr.h : fr.w;
+            }
             if (room < 5) return;
         }
         // A new frame runs a new shell, in the focused frame's folder.
@@ -2407,7 +2463,7 @@ struct OnClient {
     void operator()(const proto::FrameMouse& pm) {
         Tab* root = current();
         if (!root || !is_split(*root)) return;
-        const int x0 = pm.x - 1, y0 = pm.y - 1;
+        const int x0 = cell_of(pm.x), y0 = cell_of(pm.y);
         const bool motion = pm.b & 32, wheel = (pm.b & 64) && !(pm.b & 128), press = !pm.release && !motion && !wheel;
         if (wheel || press) make_active(m, c, *root, fx);
         const Laid l = lay(*root);
@@ -2517,7 +2573,7 @@ struct OnClient {
         }
         make_active(m, c, *root, fx);
         const Laid l = lay(*root);
-        const int x0 = pm.x - 1, y0 = pm.y - 1;
+        const int x0 = cell_of(pm.x), y0 = cell_of(pm.y);
         const FrameRect* r = nullptr;
         for (const auto& fr : l.frames)
             if (x0 >= fr.x && x0 < fr.x + fr.w && y0 >= fr.y && y0 < fr.y + fr.h) r = &fr;
@@ -2730,7 +2786,7 @@ Cmd Server::update(Model& m, PtyData d) {
             touched(m, *root);
         }
         if (!watched && b->duration_ms() >= 3000) {
-            const std::string cmd = first_line(tm.screen.text_between_abs(b->input_row, b->output_row, b->input_col), 48);
+            const std::string cmd = typed_line(*b, tm.screen, 48);
             const bool ok = b->succeeded();
             const std::string text = (cmd.empty() ? std::string("command") : "`" + cmd + "`") +
                                      (ok ? " finished" : " failed (exit " + std::to_string(b->exit_code.value_or(-1)) + ")") +
@@ -3331,16 +3387,27 @@ std::string Server::save(const Model& m, std::int64_t now_ms) {
     return encode_state(st, screens, rec, packs);
 }
 
-std::pair<Server::Model, Server::Cmd> Server::restore(std::string_view bytes, std::int64_t now_ms) {
+std::pair<Server::Model, Server::Cmd> Server::restore(std::string_view bytes, std::int64_t now_ms, bool* unread) {
     Model m;
+    if (unread) *unread = !bytes.empty();  // (until it's read: a file with something in it that gives nothing)
     if (bytes.size() < 20 || bytes.substr(0, 8) != std::string_view(proto::kSavedMagic, 8)) return {std::move(m), Cmd::none()};
     std::uint64_t fp = 0;
     std::memcpy(&fp, bytes.data() + 8, 8);
     if (wire::to_le(fp) != proto::kSavedFingerprint) return {std::move(m), Cmd::none()};  // another zero's format
-    wire::FrameReader<proto::Saved> fr;
-    fr.feed(bytes.substr(16));
-    auto got = fr.next();
-    if (!got || !*got) return {std::move(m), Cmd::none()};
+    // Read where it is: a file isn't a message. Every tab's output together
+    // can be more than a frame on a socket may carry (wire::kMaxFrame) --
+    // many tabs of long coloured lines -- and a save too big to read back
+    // would be every window lost.
+    std::uint32_t flen = 0;
+    std::memcpy(&flen, bytes.data() + 16, 4);
+    flen = wire::to_le(flen);
+    if (bytes.size() - 20 < flen) return {std::move(m), Cmd::none()};
+    proto::Saved saved;
+    {
+        wire::Reader r{bytes.substr(20, flen)};
+        if (auto ok = wire::decode(r, saved); !ok || r.left() != 0) return {std::move(m), Cmd::none()};
+    }
+    if (unread) *unread = false;
     // the trailer, if there is one of this shape: after the frame
     std::optional<proto::SavedRecency> rec;
     std::uint32_t len = 0;
@@ -3353,7 +3420,7 @@ std::pair<Server::Model, Server::Cmd> Server::restore(std::string_view bytes, st
         if (wire::to_le(rfp) == proto::kRecencyFingerprint) {
             wire::FrameReader<proto::SavedRecency> rr;
             rr.feed(bytes.substr(end + 16));
-            if (auto r = rr.next(); r && *r && (*r)->windows.size() == (*got)->windows.size()) rec = std::move(**r);
+            if (auto r = rr.next(); r && *r && (*r)->windows.size() == saved.windows.size()) rec = std::move(**r);
             // ...and after it, each tab's pack
             std::uint32_t rlen = 0;
             if (bytes.size() >= end + 20) std::memcpy(&rlen, bytes.data() + end + 16, 4);
@@ -3379,7 +3446,7 @@ std::pair<Server::Model, Server::Cmd> Server::restore(std::string_view bytes, st
             }
         }
     }
-    return from_saved(**got, {}, now_ms, rec ? &*rec : nullptr, nullptr, packs.empty() ? nullptr : &packs);
+    return from_saved(saved, {}, now_ms, rec ? &*rec : nullptr, nullptr, packs.empty() ? nullptr : &packs);
 }
 
 std::pair<Server::Model, Server::Cmd> Server::from_saved(const proto::Saved& st, const std::vector<Adopted>& adopted, std::int64_t now_ms,
@@ -3712,6 +3779,7 @@ Cmd Server::update(Model& m, SpawnSlice) {
         m.spawn_later.pop_front();
         if (const Tab* t = find_tab(m, id)) {
             spec.size = t->size;
+            spec.umask = m.umask;  // (a terminal has said hello since: its shell's, not the daemon's)
             fx.cmds.emplace_back(Spawn{id, std::move(spec)});
         }
     }

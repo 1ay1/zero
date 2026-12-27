@@ -18,6 +18,14 @@
 
 #include "zero/server/server.hpp"
 
+#if !MAYA_OS_WINDOWS
+#include <cerrno>
+#include <fcntl.h>
+#include <signal.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
+
 namespace zero::server {
 
 namespace {
@@ -53,6 +61,45 @@ bool runnable(const std::string& exe) {
     return true;  // (no execute bit there)
 #else
     return (st.permissions() & std::filesystem::perms::owner_exec) != std::filesystem::perms::none;
+#endif
+}
+
+/// Does `exe` start at all? Asked before a hand-off, while there's a way
+/// back: after exec there is none, and a binary that dies at once (another
+/// architecture, cut short, a library missing) takes every shell with it.
+/// It's run once as `exe version` (every zero has it: it prints and ends),
+/// its output thrown away, for 2 s at most.
+bool starts(const std::string& exe) {
+    if (!runnable(exe)) return false;
+#if MAYA_OS_WINDOWS
+    return true;  // (no exec there: the server before stays until the next one is up)
+#else
+    if (::access(exe.c_str(), X_OK) != 0) return false;
+    char* const argv[] = {const_cast<char*>(exe.c_str()), const_cast<char*>("version"), nullptr};
+    const pid_t pid = ::fork();
+    if (pid < 0) return true;  // (couldn't ask: what was checked above stands)
+    if (pid == 0) {
+        // (the child: system calls only from here to exec, nothing allocated)
+        const int null = ::open("/dev/null", O_RDWR);
+        if (null >= 0) {
+            for (int fd = 0; fd < 3; ++fd) (void)::dup2(null, fd);
+            if (null > 2) ::close(null);
+        }
+        ::execv(argv[0], argv);
+        ::_exit(127);
+    }
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    for (;;) {
+        int st = 0;
+        const pid_t r = ::waitpid(pid, &st, WNOHANG);
+        if (r == pid) return WIFEXITED(st) && WEXITSTATUS(st) == 0;
+        if (r < 0 && errno != EINTR) return true;  // (not ours to wait for: as above)
+        if (std::chrono::steady_clock::now() >= until) break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    ::kill(pid, SIGKILL);  // it hangs: not one to become
+    while (::waitpid(pid, nullptr, 0) < 0 && errno == EINTR) {}
+    return false;
 #endif
 }
 
@@ -130,16 +177,21 @@ public:
 
     // ── effects ─────────────────────────────────────────────────────────
 
-    void handle(ToClient t) {
+    std::optional<Server::Msg> handle(ToClient t) {
         auto it = conns_.find(t.id);
-        if (it == conns_.end()) return;
+        if (it == conns_.end()) return std::nullopt;
         Conn& c = it->second;
         c.tab = t.tab;
         c.out.append(t.frames);
         flush(c);
         if (c.pending() > kClientOutMax) {  // not reading, and everything pauses for it already: let it go
-            if (cx_) gone(*cx_, t.id);
-            return;
+            // (ClientGone as the answer, folded after this: an event handed in
+            // from inside the fold would cost the rest of the batch -- see SampleFg)
+            const TabId sid = c.tab;
+            conns_.erase(it);
+            maybe_resume(sid);
+            if (cx_) listen_again(*cx_);
+            return Server::Msg{ClientGone{t.id}};
         }
         // A lagging client slows whatever is producing right now (a pane of
         // a split tab has its own pty): that pty pauses until it catches up.
@@ -148,6 +200,7 @@ public:
             set_paused(src, true);
             c.slows.insert(src);
         }
+        return std::nullopt;
     }
 
     void handle(DropClient d) {
@@ -236,9 +289,15 @@ public:
     // Every so often, every terminal: a command that prints nothing is
     // still what the tab runs. The job is one question to the OS; its folder
     // is read only when the job changed (or now and then, a cd).
-    void handle(SampleFg) {
-        if (!cx_) return;
-        for (auto& [id, p] : ptys_) sample(*cx_, id, p, true);
+    // (Answered through the sink, a turn later, not with an event: this runs
+    // inside the fold, and an event handed in from here starts another fold
+    // over the batch this one is still going through -- the rest of it is lost.)
+    void handle(SampleFg, maya::Sink<Server::Msg> to) {
+        struct Later {
+            maya::Sink<Server::Msg>& to;
+            void emit(Foreground f) { (void)to.send(Server::Msg{std::move(f)}); }
+        } later{to};
+        for (auto& [id, p] : ptys_) sample(later, id, p, true);
     }
 
     template <class C, class P>  // (P: Pty, declared below)
@@ -308,14 +367,29 @@ public:
     ///
     /// Either way clients' connections close: they reconnect to the zero
     /// that comes up.
-    void handle(Handoff h) {
+    ///
+    /// It didn't happen: HandoffFailed, as the answer (folded after this, not
+    /// an event handed in from inside the fold) -- everyone carries on here.
+    std::optional<Server::Msg> handle(Handoff h) {
         trace_step("hand-off: built (old server)");
         if (!sys::can_hand_over()) return restart_as(std::move(h));
+        if (!starts(h.exe)) {
+            std::fprintf(stderr, "zero: not handing over to %s: it doesn't start\n", h.exe.c_str());
+            return Server::Msg{HandoffFailed{}};
+        }
         // Every client gets what it's owed first (its last output, Restarting):
-        // briefly blocking, at the very end of this process's life (a client
-        // that has stopped reading is waited for 5 s at most: write_all's own limit).
+        // briefly blocking, at the very end of this process's life -- 2 s for
+        // all of them together, so one that has stopped reading can't hold the
+        // upgrade up. What went is counted: if the exec then fails, the rest
+        // follows as ever, nothing twice.
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(2);
         for (auto& [_, c] : conns_)
-            if (c.pending() > 0) (void)c.s.write_all(c.out.data() + c.out_off, c.pending());
+            while (c.pending() > 0) {
+                auto n = c.s.write_some(c.out.data() + c.out_off, c.pending());
+                if (n && *n > 0) { c.out_off += *n; continue; }
+                if (!would_block(n) || std::chrono::steady_clock::now() >= until) break;  // gone, or out of time
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
         for (auto& w : h.state.windows)
             for (auto& t : w.tabs)
                 if (const auto it = ptys_.find(TabId{t.id}); it != ptys_.end() && it->second.term) {
@@ -329,8 +403,7 @@ public:
         trace_step("hand-off: encoded, exec");
         if (!mem) {
             std::fprintf(stderr, "zero: couldn't hand over: %s\n", sys::describe("hand-off file", mem.error()).c_str());
-            if (cx_) cx_->emit(HandoffFailed{});
-            return;
+            return Server::Msg{HandoffFailed{}};
         }
         std::vector<mp::native_handle> keep{mem->get()};
         if (h.state.listen_fd >= 0) keep.push_back(sys::native_of(h.state.listen_fd));
@@ -342,28 +415,30 @@ public:
         auto r = mp::exec_keeping({h.exe, "server", "--handoff", std::to_string(sys::handle_number(mem->borrow()))}, keep);
         // still here: the binary didn't run -- carry on as we were
         std::fprintf(stderr, "zero: couldn't hand over to %s: %s\n", h.exe.c_str(), sys::describe("exec", r.error()).c_str());
-        if (cx_) cx_->emit(HandoffFailed{});
+        return Server::Msg{HandoffFailed{}};
     }
 
     /// No exec (Windows): write the windows down, start `h.exe` on them, and
-    /// end. The new server waits for this one's lock to go.
-    void restart_as(Handoff h) {
+    /// end. The new server waits for this one's lock to go. (Not written, or
+    /// not started: HandoffFailed, and this one goes on.)
+    std::optional<Server::Msg> restart_as(Handoff h) {
         for (auto& w : h.state.windows)
             for (auto& t : w.tabs) t.fd = -1;   // a new shell each, in its folder, under its screen
         h.state.listen_fd = h.state.lock_fd = -1;
         if (!sys::write_private(handoff_path(), handoff::encode(h.state))) {
             std::fprintf(stderr, "zero: couldn't write the hand-off\n");
-            return;
+            return Server::Msg{HandoffFailed{}};
         }
         auto pid = mp::spawn_detached({h.exe, "server", "--handoff", "0"}, sys::log_path());
         if (!pid) {
             std::fprintf(stderr, "zero: couldn't start %s: %s\n", h.exe.c_str(), sys::describe("spawn", pid.error()).c_str());
             std::remove(handoff_path().c_str());
-            return;
+            return Server::Msg{HandoffFailed{}};
         }
         std::fprintf(stderr, "zero: handed over to %s (pid %llu)\n", h.exe.c_str(), static_cast<unsigned long long>(*pid));
         handed_off_ = true;
         if (cx_) cx_->stop(0);
+        return std::nullopt;
     }
 
     void handle(Hangup h) {
@@ -713,7 +788,14 @@ int run_server(bool foreground, int handoff_fd) {
         taken = handoff::decode(read_file(hp));
         std::remove(hp.c_str());
     }
-    if (handoff_fd >= 0 && !taken) std::fprintf(stderr, "zero: the hand-off was unreadable; starting fresh\n");
+    if (handoff_fd >= 0 && !taken) {
+        // What came with the exec -- the socket, its lock, the shells'
+        // terminals -- can't be told apart without it: let go of it all, so
+        // this server can listen at all, and the windows come back from the
+        // save (new shells, under their output) instead of not at all.
+        std::fprintf(stderr, "zero: the hand-off was unreadable; bringing the windows back from the save\n");
+        sys::drop_inherited();
+    }
     if (taken) trace_step("hand-off: decoded");
 
     sys::Result<sys::Listener> listener = std::unexpected(std::string("no listener"));
@@ -758,7 +840,17 @@ int run_server(bool foreground, int handoff_fd) {
     // needed then: it's only read when it's what we restore from).
     std::string saved;
     if (const std::string sp = state_path(); !sp.empty() && !taken) saved = read_file(sp);
-    auto [model, start] = taken ? Server::adopt(std::move(*taken), now_ms()) : Server::restore(saved, now_ms());
+    bool unread = false;
+    auto [model, start] = taken ? Server::adopt(std::move(*taken), now_ms()) : Server::restore(saved, now_ms(), &unread);
+    if (unread) {
+        // Damaged, or another zero's (an older one run after a newer): the
+        // first save of this run would write over the only copy of those
+        // windows. Kept beside it, and said.
+        const std::string sp = state_path(), aside = sp + ".unread";
+        const bool kept = std::rename(sp.c_str(), aside.c_str()) == 0;
+        std::fprintf(stderr, "zero: the saved windows in %s couldn't be read (damaged, or another zero's)%s%s\n", sp.c_str(),
+                     kept ? "; kept as " : "", kept ? aside.c_str() : "");
+    }
     if (std::getenv("ZERO_TRACE_START"))
         std::fprintf(stderr, "zero: %s %zu window(s) in %.1f ms (%zu bytes)\n", taken ? "took over" : "restored", model.windows.size(),
                      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_load).count(), saved.size());

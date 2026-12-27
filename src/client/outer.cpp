@@ -385,6 +385,9 @@ void Outer::program_into(std::string& out, std::string_view bytes) {
             if (c.marker == '?' && c.intermediates.empty() && (c.final == 'h' || c.final == 'l')) {
                 // Mouse modes are zero's: the program's requests are recorded
                 // (fed to the mirror) but its mouse arrives through zero.
+                // Focus reports too (1004): zero keeps them on for itself, and
+                // a program switching them off as it exits (vim does) would
+                // leave zero deaf to your coming back.
                 // Fullscreen: so is the alternate screen (zero is on it):
                 // the program's switch becomes a repaint of its rows.
                 std::string keep;
@@ -395,7 +398,7 @@ void Outer::program_into(std::string& out, std::string_view bytes) {
                     const std::string_view p = c.params.substr(k, e - k);
                     const int mode = to_int(p, -1);
                     if (mode == 9 || mode == 1000 || mode == 1001 || mode == 1002 || mode == 1003 || mode == 1005 ||
-                        mode == 1006 || mode == 1015 || mode == 1016 || mode == 2029) {
+                        mode == 1006 || mode == 1015 || mode == 1016 || mode == 2029 || mode == 1004) {
                         dropped = true;
                         continue;
                     }
@@ -515,6 +518,7 @@ void Outer::program_into(std::string& out, std::string_view bytes) {
             feed(r);
             modes_.forget();                                   // RIS dropped zero's mouse and reset the keyboard
             if (capture_) out += set_capture(true);
+            out += "\x1b[?1004h";  // (and zero's focus reports)
             bar_ver_ = ~0ull;  // and the bar: draw it again
         }
         i = esc + len;

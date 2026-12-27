@@ -27,6 +27,16 @@ endif()
 add_test(NAME zero_tests COMMAND zero_tests)
 set_tests_properties(zero_tests PROPERTIES TIMEOUT 60)
 
+# the server's program, headless (Server::update): what a client can send that
+# a terminal never would, and frames a terminal has no rows for
+add_executable(zero_server_tests test_main.cpp server_test.cpp)
+target_link_libraries(zero_server_tests PRIVATE zero_server zero_ui)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_link_options(zero_server_tests PRIVATE -fuse-ld=bfd)
+endif()
+add_test(NAME zero_server_tests COMMAND zero_server_tests)
+set_tests_properties(zero_server_tests PROPERTIES TIMEOUT 60)
+
 # the hot path, alone, for MB/s and profiling (not a test)
 add_executable(zero_bench_path bench_path.cpp)
 target_link_libraries(zero_bench_path PRIVATE zero_client)

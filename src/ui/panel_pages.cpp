@@ -395,7 +395,7 @@ Element settings_view(const PanelView& v, int inner_w, int rows) {
             std::vector<Element> k;
             k.push_back(span(bar + "   ", ink(acc, rb)));
             if (!r.swatches.empty()) {
-                for (int ci = 0; ci < static_cast<int>(r.choices.size()); ++ci) {  // colours: a swatch each, ringed when chosen
+                for (int ci = 0; ci < static_cast<int>(std::min(r.choices.size(), r.swatches.size())); ++ci) {  // colours: a swatch each, ringed when chosen
                     const Target t{Hit::setting_choice, i * kChoiceStride + ci};
                     const bool on = ci == r.picked;
                     const std::uint32_t sw = r.swatches[static_cast<std::size_t>(ci)];
@@ -403,7 +403,8 @@ Element settings_view(const PanelView& v, int inner_w, int rows) {
                     k.push_back(span("●", ink(sw, on ? c::surface2 : hov(t) ? c::surface1 : rb, true), t));
                     k.push_back(span(on ? "▌" : " ", ink(c::surface2, rb), t));
                 }
-                k.push_back(span("  " + r.choices[static_cast<std::size_t>(r.picked)], ink(c::subtext0, rb)));
+                if (r.picked >= 0 && static_cast<std::size_t>(r.picked) < r.choices.size())
+                    k.push_back(span("  " + r.choices[static_cast<std::size_t>(r.picked)], ink(c::subtext0, rb)));
             } else {
                 for (int ci = 0; ci < static_cast<int>(r.choices.size()); ++ci) {
                     const Target t{Hit::setting_choice, i * kChoiceStride + ci};

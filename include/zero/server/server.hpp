@@ -284,6 +284,7 @@ struct Server {
         std::map<ClientId, Client> clients;
         std::uint32_t next_tab = 1, next_window = 1;
         std::uint64_t clock = 0;
+        int umask = -1;               // the file mode mask of the terminal that said hello last: a new shell's (-1: the one the server was started from)
         bool cell_known = false;      // a terminal said its cell (Pixels): the shells' terminals get pixel sizes
         int cell_w = 8, cell_h = 16;  // a terminal's cell in px, as last told (Pixels): what an image's size in cells comes from
         bool shutting_down = false;
@@ -356,7 +357,9 @@ struct Server {
     /// The saved state of `m` (its windows, tabs, folders and recent output).
     [[nodiscard]] static std::string save(const Model& m, std::int64_t now_ms);
     /// A model rebuilt from saved state, and the shells to start for it.
-    [[nodiscard]] static std::pair<Model, Cmd> restore(std::string_view saved, std::int64_t now_ms);
+    /// `unread`: the bytes held something and it couldn't be read (damaged,
+    /// or another zero's format) -- the caller keeps the file aside.
+    [[nodiscard]] static std::pair<Model, Cmd> restore(std::string_view saved, std::int64_t now_ms, bool* unread = nullptr);
 
     /// A shell handed over: its terminal's master side, its pid.
     struct Adopted { int fd = -1; sys::Pid pid = -1; std::string pending = {}; };

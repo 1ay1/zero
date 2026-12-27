@@ -105,10 +105,19 @@ TEST("outer: a ConPTY's win32-input-mode request never reaches the terminal (Bac
     // every Windows tab's ConPTY asks its host for ?9001h as it starts;
     // passed on, the console zero reads would start sending key records
     for (std::size_t chunk : {0, 1, 4}) {
-        const std::string out = through("\x1b[?9001h\x1b[?1004hPS> \x1b[?9001;25l", chunk);
+        const std::string out = through("\x1b[?9001h\x1b[?2004hPS> \x1b[?9001;25l", chunk);
         CHECK(out.find("9001") == std::string::npos);
         CHECK(out.find("PS> ") != std::string::npos);
-        CHECK(out.find("1004") != std::string::npos);  // the rest of the request still goes
+        CHECK(out.find("2004") != std::string::npos);  // the rest of the request still goes
+    }
+}
+
+TEST("outer: focus reports are zero's -- a program switching them (vim, as it exits) never reaches the terminal") {
+    for (std::size_t chunk : {0, 1, 3}) {
+        const std::string out = through("\x1b[?1004hvim\x1b[?1004;2004l$ ", chunk);
+        CHECK(out.find("1004") == std::string::npos);
+        CHECK(out.find("\x1b[?2004l") != std::string::npos);
+        CHECK(out.find("vim") != std::string::npos && out.find("$ ") != std::string::npos);
     }
 }
 

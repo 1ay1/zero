@@ -2,6 +2,9 @@
 
 #include "program_detail.hpp"
 
+#include <filesystem>
+#include <system_error>
+
 namespace zero::client::detail {
 
 // ── live: find the prefix, the bar clicks, forward the rest ───────────────
@@ -321,9 +324,58 @@ void finish_selection(Model& m, Fx& fx) {
         fx.out += clear_selection(m);
         return;
     }
-    copy(m, text, fx);  // (a middle click pastes it)
+    if (!copy(m, text, fx)) return;  // (a middle click pastes it)
     const auto n = text.size();
     toast(m, "copied " + std::to_string(n) + (n == 1 ? " char" : " chars") + (m.sel.block ? " · block" : ""), fx);
+}
+
+/// A file:// link's path, as a path here (%20 → a space; no query, no
+/// fragment; C:/… on Windows).
+static std::string link_path(std::string_view p) {
+    p = p.substr(0, p.find_first_of("?#"));
+    std::string out;
+    const auto hex = [](char c) { return c >= '0' && c <= '9' ? c - '0' : (c | 0x20) >= 'a' && (c | 0x20) <= 'f' ? (c | 0x20) - 'a' + 10 : -1; };
+    for (std::size_t i = 0; i < p.size(); ++i) {
+        if (p[i] == '%' && i + 2 < p.size() && hex(p[i + 1]) >= 0 && hex(p[i + 2]) >= 0) {
+            out += static_cast<char>(hex(p[i + 1]) * 16 + hex(p[i + 2]));
+            i += 2;
+        } else {
+            out += p[i];
+        }
+    }
+#if MAYA_OS_WINDOWS
+    if (out.size() > 2 && out[0] == '/' && out[2] == ':') out.erase(0, 1);
+#endif
+    return out;
+}
+
+/// Would the desktop SHOW this file (a folder, a text, a picture) rather than
+/// run it? A link is something a program printed: clicking one may open a
+/// file, never start one -- a program, a script, a launcher (.desktop,
+/// .command, .app, .lnk).
+static bool shown_not_run(const std::string& path) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    const fs::path p(path);
+    const fs::file_status st = fs::status(p, ec);
+    if (ec || !(fs::is_directory(st) || fs::is_regular_file(st))) return false;
+    std::string ext = p.extension().string();
+    if (ext.empty() && !p.empty() && p.filename().empty()) ext = p.parent_path().extension().string();  // ("Foo.app/")
+    for (char& c : ext) c = static_cast<char>(c >= 'A' && c <= 'Z' ? c + 32 : c);
+    static constexpr std::string_view runs[] = {
+        ".desktop", ".appimage", ".jar", ".run", ".command", ".tool", ".app", ".terminal", ".workflow", ".action", ".scpt",
+        ".scptd", ".applescript", ".pkg", ".exe", ".com", ".bat", ".cmd", ".scr", ".pif", ".msi", ".msp", ".msc", ".ps1",
+        ".vbs", ".vbe", ".jse", ".wsf", ".wsh", ".hta", ".lnk", ".url", ".reg", ".cpl", ".scf",
+#if MAYA_OS_WINDOWS
+        ".js", ".py", ".pyw", ".pl", ".rb", ".sh",  // (run by what they're associated with there)
+#endif
+    };
+    if (std::ranges::find(runs, std::string_view(ext)) != std::end(runs)) return false;
+#if !MAYA_OS_WINDOWS
+    if (fs::is_regular_file(st) && (st.permissions() & (fs::perms::owner_exec | fs::perms::group_exec | fs::perms::others_exec)) != fs::perms::none)
+        return false;
+#endif
+    return true;
 }
 
 /// A link, opened: by the desktop here -- or, in a session over ssh where
@@ -341,6 +393,10 @@ void open_link(Model& m, const std::string& url, Fx& fx) {
         if (!sys::is_this_host(std::string_view(url).substr(f.size(), slash == url.npos ? url.npos : slash - f.size()))) {
             copy(m, url, fx);
             return toast(m, "copied the link (that file is on another machine)", fx);
+        }
+        if (slash == url.npos || !shown_not_run(link_path(std::string_view(url).substr(slash)))) {
+            copy(m, url, fx);
+            return toast(m, "copied the link (not a file to open: a program, or not there)", fx);
         }
     }
     if (std::getenv("SSH_CONNECTION") && !std::getenv("ZERO_OPENER")) {
@@ -598,8 +654,8 @@ void hist_mouse(Model& m, const Mouse& ev, Fx& fx) {
             m.hselected = false;
             return draw_history(m, fx, false);
         }
-        copy(m, text, fx);
-        toast(m, "copied " + std::to_string(text.size()) + (text.size() == 1 ? " char" : " chars") + (m.hsel.block ? " · block" : ""), fx);
+        if (copy(m, text, fx))
+            toast(m, "copied " + std::to_string(text.size()) + (text.size() == 1 ? " char" : " chars") + (m.hsel.block ? " · block" : ""), fx);
     };
 
     if (ev.wheel()) {
@@ -721,8 +777,7 @@ bool keyboard_select(Model& m, std::string_view r, std::size_t& i, Fx& fx) {
             if (r != "\x1b") {
                 const std::string text = hv_text(m, m.hsel);
                 if (!text.empty()) {
-                    copy(m, text, fx);
-                    toast(m, "copied " + std::to_string(text.size()) + (text.size() == 1 ? " char" : " chars"), fx);
+                    if (copy(m, text, fx)) toast(m, "copied " + std::to_string(text.size()) + (text.size() == 1 ? " char" : " chars"), fx);
                 }
             }
             m.hkeys = m.hselected = false;

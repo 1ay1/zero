@@ -104,8 +104,24 @@ public:
     // comes, keys wait here: so nothing is ever reordered. Splitting or
     // switching tabs ends it before the program hears of the change; a
     // shell not reading (its input full) sends the rest through the server.
+    /// What shows another tab in this terminal, or changes the shape of the
+    /// one shown: the keys after it are for what the server shows then.
+    static bool moves(const proto::ClientMsg& m) {
+        return std::holds_alternative<proto::SelectTab>(m) || std::holds_alternative<proto::NewTab>(m) ||
+               std::holds_alternative<proto::Open>(m) || std::holds_alternative<proto::Close>(m) ||
+               std::holds_alternative<proto::Cycle>(m) || std::holds_alternative<proto::Split>(m) ||
+               std::holds_alternative<proto::CloseFrame>(m);
+    }
+
     void handle(Send s) {
         sys::lat("c.send");
+        // Waiting for the answer, and the tab is to change: that waits its
+        // turn too -- behind the keys typed before it (the old tab's), ahead
+        // of those typed after (the new one's). One round trip, once.
+        if (asking_ && (!queued_.empty() || moves(s.msg))) {
+            queued_.push_back(std::move(s.msg));
+            return;
+        }
         if (auto* in = std::get_if<proto::Input>(&s.msg)) {
             if (asking_) {  // (waiting for the answer: keys keep their order)
                 held_ += in->bytes;
@@ -129,10 +145,14 @@ public:
                 return;
             }
         }
-        // the tab's shape is about to change: keys after this go through the
-        // server, behind it, until a one-frame tab's terminal is granted again
-        if (std::holds_alternative<proto::Split>(s.msg) || std::holds_alternative<proto::CloseFrame>(s.msg))
+        // the tab shown, or its shape, is about to change: keys after this go
+        // through the server, behind it, until a one-frame tab's terminal is
+        // granted again (Attached / TabShape ask) -- straight in, they'd be
+        // typed into the tab just left
+        if (moves(s.msg)) {
             direct_.reset();
+            lost_at_ = std::chrono::steady_clock::now();
+        }
         send(s.msg);
     }
 
@@ -226,6 +246,14 @@ public:
         if (!held.empty()) {
             if (direct_.valid()) direct(std::move(held));
             else send(proto::Input{std::move(held)});
+        }
+        // what waited behind those keys because it changes the tab: now, as it
+        // came -- the keys after it through the server, behind it
+        if (!queued_.empty()) {
+            direct_.reset();
+            lost_at_ = std::chrono::steady_clock::now();
+            for (const auto& q : std::exchange(queued_, {})) send(q);
+            return;
         }
         if (!direct_.valid() && d.tab != tab_) ask_direct();  // (the answer was for a tab left since)
     }
@@ -371,6 +399,7 @@ private:
     bool here_ = true;             // the tab has this terminal's size (Sizing): else keys go through the server
     bool asking_ = false;          // WantDirect sent, no answer yet: keys wait in held_
     std::string held_;
+    std::vector<proto::ClientMsg> queued_;  // ...and behind them, from the first that changes the tab on
     std::chrono::steady_clock::time_point typed_at_{};
     std::chrono::steady_clock::time_point lost_at_{};  // direct input refused or given up: when
     wire::FrameReader<proto::ServerMsg> frames_;
@@ -523,6 +552,7 @@ int attach(const AttachOptions& opt) {
     hello.command = opt.command.empty() ? model.settings.shell_command() : opt.command;
     hello.cwd = sys::current_dir();
     hello.place = terminal_place();
+    if (const int um = sys::current_umask(); um >= 0) hello.umask = static_cast<std::uint16_t>(um);
     if (const char* t = std::getenv("TERM")) hello.term = t;
     // Windows has no TERM: what's on the other side is a VT terminal
     // (Windows Terminal, conhost with VT on, mintty, WezTerm...). Say what
