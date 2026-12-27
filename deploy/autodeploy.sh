@@ -16,10 +16,11 @@ main() {
   local PROJECT="${ZERO_SITE_CHECKOUT:-$HOME/.cache/zero-site/repo}"
   local REMOTE="${ZERO_SITE_REMOTE:-git@github.com:1ay1/zero.git}"
   local BRANCH=main
-  local LOCK="/tmp/zero-site-autodeploy.lock"
   local STATE="$HOME/.cache/zero-site/last-built"
   local MAX_SKIP_HOURS="${MAX_SKIP_HOURS:-12}"
   local LOGDIR="$HOME/.cache/zero-site"; mkdir -p "$LOGDIR"
+  # (in a folder that's ours: a name in /tmp is anyone's to make first)
+  local LOCK="$LOGDIR/autodeploy.lock"
   local LOG="$LOGDIR/autodeploy.log"
   log() { echo "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] $*" | tee -a "$LOG"; }
 
