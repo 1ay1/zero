@@ -21,6 +21,8 @@ std::int64_t now_ms() {
     return duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
 }
 
+constexpr std::string_view kClosed = "server closed the connection";
+
 class Conn {
 public:
     static std::expected<Conn, std::string> open(bool spawn) {
@@ -80,7 +82,7 @@ private:
         char buf[65536];
         auto n = s_.read_blocking(buf, sizeof buf, ms);
         if (!n && n.error().code == std::errc::timed_out) return std::unexpected(std::string("server didn't answer"));
-        if (!n || *n == 0) return std::unexpected(std::string("server closed the connection"));
+        if (!n || *n == 0) return std::unexpected(std::string(kClosed));
         return std::string(buf, *n);
     }
 
@@ -208,8 +210,10 @@ int kill_server() {
     if (!c) return fail(c.error());
     c->send(proto::Shutdown{});
     for (;;) {
-        auto m = c->next(2000);
-        if (!m) break;  // connection closed: the server is gone
+        auto m = c->next(10000);
+        if (m) continue;                 // (what it says on its way out)
+        if (m.error() == kClosed) break;  // its end closed: the server is gone
+        return fail("zero hasn't stopped (" + m.error() + "): its windows and programs are still running");
     }
     std::printf("\x1b[32m✓\x1b[0m zero stopped · every window closed\n");
     return 0;
