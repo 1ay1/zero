@@ -136,7 +136,7 @@ std::optional<Key> csi_key(std::string_view body, char final) {
             }
             // The code is the key's own, unshifted ("/" for ?, "\" for |):
             // what it typed is the text it carries (flag 16: a third field),
-            // else its shifted key (flag 4: "47:63"). ⌃B ? is help, not find.
+            // else its shifted key (flag 4: "47:63"). ⌃A ? is help, not find.
             if (const auto t = text_of(body); t > 0) {
                 k.cp = t;
                 k.shift = false;  // (it's in the character now)
@@ -208,7 +208,7 @@ std::vector<Key> decode(std::string_view in, std::string& rest, bool final_flush
             if (n == 0) break;
             Key key{.cp = cp, .alt = true};
             if (cp == 0x7f) key = {.special = Special::backspace, .alt = true};
-            else if (cp > 0 && cp < 0x20 && cp != '\r' && cp != '\t') key = {.cp = ctrl_key(static_cast<unsigned char>(cp)), .ctrl = true, .alt = true};  // ESC ⌃B: Alt+⌃B
+            else if (cp > 0 && cp < 0x20 && cp != '\r' && cp != '\t') key = {.cp = ctrl_key(static_cast<unsigned char>(cp)), .ctrl = true, .alt = true};  // ESC ⌃A: Alt+⌃A
             out.push_back(key);
             i += 1 + n;
             continue;

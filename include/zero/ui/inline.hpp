@@ -179,11 +179,11 @@ struct BarView {
     const std::map<std::uint32_t, std::int64_t>* seen = nullptr;  // tab -> last active_ms seen
     const std::map<std::uint32_t, std::int64_t>* heard = nullptr; // tab -> when new output last came (now_ms's clock)
     std::int64_t now_ms = 0;       // for "output is arriving right now"
-    char prefix = 'b';
+    char prefix = 'a';
     std::string_view toast;        // a passing message, shown on the right
     bool lent = false;             // the mouse is lent to the terminal (native scrollback)
     bool armed = false;            // the prefix was pressed: the bar shows what keys do
-    int picking = 0;               // ⌃B w: the frames' key labels show; the bar says what to press
+    int picking = 0;               // ⌃A w: the frames' key labels show; the bar says what to press
     const proto::TabInfo* confirm = nullptr;  // closing this busy tab: the bar asks
     bool confirm_frame = false;    // ...only its focused frame
     int drag_from = -1, drag_to = -1;  // a tab being dragged: from its index to a position
@@ -248,7 +248,7 @@ struct PanelView {
     PanelMode mode = PanelMode::list;
     int target = -1;               // item being renamed / closed
     std::string_view input;        // the text field
-    char prefix = 'b';
+    char prefix = 'a';
     std::int64_t now_ms = 0;
     std::uint32_t accent = 0xcba6f7, accent2 = 0xf5c2e7;
     const std::vector<SettingRow>* settings = nullptr;

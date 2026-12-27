@@ -47,18 +47,18 @@ def check(ok, what):
 
 
 try:
-    a = window([(2.0, b"echo SMOKE-$((6*7)) PID-$$\r"), (3.5, b"\x02d")], 5.0)
+    a = window([(2.0, b"echo SMOKE-$((6*7)) PID-$$\r"), (3.5, b"\x01d")], 5.0)
     check(b"SMOKE-42" in a, "a window opens and its shell runs a command")
     pid = re.findall(rb"PID-(\d+)", a)
     check(b"zero" in a and b"\x1b[?1049l" not in a[:200], "the bar is drawn inline")
-    b = window([(2.0, b"echo AGAIN PID-$$\r"), (3.5, b"\x02d")], 5.0)
+    b = window([(2.0, b"echo AGAIN PID-$$\r"), (3.5, b"\x01d")], 5.0)
     again = re.findall(rb"AGAIN PID-(\d+)", b)
     check(bool(pid) and bool(again) and pid[-1] == again[-1], "reattaching finds the same running shell")
     subprocess.run([zero, "close", "smoke"], env=env, timeout=10, capture_output=True)
     ls = subprocess.run([zero, "ls"], env=env, timeout=10, capture_output=True, text=True).stdout
     check("smoke" not in ls, "zero close closes it")
     # a busy tab closed from the bar: the bar asks (not the menu); n keeps it, y closes it
-    c = window([(2.0, b"sleep 30\r"), (3.0, b"\x02x"), (4.0, b"n"), (5.0, b"\x02x"), (6.0, b"y")], 7.5, "ask")
+    c = window([(2.0, b"sleep 30\r"), (3.0, b"\x01x"), (4.0, b"n"), (5.0, b"\x01x"), (6.0, b"y")], 7.5, "ask")
     check(b"running" in c and b"Close" in c and b"Keep" in c, "closing a busy tab: the bar asks")
     ls = subprocess.run([zero, "ls"], env=env, timeout=10, capture_output=True, text=True).stdout
     check("ask" not in ls, "and y closes it")

@@ -12,7 +12,7 @@ You don't need a config file. Every setting is in ◆ Settings, and applies at o
 
 ## Settings
 
-<kbd>⌃B</kbd> <kbd>o</kbd>, or ◆ Settings in the menu.
+<kbd>⌃A</kbd> <kbd>o</kbd>, or ◆ Settings in the menu.
 
 - A page per section: General, Look, Tab bar, Mouse & scrolling, Tabs, Notifications. <kbd>⇥</kbd> or a click moves between them.
 - Click a choice, or <kbd>←</kbd> <kbd>→</kbd> / <kbd>1</kbd>–<kbd>9</kbd>. It applies and is saved.
@@ -76,11 +76,11 @@ zero has one look: Catppuccin Mocha. The one colour you pick is the accent (`loo
 
 ## The prefix key
 
-The default is <kbd>⌃B</kbd>. Choices are `b`, `a`, `g`, `t` and `]`.
+The default is <kbd>⌃A</kbd>. Choices are `a`, `b`, `g`, `t` and `]`. Press it twice to send it to the program (in a shell, <kbd>⌃A</kbd> goes to the start of the line).
 
 ```sh
-zero --prefix a          # for this attach
-ZERO_PREFIX=a zero       # same, from the environment
+zero --prefix b          # for this attach
+ZERO_PREFIX=b zero       # same, from the environment
 ```
 
 Or set `general.prefix` to make it stick.

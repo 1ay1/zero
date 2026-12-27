@@ -79,11 +79,11 @@ int reference() {
         "fall behind the program.\n\n"
         "## Commands\n\n`zero <name>` is short for `zero open <name>`.\n\n";
     s += cli::markdown<commands::Command>("zero");
-    s += "## Keys\n\nPress the prefix (<kbd>⌃B</kbd> unless you changed it), then the key. The prefix alone turns the bar into "
+    s += "## Keys\n\nPress the prefix (<kbd>⌃A</kbd> unless you changed it), then the key. The prefix alone turns the bar into "
          "these keys as clickable chips; pressing it twice sends it to the program.\n\n";
     s += keys_md();
     s += "\n## Settings\n\nIn `~/.config/zero/zero.vibe` (or `$XDG_CONFIG_HOME/zero/zero.vibe`), applied by every running "
-         "zero the moment the file is saved. Every one is also in ◆ Settings (<kbd>⌃B</kbd> <kbd>o</kbd>).\n\n";
+         "zero the moment the file is saved. Every one is also in ◆ Settings (<kbd>⌃A</kbd> <kbd>o</kbd>).\n\n";
     s += settings_md();
     s += "## Environment\n\n"
          "| variable | |\n|---|---|\n"

@@ -63,12 +63,12 @@ std::int64_t within_budget(const Screen& s, std::int64_t first, std::int64_t liv
     return at;
 }
 
-/// "⋯ 8,120 earlier lines · ⌃B h": what the replay left out, and where it is.
+/// "⋯ 8,120 earlier lines · ⌃A h": what the replay left out, and where it is.
 void left_out(std::string& out, std::int64_t n) {
     if (n <= 0) return;
     std::string num = std::to_string(n);
     for (int k = static_cast<int>(num.size()) - 3; k > 0; k -= 3) num.insert(static_cast<std::size_t>(k), ",");
-    out += "\x1b[0;2m⋯ " + num + (n == 1 ? " earlier line" : " earlier lines") + " of this tab are in zero's history · ⌃B h\x1b[0m\x1b[K\r\n";
+    out += "\x1b[0;2m⋯ " + num + (n == 1 ? " earlier line" : " earlier lines") + " of this tab are in zero's history · ⌃A h\x1b[0m\x1b[K\r\n";
 }
 }  // namespace
 

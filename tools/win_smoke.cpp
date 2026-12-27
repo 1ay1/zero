@@ -1,6 +1,6 @@
 // tools/win_smoke.cpp — zero end to end on Windows, in a real (pseudo)
 // console: a ConPTY runs `zero open`, keys go in, the shell's answer must
-// come out, then detach (^B d) must give the terminal back and leave the
+// come out, then detach (^A d) must give the terminal back and leave the
 // window running.
 //
 //   win_smoke <zero.exe>        (ZERO_SOCKET should point somewhere private)
@@ -133,7 +133,7 @@ int main(int argc, char** argv) {
     t.pump(1500ms);   // attach, the bar, the shell's prompt
     t.type("echo zero-says-$((6*7))\r");
     check(t.wait_for("zero-says-42", 8s), "a command typed into the tab ran in its shell, and its output came back");
-    t.type("\x02");   // ^B d: detach
+    t.type("\x01");   // ^A d: detach
     t.pump(300ms);
     t.type("d");
     {
@@ -149,7 +149,7 @@ int main(int argc, char** argv) {
             else if (!n && n.error().code != std::errc::operation_would_block) ended = true;
             else std::this_thread::sleep_for(10ms);
         }
-        check(ended, "^B d detached: zero open ended and gave the terminal back");
+        check(ended, "^A d detached: zero open ended and gave the terminal back");
     }
     // The window kept running: open it again, its output is still there,
     // and its shell still answers.

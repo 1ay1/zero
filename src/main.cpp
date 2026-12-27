@@ -34,7 +34,7 @@ int usage() {
     std::printf("\x1b[1;35m⚡ zero\x1b[0m \x1b[2m%s\x1b[0m — windows and tabs that survive, scrollback that's yours\n\n", ZERO_VERSION);
     std::fputs(cli::help<cmd::Command>("zero").c_str(), stdout);
     std::printf("\n  \x1b[2mzero <name>\x1b[0m is short for \x1b[2mzero attach <name>\x1b[0m. "
-                "Inside zero press \x1b[1mctrl+b ?\x1b[0m for keys.\n");
+                "Inside zero press \x1b[1mctrl+a ?\x1b[0m for keys.\n");
     return 0;
 }
 
@@ -71,7 +71,7 @@ int main(int argc, char** argv) {
     // (Windows: argv arrives in the ANSI code page; every path and name in
     // zero is UTF-8, so take the command line as the OS has it.)
     const auto args = maya::platform::utf8_args(argc, argv);
-    // (and what it prints is UTF-8: "·" and "⌃B" as themselves, not as the
+    // (and what it prints is UTF-8: "·" and "⌃A" as themselves, not as the
     // console's code page reads them -- put back as it was at exit)
     maya::platform::utf8_console();
     argc = static_cast<int>(args.size());

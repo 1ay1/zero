@@ -11,7 +11,7 @@
 // The script, a line each:
 //   wait <ms>         let it run
 //   type <text>       send text; \r \n \t \e \xNN and \\ are escapes
-//   prefix <key>      the prefix (Ctrl+B) then <key>
+//   prefix <key>      the prefix (Ctrl+A) then <key>
 //   sh <command>      run a shell command in the shot's HOME first (setup)
 //   size <cols> <rows>
 //   window <name>     the window's name (default: work)
@@ -237,7 +237,7 @@ int main(int argc, char** argv) {
     for (const auto& l : script) {
         if (l.starts_with("wait ")) pump(std::atoi(l.c_str() + 5));
         else if (l.starts_with("type ")) send(unescape(l.substr(5))), pump(60);
-        else if (l.starts_with("prefix ")) send("\x02"), pump(60), send(unescape(l.substr(7))), pump(60);
+        else if (l.starts_with("prefix ")) send("\x01"), pump(60), send(unescape(l.substr(7))), pump(60);
         else if (l.starts_with("snap ")) pump(400), std::fputs((as_text ? text(m, l.substr(5), history) : html(m, history)).c_str(), stdout);
     }
     pump(600);

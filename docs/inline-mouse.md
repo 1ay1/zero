@@ -178,7 +178,7 @@ Shift+drag is always the terminal's (zero passes it on untouched).
 
 `Mouse = auto` (default) is all of the above. `Mouse = terminal` leaves the
 terminal the mouse while zero is idle; zero takes it only while you use it
-(⌃B, the menu). `Wheel = zero` swaps the terminal's scrollback for zero's
+(⌃A, the menu). `Wheel = zero` swaps the terminal's scrollback for zero's
 own history view (selection, links, search inside it).
 
 ---

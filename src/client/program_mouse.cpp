@@ -84,7 +84,7 @@ void run_action(Model& m, keys::Action a, Fx& fx) {
             begin_find(m, fx);
             break;
         case A::find: {
-            const bool direct = !m.open;  // (⌃B /: esc takes you back where you were, not to the map)
+            const bool direct = !m.open;  // (⌃A /: esc takes you back where you were, not to the map)
             open_panel(m, fx);
             begin_search(m, fx);
             m.search_direct = direct;
@@ -706,7 +706,7 @@ void find_next(Model& m, int dir, Fx& fx) {
     fx.send(proto::Scroll{m.scroll_off, view_rows(m), m.find, static_cast<std::int8_t>(dir), m.find_typing ? -1 : m.find_at, m.hist_pushed});
 }
 
-/// ⌃B h (or / while scrolled): search the tab's history.
+/// ⌃A h (or / while scrolled): search the tab's history.
 void begin_find(Model& m, Fx& fx) {
     if (!m.history) fx.out += m.outer.adopt();
     hide_pictures(m, fx);

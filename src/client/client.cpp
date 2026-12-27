@@ -494,7 +494,7 @@ int attach(const AttachOptions& opt) {
         // zero inside zero on the same machine: a second bar, a second
         // prefix fighting the first -- never what you want. Point at what is.
         std::fprintf(stderr,
-                     "\x1b[2m[zero]\x1b[0m you're in zero already (window %s): ⌃B s shows every window, ⌃B c opens a tab.\n"
+                     "\x1b[2m[zero]\x1b[0m you're in zero already (window %s): ⌃A s shows every window, ⌃A c opens a tab.\n"
                      "       (to really run zero inside zero, set ZERO_NESTED=1)\n",
                      inside);
         return 1;
@@ -550,7 +550,7 @@ int attach(const AttachOptions& opt) {
     model.prefix = opt.prefix ? opt.prefix : model.settings.prefix();
     const std::string window = opt.window;
     model.welcome = window.empty() && opt.command.empty();
-    // The very first zero: show every key once, so ⌃B ? needn't be known.
+    // The very first zero: show every key once, so ⌃A ? needn't be known.
     // A file next to zero's state remembers it was shown. ZERO_NO_TOUR=1
     // skips it (tests, demos and benchmarks drive zero with keys).
     if (const char* no = std::getenv("ZERO_NO_TOUR"); !(no && *no == '1')) {

@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 230" width="760" height="230" role="img" aria-labelledby="t d">
   <title id="t">zero's tab bar, labelled</title>
-  <desc id="d">The bar reads: the window chip "⚡ work", then tabs: 1 zsh (yours, highlighted), 2 api with a spinner for output arriving, 3 make with a check mark for a command that finished, 4 nvim with a dot for new output; then a plus to open a tab, and ⌃B for the menu.</desc>
+  <desc id="d">The bar reads: the window chip "⚡ work", then tabs: 1 zsh (yours, highlighted), 2 api with a spinner for output arriving, 3 make with a check mark for a command that finished, 4 nvim with a dot for new output; then a plus to open a tab, and ⌃A for the menu.</desc>
   <style>
     text { font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, "DejaVu Sans Mono", monospace; }
     .t { font-size: 14px; fill: #d5c4a1; }
@@ -31,7 +31,7 @@
   <text x="572" y="116" style="font-size:15px;fill:#b8bb26;font-weight:700">+</text>
 
   <rect x="694" y="100" width="34" height="22" rx="3" fill="#504945"/>
-  <text x="702" y="116" style="font-size:14px;fill:#ebdbb2;font-weight:700">⌃B</text>
+  <text x="702" y="116" style="font-size:14px;fill:#ebdbb2;font-weight:700">⌃A</text>
 
   <!-- above: window, spinner, finished -->
   <path class="lead" d="M67 96 V62"/><circle class="dot" cx="67" cy="62" r="2"/>
@@ -46,7 +46,7 @@
   <text class="l" x="420" y="52" text-anchor="middle">(✗ if it failed)</text>
 
   <path class="lead" d="M711 96 V62"/><circle class="dot" cx="711" cy="62" r="2"/>
-  <text class="l" x="724" y="36" text-anchor="end">the menu: press ⌃B</text>
+  <text class="l" x="724" y="36" text-anchor="end">the menu: press ⌃A</text>
   <text class="l" x="724" y="52" text-anchor="end">for every key, as buttons</text>
 
   <!-- below: your tab, new output, new tab -->

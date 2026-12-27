@@ -52,7 +52,7 @@
   <!-- what happens -->
   <rect x="24" y="200" width="352" height="100" rx="8" fill="#282828" stroke="#8ec07c" stroke-width="1.2"/>
   <text class="g" x="40" y="224" style="font-weight:700">keeps running</text>
-  <text class="k" x="40" y="246">detach (⌃B d) · close the terminal</text>
+  <text class="k" x="40" y="246">detach (⌃A d) · close the terminal</text>
   <text class="k" x="40" y="264">ssh drops · upgrade zero</text>
   <text class="s" x="40" y="286">the same shells, still going</text>
 

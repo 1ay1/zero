@@ -87,7 +87,7 @@ def attach(name, last):
                 bar = now
             if text is None and last.encode() in out:
                 text = now
-    os.write(fd, b"\x02d")  # detach
+    os.write(fd, b"\x01d")  # detach
     time.sleep(0.05)
     os.kill(pid, signal.SIGKILL)
     os.waitpid(pid, 0)

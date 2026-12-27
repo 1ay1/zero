@@ -107,7 +107,7 @@ struct FrameMouse { std::int32_t b = 0, x = 0, y = 0; bool release = false; std:
 struct FrameWheel { std::int32_t x = 0, y = 0, delta = 0; };
 /// Local terminal actions such as native scrollback still make this client the size owner.
 struct Use {};
-/// ⌃B w: every frame of my tab shows its one-key label (1–9, then a–z through 35), big, over it (on) until
+/// ⌃A w: every frame of my tab shows its one-key label (1–9, then a–z through 35), big, over it (on) until
 /// a key picks one or lets go (off).
 struct ShowNumbers { bool on = false; };
 // Show the tab's history, `offset` rows up. With `find`: highlight it in

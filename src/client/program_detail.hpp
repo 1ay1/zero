@@ -59,7 +59,7 @@ struct Resolved {
     int frame = -1;                       // a frame of `tab` (its place, 0-based)
 };
 
-constexpr std::int64_t kMenuWordMs = 8000;  // how long the bar says "⌃B menu" after a window opens
+constexpr std::int64_t kMenuWordMs = 8000;  // how long the bar says "⌃A menu" after a window opens
 constexpr std::int64_t kFocusStaysMs = 600;
 struct Mouse {
     int b = 0, x = 0, y = 0;  // SGR: button code, 1-based column and row

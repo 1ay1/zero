@@ -101,7 +101,7 @@ const std::vector<Option>& options() {
          "fullscreen: zero fills your terminal screen (like tmux), and leaving gives your terminal back exactly as it was",
          {{"inline", "inline"}, {"fullscreen", "fullscreen"}}},
         {"general", "prefix", "prefix", "Prefix key", "the key that starts every shortcut (press it alone to see them all)",
-         {{"⌃B", "b"}, {"⌃A", "a"}, {"⌃G", "g"}, {"⌃T", "t"}, {"⌃]", "]"}}},
+         {{"⌃A", "a"}, {"⌃B", "b"}, {"⌃G", "g"}, {"⌃T", "t"}, {"⌃]", "]"}}},
         {"look", "accent", "accent", "Accent", "the colour of the bar's window pill, the current tab and the menu",
          {{"mauve", "mauve"}, {"blue", "blue"}, {"teal", "teal"}, {"green", "green"},
           {"peach", "peach"}, {"pink", "pink"}, {"red", "red"}, {"lavender", "lavender"}}},
@@ -110,7 +110,7 @@ const std::vector<Option>& options() {
         {"mouse", "owner", "mouse", "Mouse",
          "auto: the bar answers the mouse any time; the wheel hands it to your terminal's own scrollback (natively, "
          "on any terminal) until you type, click back in or stop scrolling; shift+drag is your terminal's selection · "
-         "terminal: your terminal keeps the mouse while zero is idle; zero takes it only while you use it (⌃B, the menu)",
+         "terminal: your terminal keeps the mouse while zero is idle; zero takes it only while you use it (⌃A, the menu)",
          {{"auto", "auto"}, {"terminal", "terminal"}}},
         {"mouse", "wheel", "wheel", "Wheel (inline)",
          "terminal: your terminal's own scrollback scrolls, and a click or a key brings you back -- natively on "

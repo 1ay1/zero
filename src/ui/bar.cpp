@@ -9,7 +9,7 @@ std::vector<std::string> tab_labels(const proto::WindowInfo& w, std::string_view
 
 // ── the bar ───────────────────────────────────────────────────────────────
 //
-//  ⚡ zero   1 work •   2 api ·nvim   3 logs !   ＋              ⌃B  menu
+//  ⚡ zero   1 work •   2 api ·nvim   3 logs !   ＋              ⌃A  menu
 //
 Canvas bar(const BarView& v, int width) {
     acc = v.accent;
@@ -46,7 +46,7 @@ Canvas bar(const BarView& v, int width) {
         return raster(root, width, 1, c::subtext0, c::mantle);
     }
     if (v.armed && v.picking > 0) {
-        // ⌃B w: each frame shows a one-key label; the bar says what to press
+        // ⌃A w: each frame shows a one-key label; the bar says what to press
         std::vector<Element> row;
         row.push_back(span(" " + prefix_label(v.prefix) + " w ", ink(c::crust, c::peach, true)));
         row.push_back(span("  go to frame  ", ink(c::text, c::mantle, true)));
@@ -67,7 +67,7 @@ Canvas bar(const BarView& v, int width) {
         return raster(root, width, 1, c::subtext0, c::mantle);
     }
     if (v.armed) {
-        // ⌃B pressed: the bar becomes the keys, each a clickable chip
+        // ⌃A pressed: the bar becomes the keys, each a clickable chip
         std::vector<Element> row;
         row.push_back(span(" " + prefix_label(v.prefix) + " ", ink(c::crust, c::peach, true)));
         row.push_back(span(" ", ink(c::text, c::mantle)));

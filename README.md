@@ -12,11 +12,11 @@
 
 </div>
 
-zero adds persistent tabs to your terminal. A **zero window** is a named workspace that groups tabs and running shells. Bare `zero` opens the most recently used window across terminals, or creates one if none exists. Use <kbd>⌃B</kbd> <kbd>s</kbd> to choose a different window. Unlike tmux and screen, zero doesn't repaint your programs into a box of its own: their output goes straight to your terminal, so the wheel, search, selection, links, images and reflow are your terminal's own.
+zero adds persistent tabs to your terminal. A **zero window** is a named workspace that groups tabs and running shells. Bare `zero` opens the most recently used window across terminals, or creates one if none exists. Use <kbd>⌃A</kbd> <kbd>s</kbd> to choose a different window. Unlike tmux and screen, zero doesn't repaint your programs into a box of its own: their output goes straight to your terminal, so the wheel, search, selection, links, images and reflow are your terminal's own.
 
-<p align="center"><img src="site/demos/zero.gif" alt="zero under the prompt: tests run, Ctrl+B | opens vim in a frame beside them, Ctrl+B c a second tab, Ctrl+B d detaches, zero list shows the window running, and zero comes back to it with the tests further along" width="820"></p>
+<p align="center"><img src="site/demos/zero.gif" alt="zero under the prompt: tests run, Ctrl+A | opens vim in a frame beside them, Ctrl+A c a second tab, Ctrl+A d detaches, zero list shows the window running, and zero comes back to it with the tests further along" width="820"></p>
 
-<p align="center"><sub>Tests run in tab 1. Vim opens in tab 2, and <kbd>⌃B</kbd> <kbd>b</kbd> shows the tests, live, in a frame beside it. <kbd>⌃B</kbd> <kbd>d</kbd> leaves; <code>zero</code> returns to the most recently used window, with the tests further along. The bar is zero; everything above it is your terminal's own scrollback.</sub></p>
+<p align="center"><sub>Tests run in tab 1. Vim opens in tab 2, and <kbd>⌃A</kbd> <kbd>b</kbd> shows the tests, live, in a frame beside it. <kbd>⌃A</kbd> <kbd>d</kbd> leaves; <code>zero</code> returns to the most recently used window, with the tests further along. The bar is zero; everything above it is your terminal's own scrollback.</sub></p>
 
 ## Install
 
@@ -40,14 +40,14 @@ zero work       # the window called "work" (made if it isn't there)
 ssh -t box zero # the same, on another machine
 ```
 
-<kbd>⌃B</kbd> alone turns the bar into every key, clickable. <kbd>⌃B</kbd> <kbd>c</kbd> new tab · <kbd>⌃B</kbd> <kbd>s</kbd> every window · <kbd>⌃B</kbd> <kbd>|</kbd> split · <kbd>⌃B</kbd> <kbd>d</kbd> detach · <kbd>⌃B</kbd> <kbd>o</kbd> settings.
+<kbd>⌃A</kbd> alone turns the bar into every key, clickable. <kbd>⌃A</kbd> <kbd>c</kbd> new tab · <kbd>⌃A</kbd> <kbd>s</kbd> every window · <kbd>⌃A</kbd> <kbd>|</kbd> split · <kbd>⌃A</kbd> <kbd>d</kbd> detach · <kbd>⌃A</kbd> <kbd>o</kbd> settings.
 
 ## Why zero
 
 - **Your scrollback stays yours.** Inline by default: output lands in your terminal's own scrollback. No copy mode, no second scrollbar. Switching tabs writes a line saying where you went, so your history reads like a log.
 - **It survives.** Close the terminal or lose the network: shells keep running. After a server crash or reboot, windows, tabs, frame layouts, folders and output return, but shells start fresh. Upgrades keep the same shells on Linux/macOS; Windows restarts them in their saved folders.
 - **Mouse first, and every key too.** Click and drag tabs, middle-click to close, drag to select and copy (OSC 52, over ssh too), click links.
-- **Frames when you need them.** A tab holds one or more frames, and each frame runs its own shell: <kbd>⌃B</kbd> <kbd>|</kbd> or <kbd>⌃B</kbd> <kbd>-</kbd> starts one in the same folder. <kbd>⌃B</kbd> <kbd>x</kbd> closes a frame, and asks first if something is running in it. A split tab fills the terminal screen; back to one frame, it's inline again, and what it printed meanwhile is in your scrollback.
+- **Frames when you need them.** A tab holds one or more frames, and each frame runs its own shell: <kbd>⌃A</kbd> <kbd>|</kbd> or <kbd>⌃A</kbd> <kbd>-</kbd> starts one in the same folder. <kbd>⌃A</kbd> <kbd>x</kbd> closes a frame, and asks first if something is running in it. A split tab fills the terminal screen; back to one frame, it's inline again, and what it printed meanwhile is in your scrollback.
 - **Over ssh.** `ssh box`, then `zero`: the windows live on `box` and outlast the connection. A zero inside zero gets the prefix; press it twice for the outer one.
 - **Linux, macOS and Windows.** The same zero on all three, natively: ptys and termios on one side, ConPTY and the Windows console on the other, under one API ([maya](https://github.com/1ay1/maya) on [jaal](https://github.com/agentty-org/jaal)).
 - **No config to write.** Every setting is in a menu and applies at once. Save the plain-text file from your editor and every running zero applies it.
@@ -62,20 +62,20 @@ Every one of these is a recording of the real zero; in the [docs](https://zero.x
 
 <table>
 <tr>
-<td width="50%"><img src="site/demos/tabs.gif" alt="Ctrl+B c opens a tab under the prompt; Ctrl+B p and n move between them"><br><b>Tabs</b> under your prompt: <kbd>⌃B</kbd> <kbd>c</kbd>, <kbd>⌃B</kbd> <kbd>p</kbd> / <kbd>n</kbd>.</td>
-<td width="50%"><img src="site/demos/survive.gif" alt="Ctrl+B d leaves the tests running; zero comes back to them further along"><br><b>It survives.</b> <kbd>⌃B</kbd> <kbd>d</kbd>, then <code>zero</code>: further along.</td>
+<td width="50%"><img src="site/demos/tabs.gif" alt="Ctrl+A c opens a tab under the prompt; Ctrl+A p and n move between them"><br><b>Tabs</b> under your prompt: <kbd>⌃A</kbd> <kbd>c</kbd>, <kbd>⌃A</kbd> <kbd>p</kbd> / <kbd>n</kbd>.</td>
+<td width="50%"><img src="site/demos/survive.gif" alt="Ctrl+A d leaves the tests running; zero comes back to them further along"><br><b>It survives.</b> <kbd>⌃A</kbd> <kbd>d</kbd>, then <code>zero</code>: further along.</td>
 </tr>
 <tr>
-<td width="50%"><img src="site/demos/split.gif" alt="Ctrl+B | and Ctrl+B - split a tab into frames, each a shell of its own; Ctrl+B z zooms one; Ctrl+B x closes frames until one is left, inline again"><br><b>Split</b> when you need to: <kbd>⌃B</kbd> <kbd>|</kbd> <kbd>-</kbd>, <kbd>⌃B</kbd> <kbd>x</kbd>.</td>
-<td width="50%"><img src="site/demos/frames.gif" alt="Three frames, each titled with what it shows; Ctrl+B w labels frames 1–9, then a–z for direct focus; Ctrl+B z zooms one"><br><b>Frames</b> say what they show. <kbd>⌃B</kbd> <kbd>|</kbd> <kbd>-</kbd> split, <kbd>w</kbd> jumps, <kbd>z</kbd> zooms.</td>
+<td width="50%"><img src="site/demos/split.gif" alt="Ctrl+A | and Ctrl+A - split a tab into frames, each a shell of its own; Ctrl+A z zooms one; Ctrl+A x closes frames until one is left, inline again"><br><b>Split</b> when you need to: <kbd>⌃A</kbd> <kbd>|</kbd> <kbd>-</kbd>, <kbd>⌃A</kbd> <kbd>x</kbd>.</td>
+<td width="50%"><img src="site/demos/frames.gif" alt="Three frames, each titled with what it shows; Ctrl+A w labels frames 1–9, then a–z for direct focus; Ctrl+A z zooms one"><br><b>Frames</b> say what they show. <kbd>⌃A</kbd> <kbd>|</kbd> <kbd>-</kbd> split, <kbd>w</kbd> jumps, <kbd>z</kbd> zooms.</td>
 </tr>
 <tr>
-<td width="50%"><img src="site/demos/panel.gif" alt="Ctrl+B s: one panel with the tabs and a split tab's frames under it, each previewed live"><br><b>The map:</b> windows, tabs, frames, all live. <kbd>⌃B</kbd> <kbd>s</kbd>.</td>
-<td width="50%"><img src="site/demos/find.gif" alt="Ctrl+B /: find a window, tab, action or setting by typing"><br><b>Find anything:</b> <kbd>⌃B</kbd> <kbd>/</kbd>.</td>
+<td width="50%"><img src="site/demos/panel.gif" alt="Ctrl+A s: one panel with the tabs and a split tab's frames under it, each previewed live"><br><b>The map:</b> windows, tabs, frames, all live. <kbd>⌃A</kbd> <kbd>s</kbd>.</td>
+<td width="50%"><img src="site/demos/find.gif" alt="Ctrl+A /: find a window, tab, action or setting by typing"><br><b>Find anything:</b> <kbd>⌃A</kbd> <kbd>/</kbd>.</td>
 </tr>
 <tr>
-<td width="50%"><img src="site/demos/history.gif" alt="Ctrl+B h searches the tab's history; n and N jump between matches"><br><b>Search history:</b> <kbd>⌃B</kbd> <kbd>h</kbd>, then <kbd>n</kbd> / <kbd>N</kbd>.</td>
-<td width="50%"><img src="site/demos/keys.gif" alt="Ctrl+B alone turns the bar into the keys, as chips; Ctrl+B ? shows every key at once"><br><b>Every key</b> on the bar: <kbd>⌃B</kbd>, or <kbd>⌃B</kbd> <kbd>?</kbd>.</td>
+<td width="50%"><img src="site/demos/history.gif" alt="Ctrl+A h searches the tab's history; n and N jump between matches"><br><b>Search history:</b> <kbd>⌃A</kbd> <kbd>h</kbd>, then <kbd>n</kbd> / <kbd>N</kbd>.</td>
+<td width="50%"><img src="site/demos/keys.gif" alt="Ctrl+A alone turns the bar into the keys, as chips; Ctrl+A ? shows every key at once"><br><b>Every key</b> on the bar: <kbd>⌃A</kbd>, or <kbd>⌃A</kbd> <kbd>?</kbd>.</td>
 </tr>
 </table>
 

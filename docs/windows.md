@@ -13,7 +13,7 @@ zero runs natively on Windows 10 (1809) and later: one `zero.exe`, no WSL, no Cy
 - **Each shell has a ConPTY**, the pseudo-console Windows Terminal and VS Code use. PowerShell, cmd, Git Bash, WSL, Nushell, vim, htop-likes: anything that runs in a console can run in a shell.
 - **The server is a background process** of its own, with no console window. Close Windows Terminal (or VS Code, whose terminals end everything started in them) and your shells keep running; bare `zero` in any terminal opens the most recently used window, creating one if none exists.
 - **Client and server talk over an AF_UNIX socket** in your profile, which Windows has had since 1803.
-- **The terminal you run zero in** is used as it is: Windows Terminal, the classic console, WezTerm, Alacritty, mintty. Keys arrive as the terminal sends them, including Windows Terminal's full keyboard encoding (`Ctrl+B` is a key, not an escape sequence).
+- **The terminal you run zero in** is used as it is: Windows Terminal, the classic console, WezTerm, Alacritty, mintty. Keys arrive as the terminal sends them, including Windows Terminal's full keyboard encoding (`Ctrl+A` is a key, not an escape sequence).
 
 There aren't many terminal multiplexers that run on Windows itself. tmux and screen need a POSIX layer (WSL, Cygwin, MSYS2), and inside one they manage that layer's shells, not PowerShell's. zellij doesn't build for Windows. zero runs where your shells are.
 

@@ -13,7 +13,7 @@ order: 70
 The `mouse.owner` setting decides.
 
 - **auto** (the default): the bar answers the mouse any time. The wheel hands the mouse to your terminal's own scrollback until you type, click back in or stop scrolling. Shift+drag is your terminal's selection.
-- **terminal**: your terminal keeps the mouse while zero is idle. zero takes it only while you use it: after <kbd>⌃B</kbd>, in the menu.
+- **terminal**: your terminal keeps the mouse while zero is idle. zero takes it only while you use it: after <kbd>⌃A</kbd>, in the menu.
 
 Either way, zero gives the mouse to:
 
@@ -25,7 +25,7 @@ Either way, zero gives the mouse to:
 - Click a tab to switch, ＋ for a new tab, ✕ to close.
 - Drag tabs to reorder. Middle-click closes. Double-click renames.
 - Click the ⚡ window name for the [windows menu](windows-and-tabs.md#the-windows-menu).
-- After <kbd>⌃B</kbd>, every key on the bar is a clickable chip.
+- After <kbd>⌃A</kbd>, every key on the bar is a clickable chip.
 - The wheel over the bar flips tabs.
 
 ## Select and copy

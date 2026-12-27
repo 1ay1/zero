@@ -693,7 +693,7 @@ std::string cut_to(std::string_view s, int n) {
 }
 
 /// Every frame's title, on the line above it -- the focused frame's lit,
-/// with its number: ⌃B w and a digit (or a click on the title) go there.
+/// with its number: ⌃A w and a digit (or a click on the title) go there.
 std::string titles(const Model& m, const Tab& root, const Laid& l, const Client& c) {
     if (!l.titled) return {};
     const auto rgb = [](std::uint32_t v) {
@@ -819,7 +819,7 @@ proto::ScreenShot split_shot(const Model& m, const Tab& root) {
     return out;
 }
 
-/// ⌃B w: each frame's key label, big, in the middle of it (the focused one
+/// ⌃A w: each frame's key label, big, in the middle of it (the focused one
 /// in the accent) -- kept over the frames' output until a key picks one.
 std::string numbers_overlay(const Tab& root, const Client& c) {
     // A one-key label in the middle of each frame: big digits, then letters.
@@ -1711,7 +1711,7 @@ FrameTitle frame_title(const Model& m, const Tab& root, const FrameRect& r) {
     };
     // zoomed: the others are still there
     if (root.zoom && order.size() > 1)
-        add("zoomed, " + std::to_string(number_of(r.frame)) + " of " + std::to_string(order.size()) + " · ⌃B z: all",
+        add("zoomed, " + std::to_string(number_of(r.frame)) + " of " + std::to_string(order.size()) + " · ⌃A z: all",
             std::to_string(number_of(r.frame)) + " of " + std::to_string(order.size()));
     return t;
 }
@@ -2433,7 +2433,7 @@ struct OnClient {
     void operator()(const proto::FocusFrame& fp) {
         Tab* root = current();
         if (!root || !is_split(*root)) return;
-        if (fp.number > 0) {  // ⌃B w, then the frame's key label (as its title shows it)
+        if (fp.number > 0) {  // ⌃A w, then the frame's key label (as its title shows it)
             std::vector<std::uint32_t> order;
             leaf_ids(root->layout, 0, order);
             if (fp.number > order.size()) return;
@@ -2466,7 +2466,7 @@ struct OnClient {
         m.dirty = true;
     }
 
-    /// ⌃B x: this frame closes, and its shell ends. The last frame closes the tab.
+    /// ⌃A x: this frame closes, and its shell ends. The last frame closes the tab.
     void operator()(const proto::CloseFrame& cf) {
         Tab* root = current();
         if (!root) return;
@@ -2597,7 +2597,7 @@ struct OnClient {
         if (!r) return;
         Tab* p = find_tab(m, r->buffer);
         if (!p) return;
-        // (a double click in a pane is the client's: it selects a word, as any terminal does; ⌃B z zooms)
+        // (a double click in a pane is the client's: it selects a word, as any terminal does; ⌃A z zooms)
         // a left press where the program doesn't take the mouse (or with shift): the
         // client selects there, inside this pane (it gets the keys too)
         const bool left_press = press && (pm.b & 3) == 0;
@@ -3404,7 +3404,7 @@ std::pair<Server::Model, Server::Cmd> Server::adopt(handoff::State h, std::int64
             }
         }
     }
-    // each window: when it was made and left, and its last tab (⌃B l)
+    // each window: when it was made and left, and its last tab (⌃A l)
     std::size_t k = 0;
     for (const auto& w : h.windows) {
         if (k >= made.size()) break;

@@ -92,7 +92,7 @@ show this help. Also: `-h`, `--help`
 
 ## Keys
 
-Press the prefix (<kbd>⌃B</kbd> unless you changed it), then the key. The prefix alone turns the bar into these keys as clickable chips; pressing it twice sends it to the program.
+Press the prefix (<kbd>⌃A</kbd> unless you changed it), then the key. The prefix alone turns the bar into these keys as clickable chips; pressing it twice sends it to the program.
 
 | keys (after the prefix) | does |
 |---|---|
@@ -118,7 +118,7 @@ Press the prefix (<kbd>⌃B</kbd> unless you changed it), then the key. The pref
 
 ## Settings
 
-In `~/.config/zero/zero.vibe` (or `$XDG_CONFIG_HOME/zero/zero.vibe`), applied by every running zero the moment the file is saved. Every one is also in ◆ Settings (<kbd>⌃B</kbd> <kbd>o</kbd>).
+In `~/.config/zero/zero.vibe` (or `$XDG_CONFIG_HOME/zero/zero.vibe`), applied by every running zero the moment the file is saved. Every one is also in ◆ Settings (<kbd>⌃A</kbd> <kbd>o</kbd>).
 
 ### General <small>`general { … }`</small>
 
@@ -127,7 +127,7 @@ how zero runs, and the key that starts everything.
 | key | choices (first: the default) | what it does |
 |---|---|---|
 | `mode` | `inline` · `fullscreen` | inline: zero lives under your prompt, output goes to your terminal's own scrollback · fullscreen: zero fills your terminal screen (like tmux), and leaving gives your terminal back exactly as it was |
-| `prefix` | `b` · `a` · `g` · `t` · `]` | the key that starts every shortcut (press it alone to see them all) |
+| `prefix` | `a` · `b` · `g` · `t` · `]` | the key that starts every shortcut (press it alone to see them all) |
 
 ### Look <small>`look { … }`</small>
 
@@ -151,7 +151,7 @@ who holds the mouse, and what the wheel scrolls.
 
 | key | choices (first: the default) | what it does |
 |---|---|---|
-| `owner` | `auto` · `terminal` | auto: the bar answers the mouse any time; the wheel hands it to your terminal's own scrollback (natively, on any terminal) until you type, click back in or stop scrolling; shift+drag is your terminal's selection · terminal: your terminal keeps the mouse while zero is idle; zero takes it only while you use it (⌃B, the menu) |
+| `owner` | `auto` · `terminal` | auto: the bar answers the mouse any time; the wheel hands it to your terminal's own scrollback (natively, on any terminal) until you type, click back in or stop scrolling; shift+drag is your terminal's selection · terminal: your terminal keeps the mouse while zero is idle; zero takes it only while you use it (⌃A, the menu) |
 | `wheel` | `terminal` · `zero` | terminal: your terminal's own scrollback scrolls, and a click or a key brings you back -- natively on every terminal · zero: zero draws the history over the screen, where selection, links and search work |
 
 ### Tabs <small>`tabs { … }`</small>

@@ -24,7 +24,7 @@ zero new build -d # a new window, kept in the background
 zero new logs -- tail -f /var/log/syslog   # run a command instead of a shell
 ```
 
-Use <kbd>⌃B</kbd> <kbd>s</kbd>, the map, to choose a different window.
+Use <kbd>⌃A</kbd> <kbd>s</kbd>, the map, to choose a different window.
 
 Inside zero's tabs, `ZERO_WINDOW` holds the window's name.
 
@@ -32,17 +32,17 @@ Inside zero's tabs, `ZERO_WINDOW` holds the window's name.
 
 The bar is the last line of zero. It sits right under your output and moves to the bottom row once the screen is full. (Set `bar.position` to `bottom` to keep it there.)
 
-![The tab bar, labelled: the window chip, your tab, a spinner for output arriving, a check for a finished command, a dot for unseen output, + for a new tab, ⌃B for the menu.](diagrams/bar.svg)
+![The tab bar, labelled: the window chip, your tab, a spinner for output arriving, a check for a finished command, a dot for unseen output, + for a new tab, ⌃A for the menu.](diagrams/bar.svg)
 
-- **Click** a tab to go to it, **drag** it to reorder (or <kbd>⌃B</kbd> <kbd><</kbd> / <kbd>></kbd>), **double-click** to rename it, **middle-click** to close it. Hovering a tab shows ✕ in place of its number.
+- **Click** a tab to go to it, **drag** it to reorder (or <kbd>⌃A</kbd> <kbd><</kbd> / <kbd>></kbd>), **double-click** to rename it, **middle-click** to close it. Hovering a tab shows ✕ in place of its number.
 - The **wheel over the bar** flips through the tabs.
 - **!** means a program rang the bell. A tab split into frames shows `⊞3` after its name.
 - ✓ and ✗ stay until you look at the tab: a command that finished, or failed, while you were on another one. They work with no setup in bash, zsh and fish. zero starts bash and zsh with small hooks that report each command's start and exit status (OSC 133), the way Ghostty and kitty do; your own startup files still run, untouched. (macOS's own bash, 3.2, is too old for it and is started as it always was; a Homebrew bash gets the hooks.) `ZERO_NO_SHELL_INTEGRATION=1` turns that off.
-- The bar says `⌃B menu` for a few seconds after you open a window, then just `⌃B`. Hover it to see the word again.
+- The bar says `⌃A menu` for a few seconds after you open a window, then just `⌃A`. Hover it to see the word again.
 
 ### How tabs are named
 
-By default, each tab pill shows the folder name (`api`). In Settings → Tabs → Tab names, choose `program` to show the foreground program (`nvim`, `cargo`) or `title` to show the terminal title instead; the map and find use the same names. Missing program/title values fall back to the next available label. A name you set with <kbd>⌃B</kbd> <kbd>,</kbd> always wins. If two folder labels have the same name, zero adds parent folders to tell them apart: `a/zero` and `b/zero`. Tabs in the very same folder get what runs in them on the bar: `web · nvim`, `web · npm`, and plain `web` for one at its prompt.
+By default, each tab pill shows the folder name (`api`). In Settings → Tabs → Tab names, choose `program` to show the foreground program (`nvim`, `cargo`) or `title` to show the terminal title instead; the map and find use the same names. Missing program/title values fall back to the next available label. A name you set with <kbd>⌃A</kbd> <kbd>,</kbd> always wins. If two folder labels have the same name, zero adds parent folders to tell them apart: `a/zero` and `b/zero`. Tabs in the very same folder get what runs in them on the bar: `web · nvim`, `web · npm`, and plain `web` for one at its prompt.
 
 ### On a narrow terminal
 
@@ -56,15 +56,15 @@ A tab shown in the bar always keeps a name. Your current tab gets room first; us
 
 ## Every key on one screen
 
-![⌃B alone turns the bar into the keys, as chips; ⌃B ? shows every key at once](../site/demos/keys.gif)
+![⌃A alone turns the bar into the keys, as chips; ⌃A ? shows every key at once](../site/demos/keys.gif)
 
-<kbd>⌃B</kbd> <kbd>?</kbd> shows every key, grouped into tabs, frames and windows, and what the mouse does. Click any key on it to do that.
+<kbd>⌃A</kbd> <kbd>?</kbd> shows every key, grouped into tabs, frames and windows, and what the mouse does. Click any key on it to do that.
 
 ## The windows menu
 
-![⌃B s: the window's tabs, a split tab's frames under it, each previewed live as you move](../site/demos/panel.gif)
+![⌃A s: the window's tabs, a split tab's frames under it, each previewed live as you move](../site/demos/panel.gif)
 
-<kbd>⌃B</kbd> <kbd>s</kbd>, or click the ⚡ window name. It's the map of everything: whatever you select plays live beside the list.
+<kbd>⌃A</kbd> <kbd>s</kbd>, or click the ⚡ window name. It's the map of everything: whatever you select plays live beside the list.
 
 ```
 ▣ app  3 tabs · this window
@@ -95,18 +95,18 @@ In the menu:
 
 ## Find anything
 
-![⌃B /: type and it finds windows, tabs, actions and settings](../site/demos/find.gif)
+![⌃A /: type and it finds windows, tabs, actions and settings](../site/demos/find.gif)
 
-<kbd>⌃B</kbd> <kbd>/</kbd>, or <kbd>/</kbd> in the menu. Type to match windows, tabs (by name, program, folder or title), actions like "new tab" and every setting choice like "accent pink". <kbd>↵</kbd> does it. If nothing matches, <kbd>↵</kbd> opens a new window by that name.
+<kbd>⌃A</kbd> <kbd>/</kbd>, or <kbd>/</kbd> in the menu. Type to match windows, tabs (by name, program, folder or title), actions like "new tab" and every setting choice like "accent pink". <kbd>↵</kbd> does it. If nothing matches, <kbd>↵</kbd> opens a new window by that name.
 
 ## Rename
 
-- A tab: <kbd>⌃B</kbd> <kbd>,</kbd>, or double-click it.
+- A tab: <kbd>⌃A</kbd> <kbd>,</kbd>, or double-click it.
 - A window: from the menu, or `zero rename old new`.
 
 ## Close
 
-- A tab: <kbd>⌃B</kbd> <kbd>x</kbd> in its last frame, its ✕ on the bar, or a middle click on it. Closing a tab ends its shells. zero asks only when something is running (the `tabs.confirm_close` setting: `busy` by default). The bar asks right where you are, each choice with its key on it: `✕ Close tab build?  make is running   ↵ Close tab   esc Keep it open`. <kbd>↵</kbd> or <kbd>y</kbd> closes, <kbd>esc</kbd> or <kbd>n</kbd> keeps the tab. Closed from the menu, the menu asks the same. See [frames](frames.md#close).
+- A tab: <kbd>⌃A</kbd> <kbd>x</kbd> in its last frame, its ✕ on the bar, or a middle click on it. Closing a tab ends its shells. zero asks only when something is running (the `tabs.confirm_close` setting: `busy` by default). The bar asks right where you are, each choice with its key on it: `✕ Close tab build?  make is running   ↵ Close tab   esc Keep it open`. <kbd>↵</kbd> or <kbd>y</kbd> closes, <kbd>esc</kbd> or <kbd>n</kbd> keeps the tab. Closed from the menu, the menu asks the same. See [frames](frames.md#close).
 - A window and all its tabs: `zero close work`, or from the menu.
 
 ## One window, several terminals

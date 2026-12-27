@@ -10,7 +10,7 @@ order: 130
 
 ## The wheel doesn't scroll back
 
-Check, in ◆ Settings (<kbd>⌃B</kbd> <kbd>o</kbd>):
+Check, in ◆ Settings (<kbd>⌃A</kbd> <kbd>o</kbd>):
 
 - **Mode.** In fullscreen, and in a split tab, the terminal has no scrollback of its own. zero draws history instead.
 - **Mouse & scrolling.** With `wheel` set to `zero`, zero draws history over the screen instead of using the terminal's.
@@ -28,15 +28,15 @@ zero
 
 To hand over on purpose: `zero restart-server`.
 
-## ⌃B clashes with something I use
+## ⌃A clashes with something I use
 
-Pick another prefix: `b`, `a`, `g`, `t` or `]`. Set `general.prefix` in Settings, or for one run:
+In a shell <kbd>⌃A</kbd> goes to the start of the line: press it twice, and the second one is sent to the program.
+
+Or pick another prefix: `a`, `b`, `g`, `t` or `]`. Set `general.prefix` in Settings, or for one run:
 
 ```sh
-zero --prefix a
+zero --prefix b
 ```
-
-Or press <kbd>⌃B</kbd> twice to send it to the program.
 
 ## zero inside zero
 
@@ -48,7 +48,7 @@ Next to the socket: `$XDG_RUNTIME_DIR/zero/default.sock.log` (`%LOCALAPPDATA%\Te
 
 ## My terminal looks wrong
 
-<kbd>⌃B</kbd> <kbd>r</kbd> redraws the screen.
+<kbd>⌃A</kbd> <kbd>r</kbd> redraws the screen.
 
 ## Reset everything
 

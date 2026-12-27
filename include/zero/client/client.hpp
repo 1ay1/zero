@@ -3,7 +3,7 @@
 //
 // The program writes the terminal directly (see client/outer.hpp), so its
 // output lands in the terminal's own scrollback. zero draws an inline tab bar
-// right under the program's content and, on request (⌃B, or a click on the
+// right under the program's content and, on request (⌃A, or a click on the
 // bar), a panel that drops down from it. zero holds the mouse so the bar is
 // always clickable; programs that want the mouse get it re-encoded, the
 // wheel lends the mouse back to the terminal for native scrollback, and a
@@ -70,7 +70,7 @@ struct Client {
         std::uint32_t window = 0;     // this terminal's window
         std::string window_name;
         std::uint32_t tab = 0;        // the tab it shows
-        char prefix = 'b';
+        char prefix = 'a';
         bool armed = false;           // the prefix was pressed
         std::uint32_t confirm_tab = 0;  // a busy tab closed from the bar: the bar asks first (0: no)
         bool confirm_frame = false;     // ...only its focused frame (End it / Hide it)
@@ -132,7 +132,7 @@ struct Client {
         std::uint64_t reply_gen = 0;
         std::int64_t mouse_tail_until = 0;  // a split mouse report's start was dropped: its tail isn't typing
         int mouse_tail_fields = 0;          // ...and how many b;x;y fields that tail has
-        std::int64_t resize_until = 0;   // ⌃B Shift+arrow: more Shift+arrows until then keep resizing
+        std::int64_t resize_until = 0;   // ⌃A Shift+arrow: more Shift+arrows until then keep resizing
         std::string find;                // searching the history for this
         bool find_typing = false;        // ...and it's being typed
         std::int64_t find_at = -1;       // the row of the match we're on
@@ -144,7 +144,7 @@ struct Client {
         int target_frame = -1;           // ...a frame of target_tab (index in its layout order)
         std::uint32_t target_window = 0;
         std::vector<ui::Found> found;    // search: the results, best first
-        bool picking_frame = false;      // ⌃B w: the frames' key labels show; the next key picks one
+        bool picking_frame = false;      // ⌃A w: the frames' key labels show; the next key picks one
 
         // what's on screen, for hit testing
         ui::Canvas bar_cv, panel_cv;
@@ -198,7 +198,7 @@ struct Client {
         int lend_ms = 0;                 // how long the current lend lasts (grows while you keep scrolling)
         std::int64_t lend_back_ms = 0;   // when the timer last took the mouse back (steady clock), 0 = not by the timer
         std::uint32_t word_win = 0;      // the window the bar last said "menu" for
-        std::int64_t word_until = 0;     // steady ms: until then, the bar says "⌃B menu"
+        std::int64_t word_until = 0;     // steady ms: until then, the bar says "⌃A menu"
         int classic_down = -1;           // the classic mouse encoding: the button a release is of
         bool orphan_release = false;     // the mouse just came back: a lone release is a click cut in two
         std::int64_t orphan_until_ms = 0;  // ...until then (steady clock)
@@ -211,9 +211,9 @@ struct Client {
         std::int64_t bottom_down_ms = 0;  // a wheel-down ignored there (a second, quickly: lend anyway)
         bool clock_started = false;      // the first welcome's timers (the config watch) started
         bool welcome = false;
-        bool keys_direct = false;        // help or settings opened by itself (⌃B ?, ⌃B o, the tour): esc closes it, not back to the list
-        bool rename_direct = false;      // the rename was opened by itself (⌃B ,): ↵ or esc closes the menu
-        bool search_direct = false;      // find was opened by itself (⌃B /): esc closes the menu, not back to the map
+        bool keys_direct = false;        // help or settings opened by itself (⌃A ?, ⌃A o, the tour): esc closes it, not back to the list
+        bool rename_direct = false;      // the rename was opened by itself (⌃A ,): ↵ or esc closes the menu
+        bool search_direct = false;      // find was opened by itself (⌃A /): esc closes the menu, not back to the map
         std::string tour_path;           // the first zero ever: the help screen once, then this file says so ("": not this time)
         bool painted = false;            // the window's first repaint has arrived            // bare `zero`: offer the other windows on the first listing
         // The server is restarting (an upgrade): what's typed waits here, and

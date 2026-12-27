@@ -234,8 +234,8 @@ def make_link(base, slugs):
     return link
 
 DEMOS = [  # (name, caption): the home page's demo box -- one recording that shows it all
-    ("zero", "tests run in tab 1; vim opens in tab 2; ^B b shows the tests, live, in a frame beside it; "
-             "^B d leaves, and zero comes back to everything, the tests further along"),
+    ("zero", "tests run in tab 1; vim opens in tab 2; ^A b shows the tests, live, in a frame beside it; "
+             "^A d leaves, and zero comes back to everything, the tests further along"),
 ]
 
 def demos(base):

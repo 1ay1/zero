@@ -1,9 +1,9 @@
 #pragma once
 // Keys: decoding terminal input, and zero's own key bindings.
 //
-// Input can arrive in two encodings at once: legacy bytes (Ctrl+B is 0x02)
+// Input can arrive in two encodings at once: legacy bytes (Ctrl+A is 0x01)
 // and, when the program inside enabled the kitty keyboard protocol, CSI u
-// (Ctrl+B is ESC [ 98 ; 5 u). The prefix detector understands both, or the
+// (Ctrl+A is ESC [ 97 ; 5 u). The prefix detector understands both, or the
 // prefix key would stop working the moment you open an editor that asks for
 // the better protocol.
 //

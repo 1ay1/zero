@@ -8,7 +8,7 @@ order: 40
 
 # Inline and fullscreen
 
-zero has two modes. Pick one in ◆ Settings (<kbd>⌃B</kbd> <kbd>o</kbd>) under Mode, or in the config file. It switches live.
+zero has two modes. Pick one in ◆ Settings (<kbd>⌃A</kbd> <kbd>o</kbd>) under Mode, or in the config file. It switches live.
 
 ![Inline: zero is one bar under your prompt, and everything above it is your terminal's own scrollback. Fullscreen: zero fills your terminal screen, frames side by side, the bar on the last row. Splitting a tab goes fullscreen; back to one frame, it's inline again.](diagrams/modes.svg)
 

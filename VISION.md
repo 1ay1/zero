@@ -24,7 +24,7 @@ Five words carry it:
 | **Anywhere** | any terminal, any machine you can ssh to, a phone |
 | **Any time** | after closing the terminal, a dropped connection, a crash, a reboot |
 | **Resume**   | the exact place: window, tab, folder, output, running program |
-| **Simple**   | windows and tabs; one key (⌃B) and the mouse; no config required |
+| **Simple**   | windows and tabs; one key (⌃A) and the mouse; no config required |
 | **Yours**    | your terminal stays your terminal: its scrollback, keys, mouse, look |
 | **Native**   | inline, it *feels* like no multiplexer is running at all |
 
@@ -65,7 +65,7 @@ What that means, precisely:
    right under your prompt like a status line in a shell. It follows the
    output down and pins to the bottom row when the screen is full. It
    never enters the scrollback. Nothing else of zero's is on screen unless
-   you ask for it (⌃B, a click).
+   you ask for it (⌃A, a click).
 4. **Nothing is ever cleared.** Not the screen you had before zero, not a
    line of scrollback — not on start, not on a tab switch, not on a resize,
    not on leaving. zero only ever adds.
@@ -184,7 +184,7 @@ window or a pause in scrolling always brings it back to zero.
 ### Law 4 — Never stuck, never surprised
 
 1. Every state has a visible way out, and **Esc always backs out** one step.
-2. Every key zero takes is shown where you need it (⌃B shows them all on the
+2. Every key zero takes is shown where you need it (⌃A shows them all on the
    bar). Every keyboard action has a mouse equivalent and vice versa.
 3. zero never steals a key a program needs: only the prefix is zero's, and
    pressing it twice sends it on.
@@ -222,12 +222,12 @@ you are in your terminal's own history, not zero's. Tabs say how a command
 went in bash, zsh and fish with nothing set up: zero adds the hooks to the
 shells it starts, and your dotfiles stay yours.
 
-**Finding.** ⌃B s (or a click on ⚡) drops the menu from the bar: every
+**Finding.** ⌃A s (or a click on ⚡) drops the menu from the bar: every
 window, tab and frame, the selected one previewed live. `/` finds anything —
 a window, a tab by name, program, folder or title, an action, a setting.
 ↵ goes there. One menu, the same inline, fullscreen and split.
 
-**Leaving.** Close the terminal, or ⌃B d. Nothing stops. Your terminal is
+**Leaving.** Close the terminal, or ⌃A d. Nothing stops. Your terminal is
 as it was.
 
 **Coming back.** Anywhere: `zero` here, `ssh host` then `zero` there. You
@@ -248,7 +248,7 @@ back, each tab a fresh shell in its folder under its old output.
   zero never pretends something worked.
 - **Yours.** One look that sits well in any terminal, and your terminal's
   own colours, font, scrollback and wheel are never overridden for programs.
-- **Learnable in a minute.** ⌃B shows the keys. The mouse does everything.
+- **Learnable in a minute.** ⌃A shows the keys. The mouse does everything.
   Nothing needs the manual.
 
 ---

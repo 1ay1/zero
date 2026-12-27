@@ -281,7 +281,7 @@ void activate(Model& m, ui::Target t, Fx& fx) {
             const auto r = resolve(m, it);
             m.selected = it;
             begin_input(m, PanelMode::input_rename, it, r.tab ? r.tab->name : std::string{}, fx);
-            m.rename_direct = direct;  // (⌃B ,: done or esc, and you're back where you were)
+            m.rename_direct = direct;  // (⌃A ,: done or esc, and you're back where you were)
             break;
         }
         case Hit::tab_close: {  // the ✕ on a bar tab
@@ -295,7 +295,7 @@ void activate(Model& m, ui::Target t, Fx& fx) {
                 break;
             }
             if (!m.open) {
-                // closed from the bar (its ✕, a middle click, ⌃B x): the bar
+                // closed from the bar (its ✕, a middle click, ⌃A x): the bar
                 // asks, right where you are. The menu asks only for closes
                 // made in the menu.
                 m.armed = false;
@@ -561,7 +561,7 @@ void refresh_found(Model& m) {
 
 void begin_search(Model& m, Fx& fx) {
     m.mode = PanelMode::search;
-    m.search_direct = false;  // (from the map: esc goes back to it; ⌃B / says otherwise)
+    m.search_direct = false;  // (from the map: esc goes back to it; ⌃A / says otherwise)
     m.input.clear();
     m.selected = m.scroll = 0;
     m.hover = {};
@@ -641,7 +641,7 @@ void edit_line(std::string& s, const Key& k) {
 }
 
 void panel_key(Model& m, const Key& k, Fx& fx) {
-    // Esc then the prefix, fast (one read): ESC ⌃B decodes as Alt+⌃B, which
+    // Esc then the prefix, fast (one read): ESC ⌃A decodes as Alt+⌃A, which
     // means nothing here -- it's the two keys you pressed.
     if (k.alt && k.ctrl && k.cp == static_cast<char32_t>(m.prefix)) {
         panel_key(m, Key{.special = Special::escape}, fx);
@@ -652,7 +652,7 @@ void panel_key(Model& m, const Key& k, Fx& fx) {
     const bool esc = k.special == Special::escape || (k.ctrl && (k.cp == U'c' || k.cp == U'g'));
     if (k.ctrl && k.cp == static_cast<char32_t>(m.prefix)) {
         // The prefix from the menu: the menu goes, and the next key is a command
-        // (⌃B o from the map opens settings) -- not a letter typed at the shell.
+        // (⌃A o from the map opens settings) -- not a letter typed at the shell.
         close_panel(m, fx);
         m.armed = true;
         draw_bar(m, fx);
@@ -962,9 +962,9 @@ void panel_input(Model& m, std::string_view in, Fx& fx) {
                 panel_key(m, keys[n], fx);
                 step();
                 if (!m.open) {
-                    // The menu closed on this key (⌃B: the next key is a
+                    // The menu closed on this key (⌃A: the next key is a
                     // command; ↵ opened something): what came after it in the
-                    // same read is live input -- ⌃B o pressed fast is one read.
+                    // same read is live input -- ⌃A o pressed fast is one read.
                     if (const std::size_t at = i + taken; at < s.size()) live_input(m, s.substr(at), fx);
                     return;
                 }

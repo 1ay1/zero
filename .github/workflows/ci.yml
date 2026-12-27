@@ -84,7 +84,7 @@ jobs:
     # zero on Windows, natively: MSYS2's UCRT64 GCC (16+), jaal's ConPTY pty
     # and AF_UNIX sockets, the console as maya's shared terminal. The smoke
     # test runs the real zero.exe in a pseudo-console: a command typed in
-    # runs in its shell, ^B d detaches, reattaching finds it all. On a tag,
+    # runs in its shell, ^A d detaches, reattaching finds it all. On a tag,
     # the static zero.exe goes on the release.
     runs-on: windows-latest
     defaults:

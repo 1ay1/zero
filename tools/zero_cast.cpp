@@ -13,7 +13,7 @@
 //
 // The file: one JSON line (cols, rows, default colours), then records of
 //   u32 time_ms (LE) · ESC _ G <u32 len> <payload> ESC \        (one frame)
-//   u32 time_ms (LE) · 'K' <u8 len> <utf8>                     (a key pressed: "⌃B c")
+//   u32 time_ms (LE) · 'K' <u8 len> <utf8>                     (a key pressed: "⌃A c")
 //
 // The script, a line each:
 //   size <cols> <rows>     dir <path under HOME>   sh <command>  (setup, before)
@@ -23,7 +23,7 @@
 //   run <text>             say it, then Enter
 //   key <name>             enter tab esc up down left right bs space, ^x
 //   click <col> <row>      a mouse click there (1-based)
-//   prefix <key>           the prefix (Ctrl+B), then <key>
+//   prefix <key>           the prefix (Ctrl+A), then <key>
 //   # comment
 
 #include <pty.h>
@@ -339,7 +339,7 @@ int main(int argc, char** argv) {
         }
         else if (l.starts_with("key ")) caption(key_name(l.substr(4))), send(key_bytes(l.substr(4))), pump(40);
         else if (l.starts_with("prefix "))
-            caption("⌃B " + key_name(l.substr(7))), send("\x02"), pump(380), send(key_bytes(l.substr(7))), pump(40);
+            caption("⌃A " + key_name(l.substr(7))), send("\x01"), pump(380), send(key_bytes(l.substr(7))), pump(40);
     }
     pump(300);
     if (dirty) emit();

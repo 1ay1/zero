@@ -297,14 +297,14 @@ TEST("bar: visible tabs keep readable names and scroll when they do not fit") {
     CHECK(has(bar_text(24), " 3 backend"));
     CHECK(has(bar_text(30), " 3 backend"));
     const auto tiny = bar_text(16, 0, 2, 2, 2);
-    CHECK(has(tiny, " 1 z") && has(tiny, "＋") && has(tiny, "⌃B"));
+    CHECK(has(tiny, " 1 z") && has(tiny, "＋") && has(tiny, "⌃A"));
 
     // at every width the canvas stays exact and the main controls remain present
     for (int width = 16; width <= 140; ++width) {
         const auto s = bar_text(width);
         CHECK(bar_width == width);
         CHECK(has(s, "⚡"));
-        CHECK(has(s, "＋") && has(s, "⌃B") && has(s, " 3"));
+        CHECK(has(s, "＋") && has(s, "⌃A") && has(s, " 3"));
     }
 }
 
@@ -410,8 +410,23 @@ TEST("the map: the scroll arrows stand on the list's first and last row, under t
     const PanelLayout L = panel_layout(100, 30, map_rows(v.mode, 30), true);
     CHECK(L.preview_above && L.list_y > 1);
     const Canvas cv = panel(v, 100, 30);
-    CHECK(cv.cp_at(L.list_w - 1, L.list_y) == U'▲');
-    CHECK(cv.cp_at(L.list_w - 1, L.list_y + L.list_rows - 1) == U'▼');
+    CHECK(cv.cp_at(L.list_w, L.list_y) == U'▲');
+    CHECK(cv.cp_at(L.list_w, L.list_y + L.list_rows - 1) == U'▼');
+
+    // ...over nothing: find's results end one column before them
+    std::vector<Found> found;
+    for (int i = 0; i < 30; ++i) {
+        found.emplace_back();
+        found.back().title = "Accent";
+        found.back().detail = "setting";
+    }
+    v.mode = PanelMode::search;
+    v.found = &found;
+    v.scroll = 0;
+    const PanelLayout F = panel_layout(100, 30, map_rows(v.mode, 30), true);
+    const Canvas fv = panel(v, 100, 30);
+    for (const int y : {F.list_y, F.list_y + F.list_rows - 1}) CHECK(fv.cp_at(F.list_w - 1, y) == U'g');
+    CHECK(fv.cp_at(F.list_w, F.list_y + F.list_rows - 1) == U'▼');
 }
 
 TEST("preview: the cursor on a wide glyph takes both its cells, and moves nothing") {

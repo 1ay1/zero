@@ -49,7 +49,7 @@ for i in range(N):
         os.write(fd, b"\x15")
         drain(0.03)
     time.sleep(0.002)
-os.write(fd, b"\x02d")
+os.write(fd, b"\x01d")
 drain(1.5)
 subprocess.run([zero, "kill-server"], env=env, capture_output=True, timeout=10)
 time.sleep(0.5)

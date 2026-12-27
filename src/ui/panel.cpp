@@ -653,7 +653,7 @@ Canvas panel(const PanelView& v, int width, int height) {
                 // (under a minute everything says "now": nothing worth a column)
                 const bool quiet = !timing && v.now_ms - tab->active_ms < 60'000;
                 const std::string age = timing ? took(v.now_ms - tab->started_ms) : quiet ? std::string{} : ago(tab->active_ms, v.now_ms);
-                // its number as a keycap (⌃B 1 goes there): the accent's on the one you're on
+                // its number as a keycap (⌃A 1 goes there): the accent's on the one you're on
                 const std::string num = " " + std::to_string(it.tab + 1) + " ";
                 k.push_back(span("  ", ink(c::text, rb)));
                 k.push_back(span(num, ink(cur ? c::crust : sel ? c::text : c::subtext0, cur ? acc : sel ? c::surface1 : c::surface0, true)));
@@ -868,11 +868,12 @@ Canvas panel(const PanelView& v, int width, int height) {
         cv.text(W - 2 - cw, 0, "  ✕  ", Style{hov(close) ? c::crust : c::overlay1, hov(close) ? c::red : c::base, true}, close);
     }
     if (v.mode != PanelMode::keys && v.mode != PanelMode::settings) {
-        // scroll hints on the list's right edge
+        // scroll hints in the list's last column (it starts at 1, after the
+        // border): the one every row leaves blank
         {
             const int total = search ? nfound : n + 1;
-            if (v.scroll > 0) cv.text(list_w - 1, L.list_y, "▲", Style{c::overlay0, c::base});
-            if (v.scroll + L.list_rows < total) cv.text(list_w - 1, L.list_y + L.list_rows - 1, "▼", Style{c::overlay0, c::base});
+            if (v.scroll > 0) cv.text(list_w, L.list_y, "▲", Style{c::overlay0, c::base});
+            if (v.scroll + L.list_rows < total) cv.text(list_w, L.list_y + L.list_rows - 1, "▼", Style{c::overlay0, c::base});
         }
         if (L.pv_w > 0) {
             // the separator, then the live screen of what's selected

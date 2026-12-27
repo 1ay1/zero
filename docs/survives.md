@@ -12,7 +12,7 @@ order: 85
 
 | What happens | Zero windows and tabs | Running programs | Output |
 |---|---|---|---|
-| Detach (<kbd>⌃B</kbd> <kbd>d</kbd>) | kept | keep running | kept |
+| Detach (<kbd>⌃A</kbd> <kbd>d</kbd>) | kept | keep running | kept |
 | Close the terminal | kept | keep running | kept |
 | ssh connection drops | kept | keep running | kept |
 | Upgrade zero | kept | same shells (Windows OS: fresh shells in saved folders) | kept |
@@ -24,7 +24,7 @@ order: 85
 
 ## Detach and closing the terminal
 
-![⌃B d leaves the tests running; zero list shows the window waiting; zero comes back to it, further along](../site/demos/survive.gif)
+![⌃A d leaves the tests running; zero list shows the window waiting; zero comes back to it, further along](../site/demos/survive.gif)
 
 The server owns your shells, not the terminal. Detach or close the terminal and everything keeps running. `zero` brings you back.
 

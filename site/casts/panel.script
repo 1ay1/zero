@@ -1,4 +1,4 @@
-# One panel for everything: ⌃B s lists the windows, their tabs and a split
+# One panel for everything: ⌃A s lists the windows, their tabs and a split
 # tab's frames under it -- each previewed live as you move.
 size 120 30
 sh mkdir -p ~/.local/bin && cd ~/.local/bin && printf '#!/bin/sh\nfor i in $(seq 1 999); do printf "\\033[32m✓\\033[0m test %%d of 999\\n" $i; sleep 0.3; done\n' > tests && printf '#!/bin/sh\nfor i in $(seq 1 999); do echo "$(date +%%T) GET /api 200"; sleep 0.6; done\n' > serve && chmod +x tests serve

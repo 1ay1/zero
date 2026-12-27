@@ -15,7 +15,7 @@ zero has two parts:
 
 ![Each terminal runs a zero client that shows one zero window. Clients talk over a unix socket to one zero server, which owns every window, tab, pty and shell.](diagrams/overview.svg)
 
-Close the terminal and only the client goes away. Run `zero` again in any terminal, and the new client shows the most recently used window and its active tab—even if another terminal is already showing it. Use <kbd>⌃B</kbd> <kbd>s</kbd> to open the map and switch to another window.
+Close the terminal and only the client goes away. Run `zero` again in any terminal, and the new client shows the most recently used window and its active tab—even if another terminal is already showing it. Use <kbd>⌃A</kbd> <kbd>s</kbd> to open the map and switch to another window.
 
 The client and server talk over a unix socket, `$XDG_RUNTIME_DIR/zero/default.sock`. Setting `ZERO_SOCKET` to another path gives you a second, completely separate zero.
 
@@ -35,7 +35,7 @@ The server keeps a full copy of every tab's screen and history, also on toe. Tha
 
 - **Switching to a tab** adds what you haven't seen of it to your terminal, as ordinary lines in your real scrollback, then its screen.
 - **Coming back** (`zero` after closing a terminal) opens the globally most recently used window and its active tab.
-- **Previews** in the window list (<kbd>⌃B</kbd> <kbd>s</kbd>) are drawn from it, live.
+- **Previews** in the window list (<kbd>⌃A</kbd> <kbd>s</kbd>) are drawn from it, live.
 
 Long lines stay one line, so your terminal can still reflow them when you resize it.
 

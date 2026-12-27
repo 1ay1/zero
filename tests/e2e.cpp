@@ -294,7 +294,7 @@ public:
     /// The bar's row (0-based): it floats right under the content, inline.
     int bar_row() const {
         for (int r = rows() - 1; r >= 0; --r)
-            if (row(r).starts_with(" ⚡ ") || row(r).starts_with(" ⌃B ")) return r;
+            if (row(r).starts_with(" ⚡ ") || row(r).starts_with(" ⌃A ")) return r;
         return rows() - 1;
     }
     std::string bar() const { return row(bar_row()); }
@@ -409,7 +409,7 @@ public:
     void send_held() { type(std::exchange(held_, {})); }
 };
 
-constexpr char kPrefix[] = "\x02";
+constexpr char kPrefix[] = "\x01";
 
 std::string zero_bin() { return ZERO_BIN; }
 
@@ -1001,8 +1001,8 @@ int main() {
         std::remove((sock_dir + "/.zshrc").c_str());
     }
 
-    if (want("every mouse gesture has a key: ⌃B > and ⌃B < move the tab as dragging it does")) {
-        section("every mouse gesture has a key: ⌃B > and ⌃B < move the tab as dragging it does");
+    if (want("every mouse gesture has a key: ⌃A > and ⌃A < move the tab as dragging it does")) {
+        section("every mouse gesture has a key: ⌃A > and ⌃A < move the tab as dragging it does");
         Term t({zero_bin(), "open", "moves"}, 100, 20);
         EXPECT(t.wait_text("$"), "no prompt");
         t.type("cd /tmp\r");
@@ -1014,14 +1014,14 @@ int main() {
         EXPECT(t.until([&] { return t.bar().find("2 zmove") != std::string::npos; }, 4000), "the second tab isn't zmove: '%s'", t.bar().c_str());
         t.type(kPrefix);
         t.type("<");
-        EXPECT(t.until([&] { return t.bar().find("1 zmove") != std::string::npos; }), "⌃B < didn't move the tab left: '%s'", t.bar().c_str());
+        EXPECT(t.until([&] { return t.bar().find("1 zmove") != std::string::npos; }), "⌃A < didn't move the tab left: '%s'", t.bar().c_str());
         t.type(kPrefix);
         t.type("<");
         t.drain(300);
-        EXPECT(t.bar().find("1 zmove") != std::string::npos, "⌃B < at the left end moved it anyway: '%s'", t.bar().c_str());
+        EXPECT(t.bar().find("1 zmove") != std::string::npos, "⌃A < at the left end moved it anyway: '%s'", t.bar().c_str());
         t.type(kPrefix);
         t.type(">");
-        EXPECT(t.until([&] { return t.bar().find("2 zmove") != std::string::npos; }), "⌃B > didn't move it back: '%s'", t.bar().c_str());
+        EXPECT(t.until([&] { return t.bar().find("2 zmove") != std::string::npos; }), "⌃A > didn't move it back: '%s'", t.bar().c_str());
         t.type(kPrefix);
         t.type("d");
         EXPECT(t.until([&] { return t.exited(); }), "detach should end it");
@@ -1075,9 +1075,9 @@ int main() {
         for (int k = 0; k < 30 && !seen; ++k) {
             t.type("\x1b[A");
             t.drain(30);
-            seen = t.screen_has("type ⌃B itself");
+            seen = t.screen_has("type ⌃A itself");
         }
-        EXPECT(seen, "scrolling back up never showed the last key (⌃B ⌃B)");
+        EXPECT(seen, "scrolling back up never showed the last key (⌃A ⌃A)");
         t.type("\x1b");
         EXPECT(t.until([&] { return !t.screen_has("keys & mouse"); }), "esc didn't close the keys");
         t.type(kPrefix);
@@ -1257,7 +1257,7 @@ int main() {
         o.drain(400);
         EXPECT(!o.mouse_on(), "Mouse = terminal: zero shouldn't hold the mouse idle");
         o.type(kPrefix);
-        EXPECT(o.until([&] { return o.mouse_on(); }), "⌃B should take the mouse (the keys on the bar are clickable)");
+        EXPECT(o.until([&] { return o.mouse_on(); }), "⌃A should take the mouse (the keys on the bar are clickable)");
         o.type("\x1b");
         EXPECT(o.until([&] { return !o.mouse_on(); }), "esc should give the mouse back to the terminal");
         o.type(kPrefix);
@@ -1281,29 +1281,29 @@ int main() {
         EXPECT(a.row(a.bar_row() - 1).find("$") != std::string::npos, "the bar isn't right under the prompt");
         EXPECT(a.mouse_on() && a.mouse_sgr(), "zero holds the mouse (SGR) so the bar is clickable");
 
-        section("idle mouse: hover lights a tab, the ⌃B chip opens the menu, ＋ asks for a name");
+        section("idle mouse: hover lights a tab, the ⌃A chip opens the menu, ＋ asks for a name");
         {
             const int br = a.bar_row();
-            const int col = a.column_of(br, "⌃B");
-            EXPECT(col > 0, "no ⌃B menu chip: '%s'", a.bar().c_str());
+            const int col = a.column_of(br, "⌃A");
+            EXPECT(col > 0, "no ⌃A menu chip: '%s'", a.bar().c_str());
             a.type("\x1b[<35;" + std::to_string(col + 1) + ";" + std::to_string(br + 1) + "M");  // motion over it
             a.drain(100);
             a.click(col + 1, br + 1);
-            EXPECT(a.until([&] { return a.screen_has("windows"); }), "clicking ⌃B menu didn't open the panel");
+            EXPECT(a.until([&] { return a.screen_has("windows"); }), "clicking ⌃A menu didn't open the panel");
             a.type("\x1b");
             EXPECT(a.until([&] { return !a.screen_has("windows"); }), "panel didn't close");
             a.drain();
         }
 
-        section("⌃B never leaks to the program: split across reads, kitty, modifyOtherKeys");
+        section("⌃A never leaks to the program: split across reads, kitty, modifyOtherKeys");
         {
             // each form, then Esc; the shell must see none of it
             // (a lone ESC then the rest 80 ms later is indistinguishable from
             // pressing Esc and typing: terminals never split there)
-            const char* forms[][2] = {{"\x1b[98", ";5u"},        // kitty, split mid-sequence
-                                      {"\x1b[27;5", ";98~"},     // modifyOtherKeys, split
-                                      {"\x1b[27;5;98~", ""},     // modifyOtherKeys (vim/neovim)
-                                      {"\x1b[98;5:1u", ""}};    // kitty with an event type
+            const char* forms[][2] = {{"\x1b[97", ";5u"},        // kitty, split mid-sequence
+                                      {"\x1b[27;5", ";97~"},     // modifyOtherKeys, split
+                                      {"\x1b[27;5;97~", ""},     // modifyOtherKeys (vim/neovim)
+                                      {"\x1b[97;5:1u", ""}};    // kitty with an event type
             for (const auto& f : forms) {
                 a.type(f[0]);
                 if (*f[1]) {
@@ -1311,16 +1311,16 @@ int main() {
                     a.type(f[1]);
                 }
                 EXPECT(a.until([&] { return a.bar().find("detach") != std::string::npos; }),
-                       "⌃B form %zu didn't arm the bar: '%s'", static_cast<std::size_t>(&f - forms), a.bar().c_str());
+                       "⌃A form %zu didn't arm the bar: '%s'", static_cast<std::size_t>(&f - forms), a.bar().c_str());
                 a.type("\x1b");
                 EXPECT(a.until([&] { return a.bar().find("⚡ work") != std::string::npos; }), "esc didn't disarm");
             }
             a.drain(200);
-            EXPECT(!a.screen_has("98") && !a.screen_has("5u") && !a.screen_has("[27"), "part of ⌃B reached the shell");
-            if (a.screen_has("98") || a.screen_has("5u")) a.dump();
+            EXPECT(!a.screen_has("97") && !a.screen_has("5u") && !a.screen_has("[27"), "part of ⌃A reached the shell");
+            if (a.screen_has("97") || a.screen_has("5u")) a.dump();
         }
 
-        section("⌃B alone turns the bar into clickable keys");
+        section("⌃A alone turns the bar into clickable keys");
         {
             a.type(kPrefix);
             EXPECT(a.until([&] { return a.bar().find("detach") != std::string::npos; }), "armed bar doesn't show keys: '%s'",
@@ -1585,10 +1585,10 @@ int main() {
         EXPECT(a.history_has("line1") && a.history_has("line150"), "scrollback missing early lines (history %d)",
                a.history_rows());
         EXPECT(a.history_rows() >= 270, "history only %d rows", a.history_rows());
-        {  // (the dividers zero writes there say "── ⚡ work › 1 …": the bar is the line with its ⌃B)
+        {  // (the dividers zero writes there say "── ⚡ work › 1 …": the bar is the line with its ⌃A)
             bool leaked = false;
             for (std::int64_t k = 0; k < a.model_top(); ++k)
-                leaked = leaked || (a.line(k).find("⚡ work") != std::string::npos && a.line(k).find("⌃B") != std::string::npos);
+                leaked = leaked || (a.line(k).find("⚡ work") != std::string::npos && a.line(k).find("⌃A") != std::string::npos);
             EXPECT(!leaked, "the bar leaked into scrollback");
         }
         EXPECT(a.bar().find("work") != std::string::npos, "bar gone after output: '%s'", a.bar().c_str());
@@ -1841,7 +1841,7 @@ int main() {
             EXPECT(b.until([&] { return b.screen_has("New window"); }), "esc didn't go back to the windows list");
             b.type("\x1b");
             b.drain();
-            EXPECT(b.until([&] { const auto r = b.row(b.rows() - 1); return r.starts_with(" ⚡ ") || r.starts_with(" ⌃B "); }),
+            EXPECT(b.until([&] { const auto r = b.row(b.rows() - 1); return r.starts_with(" ⚡ ") || r.starts_with(" ⌃A "); }),
                    "the bar didn't move to the bottom row: '%s'", b.bar().c_str());
         }
 
@@ -1849,7 +1849,7 @@ int main() {
         {
             b.type(kPrefix);
             b.type("/");
-            EXPECT(b.until([&] { return b.screen_has(" find ") && b.screen_has("New tab"); }), "⌃B / didn't open find");
+            EXPECT(b.until([&] { return b.screen_has(" find ") && b.screen_has("New tab"); }), "⌃A / didn't open find");
             b.type("position inline");
             EXPECT(b.until([&] { return b.screen_has("Position: inline"); }), "no setting result for 'position inline'");
             if (std::getenv("ZERO_E2E_DEBUG")) b.dump();
@@ -1868,14 +1868,14 @@ int main() {
             b.type("\x1b");
             b.type("\x1b");
             b.drain();
-            // ⌃B / and esc: back where you were -- not left in the map (Law 4.1)
+            // ⌃A / and esc: back where you were -- not left in the map (Law 4.1)
             b.type(kPrefix);
             b.type("/");
             EXPECT(b.until([&] { return b.screen_has(" find "); }), "find didn't open a third time");
             b.type("zz");
             b.drain(200);
             b.type("\x1b");
-            EXPECT(b.until([&] { return !b.screen_has("New window") && !b.screen_has(" find "); }), "esc from ⌃B / left the map open");
+            EXPECT(b.until([&] { return !b.screen_has("New window") && !b.screen_has(" find "); }), "esc from ⌃A / left the map open");
             b.drain();
         }
 
@@ -2063,11 +2063,11 @@ int main() {
         if (std::getenv("ZERO_E2E_DEBUG")) f.dump();
         f.type("\x1b");
         EXPECT(f.until([&] { return !f.screen_has("lines up") && !f.screen_has("/ hist12"); }), "esc didn't return to live");
-        // ⌃B h from live: straight into a search
+        // ⌃A h from live: straight into a search
         f.type(kPrefix);
         f.type("h");
         f.type("hist7");
-        EXPECT(f.until([&] { return f.screen_has("/ hist7") && lit("hist79", 0xfab387); }), "⌃B h didn't search");
+        EXPECT(f.until([&] { return f.screen_has("/ hist7") && lit("hist79", 0xfab387); }), "⌃A h didn't search");
         f.type("\x1b");
         f.type("\x1b");
         EXPECT(f.until([&] { return !f.screen_has("/ hist7"); }), "esc esc didn't return to live");
@@ -2115,8 +2115,8 @@ int main() {
             for (int t = 0; t < 3; ++t) k.type("\t");
             k.drain(300);
             EXPECT(!k.screen_has("Set up"), "%s: settings still offers to set the terminal up", term);
-            k.type(std::string("\x1b") + kPrefix + "d");  // esc ⌃B d, typed fast: both keys count
-            EXPECT(k.until([&] { return k.exited(); }), "%s: esc ⌃B d (fast) didn't detach", term);
+            k.type(std::string("\x1b") + kPrefix + "d");  // esc ⌃A d, typed fast: both keys count
+            EXPECT(k.until([&] { return k.exited(); }), "%s: esc ⌃A d (fast) didn't detach", term);
             EXPECT(!std::filesystem::exists(sock_dir + "/.config/kitty/kitty.conf") && !std::filesystem::exists(sock_dir + "/.wezterm.lua") &&
                        !std::filesystem::exists(sock_dir + "/.config/wezterm/wezterm.lua"),
                    "zero wrote a terminal's config");
@@ -2302,7 +2302,7 @@ int main() {
         w.click(2, hr + 1);
         EXPECT(w.until([&] { return w.raw().find("\x1b]52;c;") != std::string::npos; }), "a double click in the history didn't copy");
         // a click on the bar works straight away: back to live, and the click is the bar's
-        const int cm = w.column_of(w.bar_row(), "⌃B");
+        const int cm = w.column_of(w.bar_row(), "⌃A");
         w.click(cm + 1, w.bar_row() + 1);
         EXPECT(w.until([&] { return w.screen_has("windows") && !w.screen_has("lines up"); }), "clicking the bar from the history didn't open the menu");
         w.type("\x1b");
@@ -2415,8 +2415,8 @@ int main() {
         close_window("leak");
     }
 
-    if (want("split frames: ⌃B | and ⌃B -, each a shell; click to focus, drag a border, ⌃B x closes one")) {
-        section("split frames: ⌃B | and ⌃B -, each a shell; click to focus, drag a border, ⌃B x closes one");
+    if (want("split frames: ⌃A | and ⌃A -, each a shell; click to focus, drag a border, ⌃A x closes one")) {
+        section("split frames: ⌃A | and ⌃A -, each a shell; click to focus, drag a border, ⌃A x closes one");
         Term p({zero_bin(), "open", "frames"}, 100, 30);
         EXPECT(p.wait_text("$"), "no prompt");
         p.type("echo LEFT-FRAME\r");
@@ -2459,7 +2459,7 @@ int main() {
             // the left frame's row is "$ echo LEFT-FRAME" (or the output LEFT-FRAME): never the right frame's text
             EXPECT(b64 == "JCBlY2hvIExFRlQtRlJBTUU=" || b64 == "TEVGVC1GUkFNRQ==", "copied more than the left frame: %s", b64.c_str());
         }
-        // ⌃B - in the left frame: it splits top and bottom
+        // ⌃A - in the left frame: it splits top and bottom
         p.type(kPrefix);
         p.type("-");
         EXPECT(p.until([&] { for (int y = 8; y < 22; ++y) if (p.row(y).starts_with("──") || p.row(y).starts_with("─ ")) return true; return false; }), "no horizontal split");
@@ -2472,14 +2472,14 @@ int main() {
         EXPECT(p.until([&] { return p.column_of(5, "│") == bcol - 10; }), "dragging the border didn't move it (%d -> %d)", bcol,
                p.column_of(5, "│"));
         (void)border;
-        // the keyboard: ⌃B ⇧→ moves the border right, more ⇧→ keep going
+        // the keyboard: ⌃A ⇧→ moves the border right, more ⇧→ keep going
         {
             const int before = p.column_of(5, "│");
             p.click(5, 3);  // the top-left frame has the keys
             p.drain(150);
             p.type(kPrefix);
             p.type("\x1b[1;2C");
-            EXPECT(p.until([&] { return p.column_of(5, "│") > before; }), "⌃B ⇧→ didn't move the border (%d)", p.column_of(5, "│"));
+            EXPECT(p.until([&] { return p.column_of(5, "│") > before; }), "⌃A ⇧→ didn't move the border (%d)", p.column_of(5, "│"));
             const int once = p.column_of(5, "│");
             p.type("\x1b[1;2C");
             EXPECT(p.until([&] { return p.column_of(5, "│") > once; }), "a second ⇧→ didn't keep resizing");
@@ -2493,7 +2493,7 @@ int main() {
             p.click(c, 6);
             EXPECT(p.until([&] { return std::abs(p.column_of(5, "│") - 50) <= 1; }), "double-click didn't even the split (%d)", p.column_of(5, "│"));
         }
-        // double-click in a frame: the word (as in any terminal), never past the frame; ⌃B z zooms it
+        // double-click in a frame: the word (as in any terminal), never past the frame; ⌃A z zooms it
         {
             p.drain(450);
             const int r = p.find_row("LEFT-FRAME");
@@ -2508,10 +2508,10 @@ int main() {
         }
         p.type(kPrefix);
         p.type("z");
-        EXPECT(p.until([&] { return p.column_of(5, "│") == 0 && p.column_of(15, "│") == 0; }), "⌃B z didn't zoom the frame");
+        EXPECT(p.until([&] { return p.column_of(5, "│") == 0 && p.column_of(15, "│") == 0; }), "⌃A z didn't zoom the frame");
         p.type(kPrefix);
         p.type("z");
-        EXPECT(p.until([&] { return p.column_of(5, "│") > 0; }), "⌃B z again didn't unzoom");
+        EXPECT(p.until([&] { return p.column_of(5, "│") > 0; }), "⌃A z again didn't unzoom");
         // the menu previews a split tab whole: its frames and the border between them
         p.type(kPrefix);
         p.type("s");
@@ -2541,10 +2541,10 @@ int main() {
             EXPECT(p.until([&] { return p.count_rows("AFTER-CRASH") >= 2; }), "the restored frames don't type");
             if (std::getenv("ZERO_E2E_DEBUG")) p.dump();
         }
-        // ⌃B x closes the focused frame; back to 2
+        // ⌃A x closes the focused frame; back to 2
         p.type(kPrefix);
         p.type("x");
-        EXPECT(p.until([&] { return p.bar().find("⊞2") != std::string::npos; }), "⌃B x didn't close a frame: '%s'", p.bar().c_str());
+        EXPECT(p.until([&] { return p.bar().find("⊞2") != std::string::npos; }), "⌃A x didn't close a frame: '%s'", p.bar().c_str());
         p.type(kPrefix);
         p.type("x");
         EXPECT(p.until([&] { return p.bar().find("⊞") == std::string::npos; }), "the last split didn't go: '%s'", p.bar().c_str());
@@ -2642,7 +2642,7 @@ int main() {
         const auto split = [&](const char* key) {
             p.type(kPrefix);
             p.type(key);
-            EXPECT(p.until([&] { return p.on_alt() && p.bar().find("⊞2") != std::string::npos; }), "⌃B %s didn't go fullscreen with 2 frames", key);
+            EXPECT(p.until([&] { return p.on_alt() && p.bar().find("⊞2") != std::string::npos; }), "⌃A %s didn't go fullscreen with 2 frames", key);
             p.drain(300);
         };
 
@@ -2673,18 +2673,18 @@ int main() {
         EXPECT(p.until([&] { return p.on_alt() && p.bar().find("⊞2") != std::string::npos; }), "back on the split tab: not fullscreen");
         p.drain(300);
 
-        // 4. ⌃B x closes the focused frame: the other one is left, inline -- and
+        // 4. ⌃A x closes the focused frame: the other one is left, inline -- and
         //    what it printed while split is in your scrollback, each line once
         p.click(5, 10);  // the left frame (the tab's): it prints, then the right one goes
         p.drain(200);
         p.type("for i in $(seq 1 60); do echo WHILE-SPLIT-$i; done\r");
         EXPECT(p.until([&] { return p.screen_has("WHILE-SPLIT-60"); }), "no output in the frame");
         p.drain(300);
-        p.click(70, 10);  // the right frame: ⌃B x closes it
+        p.click(70, 10);  // the right frame: ⌃A x closes it
         p.drain(200);
         p.type(kPrefix);
         p.type("x");
-        one_frame_inline("⌃B x left one frame", "WHILE-SPLIT-60");
+        one_frame_inline("⌃A x left one frame", "WHILE-SPLIT-60");
         each_line_once("WHILE-SPLIT-", "joined back inline");
         p.type("echo STILL-TYPING\r");
         EXPECT(p.until([&] { return p.count_rows("STILL-TYPING") >= 2; }), "inline again, the tab doesn't type");
@@ -2695,7 +2695,7 @@ int main() {
         split("|");
         p.type(kPrefix);
         p.type("x");
-        EXPECT(p.until([&] { return p.bar().find("⊞") == std::string::npos; }), "⌃B x didn't join");
+        EXPECT(p.until([&] { return p.bar().find("⊞") == std::string::npos; }), "⌃A x didn't join");
         p.drain(400);
         EXPECT(p.on_alt(), "Mode fullscreen: one frame again should stay fullscreen");
         p.type("for i in $(seq 1 60); do echo IN-FULLSCREEN-$i; done\r");
@@ -2746,30 +2746,30 @@ int main() {
         set_config("");
     }
 
-    if (want("⌃B , renames and goes back where you were; the prefix from the menu is a command, never typed")) {
-        section("⌃B , renames and goes back where you were; the prefix from the menu is a command, never typed");
+    if (want("⌃A , renames and goes back where you were; the prefix from the menu is a command, never typed")) {
+        section("⌃A , renames and goes back where you were; the prefix from the menu is a command, never typed");
         Term p({zero_bin(), "open", "menukeys"}, 100, 26);
         EXPECT(p.wait_text("$"), "no prompt");
-        // ⌃B , then esc: no menu left behind
+        // ⌃A , then esc: no menu left behind
         p.type(kPrefix);
         p.type(",");
-        EXPECT(p.until([&] { return p.screen_has("· automatic"); }), "⌃B , didn't ask for a name");
+        EXPECT(p.until([&] { return p.screen_has("· automatic"); }), "⌃A , didn't ask for a name");
         p.type("\x1b");
-        EXPECT(p.until([&] { return !p.screen_has("New window"); }), "esc from ⌃B , left the menu open");
-        // ⌃B , a name ↵: renamed, and the menu's gone
+        EXPECT(p.until([&] { return !p.screen_has("New window"); }), "esc from ⌃A , left the menu open");
+        // ⌃A , a name ↵: renamed, and the menu's gone
         p.type(kPrefix);
         p.type(",");
-        EXPECT(p.until([&] { return p.screen_has("· automatic"); }), "⌃B , didn't ask for a name (again)");
+        EXPECT(p.until([&] { return p.screen_has("· automatic"); }), "⌃A , didn't ask for a name (again)");
         p.type("notes\r");
         EXPECT(p.until([&] { return p.bar().find("notes") != std::string::npos && !p.screen_has("New window"); }),
-               "⌃B , ↵ didn't rename and close: '%s'", p.bar().c_str());
-        // the menu open, ⌃B o: settings -- the o is a command, not typed at the shell
+               "⌃A , ↵ didn't rename and close: '%s'", p.bar().c_str());
+        // the menu open, ⌃A o: settings -- the o is a command, not typed at the shell
         p.type(kPrefix);
         p.type("s");
         EXPECT(p.until([&] { return p.screen_has("New window"); }), "no menu");
         p.type(kPrefix);
         p.type("o");
-        EXPECT(p.until([&] { return p.screen_has("settings") && p.screen_has("General"); }), "⌃B o from the menu didn't open settings");
+        EXPECT(p.until([&] { return p.screen_has("settings") && p.screen_has("General"); }), "⌃A o from the menu didn't open settings");
         p.type("\x1b");
         EXPECT(p.until([&] { return !p.screen_has("General"); }), "esc didn't close settings");
         p.drain(300);
@@ -2833,8 +2833,8 @@ int main() {
         set_config("");
     }
 
-    if (want("frames: each runs its own shell; ⌃B x ends it (asks if busy); the last frame's ⌃B x closes the tab")) {
-        section("frames: each runs its own shell; ⌃B x ends it (asks if busy); the last frame's ⌃B x closes the tab");
+    if (want("frames: each runs its own shell; ⌃A x ends it (asks if busy); the last frame's ⌃A x closes the tab")) {
+        section("frames: each runs its own shell; ⌃A x ends it (asks if busy); the last frame's ⌃A x closes the tab");
         Term p({zero_bin(), "open", "ownframes"}, 100, 30);
         EXPECT(p.wait_text("$"), "no prompt");
         p.type("cd /tmp\r");
@@ -2851,7 +2851,7 @@ int main() {
         p.type("x");
         // the question: each choice with its key on it -- ↵ closes, esc keeps
         EXPECT(p.until([&] { return p.bar().find("↵  Close") != std::string::npos && p.bar().find("esc  Keep") != std::string::npos; }),
-               "⌃B x on a busy frame didn't ask: '%s'", p.bar().c_str());
+               "⌃A x on a busy frame didn't ask: '%s'", p.bar().c_str());
         EXPECT(p.bar().find("sleep is running") != std::string::npos, "the question doesn't say what would end: '%s'", p.bar().c_str());
         p.type("y");
         EXPECT(p.until([&] { return !p.on_alt() && p.bar().find("⊞") == std::string::npos; }), "y didn't close the frame (back inline)");
@@ -2859,16 +2859,16 @@ int main() {
         run_zero({"ls"}, &out);
         EXPECT(out.find("ownframes") != std::string::npos && out.find("sleep") == std::string::npos,
                "the closed frame's shell still runs:\n%s", out.c_str());
-        // the last frame: ⌃B x closes the tab, and with it the window
+        // the last frame: ⌃A x closes the tab, and with it the window
         p.type(kPrefix);
         p.type("x");
-        EXPECT(p.until([&] { return p.exited(); }), "⌃B x on the last frame of the last tab didn't close it");
+        EXPECT(p.until([&] { return p.exited(); }), "⌃A x on the last frame of the last tab didn't close it");
         run_zero({"ls"}, &out);
         EXPECT(out.find("ownframes") == std::string::npos, "the window outlived its last tab:\n%s", out.c_str());
     }
 
-    if (want("frames say what they show: a title over each, ⌃B w labels them 1–9 then a–z, the menu lists every frame")) {
-        section("frames say what they show: a title over each, ⌃B w labels them 1–9 then a–z, the menu lists every frame");
+    if (want("frames say what they show: a title over each, ⌃A w labels them 1–9 then a–z, the menu lists every frame")) {
+        section("frames say what they show: a title over each, ⌃A w labels them 1–9 then a–z, the menu lists every frame");
         Term p({zero_bin(), "open", "titled"}, 110, 30);
         EXPECT(p.wait_text("$"), "no prompt");
         p.type(kPrefix);
@@ -2878,28 +2878,28 @@ int main() {
         // the top row: each frame's key label, the focused one (2) with the keys
         EXPECT(p.until([&] { return p.row(0).find("─ 1 ") != std::string::npos && p.row(0).find("─ 2 ") != std::string::npos; }),
                "no frame titles on the top row: '%s'", p.row(0).c_str());
-        // ⌃B w, then esc -- or a key that isn't a label: never mind. The numbers
+        // ⌃A w, then esc -- or a key that isn't a label: never mind. The numbers
         // go, and the key after that is typed as usual (it isn't eaten)
         for (const char* never_mind : {"\x1b", "q"}) {
             p.type(kPrefix);
             p.type("w");
-            EXPECT(p.until([&] { return p.screen_has("█"); }), "⌃B w drew no numbers");
+            EXPECT(p.until([&] { return p.screen_has("█"); }), "⌃A w drew no numbers");
             p.type(never_mind);
-            EXPECT(p.until([&] { return !p.screen_has("█"); }), "⌃B w then '%s': the numbers stayed", never_mind[0] == 0x1b ? "esc" : never_mind);
+            EXPECT(p.until([&] { return !p.screen_has("█"); }), "⌃A w then '%s': the numbers stayed", never_mind[0] == 0x1b ? "esc" : never_mind);
             p.drain(200);
         }
         p.type("echo STILL-TYPING-$((2*3))\r");
-        EXPECT(p.until([&] { return p.screen_has("STILL-TYPING-6"); }), "after ⌃B w and never mind, typing didn't reach the shell");
-        // ⌃B w: big labels; 1 moves the keys to the left frame
+        EXPECT(p.until([&] { return p.screen_has("STILL-TYPING-6"); }), "after ⌃A w and never mind, typing didn't reach the shell");
+        // ⌃A w: big labels; 1 moves the keys to the left frame
         p.type(kPrefix);
         p.type("w");
-        EXPECT(p.until([&] { return p.bar().find("go to frame") != std::string::npos; }), "⌃B w didn't ask for a frame: '%s'", p.bar().c_str());
-        EXPECT(p.until([&] { return p.screen_has("█"); }), "⌃B w drew no numbers");
+        EXPECT(p.until([&] { return p.bar().find("go to frame") != std::string::npos; }), "⌃A w didn't ask for a frame: '%s'", p.bar().c_str());
+        EXPECT(p.until([&] { return p.screen_has("█"); }), "⌃A w drew no numbers");
         p.type("1");
         EXPECT(p.until([&] { return !p.screen_has("█"); }), "the numbers didn't go");
         p.drain(200);
         p.type("echo LEFT-$((6*7))\r");
-        EXPECT(p.until([&] { const int r = p.find_row("LEFT-42"); return r >= 0 && p.column_of(r, "LEFT-42") < 50; }), "⌃B w 1 didn't move the keys left");
+        EXPECT(p.until([&] { const int r = p.find_row("LEFT-42"); return r >= 0 && p.column_of(r, "LEFT-42") < 50; }), "⌃A w 1 didn't move the keys left");
         // the menu: the split tab's frames under it
         p.type(kPrefix);
         p.type("s");
@@ -2925,7 +2925,7 @@ int main() {
 
         o.type(kPrefix);
         o.type("x\r");
-        EXPECT(o.until([&] { return o.screen_has("^Bx"); }), "the prefix should have gone to the inner zero");
+        EXPECT(o.until([&] { return o.screen_has("^Ax"); }), "the prefix should have gone to the inner zero");
         EXPECT(o.bar().find("detach") == std::string::npos, "the outer zero shouldn't have armed");
         o.drain(600);
         // a held prefix, then the menu opened by mouse: the prefix goes on to
@@ -2936,7 +2936,7 @@ int main() {
         o.type("\x1b");
         EXPECT(o.until([&] { return !o.screen_has("windows"); }), "esc didn't close the menu");
         o.type("y\r");
-        EXPECT(o.until([&] { return o.screen_has("^By"); }), "the held prefix should have reached the inner zero, then y");
+        EXPECT(o.until([&] { return o.screen_has("^Ay"); }), "the held prefix should have reached the inner zero, then y");
         o.drain(600);
         o.type(kPrefix);
         o.type(kPrefix);
@@ -3252,10 +3252,10 @@ int main() {
     // The bar is zero's: one on screen, never in the scrollback.
     const auto one_bar = [&](const Term& t, const char* when) {
         int bars = 0;
-        for (int r = 0; r < t.rows(); ++r) bars += t.row(r).find("⌃B") != std::string::npos && t.row(r).find("⚡") != std::string::npos;
+        for (int r = 0; r < t.rows(); ++r) bars += t.row(r).find("⌃A") != std::string::npos && t.row(r).find("⚡") != std::string::npos;
         EXPECT(bars == 1, "%s: %d bars on screen:\n%s", when, bars, t.screen_text().c_str());
         for (std::int64_t a = 0; a < t.model_top(); ++a)
-            if (const auto l = t.line(a); l.find("⚡") != std::string::npos && l.find("⌃B") != std::string::npos) {
+            if (const auto l = t.line(a); l.find("⚡") != std::string::npos && l.find("⌃A") != std::string::npos) {
                 EXPECT(false, "%s: the bar went into the scrollback: '%s'", when, l.c_str());
                 break;
             }
@@ -4234,10 +4234,10 @@ int main() {
                 p.type("\x1b");
                 p.drain(300);
             }
-            // ...nor the answer to a question: ⌃B x asks (sleep is running), and a pasted y isn't a yes
+            // ...nor the answer to a question: ⌃A x asks (sleep is running), and a pasted y isn't a yes
             p.type(kPrefix);
             p.type("x");
-            EXPECT(p.until([&] { return p.screen_has("Keep it open"); }), "⌃B x on a busy tab didn't ask");
+            EXPECT(p.until([&] { return p.screen_has("Keep it open"); }), "⌃A x on a busy tab didn't ask");
             if (!p.screen_has("Keep it open")) p.dump();
             p.type("\x1b[200~y\ry\x1b[201~");
             p.drain(500);

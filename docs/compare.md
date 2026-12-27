@@ -28,7 +28,7 @@ The tmux, zellij and screen columns are from their default behaviour as widely d
 
 - **Scrollback that works.** The wheel scrolls back in place, no mode. Output keeps coming, the lines you read stay put, typing or a click brings you back.
 - **Mouse that works.** Click, hover, drag tabs, select and copy (straight to your clipboard, over ssh too), links, middle-click paste. A selection in a frame never runs into the next one.
-- **No keys to memorise.** Everything is on the bar and in the menu. <kbd>⌃B</kbd> alone shows the keys as clickable chips, and <kbd>⌃B</kbd> <kbd>?</kbd> shows them all on one screen.
+- **No keys to memorise.** Everything is on the bar and in the menu. <kbd>⌃A</kbd> alone shows the keys as clickable chips, and <kbd>⌃A</kbd> <kbd>?</kbd> shows them all on one screen.
 - **zero inside zero.** Over ssh the prefix goes to the inner zero; press it twice for the outer. No remapping.
 - **It comes back.** Detach, close the terminal or lose the network: shells keep running. After a crash or reboot, windows, tabs, frame layouts, folders and output return, but shells start fresh.
 - **No config file to write.** Every setting is in the UI.

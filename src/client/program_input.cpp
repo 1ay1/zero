@@ -384,7 +384,7 @@ void live_input(Model& m, std::string_view input, Fx& fx) {
                 draw_bar(m, fx);
                 continue;
             }
-            if (m.picking_frame) {  // ⌃B w, then: press the frame's label; anything else (esc too): never mind
+            if (m.picking_frame) {  // ⌃A w, then: press the frame's label; anything else (esc too): never mind
                 m.picking_frame = false;
                 fx.send(proto::ShowNumbers{false});
                 const auto position = (!k.ctrl && !k.alt && k.special == Special::none) ? frame_key::position(k.cp) : 0;
@@ -400,10 +400,10 @@ void live_input(Model& m, std::string_view input, Fx& fx) {
             if (m.split && (k.special == Special::left || k.special == Special::right || k.special == Special::up ||
                             k.special == Special::down)) {
                 const std::int8_t dir = k.special == Special::left ? 0 : k.special == Special::right ? 1 : k.special == Special::up ? 2 : 3;
-                if (k.shift) {  // ⌃B Shift+arrow: move the border; more Shift+arrows keep going
+                if (k.shift) {  // ⌃A Shift+arrow: move the border; more Shift+arrows keep going
                     fx.send(proto::ResizeFrame{dir});
                     m.resize_until = m.now_ms + 800;
-                } else {        // ⌃B arrow: the next pane that way
+                } else {        // ⌃A arrow: the next pane that way
                     fx.send(proto::FocusFrame{dir});
                 }
                 draw_bar(m, fx);
@@ -417,7 +417,7 @@ void live_input(Model& m, std::string_view input, Fx& fx) {
                 open_panel(m, fx);  // an unknown key: show what there is
             }
             if (m.open) return panel_input(m, in.substr(i), fx);
-            if (m.history) {  // ⌃B h: what follows is the search
+            if (m.history) {  // ⌃A h: what follows is the search
                 std::string tail;
                 scroll_input(m, in.substr(i), fx, tail);
                 if (!tail.empty()) live_input(m, tail, fx);
@@ -483,7 +483,7 @@ void live_input(Model& m, std::string_view input, Fx& fx) {
                 }
             }
         }
-        // A read can end in the middle of an escape sequence (⌃B from kitty
+        // A read can end in the middle of an escape sequence (⌃A from kitty
         // or neovim is ESC [ 98 ; 5 u, the end of a paste is ESC [ 201 ~).
         // Hold the start back until the rest arrives -- forwarded now, the
         // prefix would reach the program, or a paste would never end. A lone

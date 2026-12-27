@@ -43,10 +43,10 @@ Set `mouse.wheel` to `zero`, or use fullscreen mode. The wheel (or Shift+PgUp) s
 
 ## Search history
 
-![⌃B h, type warning, ↵: every match lit; n jumps to an older one, N back](../site/demos/history.gif)
+![⌃A h, type warning, ↵: every match lit; n jumps to an older one, N back](../site/demos/history.gif)
 
-<kbd>⌃B</kbd> <kbd>h</kbd> searches the current tab's history, in either mode. In zero's view, <kbd>/</kbd> does the same. Every match in view is lit; <kbd>n</kbd> / <kbd>N</kbd> go to older and newer.
+<kbd>⌃A</kbd> <kbd>h</kbd> searches the current tab's history, in either mode. In zero's view, <kbd>/</kbd> does the same. Every match in view is lit; <kbd>n</kbd> / <kbd>N</kbd> go to older and newer.
 
 ## How much is kept
 
-When a terminal first shows a tab, zero replays the tab's history into your scrollback: its newest 2 MB or so, which is all of it for an ordinary log. A tab full of a full-screen program's redraws can hold tens of megabytes of colours and cursor moves, and your terminal would have to read every byte before showing the tab, so a dim line marks where the replay starts: `⋯ 8,120 earlier lines of this tab are in zero's history · ⌃B h`. They're still there: <kbd>⌃B</kbd> <kbd>h</kbd> searches them, and zero's own view scrolls them. `zero open --history N` replays at most N rows (still within those 2 MB). Saved windows keep each tab's last 2000 lines.
+When a terminal first shows a tab, zero replays the tab's history into your scrollback: its newest 2 MB or so, which is all of it for an ordinary log. A tab full of a full-screen program's redraws can hold tens of megabytes of colours and cursor moves, and your terminal would have to read every byte before showing the tab, so a dim line marks where the replay starts: `⋯ 8,120 earlier lines of this tab are in zero's history · ⌃A h`. They're still there: <kbd>⌃A</kbd> <kbd>h</kbd> searches them, and zero's own view scrolls them. `zero open --history N` replays at most N rows (still within those 2 MB). Saved windows keep each tab's last 2000 lines.

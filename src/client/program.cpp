@@ -78,7 +78,7 @@ Cmd Client::update(Model& m, Stdin s) {
     } else {
         live_input(m, s.bytes, fx);
     }
-    sync_mouse(m, fx);  // (a drag ended, the menu closed, ⌃B came and went)
+    sync_mouse(m, fx);  // (a drag ended, the menu closed, ⌃A came and went)
     if (!m.key_rest.empty()) {
         // A lone ESC is the Esc key unless more follows at once; a half
         // sequence (ESC [ 9...) is surely more on its way, over ssh too.
@@ -96,7 +96,7 @@ Cmd Client::update(Model& m, EscTimeout) {
     Fx fx;
     if (m.key_rest.empty()) return Cmd::none();
     if (!m.open) {
-        if (m.armed || m.confirm_tab) {  // ⌃B then Esc, or Esc to the bar's question (or a sequence that never finished): never mind
+        if (m.armed || m.confirm_tab) {  // ⌃A then Esc, or Esc to the bar's question (or a sequence that never finished): never mind
             if (m.key_rest.starts_with("\x1b[<")) {
                 m.mouse_tail_until = m.now_ms + 3000;
                 m.mouse_tail_fields = 3 - static_cast<int>(std::ranges::count(m.key_rest, ';'));
@@ -104,7 +104,7 @@ Cmd Client::update(Model& m, EscTimeout) {
             m.key_rest.clear();
             m.armed = false;
             m.confirm_tab = 0;
-            if (std::exchange(m.picking_frame, false)) fx.send(proto::ShowNumbers{false});  // (⌃B w, then esc: the labels go)
+            if (std::exchange(m.picking_frame, false)) fx.send(proto::ShowNumbers{false});  // (⌃A w, then esc: the labels go)
             draw_bar(m, fx);
             return fx.done(m);
         }
