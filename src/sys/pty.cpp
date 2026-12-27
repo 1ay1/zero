@@ -10,6 +10,7 @@
 
 #if !MAYA_OS_WINDOWS
 #include <sys/ioctl.h>
+#include <unistd.h>
 #endif
 
 namespace zero::sys {
@@ -95,6 +96,33 @@ void set_pty_pixels([[maybe_unused]] Pty& pty, [[maybe_unused]] int cols, [[mayb
     ws.ws_ypixel = static_cast<unsigned short>(px_h);
     (void)::ioctl(fd, TIOCSWINSZ, &ws);
 #endif
+}
+
+std::string host_name() {
+#if MAYA_OS_WINDOWS
+    const char* n = std::getenv("COMPUTERNAME");
+    return n ? n : "";
+#else
+    char buf[256] = {};
+    return ::gethostname(buf, sizeof buf - 1) == 0 ? std::string(buf) : std::string{};
+#endif
+}
+
+bool same_host(std::string_view host, std::string_view me) noexcept {
+    const auto same = [](std::string_view a, std::string_view b) {
+        const auto lower = [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c + 32) : c; };
+        if (a.size() != b.size()) return false;
+        for (std::size_t i = 0; i < a.size(); ++i)
+            if (lower(a[i]) != lower(b[i])) return false;
+        return true;
+    };
+    const auto bare = [](std::string_view h) { return h.substr(0, h.find('.')); };
+    return host.empty() || me.empty() || same(host, "localhost") || same(host, me) || same(bare(host), bare(me));
+}
+
+bool is_this_host(std::string_view host) {
+    static const std::string me = host_name();
+    return same_host(host, me);
 }
 
 namespace {

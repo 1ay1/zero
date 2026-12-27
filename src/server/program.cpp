@@ -187,6 +187,28 @@ std::string unique_window_name(Model& m, std::string want, std::string_view cwd)
     }
 }
 
+/// A zero inside a tab says hello and goodbye (OSC 7777;zero;on / off): the
+/// last one in `bytes` -- 1 on, 0 off, -1 none.
+inline constexpr std::string_view kZeroOn = "\x1b]7777;zero;on", kZeroOff = "\x1b]7777;zero;off";
+int zero_word(std::string_view bytes) {
+    const std::string_view stem = kZeroOn.substr(0, kZeroOn.size() - 1);  // "...;o": n or ff follows
+    for (auto at = bytes.rfind(stem); at != bytes.npos; at = at ? bytes.rfind(stem, at - 1) : bytes.npos) {
+        const auto rest = bytes.substr(at + stem.size());
+        if (rest.starts_with("n")) return 1;
+        if (rest.starts_with("ff")) return 0;
+    }
+    return -1;
+}
+/// The end of `bytes` when it's the start of such a word, cut short by the
+/// read: it waits for the rest.
+std::string_view cut_zero_word(std::string_view bytes) {
+    const auto tail = bytes.substr(bytes.size() > kZeroOff.size() - 1 ? bytes.size() - (kZeroOff.size() - 1) : 0);
+    const auto esc = tail.rfind('\x1b');
+    if (esc == tail.npos) return {};
+    const auto cut = tail.substr(esc);
+    return (cut.size() < kZeroOn.size() && kZeroOn.starts_with(cut)) || (cut.size() < kZeroOff.size() && kZeroOff.starts_with(cut)) ? cut : std::string_view{};
+}
+
 /// %XX escapes undone (a URI's path); anything that isn't a valid escape stays as it is.
 std::string percent_decoded(std::string_view s) {
     const auto hex = [](char c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1; };
@@ -211,11 +233,17 @@ std::string_view tail_of(std::string_view s, std::size_t n) {
     return s;
 }
 
-std::string tab_cwd(const Tab& t) {
+/// The folder a tab is in. `here`: to start something in (a new tab, a
+/// frame, its shell again after a reboot) -- a folder on this machine.
+std::string tab_cwd(const Tab& t, bool here = false) {
     // (a program sets OSC 7: megabytes of it would cost every redraw of every panel; a folder's end is what's read)
     std::string cwd(tail_of(t.working_dir().empty() ? std::string_view(t.cwd) : std::string_view(t.working_dir()), 16384));
     if (cwd.starts_with("file://")) {  // OSC 7 gives a URI: file://host/path
         const auto slash = cwd.find('/', 7);
+        // (another machine's folder -- an ssh session there says where IT is --
+        // isn't a folder here: the one the system says this tab's job is in)
+        if (here && !sys::is_this_host(std::string_view(cwd).substr(7, slash == cwd.npos ? cwd.npos : slash - 7)))
+            return std::string(tail_of(t.cwd, 4096));
         cwd = slash == cwd.npos ? std::string{} : percent_decoded(std::string_view(cwd).substr(slash));
         // (Windows: file://host/C:/Users/... -- the drive, not a root slash)
         if (cwd.size() > 2 && cwd[0] == '/' && cwd[2] == ':' && paths::is_sep('\\')) cwd.erase(0, 1);
@@ -2032,18 +2060,19 @@ struct OnClient {
         if (!w) return;
         std::string cwd = nt.cwd;
         if (cwd.empty())
-            if (Tab* cur = current()) cwd = tab_cwd(*cur);
+            if (Tab* cur = current()) cwd = tab_cwd(*cur, true);
         Tab& t = create_tab(m, *w, c.size, cwd, nt.command, c, now, fx);
         select_tab(m, *w, t, fx, &c, "new tab");
     }
 
     void operator()(const proto::NewWindow& nw) {
-        if (!nw.name.empty() && find_window(m, nw.name))
-            return fx.notice(c, proto::Level::error, nw.name, "a window named '" + nw.name + "' exists");
+        const std::string name = text::plain(nw.name);  // (as it will be kept: what a name is compared as)
+        if (!name.empty() && find_window(m, name))
+            return fx.notice(c, proto::Level::error, name, "a window named '" + name + "' exists");
         std::string cwd = nw.cwd;
         if (cwd.empty())
-            if (Tab* cur = current()) cwd = tab_cwd(*cur);
-        Window& w = create_window(m, nw.name, cwd, now);
+            if (Tab* cur = current()) cwd = tab_cwd(*cur, true);
+        Window& w = create_window(m, name, cwd, now);
         create_tab(m, w, c.attach_mode ? c.size : proto::Size{80, 24}, cwd, nw.command, c, now, fx);
         if (c.attach_mode) open_window(w);
         else fx.notice(c, proto::Level::success, w.name, "opened window " + w.name);
@@ -2068,9 +2097,10 @@ struct OnClient {
         }
         Window* w = rn.window.empty() ? window() : find_window(m, rn.window);
         if (!w) return fx.notice(c, proto::Level::error, rn.window, "no window named '" + rn.window + "'");
-        if (rn.to.empty() || (find_window(m, rn.to) && find_window(m, rn.to) != w))
-            return fx.notice(c, proto::Level::error, rn.to, "name '" + rn.to + "' is taken or empty");
-        w->name = text::plain(rn.to);
+        const std::string to = text::plain(rn.to);  // (as it will be kept: two windows never share a name)
+        if (to.empty() || (find_window(m, to) && find_window(m, to) != w))
+            return fx.notice(c, proto::Level::error, to, "name '" + to + "' is taken or empty");
+        w->name = to;
         m.dirty = m.layout_dirty = true;
         each_client_of(m, w->id, [&](Client& o) {
             if (Tab* t = find_tab(m, o.tab)) {
@@ -2246,7 +2276,7 @@ struct OnClient {
         auto& L = frames(*root);
         const int li = leaf_index(L, root->focus_frame);
         if (li < 0) return;
-        Tab& p = create_tab(m, *w, f->size, tab_cwd(*f), sp.command, c, now, fx, false);
+        Tab& p = create_tab(m, *w, f->size, tab_cwd(*f, true), sp.command, c, now, fx, false);
         p.split_of = root->id;
         root->owned.push_back(p.id);
         Tab* shown = &p;
@@ -2634,12 +2664,22 @@ Cmd Server::update(Model& m, PtyData d) {
     // watched: some terminal shows its home tab, and so it
     const bool watched = home && viewers_of(m, home->id) > 0 && (is_split(*home) ? shows_buffer(*home, t->id) : shown_of(m, *home) == t);
     if (!watched && d.now_ms - root->left_ms > 1000) root->unseen_ms = d.now_ms;
-    // a zero inside this tab (over ssh, say) says hello and goodbye
-    if (d.bytes.find("\x1b]7777;zero;") != std::string::npos) {
-        const auto on_at = d.bytes.rfind("\x1b]7777;zero;on"), off_at = d.bytes.rfind("\x1b]7777;zero;off");
-        const bool on = on_at != std::string::npos && (off_at == std::string::npos || on_at > off_at);  // the last word wins
-        if (on != root->nested) {
-            root->nested = on;
+    // a zero inside this tab (over ssh, say) says hello and goodbye: the last
+    // word wins, and one a read cut in two is heard when its rest comes
+    {
+        int word = -1;
+        if (!t->zero_cut.empty()) {
+            t->zero_cut.append(d.bytes, 0, kZeroOff.size());
+            word = zero_word(t->zero_cut);
+            t->zero_cut = d.bytes.size() < kZeroOff.size() ? std::string(cut_zero_word(t->zero_cut)) : std::string{};
+        }
+        if (t->zero_cut.empty()) t->zero_cut = cut_zero_word(d.bytes);
+        if (d.bytes.find("\x1b]7777;zero;") != std::string::npos)
+            if (const int w = zero_word(d.bytes); w >= 0) word = w;
+        if (word >= 0 && (word == 1) != root->nested) {
+            root->nested = word == 1;
+            root->nested_by = t->id;
+            root->nested_ms = d.now_ms;
             m.dirty = true;
         }
     }
@@ -2655,6 +2695,13 @@ Cmd Server::update(Model& m, PtyData d) {
             if (w->bytes.starts_with("\x1b_G") &&
                 !(is_split(*root) && std::ranges::any_of(m.clients, [](const auto& kv) { return kv.second.attach_mode && kv.second.pics.kitty; })))
                 continue;
+            // (a title read back is the program's own words, typed at whatever
+            // reads this terminal next -- your shell, after a `cat` of the wrong
+            // file. The question is answered, with no title in it: what xterm
+            // and kitty say unless you allow more)
+            if (w->bytes.starts_with("\x1b]l") || w->bytes.starts_with("\x1b]L")) w->bytes = w->bytes.substr(0, 3) + "\x1b\\";
+            // (and no answer of any kind carries an Enter: none has a use for one)
+            if (w->bytes.find_first_of("\r\n") != std::string::npos) continue;
             fx.cmds.emplace_back(ToPty{t->id, std::move(w->bytes)});
         } else if (std::holds_alternative<toe::RingBell>(cmd) && !watched && !root->bell) {
             root->bell = true;
@@ -2873,8 +2920,8 @@ proto::Saved saved_state(const Server::Model& m, std::int64_t now_ms, std::vecto
                 stab.name = x.name;
                 // where the shell is now (a shell without OSC 7 never told us
                 // about its last `cd`); what we know, if it's gone
-                stab.cwd = x.working_dir().empty() ? sys::process_cwd(x.pid) : tab_cwd(x);
-                if (stab.cwd.empty()) stab.cwd = tab_cwd(x);
+                stab.cwd = x.working_dir().empty() ? sys::process_cwd(x.pid) : tab_cwd(x, true);
+                if (stab.cwd.empty()) stab.cwd = tab_cwd(x, true);
                 stab.command = x.command;
                 stab.size = x.size;
                 if (full) {
@@ -3612,7 +3659,22 @@ Cmd Server::update(Model& m, SaveDone) {
 /// What a tab runs is noticed when it prints; a quiet command (sleep, cat,
 /// a REPL waiting, a build that hasn't said anything yet) would keep the
 /// folder's name. So the host looks again every 600 ms: an ioctl a tab.
-Cmd Server::update(Model&, FgTick) { return SampleFg{}; }
+///
+/// A tab that said a zero runs in it (its keys go there) is believed while
+/// something could be: once its own shell has had the terminal back for a
+/// moment, nothing is -- the connection dropped before the goodbye, or it
+/// was only a file that said so.
+Cmd Server::update(Model& m, FgTick) {
+    const std::int64_t now = wall_ms();
+    for (auto& [_, t] : m.tabs) {
+        if (!t.nested || now - t.nested_ms < 2000) continue;
+        const Tab* by = find_tab(m, t.nested_by);
+        if (by && (by->program.empty() || !is_shell(by->program))) continue;
+        t.nested = false;
+        m.dirty = true;
+    }
+    return SampleFg{};
+}
 
 /// After a restart: a few tabs' saved screens back (Tab::term() does it),
 /// most recently used windows first, ~2 ms a slice -- whatever a terminal

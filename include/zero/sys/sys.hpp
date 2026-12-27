@@ -153,6 +153,14 @@ struct PixelSize { std::uint16_t w = 0, h = 0; };
 /// No-op where the terminal has no such field (Windows).
 void set_pty_pixels(Pty& pty, int cols, int rows, PixelSize cell) noexcept;
 
+/// This machine's name, as its shells say it ("" when the system won't say).
+[[nodiscard]] std::string host_name();
+/// Is `host` -- a file:// URI's, from OSC 7 or a link -- this machine? ""
+/// and "localhost" are; a name is when it's this machine's (in any case, with
+/// or without its domain). Not knowing our own name, every host is taken as it.
+[[nodiscard]] bool same_host(std::string_view host, std::string_view me) noexcept;
+[[nodiscard]] bool is_this_host(std::string_view host);
+
 /// Latency probe: with ZERO_LAT_LOG=<dir> set, records `tag` and the
 /// monotonic time in ns to <dir>/<pid>.lat (buffered; written at exit). Off:
 /// one branch. For tools/latency.py: where a keystroke's time goes.

@@ -2840,9 +2840,92 @@ int main() {
         EXPECT(o.until([&] { return o.bar().find("⇄") == std::string::npos; }), "the inner zero left: the bar should say so");
         if (o.bar().find("⇄") != std::string::npos) o.dump();
 
+        // the hello cut in two by a read is heard all the same...
+        o.type("printf '\\033]7777;ze'; sleep 0.3; printf 'ro;on\\033\\\\'; cat -v\r");
+        EXPECT(o.until([&] { return o.bar().find("⇄") != std::string::npos; }), "a hello split over two reads should count: '%s'", o.bar().c_str());
+        // ...and an inner zero that never said goodbye (the connection dropped) is
+        // gone once the tab's own shell has the terminal back: the prefix is yours
+        o.type("\x04");  // end cat: the shell is in front again, nothing said
+        EXPECT(o.until([&] { return o.bar().find("⇄") == std::string::npos; }, 8000),
+               "the tab's shell is back: the bar shouldn't go on saying a zero runs in it: '%s'", o.bar().c_str());
+
         o.type(kPrefix);
         o.type("x");
         o.until([&] { return o.exited(); });
+    }
+
+    if (want("what a program prints is never typed at your shell; a long command opens while tabs print; names and folders are this machine's")) {
+        section("what a program prints is never typed at your shell; a long command opens while tabs print; names and folders are this machine's");
+        // What `cat` of the wrong file (or the far end of an ssh) does: names
+        // the title "touch PWNED" + Enter -- in hex, the one way a control gets
+        // into a title -- and asks the terminal to say its title back.
+        std::string hex;
+        for (const unsigned char ch : std::string_view("touch PWNED\r")) {
+            hex += "0123456789abcdef"[ch >> 4];
+            hex += "0123456789abcdef"[ch & 15];
+        }
+        if (FILE* f = std::fopen((sock_dir + "/asktitle").c_str(), "w")) {
+            std::fputs("stty -icanon -echo min 0 time 10\n"
+                       "printf '\\033[>0t\\033]2;%s\\007\\033[21t' \"$1\"\n"
+                       "dd bs=128 count=1 2>/dev/null | od -An -c | tr -d ' \\n'\n"
+                       "printf '\\033[>0T'; stty sane\n"
+                       "echo; echo TITLE-ASKED\n",
+                       f);
+            std::fclose(f);
+        }
+        ::mkdir((sock_dir + "/elsewhere").c_str(), 0755);
+        std::remove((sock_dir + "/PWNED").c_str());
+        Term t({zero_bin(), "open", "words"});
+        EXPECT(t.wait_text("$"), "no prompt");
+        t.type("sh ./asktitle " + hex + "\r");
+        EXPECT(t.wait_text("TITLE-ASKED"), "the script didn't finish");
+        EXPECT(t.screen_has("033]l033\\"), "a title asked for is answered, with no title in it:\n%s", t.screen_text().c_str());
+        EXPECT(!t.screen_has("PWNED"), "the program's own words came back as typing:\n%s", t.screen_text().c_str());
+        t.type("echo STILL-$((40 + 2))\r");
+        EXPECT(t.wait_text("STILL-42"), "the shell should be as it was");
+        EXPECT(!std::filesystem::exists(sock_dir + "/PWNED"), "what the program printed ran as a command");
+
+        // COLORTERM doesn't cross ssh: this terminal has none in its environment, and
+        // shows it draws 24-bit colour when asked -- the tab's programs are told so
+        t.type("echo CT=${COLORTERM}.\r");
+        EXPECT(t.wait_text("CT=truecolor."), "a terminal that draws 24-bit colour: its tabs should say COLORTERM=truecolor:\n%s", t.screen_text().c_str());
+
+        // a command far longer than a greeting, while other tabs print as fast
+        // as they can (the server reads it and the greeting in one go)
+        for (const char* f : {"flood1", "flood2", "flood3"})
+            run_zero({"new", "-d", f, "--", "sh", "-c", "exec yes aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"});
+        std::string out;
+        for (int i = 0; i < 5; ++i) {
+            const std::string name = "long" + std::to_string(i);
+            run_zero({"new", "-d", name, "--", "sh", "-c", "sleep 30 # " + std::string(6000, 'x')}, &out);
+            EXPECT(out.find("opened window " + name) != std::string::npos, "a 6 KB command didn't open its window:\n%s", out.c_str());
+            run_zero({"close", name});
+        }
+        for (const char* f : {"flood1", "flood2", "flood3"}) run_zero({"close", f});
+
+        // two windows never share a name: a name is compared as it's kept (controls are spaces)
+        run_zero({"new", "-d", "x y", "--", "sleep", "30"});
+        run_zero({"new", "-d", "p", "--", "sleep", "30"});
+        run_zero({"rename", "p", std::string("x\x01") + "y"}, &out);
+        EXPECT(out.find("taken") != std::string::npos, "renaming to a name another window has (once kept) should be refused:\n%s", out.c_str());
+
+        // a folder on another machine (an ssh session there said where IT is)
+        // isn't where a new tab starts here
+        t.type("printf '\\033]7;file://another-machine.invalid" + sock_dir + "/elsewhere\\033\\\\'; echo SAID\"\"-IT\r");
+        EXPECT(t.wait_text("SAID-IT"), "no output");
+        t.drain(300);
+        t.type(kPrefix);
+        t.type("c");
+        t.drain(500);
+        t.type("case $PWD in */elsewhere) echo REM\"\"OTE;; *) echo LOC\"\"AL;; esac\r");
+        EXPECT(t.until([&] { return t.screen_has("LOCAL") || t.screen_has("REMOTE"); }), "the new tab didn't answer");
+        EXPECT(!t.screen_has("REMOTE"), "a new tab started in another machine's folder:\n%s", t.screen_text().c_str());
+
+        t.type(kPrefix);
+        t.type("d");
+        t.until([&] { return t.exited(); });
+        for (const char* w : {"x y", "p"}) run_zero({"close", w});
+        close_window("words");
     }
 
     if (want("a window in the menu shows all its tabs as live cards; a click opens one (fullscreen too)")) {
@@ -4068,7 +4151,8 @@ int main() {
         close_window("bg");
         run_zero({"ls"}, &out);
         EXPECT(out.find(" bg ") == std::string::npos, "kill didn't remove:\n%s", out.c_str());
-        run_zero({"kill-server"});
+        run_zero({"kill-server"}, &out);
+        EXPECT(out.find("zero stopped") != std::string::npos, "kill-server should say it stopped, once it has:\n%s", out.c_str());
     }
 
     {

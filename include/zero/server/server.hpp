@@ -179,6 +179,9 @@ struct Tab {
     bool bell = false;
     std::uint8_t done = 0;           // a command finished unwatched: 1 ok, 2 failed (until looked at)
     bool nested = false;             // a zero runs in it (it said so: OSC 7777;zero;on)
+    TabId nested_by{};               // ...the shell whose output said so (a frame's, in a split tab)
+    std::int64_t nested_ms = 0;      // ...and when: its own shell back in front after that means it's gone
+    std::string zero_cut;            // the start of such a word, when a read ended inside it
     std::string program;             // foreground process name
     std::string cwd;                 // its working directory (from /proc; OSC 7 wins when present)
     std::uint64_t seen_command = 0;  // last OSC-133 command we reported

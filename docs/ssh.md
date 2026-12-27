@@ -30,4 +30,4 @@ ssh -t box zero
 
 ## zero inside zero
 
-If this terminal is already in zero and you ssh to a machine running zero too, the prefix goes to the inner one, and its tab on the outer bar shows `⇄`. Press the prefix twice to reach the outer zero. On the same machine zero refuses to start inside itself, since two bars would fight over the same keys; set `ZERO_NESTED=1` if you really want that.
+If this terminal is already in zero and you ssh to a machine running zero too, the prefix goes to the inner one, and its tab on the outer bar shows `⇄`. Press the prefix twice to reach the outer zero. If the connection drops before the inner zero can say goodbye, the mark clears by itself a moment after your own shell is back. On the same machine zero refuses to start inside itself, since two bars would fight over the same keys; set `ZERO_NESTED=1` if you really want that.

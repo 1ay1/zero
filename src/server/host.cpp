@@ -191,7 +191,9 @@ public:
         Pty& p = it->second;
         // (what a shell that isn't reading can be owed is bounded: a client
         // that keeps pasting at a stopped program mustn't grow the server)
-        if (p.out.size() - p.out_off < kPtyOutMax) p.out.append(t.bytes, 0, kPtyOutMax - (p.out.size() - p.out_off));
+        // -- whole or not at all: half a paste would leave its end unsaid
+        // (bracketed paste), or half a character)
+        if (p.idle() || p.out.size() - p.out_off + t.bytes.size() <= kPtyOutMax) p.out.append(t.bytes);
         flush_pty(p);
     }
 
@@ -472,7 +474,9 @@ private:
                 // the magic, a length, a path
                 c.hs.append(data);
                 data = {};
-                if (c.hs.size() > 16 + proto::kHandoffPathMax) { gone(cx, id); return false; }  // (a greeting is 16 bytes, a request a path more: nothing else waits here)
+                // (nothing grows here unread: a greeting is checked at 16 bytes
+                // -- whatever came with it in the same read is its frames, of any
+                // size -- and a request's path is bounded below)
                 if (c.hs.size() < 16) continue;
                 if (c.hs.starts_with(std::string_view(proto::kHandoffMagic, 8))) {
                     std::uint64_t len = 0;

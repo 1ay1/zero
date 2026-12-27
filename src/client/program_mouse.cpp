@@ -334,6 +334,15 @@ void open_link(Model& m, const std::string& url, Fx& fx) {
         copy(m, url, fx);
         return toast(m, "copied the link (not opening " + url.substr(0, url.find(':')) + ": links)", fx);
     }
+    // file://host/path names a file on `host`: the same path here is some
+    // other file (a link printed over ssh, or by a file that says so)
+    if (constexpr std::string_view f = "file://"; url.starts_with(f)) {
+        const auto slash = url.find('/', f.size());
+        if (!sys::is_this_host(std::string_view(url).substr(f.size(), slash == url.npos ? url.npos : slash - f.size()))) {
+            copy(m, url, fx);
+            return toast(m, "copied the link (that file is on another machine)", fx);
+        }
+    }
     if (std::getenv("SSH_CONNECTION") && !std::getenv("ZERO_OPENER")) {
         copy(m, url, fx);
         return toast(m, "copied the link (this machine has no browser here)", fx);

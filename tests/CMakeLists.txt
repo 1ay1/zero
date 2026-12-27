@@ -11,6 +11,7 @@ add_executable(zero_tests
     png_test.cpp
     pictures_test.cpp
     handoff_test.cpp
+    sys_test.cpp
     ${PROJECT_SOURCE_DIR}/src/server/handoff.cpp
     ${PROJECT_SOURCE_DIR}/src/client/keys.cpp
     ${PROJECT_SOURCE_DIR}/src/client/outer.cpp
