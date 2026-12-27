@@ -59,6 +59,45 @@ struct World {
 
 }  // namespace
 
+TEST("server: a terminal that only looks on and lags gets no pictures until it caught up; the one in use is left alone") {
+    World w{{80, 24}};
+    const ClientId other{2};
+    (void)Server::update(w.m, server::Accepted{other, kNow});
+    proto::Hello h;
+    h.size = {40, 12};
+    h.window = "w";
+    (void)Server::update(w.m, server::FromClient{other, h, kNow + 1});
+    (void)Server::update(w.m, server::FromClient{w.me, proto::Use{}, kNow + 2});
+    (void)Server::update(w.m, server::FromClient{w.me, proto::Input{"x"}, kNow + 3});
+    w.tick();
+    auto& onlooker = w.m.clients.at(other);
+    auto& in_use = w.m.clients.at(w.me);
+    CHECK(in_use.synced && !onlooker.synced);
+    (void)Server::update(w.m, server::ClientLag{other, true});
+    w.print();
+    w.tick();
+    CHECK(onlooker.dirty);  // (owed, not queued behind what it hasn't taken)
+    (void)Server::update(w.m, server::ClientLag{other, false});
+    w.tick();
+    CHECK(!onlooker.dirty);
+    // the one in use lags: it stays in step (its shell waits for it, as ever)
+    (void)Server::update(w.m, server::ClientLag{w.me, true, true});
+    CHECK(in_use.synced);
+    (void)Server::update(w.m, server::ClientLag{w.me, false});
+    // of the tab's own size, and only looking on: it lags, mirrors, and is in step again after
+    (void)Server::update(w.m, server::FromClient{other, proto::Resize{{80, 24}, 0}, kNow + 4});
+    CHECK(onlooker.synced);
+    (void)Server::update(w.m, server::ClientLag{other, true});
+    CHECK(onlooker.synced);  // (a burst it hasn't read yet: nothing to it)
+    (void)Server::update(w.m, server::ClientLag{other, true, true});
+    CHECK(!onlooker.synced);
+    w.print();
+    (void)Server::update(w.m, server::ClientLag{other, false});
+    CHECK(onlooker.synced);
+    (void)Server::update(w.m, server::ClientGone{other});
+    w.tick();
+}
+
 TEST("server: a hello can't ask for a screen no terminal has") {
     World w({65535, 65535});
     CHECK(w.m.clients.at(w.me).size.cols <= 2000);

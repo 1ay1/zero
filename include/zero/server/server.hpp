@@ -43,6 +43,8 @@ namespace zero::server {
 struct Accepted   { ClientId id; std::int64_t now_ms = 0; };
 struct FromClient { ClientId id; proto::ClientMsg msg; std::int64_t now_ms = 0; };
 struct ClientGone { ClientId id; };
+/// It hasn't read what it was sent when more comes (behind), or has again. Stuck: owed a lot for a while, and hardly taking any.
+struct ClientLag  { ClientId id; bool behind = false; bool stuck = false; };
 struct HandoffAsked { std::string exe; };  // a client asks: hand everything over to that zero binary
 struct HandoffFailed {};  // the exec didn't happen: carry on as we were
 struct PtyData    { TabId id; std::string bytes; std::int64_t now_ms = 0; };
@@ -61,8 +63,10 @@ struct SaveDone   {};  // the background writer finished a save
 
 // ── program → host ────────────────────────────────────────────────────────
 // already framed; `from`: the pty whose output this is (a pane of the tab),
-// paused if the client lags too far behind
-struct ToClient   { ClientId id; TabId tab; std::string frames; TabId from{}; };
+// paused if the client lags too far behind; `onlooker`: it only looks on (a
+// mirror) -- nothing is ever paused for it. Empty frames ask whether a client
+// that was behind still is (ClientLag).
+struct ToClient   { ClientId id; TabId tab; std::string frames; TabId from{}; bool onlooker = false; };
 struct DropClient { ClientId id; };                                         // after a flush
 struct ToPty      { TabId id; std::string bytes; };
 struct SizePty    { TabId id; proto::Size size; std::uint16_t cell_w = 0, cell_h = 0; };  // (cell: px, when the terminal said)
@@ -236,6 +240,8 @@ struct Client {
     bool synced = false;         // outer terminal mirrors the tab: pass bytes through
     bool primary_valid = false;  // its primary screen holds the tab's (not true if attached on alt)
     bool dirty = false;          // a mirror client owes a repaint
+    bool behind = false;         // it hasn't read what it was sent (ClientLag): a mirror's next picture waits until it has
+    bool stuck = false;          // ...and hardly reads at all: only looking on, it's let go of (paint_mirrors)
     bool watching = false;       // its panel is open: listings carry live screen previews...
     std::uint32_t watch_window = 0;  // ...of this window's tabs (0: its own)
     std::map<std::uint32_t, std::vector<std::uint64_t>> frame_rows;  // split tab: each frame's rows already on its terminal (by frame id)
@@ -252,10 +258,21 @@ struct Client {
     bool told_split = false;     // the shape this terminal was last told its tab has (Attached / TabShape)
     TabId told_buffer{};         // ...and the buffer its one frame shows (a change is told too: DirectInput ends)
     // Fullscreen for a while (a split, the Mode setting): the tab it left
-    // inline, and that tab's pushed_rows then -- what its scrollback has.
+    // inline (what its scrollback has of it: `shown`).
     TabId left_inline{};
-    std::uint64_t left_inline_pushed = 0;
-    std::map<std::uint32_t, std::uint64_t> shown;  // tab -> its pushed_rows when this terminal left it
+    // What its own scrollback has of a buffer it showed inline, in step: every
+    // row above the one its screen began at when it last did. That row is
+    // marked in the buffer's terminal under this terminal's id (toe's marks:
+    // one follows its row through rewraps, rows falling out of a full
+    // history, a cleared one) -- the row that starts its line, `off` rows of
+    // the line's wrap above it at `cols` wide. Unmarked (a full-screen program
+    // was up): by `pushed`, its pushed_rows then.
+    struct Shown {
+        std::uint64_t pushed = 0;
+        bool marked = false;
+        int off = 0, cols = 0;
+    };
+    std::map<std::uint32_t, Shown> shown;  // by buffer
     std::string why;             // why it shows another tab now: said on the divider in its scrollback ("from 2 logs")
     TabId inline_buffer{};       // the buffer its inline screen shows (a one-frame tab's: its own or another's)
     std::string place;           // which terminal this is (Hello::place)
@@ -284,6 +301,7 @@ struct Server {
         std::map<ClientId, Client> clients;
         std::uint32_t next_tab = 1, next_window = 1;
         std::uint64_t clock = 0;
+        bool mirrors_made = false;    // a resize just left terminals of another size mirroring: painted with the message that did it
         int umask = -1;               // the file mode mask of the terminal that said hello last: a new shell's (-1: the one the server was started from)
         bool cell_known = false;      // a terminal said its cell (Pixels): the shells' terminals get pixel sizes
         int cell_w = 8, cell_h = 16;  // a terminal's cell in px, as last told (Pixels): what an image's size in cells comes from
@@ -329,7 +347,7 @@ struct Server {
         bool quit_after = false; // the server ends once the last save is down
     };
 
-    using Msg = std::variant<Accepted, FromClient, ClientGone, PtyData, PtyClosed, Spawned, SpawnFailed,
+    using Msg = std::variant<Accepted, FromClient, ClientGone, ClientLag, PtyData, PtyClosed, Spawned, SpawnFailed,
                              Foreground, Tick, Push, SaveTick, FgTick, HandoffAsked, HandoffFailed, SaveSlice, SaveDone, FeedSlice, SpawnSlice>;
     // jaal wants the effect row sorted by name (one canonical type per set).
     using Cmd = maya::Cmd<Msg, adopt_pty, drop_client, give_input, hand_off, hangup, hold_ptys, persist, sample_fg, size_pty, spawn, to_client, to_pty>;
@@ -338,6 +356,7 @@ struct Server {
     static Cmd update(Model&, Accepted);
     static Cmd update(Model&, FromClient);
     static Cmd update(Model&, ClientGone);
+    static Cmd update(Model&, ClientLag);
     static Cmd update(Model&, PtyData);
     static Cmd update(Model&, PtyClosed);
     static Cmd update(Model&, Spawned);
@@ -379,7 +398,7 @@ struct Server {
     static Sub subscribe(const Model&);
     static auto subs_key(const Model& m) {
         bool any = false;
-        for (const auto& [_, c] : m.clients) any = any || c.dirty || c.follow;
+        for (const auto& [_, c] : m.clients) any = any || c.dirty || c.behind || c.follow;
         any = any || !m.restarting.empty() || m.resuming > 0;
         // (tabs whose history cap lags the budget: re-capped a few a tick)
         return std::tuple{any || m.recap_pending > 0 || m.history_for != m.tabs.size(), m.dirty || !m.changed.empty(),

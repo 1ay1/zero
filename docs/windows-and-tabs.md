@@ -117,4 +117,6 @@ Run `zero work` in two terminals and both show the window called `work`. Each ca
 
 Scrolling in a terminal makes it the active terminal for sizing too, even when the wheel scrolls that terminal's own inline history.
 
+Going back and forth loses nothing: what was printed while a terminal only looked on goes into its scrollback when you use it again, once. And a terminal that only looks on never holds up the one you work in: on a slow link (a phone over ssh) it skips to the newest screen instead of working through every one before it.
+
 The tab remembers the size of the terminal you used it in last. When that terminal detaches, closes, or moves to another window, the tab keeps that size: a terminal still showing it goes on mirroring, its bar saying `↕ 100×29 · size kept`, until you type in it, click into it, scroll it, or click the chip.

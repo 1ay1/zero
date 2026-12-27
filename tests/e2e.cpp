@@ -239,7 +239,7 @@ public:
     /// little), and keys or the wheel typed there would never be acted on.
     static void pump_others_of(const Term* self) {
         for (Term* t : live())
-            if (t != self && !t->exited_)
+            if (t != self && !t->exited_ && !t->deaf_)
                 for (int i = 0; i < 64; ++i) {
                     pollfd p{t->fd_.get(), POLLIN, 0};
                     if (::poll(&p, 1, 0) <= 0 || !t->read_once()) break;
@@ -397,10 +397,13 @@ private:
     pid_t pid_ = -1;
     std::string raw_;
     bool exited_ = false;
+    bool deaf_ = false;
     steady_clock::time_point mute_until_{};
     std::string held_;
 
 public:
+    /// A terminal that stops reading (a link that hangs), and reads again.
+    void deaf(bool on) { deaf_ = on; }
     /// A slow terminal: replies to queries are held for `ms`, then sent with send_held().
     void mute_replies(int ms) { mute_until_ = steady_clock::now() + milliseconds(ms); }
     void send_held() { type(std::exchange(held_, {})); }
@@ -578,7 +581,11 @@ std::string read_config() {
 std::mutex wd_mu;
 const char* wd_section = "(start)";
 steady_clock::time_point wd_since = steady_clock::now();
+#if defined(__SANITIZE_ADDRESS__)
+constexpr auto kSectionLimit = std::chrono::seconds(180);  // (a sanitizer's zero takes 0.1 s to start, and one section starts 300)
+#else
 constexpr auto kSectionLimit = std::chrono::seconds(45);
+#endif
 
 void section(const char* name) {
     std::lock_guard lk(wd_mu);
@@ -1603,8 +1610,8 @@ int main() {
         b.type(kPrefix);
         b.type("c");
         b.drain(300);
-        b.type("echo SECOND-TAB\r");
-        EXPECT(b.wait_text("SECOND-TAB"), "second tab didn't echo");
+        b.type("echo SECOND-TAB; for i in 1 2 3 4 5; do echo second-$i; done\r");
+        EXPECT(b.wait_text("second-5"), "second tab didn't echo");
         EXPECT(b.history_has("line10"), "switching tabs wiped the terminal's scrollback");
         EXPECT(!b.screen_has("line250"), "the first tab's screen is still showing");
         b.type(kPrefix);
@@ -1612,6 +1619,7 @@ int main() {
         EXPECT(b.until([&] { return b.bar_row() > 0 && !b.screen_has("SECOND-TAB"); }), "switch back didn't show the first tab");
         b.drain();
         EXPECT(b.history_has("line10") && b.history_has("SECOND-TAB"), "the scrollback should hold both, in the order you saw them");
+        for (int i = 1; i <= 5; ++i) EXPECT(b.history_has("second-" + std::to_string(i)), "the tab you left lost its line second-%d to the one shown over it", i);
 
         section("full-screen programs use the alternate screen, scrollback untouched");
         const int hist_before = b.history_rows();
@@ -3859,6 +3867,129 @@ int main() {
         small.type("d");
         EXPECT(small.until([&] { return small.exited(); }), "didn't detach");
         close_window("sizes");
+    }
+
+    if (want("two terminals taking turns: each one's scrollback has every line once")) {
+        section("two terminals taking turns: each one's scrollback has every line once");
+        // how often `line` is in t's scrollback and on its screen
+        const auto times = [](const Term& t, const std::string& line) {
+            int n = 0;
+            for (std::int64_t r = 0; r < t.model_top() + t.bar_row(); ++r) n += t.line(r) == line;
+            return n;
+        };
+        const auto every = [&](const Term& t, const std::string& tag, int count, const char* who) {
+            for (int i = 1; i <= count; ++i) {
+                const int n = times(t, tag + std::to_string(i));
+                EXPECT(n == 1, "%s has %s%d %d times", who, tag.c_str(), i, n);
+                if (n != 1) break;
+            }
+        };
+        Term big({zero_bin(), "open", "turns"}, 100, 30);
+        EXPECT(big.wait_text("$"), "no prompt");
+        big.drain(200);
+        Term small({zero_bin(), "open", "turns"}, 60, 16);
+        EXPECT(small.wait_text("$"), "no prompt in the second terminal");
+        small.drain(200);
+        const auto print = [&](Term& t, const std::string& tag) {
+            t.type("for i in $(seq 1 45); do echo " + tag + "$i; done; echo wide; printf 'w%.0s' $(seq 1 150); echo; echo end-" + tag + "\r");
+            for (Term* o : {&big, &small}) EXPECT(o->until([&] { return o->count_rows("end-" + tag) >= 1 && o->row(o->bar_row() - 1).starts_with("$"); }), "%s didn't show the end", tag.c_str());
+            big.drain(150), small.drain(150);
+        };
+        print(big, "a");
+        print(small, "b");
+        EXPECT(small.bar().find("another terminal") == std::string::npos, "the terminal in use is told another one is: '%s'", small.bar().c_str());
+        print(big, "c");
+        EXPECT(big.bar().find("another terminal is in use") == std::string::npos, "the terminal in use is told another one is: '%s'", big.bar().c_str());
+        for (const char* tag : {"a", "b", "c"}) every(big, tag, 45, "the big terminal");
+        print(small, "d");
+        for (const char* tag : {"b", "c", "d"}) every(small, tag, 45, "the small terminal");
+        // a full-screen program started in one and left from the other: the
+        // shell goes on under its command, and both terminals are off the
+        // alternate screen when they're used
+        big.type("printf '\\033[?1049h\\033[HFULL-SCREEN'; read -r x; printf '\\033[?1049l'\r");
+        for (Term* t : {&big, &small})
+            EXPECT(t->until([&] { return t->screen_has("FULL-SCREEN") && !t->screen_has("end-d"); }), "the full-screen program didn't start");
+        EXPECT(big.on_alt(), "the full-screen program isn't on the alternate screen where it was started");
+        small.type("\r");
+        EXPECT(small.until([&] { return !small.on_alt() && small.row(small.bar_row() - 1).starts_with("$"); }), "the small terminal doesn't show the shell again");
+        print(big, "e");
+        EXPECT(!big.on_alt(), "the big terminal is still on the alternate screen");
+        for (const char* tag : {"c", "d", "e"}) every(big, tag, 45, "the big terminal, after a full-screen program");
+        print(small, "f");
+        for (const char* tag : {"d", "e", "f"}) every(small, tag, 45, "the small terminal, after a full-screen program");
+        for (Term* t : {&big, &small}) {
+            t->type(kPrefix);
+            t->type("d");
+            EXPECT(t->until([&] { return t->exited(); }), "didn't detach");
+        }
+        close_window("turns");
+    }
+
+    if (want("a terminal that stops reading holds up nothing but itself")) {
+        section("a terminal that stops reading holds up nothing but itself");
+        Term used({zero_bin(), "open", "deaf"}, 100, 30);
+        EXPECT(used.wait_text("$"), "no prompt");
+        used.drain(200);
+        Term same({zero_bin(), "open", "deaf"}, 100, 30), small({zero_bin(), "open", "deaf"}, 60, 16);
+        for (Term* t : {&same, &small}) {
+            EXPECT(t->wait_text("$"), "no prompt");
+            t->drain(200);
+        }
+        used.type("echo in-use\r");
+        for (Term* t : {&used, &same, &small}) EXPECT(t->until([&] { return t->count_rows("in-use") >= 2; }), "not on every terminal");
+        same.deaf(true), small.deaf(true);
+        used.type("seq -f 'line %g of a long log, printed while two terminals do not read a byte of it' 1 60000; echo THE-END\r");
+        EXPECT(used.until([&] { return used.row(used.bar_row() - 2).starts_with("THE-END"); }, 30000), "terminals that stopped reading held up the one in use");
+        same.deaf(false), small.deaf(false);
+        used.type("echo caught-up\r");
+        for (Term* t : {&used, &same, &small})
+            EXPECT(t->until([&] { return t->row(t->bar_row() - 2).starts_with("caught-up"); }, 15000), "a terminal that reads again doesn't show the tab as it is:\n%s", t->screen_text().c_str());
+        for (Term* t : {&small, &same, &used}) {
+            t->type(kPrefix);
+            t->type("d");
+            EXPECT(t->until([&] { return t->exited(); }), "didn't detach");
+        }
+        close_window("deaf");
+    }
+
+    if (want("a terminal that comes while the server restarts, or can't answer yet, gets in")) {
+        section("a terminal that comes while the server restarts, or can't answer yet, gets in");
+        run_zero({"new", "-d", "arrive"});
+        // the server restarts again and again...
+        const pid_t again = ::fork();
+        if (again == 0) {
+            ::setenv("ZERO_SOCKET", (sock_dir + "/sock").c_str(), 1);
+            ::setenv("HOME", sock_dir.c_str(), 1);
+            const int dn = ::open("/dev/null", O_RDWR);
+            ::dup2(dn, 0), ::dup2(dn, 1), ::dup2(dn, 2);
+            ::execl("/bin/sh", "sh", "-c", "while :; do \"$0\" restart-server; done", zero_bin().c_str(), static_cast<char*>(nullptr));
+            ::_exit(127);
+        }
+        for (int k = 0; k < 25; ++k) {  // ...and terminals come at any moment of it
+            Term t({zero_bin(), "open", "arrive"}, 80, 20);
+            EXPECT(t.until([&] { return t.exited() || t.bar().find("arrive") != std::string::npos; }, 20000) && !t.exited(),
+                   "terminal %d didn't get in:\n%s", k, t.screen_text().c_str());
+            if (t.exited()) break;
+        }
+        ::kill(again, SIGKILL);
+        ::waitpid(again, nullptr, 0);
+        std::string ls;
+        run_zero({"ls"}, &ls);
+        EXPECT(ls.find("arrive") != std::string::npos && ls.find("arrive") == ls.rfind("arrive"), "the window isn't there once:\n%s", ls.c_str());
+        // a server that can't answer for longer than one try waits (a machine short of memory)
+        const auto signal_server = [](int sig) {
+            for (const auto& p : processes())
+                if (p.cmd.find(std::string("\0server", 7)) != std::string::npos && p.env.find("ZERO_SOCKET=" + sock_dir + "/sock" + '\0') != std::string::npos) ::kill(p.pid, sig);
+        };
+        signal_server(SIGSTOP);
+        {
+            Term t({zero_bin(), "open", "arrive"}, 80, 20);
+            const bool waits = t.until([&] { return t.exited() || t.screen_has("waiting for zero"); }, 8000) && !t.exited();
+            signal_server(SIGCONT);
+            EXPECT(waits, "it gave up on a server that is there:\n%s", t.screen_text().c_str());
+            EXPECT(t.until([&] { return t.bar().find("arrive") != std::string::npos; }, 8000), "it didn't get in once the server answered:\n%s", t.screen_text().c_str());
+        }
+        close_window("arrive");
     }
 
     if (!skip("many tabs, much output")) {

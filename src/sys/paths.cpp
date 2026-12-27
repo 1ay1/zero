@@ -16,8 +16,13 @@
 #if !MAYA_OS_WINDOWS
 #include <cerrno>
 #include <fcntl.h>
+#include <sys/ioctl.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#if MAYA_OS_LINUX
+#include <linux/sockios.h>
+#endif
 #endif
 
 namespace zero::sys {
@@ -111,6 +116,18 @@ std::string self_exe() {
 
 void bigger_buffers(Stream& s) noexcept { s.set_buffers(1 << 20); }
 
+std::size_t unread([[maybe_unused]] const Stream& s) noexcept {
+#if MAYA_OS_LINUX
+    int n = 0;
+    if (::ioctl(s.handle().get(), SIOCOUTQ, &n) == 0 && n > 0) return static_cast<std::size_t>(n);
+#elif defined(SO_NWRITE)
+    int n = 0;
+    socklen_t len = sizeof n;
+    if (::getsockopt(s.handle().get(), SOL_SOCKET, SO_NWRITE, &n, &len) == 0 && n > 0) return static_cast<std::size_t>(n);
+#endif
+    return 0;
+}
+
 int server_lock_fd() noexcept { return g_lock_fd; }
 void adopt_server_lock(int fd) noexcept { g_lock_fd = fd; }
 void release_server_lock() noexcept {
@@ -178,22 +195,28 @@ Result<Listener> listen_at(const std::string& path) {
 namespace {
 
 /// Write the greeting and read the server's: ok when it's this version's;
-/// "" error when it's another version's (it answered, it's zero).
-std::expected<void, std::string> greet(Stream& s) {
+/// "" error when it's another version's (it answered, it's zero). `gone`
+/// (when given): the connection ended or said nothing -- a server on its way
+/// out or in, or a busy one; not: something else answered.
+std::expected<void, std::string> greet(Stream& s, int wait_ms = 3000, bool* gone = nullptr) {
+    if (gone) *gone = true;
     const std::string hs = proto::greeting();
     if (!s.write_all(hs.data(), hs.size())) return std::unexpected(std::string("server closed the connection"));
     std::string got;
     char buf[16];
     while (got.size() < 16) {
-        auto n = s.read_blocking(buf, 16 - got.size(), 3000);
+        auto n = s.read_blocking(buf, 16 - got.size(), wait_ms);
         if (!n) return std::unexpected(std::string("server didn't answer"));
         if (*n == 0) return std::unexpected(std::string("server closed the connection"));
         got.append(buf, *n);
     }
+    if (gone) *gone = false;
     if (got.compare(0, 8, std::string(proto::kMagic, 8)) != 0) return std::unexpected(std::string("not a zero server"));
     if (got != hs) return std::unexpected(std::string{});  // another version
     return {};
 }
+
+bool past(std::chrono::steady_clock::time_point t) { return std::chrono::steady_clock::now() >= t; }
 
 }  // namespace
 
@@ -236,7 +259,12 @@ Result<void> hand_over(const std::string& path) {
             if (!n || *n == 0) break;
         }
     }
-    for (int i = 0; i < 500; ++i) {  // up to ~5 s
+    // By the clock, not by tries: a server waits for its terminals, checks
+    // the new binary starts, sends what it owes, execs, and the new one
+    // takes every window over -- seconds, on a busy machine; and while the
+    // old one still answers, each try is over at once.
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+    while (!past(until)) {
         if (auto s = connect_at(path)) {
             if (auto ok = greet(*s)) return {};
         }
@@ -272,22 +300,49 @@ Result<Stream> connect_or_spawn_server() {
     return std::unexpected("zero didn't start; what went wrong is in " + log);
 }
 
-Result<Stream> connect_server() {
+Result<Stream> connect_server(bool quiet) {
     auto path = socket_path();
     if (!path) return std::unexpected(path.error());
-    auto s = connect_or_spawn_server();
-    if (!s) return s;
-    auto ok = greet(*s);
-    if (ok) return s;
-    if (!ok.error().empty()) return std::unexpected(ok.error());
-    // another version is running: it hands its windows over to this one
-    if (auto h = hand_over(*path); !h)
-        return std::unexpected(std::string("your windows are open in a zero too old to hand them over to this one. "
-                                           "`zero kill-server` closes them (and the programs in them) so this one can start"));
-    auto again = connect_at(*path);
-    if (!again) return std::unexpected(again.error());
-    if (auto g = greet(*again); !g) return std::unexpected(g.error().empty() ? std::string("version mismatch") : g.error());
-    return again;
+    // A server that is there but slow to say so -- starting, taking its
+    // windows over from the zero before it (another terminal asked), a
+    // machine short of memory -- is waited for: its silence, or a connection
+    // the zero before it closed on its way out, isn't "no server". Half a
+    // minute of that, said once, before giving up.
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    bool said = false, handed = false;
+    const auto wait = [&](const std::string& why) {
+        if (past(until)) return false;
+        // (not on a terminal handed over raw by the zero before this one: it shows the tab)
+        if (!quiet && !said && is_terminal(2) && env("ZERO_TTY").empty()) {
+            std::fprintf(stderr, "\x1b[2m[zero]\x1b[0m waiting for zero (%s)\xe2\x80\xa6\n", why.c_str());
+            said = true;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        return true;
+    };
+    int starts = 0;
+    for (;;) {
+        auto s = connect_or_spawn_server();
+        if (!s) {  // (none came up in time: once more -- another terminal's may have been on its way in, or out)
+            if (++starts < 2 && wait("it is starting")) continue;
+            return s;
+        }
+        bool gone = false;
+        auto ok = greet(*s, 3000, &gone);
+        if (ok) return s;
+        if (!ok.error().empty()) {
+            if (gone && wait(ok.error())) continue;
+            return std::unexpected(gone ? "zero is running but " + ok.error() + " (its log: " + log_path() + ")" : ok.error());
+        }
+        // another version is running: it hands its windows over to this one
+        if (handed) return std::unexpected(std::string("the zero that has your windows is another version, and stayed so after handing them over"));
+        handed = true;
+        if (auto h = hand_over(*path); !h)
+            return std::unexpected("the zero that has your windows didn't hand them over to this one (why is in " + log_path() +
+                                   "; one from before upgrades kept windows can't). `zero kill-server` closes them (and the programs "
+                                   "in them) so this one can start");
+        // (this version answered there: now, to stay)
+    }
 }
 
 }  // namespace zero::sys

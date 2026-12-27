@@ -108,9 +108,11 @@ std::string render_full(const toe::term::Model& m, const SnapshotOptions& opt) {
         // The terminal's screen holds the tab from row from_abs (left there
         // when it went fullscreen). Write from its top row over that, in
         // place: lines past the bottom scroll the region, into the
-        // terminal's own scrollback -- each line of the tab there once.
+        // terminal's own scrollback -- each line of the tab there once. (Off
+        // the alternate screen first: a terminal that mirrored a full-screen
+        // program another one ran may still be on it.)
         const std::int64_t live_top = s.viewport_to_abs(0);
-        out += "\x1b[?2026h\x1b[0m\x1b[?7h\x1b[H";
+        out += "\x1b[?2026h\x1b[?1049l\x1b[r\x1b[0m\x1b[?7h\x1b[H";
         const std::int64_t from = std::clamp<std::int64_t>(opt.from_abs, 0, live_top);
         const std::int64_t first = within_budget(s, from, live_top, opt.max_bytes);
         left_out(out, first - from);
@@ -120,13 +122,17 @@ std::string render_full(const toe::term::Model& m, const SnapshotOptions& opt) {
         return out;
     }
 
-    out += "\x1b[?2026h\x1b[?1049l\x1b[r\x1b[0m\x1b[?7h";
     if (opt.clear_scrollback) {
         // (only on zero's own alternate screen: it has no scrollback, so the
         // screen is all there is -- ED 3 would empty YOUR terminal's history)
-        out += "\x1b[H\x1b[2J";
+        out += "\x1b[?2026h\x1b[?1049l\x1b[r\x1b[0m\x1b[?7h\x1b[H\x1b[2J";
     } else {
-        out += "\r\n";  // leave the line the user launched us from intact
+        // What the screen shows -- your shell's lines, or the tab you leave --
+        // stays yours: the cursor keeps its line (leaving the alternate screen
+        // puts back a saved one, and the region's reset goes to the first row:
+        // the lines under that would be written over, never reaching your
+        // scrollback), and the tab starts on the next. All above scrolls up.
+        out += "\x1b[?2026h\x1b" "7\x1b[?1049l\x1b[r\x1b" "8\x1b[0m\x1b[?7h\r\n";
         if (!opt.divider.empty()) out += opt.divider + "\x1b[0m\x1b[K\r\n";  // (styled by whoever made it)
     }
 

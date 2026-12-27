@@ -269,11 +269,15 @@ Cmd Client::update(Model& m, FromServer f) {
                     if ((m.welcome && !m.windows.list.empty()) || !m.tour_path.empty()) offer_waiting(m, fx);
                 }
             } else if constexpr (std::is_same_v<T, proto::Sizing>) {
+                static constexpr std::string_view kElsewhere = "another terminal is in use: the tab has its size · type here to take it back";
                 const bool was_here = m.sizing.here || m.sizing.tab != msg.tab;
                 m.sizing = msg;
-                if (msg.tab == m.tab && was_here && !msg.here)
-                    toast(m, "another terminal is in use: the tab has its size · type here to take it back", fx);
-                else if (!m.open) draw_bar(m, fx);
+                if (msg.tab == m.tab && was_here && !msg.here) {
+                    toast(m, std::string(kElsewhere), fx);
+                } else {
+                    if (msg.here && m.toast == kElsewhere) m.toast.clear();  // (it has this terminal's size again: no longer so)
+                    if (!m.open) draw_bar(m, fx);
+                }
             } else if constexpr (std::is_same_v<T, proto::Restarting>) {
                 if (msg.exe.empty()) {  // it couldn't: carry on, and what was typed meanwhile goes on
                     m.restarting.clear();

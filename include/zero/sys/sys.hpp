@@ -113,6 +113,9 @@ using Listener = maya::platform::local_listener;
 /// Room for a burst of output in flight between server and client (1 MiB
 /// each way): fewer wakeups, and a flood never stalls on a full socket.
 void bigger_buffers(Stream& s) noexcept;
+/// Bytes written to `s` that the other end hasn't read yet (the system's
+/// socket buffer holds them); 0 where the system doesn't say.
+[[nodiscard]] std::size_t unread(const Stream& s) noexcept;
 /// The server's lock (listen_at), released when the server ends. Across a
 /// hand-off (POSIX exec) it is handed over as a descriptor.
 [[nodiscard]] int server_lock_fd() noexcept;
@@ -130,8 +133,10 @@ bool take_server_lock(const std::string& path);
 [[nodiscard]] Result<Stream> connect_or_spawn_server();
 /// A connection to the server, greeted: started if none runs; another
 /// version's asked to hand its windows over to this binary first (they and
-/// their programs stay). Ready for frames.
-[[nodiscard]] Result<Stream> connect_server();
+/// their programs stay). Ready for frames. One that is there but slow to
+/// answer is waited for, and that said on stderr -- not when `quiet` (the
+/// terminal is raw already).
+[[nodiscard]] Result<Stream> connect_server(bool quiet = false);
 /// What a command that needs your windows says when zero isn't running.
 inline constexpr std::string_view kNotRunning = "no windows: zero isn't running";
 /// Ask the server on `path` to restart as this binary, keeping every window

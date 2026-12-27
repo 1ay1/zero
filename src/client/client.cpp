@@ -74,14 +74,16 @@ public:
         for (;;) {
             auto got = sock_.read_some(buf, kReadBuf, fds_);  // (a granted terminal rides along: DirectInput)
             if (!got && got.error().code == std::errc::operation_would_block) return;
-            if (!got) { cx.emit(ServerLost{sys::describe("connection", got.error())}); return; }
+            if (!got) { lost(cx, sys::describe("connection", got.error())); return; }
             const std::size_t n = *got;
-            if (n == 0) { cx.emit(ServerLost{"connection closed"}); return; }
+            if (n == 0) { lost(cx, "connection closed"); return; }
             frames_.feed(std::string_view(buf, n));
             for (;;) {
                 auto msg = frames_.next();
                 if (!msg) { cx.emit(ServerLost{"corrupt data from server"}); return; }
                 if (!*msg) break;
+                heard_ = true;
+                said_ = {};
                 if (const auto* d = std::get_if<proto::DirectInput>(&**msg)) {
                     took_direct(*d);  // the host's own business: the program never sees it
                     continue;
@@ -161,8 +163,32 @@ public:
     /// queued behind what's waiting and sent as the socket drains -- the
     /// loop says when (interest::write). Never a wait, never out of order.
     void send(const proto::ClientMsg& m) {
+        if (!heard_) wire::append_frame(said_, m);  // (kept until the server is heard: see lost)
         wire::append_frame(out_, m);
         flush_out();
+    }
+    /// The connection ended. Before the server said a word (it was restarting,
+    /// or on its way out, as this terminal came: it never read who we are),
+    /// nothing is lost: another is made and all that was said goes again, the
+    /// terminal none the wiser. After that it's the program's to handle.
+    template <class Cx>
+    void lost(Cx& cx, std::string why) {
+        while (!heard_ && !done_ && again_-- > 0) {
+            sock_reg_.reset();
+            watching_write_ = false;
+            auto s = sys::connect_server(true);
+            if (!s) break;
+            sock_ = std::move(*s);
+            frames_ = {};
+            out_ = said_;
+            out_off_ = 0;
+            auto reg = watch_any_(sock_.handle().get(), maya::platform::interest::read, kSock);
+            if (!reg) break;
+            sock_reg_ = std::move(reg);
+            flush_out();
+            return;
+        }
+        cx.emit(ServerLost{std::move(why)});
     }
     void flush_out() {
         while (out_off_ < out_.size()) {
@@ -390,6 +416,9 @@ private:
     std::unique_ptr<char[]> buf_ = std::make_unique_for_overwrite<char[]>(kReadBuf);
     std::optional<Registration> sock_reg_;
     std::string out_;              // frames for the server the socket had no room for yet
+    std::string said_;             // every frame sent before the server said anything (lost)
+    bool heard_ = false;           // ...it has
+    int again_ = 20;               // connections made again before then, at most
     std::size_t out_off_ = 0;
     bool watching_write_ = false;
     mp::owned_handle direct_;      // the shown tab's shell's terminal (direct input), or none
@@ -441,6 +470,18 @@ std::string terminal_place() {
     if (const auto ssh = env("SSH_CONNECTION"); !ssh.empty()) p = "ssh:" + ssh.substr(0, ssh.find(' ')) + "|" + p;
     return p;
 }
+
+/// The zero before this one passed its terminal on as it was -- raw, its
+/// modes set, a scroll region, the bar -- for the next zero to carry on in
+/// (an upgrade in place), and that one can't: the terminal goes back to the
+/// shell as the shell had it, the cursor under what's shown.
+void give_back(std::string_view token) {
+    if (token.empty()) return;
+    maya::SharedTty tty;
+    if (!tty.open(0, 1, token)) return;
+    const proto::Size sz = sys::tty_size(1);
+    tty.release("\x1b[?2026l\x1b[r\x1b[" + std::to_string(std::max<int>(sz.rows, 1)) + ";1H\x1b[0m\x1b[2K");
+}
 }  // namespace
 
 int attach(const AttachOptions& opt) {
@@ -459,6 +500,7 @@ int attach(const AttachOptions& opt) {
     }
     auto sock = sys::connect_server();  // (a server of another version hands over to this one: windows kept)
     if (!sock) {
+        if (const char* t = std::getenv("ZERO_TTY")) give_back(t);
         std::fprintf(stderr, "zero: %s\n", sock.error().c_str());
         return 1;
     }
@@ -587,13 +629,15 @@ int attach(const AttachOptions& opt) {
     d.resume_cmd = Client::Cmd::after("probe-end", std::chrono::milliseconds(400), ProbeEnd{});  // a terminal that doesn't answer
     const int rc = maya::run_on<Client>(host, std::move(ro), std::move(d));
     if (!host.exec().empty()) {  // on to the new zero, in this same terminal
+        std::string token;
         if (host.keeps_terminal()) {
             // an upgrade in place: the terminal as it is (raw, its modes, its
             // screen, keys typed meanwhile still unread) goes to the new zero
-            const std::string token = tty.pass_on();
+            token = tty.pass_on();
             if (!token.empty()) maya::platform::set_env("ZERO_TTY", token);
         }
         auto r = mp::exec_replace(host.exec());
+        give_back(token);  // (no new zero to take it)
         std::fprintf(stderr, "zero: %s\n", sys::describe("exec " + host.exec().front(), r.error()).c_str());
         return 1;
     }

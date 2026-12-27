@@ -42,6 +42,8 @@ constexpr std::size_t kPauseAt = 1u << 20;    // pause a pty when a client lags 
 constexpr std::size_t kResumeAt = 256u << 10;  // ...and resume once it's under 256 KiB
 constexpr std::size_t kPtyOutMax = 64u << 20;  // keys waiting for a shell that isn't reading: no more than this
 constexpr std::size_t kClientOutMax = 256u << 20;  // output owed to a client that isn't reading: past this it's dropped (it comes back, resynced)
+constexpr std::size_t kBehindAt = 256u << 10;  // owed this much for half a second, taking less than 1 MB/s: stuck (a phone on a slow link; a local terminal takes tens of MB/s)
+constexpr std::size_t kLateAt = 16u << 10;     // this much still unread when more comes: late -- a mirror's next picture waits
 constexpr std::int64_t kFgSampleMs = 250;  // a printing tab's foreground job, looked up at most this often (FgTick covers a quiet one)
 
 std::int64_t now_ms() {
@@ -182,6 +184,7 @@ public:
         if (it == conns_.end()) return std::nullopt;
         Conn& c = it->second;
         c.tab = t.tab;
+        const std::size_t before = c.pending() + sys::unread(c.s);  // (what it hasn't read of what it was sent)
         c.out.append(t.frames);
         flush(c);
         if (c.pending() > kClientOutMax) {  // not reading, and everything pauses for it already: let it go
@@ -195,10 +198,27 @@ public:
         }
         // A lagging client slows whatever is producing right now (a pane of
         // a split tab has its own pty): that pty pauses until it catches up.
-        if (c.pending() > kPauseAt) {
+        // Not for one that only looks on: nothing waits for that.
+        if (t.onlooker) {
+            if (!c.slows.empty()) {
+                c.slows.clear();
+                maybe_resume(t.tab);
+            }
+        } else if (c.pending() > kPauseAt) {
             const TabId src = t.from ? t.from : t.tab;
             set_paused(src, true);
             c.slows.insert(src);
+        }
+        // Late or stuck, or neither any more: the program hears it, as the
+        // answer. (A late one is asked after with empty frames, every tick.)
+        if (auto l = stuck(t.id, c)) return Server::Msg{*l};
+        if (!c.late && before > kLateAt) {
+            c.late = true;
+            return Server::Msg{ClientLag{t.id, true}};
+        }
+        if (c.late && t.frames.empty() && before <= kLateAt) {
+            c.late = c.stuck = false;
+            return Server::Msg{ClientLag{t.id, false}};
         }
         return std::nullopt;
     }
@@ -298,6 +318,8 @@ public:
             void emit(Foreground f) { (void)to.send(Server::Msg{std::move(f)}); }
         } later{to};
         for (auto& [id, p] : ptys_) sample(later, id, p, true);
+        for (auto& [id, c] : conns_)
+            if (auto l = stuck(id, c)) (void)to.send(Server::Msg{*l});
     }
 
     template <class C, class P>  // (P: Pty, declared below)
@@ -473,6 +495,9 @@ private:
         bool closing = false;
         TabId tab{};
         std::set<TabId> slows;  // ptys paused because this client lags
+        bool late = false, stuck = false;  // what the program was last told of it (ClientLag)
+        std::chrono::steady_clock::time_point backlog_at{};  // since when it has been owed more than kBehindAt ({}: it isn't)
+        std::size_t taken = 0, taken_then = 0;               // bytes its socket took, ever; ...by then
         [[nodiscard]] std::size_t pending() const noexcept { return out.size() - out_off; }
     };
 
@@ -609,11 +634,33 @@ private:
         if (auto reg = cx.watch(listen_.handle().get(), mp::interest::read, kListen)) listen_reg_.emplace(std::move(*reg));
     }
 
+    /// Is client `id` stuck: owed a lot for a while, and hardly taking any?
+    /// Said once. (Asked when more comes for it, and on every FgTick: the
+    /// shell it holds up is paused, and brings nothing more.)
+    std::optional<ClientLag> stuck(ClientId id, Conn& c) {
+        if (c.stuck || c.pending() <= kBehindAt) return std::nullopt;
+        const auto now = std::chrono::steady_clock::now();
+        if (c.backlog_at == std::chrono::steady_clock::time_point{}) {
+            c.backlog_at = now;
+            c.taken_then = c.taken;
+            return std::nullopt;
+        }
+        const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(now - c.backlog_at).count();
+        if (ms < 500) return std::nullopt;
+        if ((c.taken - c.taken_then) / static_cast<std::size_t>(ms) >= 1000) {  // (1 MB/s: busy, not stuck; look again from here)
+            c.backlog_at = now;
+            c.taken_then = c.taken;
+            return std::nullopt;
+        }
+        c.late = c.stuck = true;
+        return ClientLag{id, true, true};
+    }
+
     void flush(Conn& c) {
         sys::lat("s.flush");
         while (c.pending() > 0) {
             auto n = c.s.write_some(c.out.data() + c.out_off, c.pending());
-            if (n && *n > 0) { c.out_off += *n; continue; }
+            if (n && *n > 0) { c.out_off += *n; c.taken += *n; continue; }
             break;  // would block, or a dead peer (its read side reports the hangup)
         }
         if (c.out_off == c.out.size()) {
@@ -623,6 +670,7 @@ private:
             c.out.erase(0, c.out_off);
             c.out_off = 0;
         }
+        if (c.pending() <= kBehindAt) c.backlog_at = {};
         const bool want = c.pending() > 0;
         if (want != c.watching_write && c.reg &&
             c.reg->modify(want ? mp::interest::read_write : mp::interest::read))
