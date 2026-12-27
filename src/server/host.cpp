@@ -306,7 +306,11 @@ public:
             if (!handed_off_)
                 if (auto path = sys::socket_path()) mp::remove_socket_path(*path);
             handed_off_ = true;  // (the path is the next server's: release() leaves it be)
-            sys::release_server_lock();
+            // The lock goes once the last save is down: here, or -- one is still
+            // being written, "nothing left" follows it -- with this process. A
+            // server that read the file before then would bring back what you
+            // closed, and have its own save written over.
+            if (p.write) sys::release_server_lock();
         }
     }
 
@@ -863,13 +867,15 @@ int run_server(bool foreground, int handoff_fd) {
         }
         listener = sys::Listener::adopt(sys::native_of(taken->listen_fd));
     } else {
-        // (After a Windows hand-off the server before is still on its way
-        // out, holding the lock: wait for it, briefly.)
-        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(handoff_fd == 0 ? 5 : 0);  // (its hand-off unreadable, too)
+        // The server before may be on its way out, holding the lock until its
+        // last save is down (or, after a Windows hand-off, until it's gone):
+        // wait for it, briefly. One that answers is there to stay.
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(5);
         for (;;) {
             listener = sys::listen_at(*path);
             if (listener || std::chrono::steady_clock::now() >= until) break;
-            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            if (handoff_fd != 0 && sys::connect_at(*path)) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
         }
     }
     if (!listener) {

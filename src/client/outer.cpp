@@ -88,6 +88,9 @@ std::string Outer::attach(proto::Size full, int cursor_row, bool fullscreen, boo
     cfg.pull_history_on_resize = false;
     cfg.allow_resize_requests = false;
     m_ = std::make_unique<toe::term::Model>(cfg, toe::Extent{full.cols, full.rows});
+    // (So little stays as it is, in the rows it scrolled up in: packing each
+    // line to save memory cost a third of what the mirror costs.)
+    m_->screen.set_history_spill(false);
     carry_.clear();
 
     std::string out;

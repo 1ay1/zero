@@ -28,8 +28,7 @@ def drain(t, until=None):
                 c = os.read(fd, 1 << 16)
             except OSError:
                 return got
-            if b"\x1b[6n" in c:
-                os.write(fd, b"\x1b[40;1R")
+            os.write(fd, b"\x1b[40;1R" * c.count(b"\x1b[6n"))  # (each one asked)
             got += c
             if until and until in got:
                 return got

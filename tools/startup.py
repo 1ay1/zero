@@ -21,8 +21,8 @@ def first_bar(env):
                 c = os.read(fd, 65536)
             except OSError:
                 break
-            if b"\x1b[6n" in c:
-                os.write(fd, b"\x1b[3;1R")
+            # (every one of them: zero asks twice, and waits for a terminal that owes it an answer)
+            os.write(fd, b"\x1b[3;1R" * c.count(b"\x1b[6n"))
             out += c
             if "⚡".encode() in out:
                 took = time.perf_counter() - t0

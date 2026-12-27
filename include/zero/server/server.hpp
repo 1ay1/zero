@@ -78,7 +78,7 @@ struct Adopt      { TabId id; int fd = -1; sys::Pid pid = -1; std::string pendin
 /// otherwise nothing, and it goes on through the server.
 struct GiveInput  { ClientId client; TabId tab; std::string frame; };
 struct Handoff    { std::string exe; handoff::State state; };  // exec `exe` with these windows (the host adds each tab's terminal)  // a shell handed over (zero/server/handoff.hpp): watch its terminal
-struct Persist    { std::string bytes; bool closing = false; bool write = true; };  // write the saved state (atomically); closing: it's the last -- stop listening right after; write: false, just stop listening
+struct Persist    { std::string bytes; bool closing = false; bool write = true; };  // write the saved state (atomically); closing: it's the last -- stop listening right after; write: false, just stop listening (a save is still being written: the lock stays this server's until it ends)
 // stop reading the shells' output (a restart is under way), or go on: `tabs`'
 // shells (a window whose terminal is coming back), or every one when empty
 struct HoldPtys   { bool on = true; std::vector<TabId> tabs = {}; };

@@ -43,8 +43,7 @@ def drain(fd, until, timeout, answer=True):
             break
         n += len(chunk)
         if answer:
-            if b"\x1b[6n" in chunk:
-                os.write(fd, b"\x1b[%d;1R" % ROWS)
+            os.write(fd, b"\x1b[%d;1R" % ROWS * chunk.count(b"\x1b[6n"))  # (each one asked)
             if b"\x1b[c" in chunk or b"\x1b[0c" in chunk:
                 os.write(fd, b"\x1b[?62;22c")
         got = (got + chunk)[-4096:]

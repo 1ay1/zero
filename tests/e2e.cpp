@@ -4134,6 +4134,26 @@ int main() {
                    "round %d: a `zero` right after the last tab closed was dropped:\n%s", k, out.c_str());
             close_window("next");
         }
+        // ...and brings back nothing you closed, though a save was still being written as the last window went
+        for (int k = 0; k < 10; ++k) {
+            run_zero({"new", "-d", "big", "--", "sh", "-c", "seq -f 'line %g of a long build log' 9000; exec sleep 30"});
+            for (int i = 0; i < 300; ++i) {  // (saved: in the file the next server reads)
+                std::ifstream f(sock_dir + "/sock.state", std::ios::binary);
+                if (std::string(std::istreambuf_iterator<char>(f), {}).find("big") != std::string::npos) break;
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            }
+            run_zero({"new", "-d", "two", "--", "sh", "-c", "exec sleep 30"});
+            run_zero({"close", "big"});
+            run_zero({"close", "two"});
+            run_zero({"new", "-d", "next", "--", "sh", "-c", "exec sleep 30"});
+            std::string out;
+            run_zero({"ls"}, &out);
+            EXPECT(out.find("next") != std::string::npos && out.find("big") == std::string::npos && out.find("two") == std::string::npos,
+                   "round %d: a window closed for good came back:\n%s", k, out.c_str());
+            close_window("big");
+            close_window("two");
+            close_window("next");
+        }
     }
 
     if (!skip("many tabs, much output")) {
