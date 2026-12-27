@@ -262,6 +262,33 @@ struct Client {
     static std::optional<Msg> on(const Model&, const maya::TtyGone&) { return std::nullopt; }  // (the host ends the run)
 };
 
+/// Does this terminal draw 24-bit colour? COLORTERM says so where it's set,
+/// but it doesn't cross ssh -- and a tab's programs (their themes, their
+/// tints) go by it. So the terminal is asked: a colour only a 24-bit terminal
+/// keeps is set, and the pen read back (DECRQSS). Sent between a cursor save
+/// and its restore: the pen is as it was after.
+inline constexpr std::string_view kAskTruecolor = "\x1b[48;2;1;2;3m\x1bP$qm\x1b\\\x1b[49m";
+/// Its answer (`DCS 1 $ r ... m ST`) with that colour in it, however the
+/// terminal spells one (48;2;1;2;3, 48:2:1:2:3, 48:2::1:2:3).
+[[nodiscard]] inline bool says_truecolor(std::string_view r) {
+    if (!r.starts_with("\x1bP1$r")) return false;
+    std::string pen;
+    for (const char ch : r.substr(5)) {
+        const char c = ch == ':' ? ';' : ch;
+        if (c == ';' && !pen.empty() && pen.back() == ';') continue;
+        pen += c;
+    }
+    const auto at = pen.find("48;2;1;2;3");
+    return at != pen.npos && (at == 0 || pen[at - 1] == ';') && at + 10 < pen.size() && (pen[at + 10] == ';' || pen[at + 10] == 'm');
+}
+/// ...or its name (XTVERSION) is one that does: the terminals that keep
+/// TERM=xterm-256color and answer no such question.
+[[nodiscard]] inline bool truecolor_by_name(std::string_view version) {
+    for (const std::string_view name : {"kitty", "ghostty", "WezTerm", "foot", "iTerm2", "contour", "Konsole", "VTE", "xterm.js", "mintty"})
+        if (version.starts_with(name)) return true;
+    return false;
+}
+
 struct AttachOptions {
     std::string window;
     bool create = true;

@@ -759,7 +759,7 @@ void attach_settle(Model& m, Fx& fx) {
     std::string g;  // what isn't an answer: typed while we connected
     std::string version;
     int passive = 0, sgr = -1, row = -1, col = -1, cursors = 0, probe_cells = -1;
-    bool kitty = false, clusters = false;
+    bool kitty = false, clusters = false, truecolor = false;
     for (std::size_t i = 0; i < got.size();) {
         const std::size_t n = got[i] == '\x1b' ? maya::replies::reply_length(std::string_view(got).substr(i), cursors < a.cprs) : maya::replies::kNotAReply;
         if (n == 0 || n == maya::replies::kNotAReply) {
@@ -769,6 +769,11 @@ void attach_settle(Model& m, Fx& fx) {
         using K = maya::replies::Reply::Kind;
         const auto said = maya::replies::decode(std::string_view(got).substr(i, n));
         if (said.kind == K::other && take_color_answer(std::string_view(got).substr(i, n))) {  // (its colours: told to the server after Hello)
+            i += n;
+            continue;
+        }
+        if (said.kind == K::other && says_truecolor(std::string_view(got).substr(i, n))) {  // (the pen read back with a 24-bit colour in it)
+            truecolor = true;
             i += n;
             continue;
         }
@@ -824,6 +829,9 @@ void attach_settle(Model& m, Fx& fx) {
         a.hello.keep_rows = m.resume_keep;
         a.hello.in_use = m.resume_in_use;
     }
+    // COLORTERM doesn't cross ssh; what the terminal just showed it can do
+    // does. A tab's programs are told, as they would be sitting at it.
+    if (a.hello.colorterm.empty() && (truecolor || kitty || truecolor_by_name(version))) a.hello.colorterm = "truecolor";
     fx.send(std::move(a.hello));
     m.kitty = kitty;
     if (probe_cells >= 0) clusters = probe_cells == 2;  // (measured: a family emoji took two cells, or more -- or the cluster wrapped)
