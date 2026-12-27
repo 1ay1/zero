@@ -1024,6 +1024,39 @@ int main() {
         close_window("moves");
     }
 
+    if (want("a question about a tab stays on that tab when the list changes under it")) {
+        section("a question about a tab stays on that tab when the list changes under it");
+        Term t({zero_bin(), "open", "asks"}, 100, 30);
+        EXPECT(t.wait_text("$"), "no prompt");
+        t.type("mkdir -p /tmp/zkeep /tmp/zask && cd /tmp/zkeep\r");
+        EXPECT(t.until([&] { return t.bar().find("1 zkeep") != std::string::npos; }, 4000), "the first tab isn't zkeep: '%s'", t.bar().c_str());
+        t.type(kPrefix);
+        t.type("c");
+        EXPECT(t.until([&] { return t.bar().find(" 2 ") != std::string::npos; }, 4000), "no second tab: '%s'", t.bar().c_str());
+        t.drain(300);
+        t.type("cd /tmp/zask; sleep 500\r");
+        EXPECT(t.until([&] { return t.bar().find("2 zask") != std::string::npos; }, 4000), "the second tab isn't zask: '%s'", t.bar().c_str());
+        Term u({zero_bin(), "open", "asks"}, 100, 30);
+        EXPECT(u.until([&] { return u.bar().find("2 zask") != std::string::npos; }, 4000), "the other terminal isn't there: '%s'", u.bar().c_str());
+        t.type(kPrefix);
+        t.type("s");
+        EXPECT(t.until([&] { return t.screen_has("New window"); }), "panel not shown");
+        t.type("x");
+        EXPECT(t.until([&] { return t.screen_has("Close tab zask"); }), "it didn't ask about zask:\n%s", t.screen_text().c_str());
+        u.type(kPrefix);
+        u.type("<");  // the other terminal moves it: the rows swap
+        EXPECT(u.until([&] { return u.bar().find("1 zask") != std::string::npos; }), "it didn't move: '%s'", u.bar().c_str());
+        t.drain(400);
+        EXPECT(t.screen_has("Close tab zask"), "the question went to another tab's row:\n%s", t.screen_text().c_str());
+        t.type("\r");
+        EXPECT(u.until([&] { return u.bar().find("zask") == std::string::npos && u.bar().find("1 zkeep") != std::string::npos; }, 5000),
+               "↵ didn't close the tab it asked about: '%s'", u.bar().c_str());
+        u.type(kPrefix);
+        u.type("d");
+        EXPECT(u.until([&] { return u.exited(); }), "detach should end it");
+        close_window("asks");
+    }
+
     if (want("on a phone (40x20), the keys page scrolls to every key, and says there's more")) {
         section("on a phone (40x20), the keys page scrolls to every key, and says there's more");
         Term t({zero_bin(), "open", "phone"}, 40, 20);

@@ -14,6 +14,7 @@
 
 namespace zero::ui {
 std::string fit_path(std::string_view path, int w);  // inline.hpp (its Style would clash with maya's here)
+int text_width(std::string_view s);
 }
 
 namespace zero::ui {
@@ -48,26 +49,22 @@ Element el(N&& n) {
 
 // ── text helpers (manual column layout: exact and cheap) ──────────────────
 
-std::size_t cp_len(std::string_view s) {
-    std::size_t n = 0;
-    for (unsigned char ch : s) n += (ch & 0xc0) != 0x80;
-    return n;
-}
-
-/// Cut to `w` codepoints with an ellipsis, or pad with spaces to exactly `w`.
+/// Cut to `w` cells with an ellipsis, or pad with spaces to exactly `w`.
 std::string fit(std::string_view s, std::size_t w) {
     std::string out;
     std::size_t n = 0, i = 0;
-    const std::size_t len = cp_len(s);
-    const std::size_t keep = len > w ? (w > 0 ? w - 1 : 0) : len;
-    while (i < s.size() && n < keep) {
+    const bool cut = static_cast<std::size_t>(text_width(s)) > w;
+    const std::size_t keep = cut && w > 0 ? w - 1 : w;
+    while (i < s.size()) {
         std::size_t j = i + 1;
         while (j < s.size() && (static_cast<unsigned char>(s[j]) & 0xc0) == 0x80) ++j;
+        const auto cells = static_cast<std::size_t>(text_width(s.substr(i, j - i)));  // (a wide letter is two, an accent none)
+        if (n + cells > keep) break;
         out.append(s.substr(i, j - i));
         i = j;
-        ++n;
+        n += cells;
     }
-    if (len > w && w > 0) {
+    if (cut && w > 0) {
         out += "…";
         ++n;
     }

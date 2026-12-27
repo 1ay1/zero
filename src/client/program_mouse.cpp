@@ -721,7 +721,7 @@ void hist_mouse(Model& m, const Mouse& ev, Fx& fx) {
 }
 
 void scroll_by(Model& m, int delta, Fx& fx) {
-    const int want = std::max(0, m.scroll_off + delta);
+    const int want = std::clamp(m.scroll_off + std::clamp(delta, -(1 << 29), 1 << 29), 0, 1 << 29);  // ("g" again before the history said how long it is)
     if (!m.history) fx.out += m.outer.adopt();  // (zero's view takes every row: the terminal's go up, kept)
     if (m.history && m.scroll_total > 0 && want > m.scroll_total && m.scroll_off == m.scroll_total) return;
     if (want == 0 && m.find.empty() && !m.find_typing) return end_scroll(m, fx);  // the bottom: live again
@@ -770,7 +770,8 @@ bool keyboard_select(Model& m, std::string_view r, std::size_t& i, Fx& fx) {
     };
     static constexpr Move moves[] = {{"\x1b[1;2A", -1, 0}, {"\x1b[1;2B", 1, 0},      {"\x1b[1;2D", 0, -1},
                                      {"\x1b[1;2C", 0, 1},  {"\x1b[1;2H", 0, -99999}, {"\x1b[1;2F", 0, 99999}};
-    const int W = m.outer.full().cols, H = m.outer.program_size().rows, off = m.hview->offset;
+    const bool in_frame = m.split && m.history_in_frame && m.history_w > 0;
+    const int W = in_frame ? m.history_w : m.outer.full().cols, H = view_rows(m), off = m.hview->offset;
     if (m.hkeys) {
         if (r == "\x1b" || r.starts_with("\r") || r.starts_with("y")) {
             i += 1;
@@ -819,7 +820,7 @@ bool keyboard_select(Model& m, std::string_view r, std::size_t& i, Fx& fx) {
 }
 
 void scroll_input(Model& m, std::string_view input, Fx& fx, std::string& rest) {
-    const int page = std::max(1, m.outer.program_size().rows - 2);
+    const int page = std::max(1, view_rows(m) - 2);
     std::string buf = std::exchange(m.key_rest, {});
     buf.append(input);
     const std::string_view in = buf;

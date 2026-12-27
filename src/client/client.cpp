@@ -542,7 +542,8 @@ int attach(const AttachOptions& opt) {
         }
     }
     maya::platform::set_env("ZERO_RESUME", "");
-    model.settings = Settings::load();
+    Settings::Report config;
+    model.settings = Settings::load(&config);
     ui::use_palette(ui::zero_palette());
     model.prefix_forced = opt.prefix != 0;  // --prefix / ZERO_PREFIX beat the setting
     model.prefix = opt.prefix ? opt.prefix : model.settings.prefix();
@@ -609,7 +610,7 @@ int attach(const AttachOptions& opt) {
 
     const std::string term = hello.term;
     model.notify_style = term == "xterm-kitty" ? "99" : term.starts_with("foot") ? "777" : "9";
-    model.config_stamp = config_stamp();
+    model.config_stamp = config.problems.empty() ? config_stamp() : 0;  // (something's wrong in it: the first check says what)
 
     maya::shared_host<Zero> host{tty, Zero{std::move(*sock)}};
     maya::run_options ro;

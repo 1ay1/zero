@@ -68,7 +68,7 @@ bar.colck: no such setting
 look.accent: 'pinkk' isn't one of mauve | blue | ...
 ```
 
-A file that doesn't parse at all keeps the last good settings and says which line.
+A file that doesn't parse at all keeps the last good settings and says which line. Change a setting in the menu meanwhile and your file is kept beside the new one, as `zero.vibe.broken`. If `zero.vibe` is a link into a dotfiles folder, it stays one: zero writes the file it leads to.
 
 ## Colours
 

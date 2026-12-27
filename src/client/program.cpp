@@ -357,8 +357,11 @@ Cmd Client::update(Model& m, FromServer f) {
                     if (live)  // redraw once it's gone quiet, so the spinner stops (keyed: one timer)
                         fx.cmds.push_back(Cmd::after("bar-live", std::chrono::milliseconds(ui::kLiveMs + 60), Pulse{0, false, true}));
                 }
+                const RowId on = row_id(m, m.selected);  // (the row you're on, wherever it moves)
+                const bool on_new = m.open && m.selected > 0 && m.selected >= item_count(m);
                 m.windows = std::move(msg);
                 relabel(m);
+                follow_rows(m, on, on_new, fx);
                 // tabs that are gone: what this terminal remembered of them, too
                 {
                     std::vector<std::uint32_t> alive;

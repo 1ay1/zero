@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <set>
 #include <sstream>
@@ -317,8 +318,20 @@ std::string Settings::render() const {
 }
 
 bool Settings::save() const {
-    const std::string p = path();
+    std::string p = path();
     if (p.empty()) return false;
+#if !MAYA_OS_WINDOWS
+    // a link (a dotfiles folder's) stays one: the file it leads to is written
+    std::error_code ec;
+    if (const auto real = std::filesystem::canonical(p, ec); !ec) p = real.string();
+#endif
+    // a file of yours that doesn't parse isn't lost to a click: it's kept beside
+    bool there = false;
+    if (const std::string was = read_file(p, there); there) {
+        Report r;
+        (void)parse(was, Settings{}, &r);
+        if (!r.ok && !sys::write_private(p + ".broken", was)) return false;
+    }
     return sys::write_private(p, render());  // atomic: never a half-written file
 }
 

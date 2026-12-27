@@ -448,6 +448,10 @@ void Canvas::underline(int x, int y) {
     cells_[static_cast<std::size_t>(y * w_ + x)].st.underline = true;
 }
 
+bool Canvas::wide_at(int x, int y) const {
+    return x >= 0 && y >= 0 && x < w_ && y < h_ && cells_[static_cast<std::size_t>(y * w_ + x)].width == 2;
+}
+
 void Canvas::recolor(int x, int y, std::uint32_t fg, std::uint32_t bg) {
     if (x < 0 || y < 0 || x >= w_ || y >= h_) return;
     auto& st = cells_[static_cast<std::size_t>(y * w_ + x)].st;

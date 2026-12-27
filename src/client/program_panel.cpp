@@ -161,27 +161,50 @@ void open_item(Model& m, int item, Fx& fx) {
     if (r.frame >= 0) fx.send(proto::FocusFrame{0, static_cast<std::uint8_t>(r.frame + 1)});  // a frame: that tab, keys to it
 }
 
-/// Remember what row `item` is (a window, a tab, a frame), so the
-/// confirm or rename that follows acts on it even if rows move meanwhile.
-void note_target(Model& m, int item) {
-    m.target = item;
-    m.target_tab = 0;
-    m.target_frame = -1;
-    m.target_window.clear();
+/// Row `item` by what it is (a tab, a frame of it, a window): its place in
+/// the list changes as listings come.
+RowId row_id(const Model& m, int item) {
     const auto r = resolve(m, item);
-    if (r.tab) m.target_tab = r.tab->id, m.target_frame = r.frame;
-    else if (r.window) m.target_window = r.window->name;
+    if (r.tab) return {r.tab->id, r.frame, 0};
+    return {0, -1, r.window ? r.window->id : 0};
 }
 
 /// Where that row is now (-1: gone).
-int target_item(const Model& m) {
+int item_of(const Model& m, const RowId& id) {
+    if (!id.tab && !id.window) return -1;
     const auto its = items(m);
     for (int i = 0; i < static_cast<int>(its.size()); ++i) {
-        const auto r = resolve(m, i);
-        if (m.target_tab && r.tab && r.tab->id == m.target_tab && r.frame == m.target_frame) return i;
-        if (!m.target_window.empty() && r.window && !r.tab && r.window->name == m.target_window) return i;
+        const auto& it = its[static_cast<std::size_t>(i)];
+        const auto& w = m.windows.list[static_cast<std::size_t>(it.window)];
+        const RowId here = it.tab >= 0 ? RowId{w.tabs[static_cast<std::size_t>(it.tab)].id, it.frame, 0} : RowId{0, -1, w.id};
+        if (here == id) return i;
     }
     return -1;
+}
+
+/// Remember what row `item` is, so the confirm or rename that follows acts
+/// on it even if rows move meanwhile.
+void note_target(Model& m, int item) {
+    m.target = item;
+    const RowId id = row_id(m, item);
+    m.target_tab = id.tab;
+    m.target_frame = id.frame;
+    m.target_window = id.window;
+}
+
+int target_item(const Model& m) { return item_of(m, {m.target_tab, m.target_frame, m.target_window}); }
+
+/// A new listing: the row you're on and the one a question or a rename is
+/// about are where they are now (`was`: the row you were on, before it).
+void follow_rows(Model& m, const RowId& was, bool on_new, Fx& fx) {
+    if (!m.open || m.mode == PanelMode::keys || m.mode == PanelMode::settings || m.mode == PanelMode::search) return;
+    if (on_new) m.selected = item_count(m);
+    else if (const int at = item_of(m, was); at >= 0) m.selected = at;
+    if (m.target < 0) return;
+    m.target = target_item(m);
+    if (m.target >= 0) return;
+    if (std::exchange(m.rename_direct, false)) return close_panel(m, fx);
+    m.mode = PanelMode::list;  // it's gone: nothing to ask about
 }
 
 /// Close a panel row's tab or window (after the confirm).

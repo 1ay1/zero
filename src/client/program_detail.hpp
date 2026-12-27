@@ -131,6 +131,15 @@ void close_panel(Model& m, Fx& fx);
 void begin_input(Model& m, PanelMode mode, int target, std::string initial, Fx& fx);
 void select_tab(Model& m, int i, Fx& fx);
 void open_item(Model& m, int item, Fx& fx);
+/// A panel row by what it is: a tab (or a frame of it), or a window.
+struct RowId {
+    std::uint32_t tab = 0;
+    int frame = -1;
+    std::uint32_t window = 0;
+    bool operator==(const RowId&) const = default;
+};
+RowId row_id(const Model& m, int item);
+void follow_rows(Model& m, const RowId& was, bool on_new, Fx& fx);
 void note_target(Model& m, int item);
 int target_item(const Model& m);
 void close_item(Model& m, int item, Fx& fx);

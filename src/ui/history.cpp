@@ -72,8 +72,9 @@ void paint_screen(Canvas& cv, const proto::ScreenShot& shot, int W, int H) {
     if (shot.cursor) {
         const int cy = static_cast<int>(shot.cursor_row) - top, cx = static_cast<int>(shot.cursor_col) - left;
         if (cy >= 0 && cy < H && cx >= 0 && cx < W) {
-            const char32_t under = cv.cp_at(cx, cy);
-            cv.put(cx, cy, under ? under : U' ', 1, Style{c::crust, acc, false});
+            // (its colours only: what's under it keeps its cells -- a wide glyph both -- and its accents)
+            cv.recolor(cx, cy, c::crust, acc);
+            if (cv.wide_at(cx, cy)) cv.recolor(cx + 1, cy, c::crust, acc);
         }
     }
 }

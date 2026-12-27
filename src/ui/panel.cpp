@@ -73,8 +73,8 @@ int panel_height(int items, int program_rows, int width, bool full_preview) {
     int want = list + 3;         // borders and the footer
     if (inner_w >= kSideBySide) want = std::max(list, 14) + 3;            // room for a real preview
     else want = list + 1 + 10 + 3;                                          // list, separator, preview
-    const int cap = std::max(8, program_rows * 65 / 100);
-    return std::clamp(want, 8, std::max(1, std::min(cap, program_rows)));
+    const int hi = std::max(1, std::min(std::max(8, program_rows * 65 / 100), program_rows));
+    return std::clamp(want, std::min(8, hi), hi);  // (a terminal shorter than that: what it has)
 }
 
 int panel_list_rows(int height, int width, int items, bool preview_above) {

@@ -142,7 +142,7 @@ struct Client {
         // list's rows can move under it as listings arrive)
         std::uint32_t target_tab = 0;
         int target_frame = -1;           // ...a frame of target_tab (index in its layout order)
-        std::string target_window, target_host;  // fullscreen: looking at history, this many rows up (0: live)
+        std::uint32_t target_window = 0;
         std::vector<ui::Found> found;    // search: the results, best first
         bool picking_frame = false;      // ⌃B w: the frames' key labels show; the next key picks one
 

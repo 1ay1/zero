@@ -97,6 +97,7 @@ public:
     /// goes on past the rect.
     void fade(int x, int y, int w, int h, std::uint32_t into, bool left, bool right, bool top, bool bottom);
     [[nodiscard]] char32_t cp_at(int x, int y) const;
+    [[nodiscard]] bool wide_at(int x, int y) const;  // the left half of a wide glyph is there
     void recolor(int x, int y, std::uint32_t fg, std::uint32_t bg);
     /// A selected cell (its colours swapped), a linked one (underlined).
     void invert(int x, int y);

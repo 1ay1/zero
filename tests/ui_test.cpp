@@ -1,5 +1,6 @@
 #include "zero/core/frame_key.hpp"
 #include "zero/ui/inline.hpp"
+#include "zero/ui/overlay.hpp"
 #include "zt.hpp"
 #include "zero/core/glyph.hpp"
 
@@ -131,6 +132,29 @@ TEST("fit_path: megabytes of slashes cost what the last 4 KiB do") {
     const std::string r = fit_path(p, 30);
     CHECK(text_width(r) <= 30);
     CHECK(r.ends_with("last"));
+}
+
+TEST("zero ls: the columns line up whatever the names are written in") {
+    zero::proto::Windows ws;
+    auto& w = ws.list.emplace_back();
+    w.name = "w";
+    for (const char* label : {"api", "漢字漢字", "漢字漢字漢字漢字漢字漢字"}) {
+        auto& t = w.tabs.emplace_back();
+        t.label = label;
+        t.program = "vim";
+    }
+    std::string plain;  // (its styles taken off)
+    const std::string s = zero::ui::table(ws, 100, 0);
+    for (std::size_t i = 0; i < s.size(); ++i) {
+        if (s[i] != '\x1b') plain += s[i];
+        else while (i + 1 < s.size() && s[i] != 'm') ++i;
+    }
+    int rows = 0;
+    for (std::size_t at = 0; (at = plain.find("vim", at)) != std::string::npos; ++at, ++rows) {
+        const std::size_t bol = plain.rfind('\n', at) + 1;
+        CHECK(text_width(std::string_view(plain).substr(bol, at - bol)) == 4 + 2 + 18 + 1);
+    }
+    CHECK(rows == 3);
 }
 
 TEST("fit_path: the last folder survives, whatever the width") {
@@ -368,4 +392,19 @@ TEST("window and shell panels: live preview stays above a full-width list") {
     CHECK(wide_window_panel.stacked && wide_window_panel.preview_above && wide_window_panel.list_w == 138 &&
           wide_window_panel.pv_w == 136 && wide_window_panel.list_rows == 5);
     CHECK(panel_height(4, 24, 140, true) == 24);
+    CHECK(panel_height(4, 4, 20, false) == 4);  // (a terminal shorter than a panel: what it has)
+}
+
+TEST("preview: the cursor on a wide glyph takes both its cells, and moves nothing") {
+    zero::proto::ScreenShot shot;
+    shot.rows = {{{"中" "e\u0301x"}}};
+    shot.cols = 10;
+    shot.cursor = true;
+    const zero::proto::HistoryView hv;
+    auto cv = zero::ui::history_frame(hv, shot, 10, 3, 0, 1, 10, 2, 0xcba6f7);
+    CHECK(cv.wide_at(0, 0) && cv.cp_at(0, 0) == U'中');
+    CHECK(cv.cp_at(2, 0) == U'e' && cv.cp_at(3, 0) == U'x');
+    shot.cursor_col = 2;
+    cv = zero::ui::history_frame(hv, shot, 10, 3, 0, 1, 10, 2, 0xcba6f7);
+    CHECK(cv.render(0).find("e\u0301") != std::string::npos);  // (the accent under it stays)
 }

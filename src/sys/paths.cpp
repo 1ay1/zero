@@ -61,7 +61,7 @@ bool write_private(const std::string& path, const std::string& bytes) noexcept {
     // (and what was there before is gone).
     for (std::size_t i = 1; i < path.size(); ++i)
         if (path[i] == '/') ::mkdir(path.substr(0, i).c_str(), 0700);
-    const std::string tmp = path + ".tmp";
+    const std::string tmp = path + "." + std::to_string(::getpid()) + ".tmp";  // (two terminals can save at once)
     const int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600);
     if (fd < 0) return false;
     bool ok = true;

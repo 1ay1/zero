@@ -2,6 +2,14 @@
 #include "zero/core/shells.hpp"
 #include "zt.hpp"
 
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#if !MAYA_OS_WINDOWS
+#include <unistd.h>
+#endif
+
 using namespace zero::client;
 
 TEST("config: every shell offered here starts that shell, and reads back from the file") {
@@ -119,3 +127,28 @@ TEST("config: settings zero no longer has are skipped quietly") {
     CHECK(r.ok && r.problems.empty());
     CHECK(s.value(Opt::accent) == "teal");
 }
+
+#if !MAYA_OS_WINDOWS
+TEST("config: saving goes through a link, and keeps a file that didn't parse") {
+    namespace fs = std::filesystem;
+    const char* had = std::getenv("XDG_CONFIG_HOME");
+    const std::string before = had ? had : "";
+    const fs::path dir = fs::temp_directory_path() / ("zero-config-" + std::to_string(::getpid()));
+    fs::create_directories(dir / "zero");
+    fs::create_directories(dir / "dotfiles");
+    ::setenv("XDG_CONFIG_HOME", dir.c_str(), 1);
+    const std::string typo = "look { accent blue\n";
+    std::ofstream(dir / "dotfiles" / "zero.vibe") << typo;
+    fs::create_symlink(dir / "dotfiles" / "zero.vibe", dir / "zero" / "zero.vibe");
+    Settings s;
+    s.set(Opt::accent, 2);
+    CHECK(s.save());
+    CHECK(fs::is_symlink(dir / "zero" / "zero.vibe"));
+    CHECK(Settings::load().value(Opt::accent) == "teal");
+    std::ifstream kept(dir / "dotfiles" / "zero.vibe.broken");
+    CHECK(std::string(std::istreambuf_iterator<char>(kept), {}) == typo);
+    if (had) ::setenv("XDG_CONFIG_HOME", before.c_str(), 1);
+    else ::unsetenv("XDG_CONFIG_HOME");
+    fs::remove_all(dir);
+}
+#endif
