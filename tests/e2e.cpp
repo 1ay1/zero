@@ -2179,6 +2179,14 @@ int main() {
         c.type(kPrefix);
         c.type("d");
         EXPECT(c.until([&] { return c.exited(); }), "detach should end it");
+        {  // wrong already when a terminal starts: said there, too
+            Term late({zero_bin(), "open", "cfg"});
+            EXPECT(late.until([&] { return late.bar().find("no such setting") != std::string::npos; }, 6000),
+                   "a terminal that starts on a wrong zero.vibe doesn't say so: '%s'", late.bar().c_str());
+            late.type(kPrefix);
+            late.type("d");
+            EXPECT(late.until([&] { return late.exited(); }), "detach should end it");
+        }
         close_window("cfg");
         set_config("");
     }
@@ -2528,6 +2536,28 @@ int main() {
         EXPECT(p.until([&] { return p.screen_has("LEFT-HIST-48") && p.screen_has("RIGHT-LIVE-88"); }, 5000),
                "scrolling the left frame hid its old output or blanked the right frame");
         EXPECT(p.screen_has("lines up"), "the focused frame doesn't show its scroll position");
+        p.type("\x1b");
+        EXPECT(p.until([&] { return !p.screen_has("lines up"); }), "esc didn't return to live");
+
+        // a page is the frame's, not the window's: no line is skipped
+        p.type(kPrefix);
+        p.type("-");
+        EXPECT(p.until([&] { return p.bar().find("⊞3") != std::string::npos; }), "no second split: '%s'", p.bar().c_str());
+        p.drain(300);
+        p.type("for i in $(seq 1 90); do echo LOW-$i; done\r");
+        EXPECT(p.until([&] { return p.screen_has("LOW-90"); }), "the lower frame didn't print");
+        p.drain(300);
+        const auto up = [&] {
+            const std::string t = p.screen_text();
+            const auto at = t.find("↑ ");
+            return at == std::string::npos ? -1 : std::atoi(t.c_str() + at + std::string_view("↑ ").size());
+        };
+        p.type("\x1b[<64;25;22M");  // wheel up in the lower frame
+        EXPECT(p.until([&] { return up() == 3; }), "the wheel didn't scroll the lower frame: %d\n%s", up(), p.screen_text().c_str());
+        p.type("\x1b[5~");
+        EXPECT(p.until([&] { return up() > 3; }), "PgUp didn't page");
+        p.drain(200);
+        EXPECT(up() - 3 >= 5 && up() - 3 <= 14, "PgUp in a frame half the window high went %d lines", up() - 3);
 
         p.type("\x1b");
         p.drain(150);
@@ -3757,6 +3787,35 @@ int main() {
         w.type("d");
         EXPECT(w.until([&] { return w.exited(); }), "detach should end it");
         close_window("live");
+    }
+
+    if (want("an upgrade to a zero that's slow to start happens; to one that doesn't start, it doesn't, and nothing is lost")) {
+        section("an upgrade to a zero that's slow to start happens; to one that doesn't start, it doesn't, and nothing is lost");
+        Term w({zero_bin(), "open", "slowup"}, 100, 30);
+        EXPECT(w.wait_text("$"), "no prompt");
+        w.type("KEPT=yes\r");
+        w.drain(300);
+        const std::string exe = sock_dir + "/slow-zero";
+        const auto upgrade = [&](const std::string& script) {
+            std::ofstream(exe) << script;
+            std::filesystem::permissions(exe, std::filesystem::perms::owner_all);
+            auto s = zero::sys::connect_at(sock_dir + "/sock");
+            const std::string ask = zero::proto::handoff_request(exe);
+            EXPECT(s && s->write_all(ask.data(), ask.size()), "couldn't ask the server to hand over");
+            char b;
+            if (s) (void)s->read_blocking(&b, 1, 2000);  // (it closes its end once it has read it)
+        };
+        upgrade("#!/bin/sh\nexit 3\n");
+        EXPECT(w.until([&] { return w.bar().find("couldn't restart · nothing changed") != std::string::npos; }, 6000), "a zero that doesn't start: nothing was said: '%s'", w.bar().c_str());
+        upgrade("#!/bin/sh\n[ \"$1\" = version ] && sleep 3\nexec " + std::string(zero_bin()) + " \"$@\"\n");
+        EXPECT(w.until([&] { return w.bar().find("nothing lost") != std::string::npos; }, 12000), "it didn't restart as the slow one: '%s'", w.bar().c_str());
+        w.type("echo KEPT-$KEPT\r");
+        EXPECT(w.until([&] { return w.screen_has("KEPT-yes"); }), "not the same shell after it");
+        w.type(kPrefix);
+        w.type("d");
+        EXPECT(w.until([&] { return w.exited(); }), "detach should end it");
+        close_window("slowup");
+        std::filesystem::remove(exe);
     }
 
     if (want("bare zero opens the most recently used window from any terminal, after detach and server death")) {

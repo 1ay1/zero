@@ -9,7 +9,6 @@
 
 #include <cstdlib>
 #include <filesystem>
-#include <fstream>
 #include <system_error>
 
 #include <maya/runtime.hpp>
@@ -91,9 +90,7 @@ void write_shell_hooks() {
     if (std::getenv("ZERO_NO_SHELL_INTEGRATION")) return;
     // (only when changed: a shell reading one mid-write must never see half)
     const auto put = [](const std::string& path, std::string_view text) {
-        std::ifstream in(path, std::ios::binary);
-        const std::string now((std::istreambuf_iterator<char>(in)), {});
-        if (now != text) (void)write_private(path, std::string(text));
+        if (read_file(path) != text) (void)write_private(path, std::string(text));
     };
     put(join(hooks_dir(), ".zshenv"), kZshEnv);
     put(bash_rc(), kBashRc);

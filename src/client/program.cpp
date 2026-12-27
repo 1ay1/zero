@@ -179,12 +179,10 @@ Cmd Client::update(Model& m, ConfigCheck) {
     const std::uint64_t now = config_stamp();
     if (now == m.config_stamp) return fx.done(m);
     m.config_stamp = now;
-    std::ifstream in(Settings::path());
-    if (!in) return fx.done(m);  // gone: keep what we have (the next change writes it again)
-    std::ostringstream s;
-    s << in.rdbuf();
+    const auto text = sys::read_file(Settings::path());
+    if (!text) return fx.done(m);  // gone: keep what we have (the next change writes it again)
     Settings::Report rep;
-    const Settings next = Settings::parse(s.str(), Settings{}, &rep);
+    const Settings next = Settings::parse(*text, Settings{}, &rep);
     m.config_problem = rep.problems.empty() ? std::string{} : rep.problems.front() + (rep.problems.size() > 1 ? " (+" + std::to_string(rep.problems.size() - 1) + " more)" : "");
     if (!rep.ok) {
         toast(m, "zero.vibe kept as it was: " + rep.problems.front(), fx);

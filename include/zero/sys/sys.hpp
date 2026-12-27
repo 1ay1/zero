@@ -98,6 +98,12 @@ void add_shell_hooks(std::vector<std::string>& argv, std::vector<std::string>& e
 /// Replace `path` with `bytes` atomically, private to the user: on disk
 /// before it takes the name (a power cut leaves the old file or the new).
 bool write_private(const std::string& path, const std::string& bytes) noexcept;
+/// All of the file at `path` (nullopt: it can't be opened); a file renamed,
+/// one removed. Paths are UTF-8 everywhere here: these hold to it on Windows
+/// too, where fopen and std::ifstream take a string for the ANSI code page's.
+[[nodiscard]] std::optional<std::string> read_file(const std::string& path);
+bool rename_file(const std::string& from, const std::string& to) noexcept;
+bool remove_file(const std::string& path) noexcept;
 /// a/b with this OS's separator.
 [[nodiscard]] std::string join(const std::string& a, const std::string& b);
 

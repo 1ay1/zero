@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <ctime>
 #include <functional>
 #include <string>
 #include <vector>
@@ -28,6 +29,13 @@
 using namespace zero;
 using server::Server;
 using clk = std::chrono::steady_clock;
+/// This thread's own running time: a worst case by the wall clock is whatever
+/// else the machine was doing for a turn of its scheduler.
+double cpu_us() {
+    timespec t{};
+    ::clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t);
+    return static_cast<double>(t.tv_sec) * 1e6 + static_cast<double>(t.tv_nsec) / 1e3;
+}
 
 namespace {
 
@@ -146,9 +154,9 @@ Costs measure(World& w) {
     for (int k = 0; k < 5; ++k) {
         for (const TabId t : w.tabs) (void)Server::update(w.m, server::PtyData{t, "more\r\n", ++now_ms});
         while (!w.m.stale.empty()) {
-            const auto a = clk::now();
+            const double a = cpu_us();
             (void)Server::update(w.m, server::SaveSlice{});
-            worst = std::max(worst, std::chrono::duration<double, std::micro>(clk::now() - a).count());
+            worst = std::max(worst, cpu_us() - a);
         }
     }
     c.slice = worst;

@@ -3790,7 +3790,7 @@ Cmd Server::update(Model& m, HandoffFailed) {
     for (auto& [_, c] : m.clients)
         if (c.attach_mode && c.hello) {
             fx.send(c, proto::Restarting{});
-            fx.notice(c, proto::Level::error, "", "zero couldn't restart as the new version; nothing changed");
+            fx.notice(c, proto::Level::error, "", "couldn't restart · nothing changed");
         }
     return fx.done();
 }

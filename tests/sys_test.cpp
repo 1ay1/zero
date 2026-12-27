@@ -1,6 +1,9 @@
 #include "zero/client/client.hpp"
+#include "zero/core/paths.hpp"
 #include "zero/sys/sys.hpp"
 #include "zt.hpp"
+
+#include <filesystem>
 
 using namespace zero;
 
@@ -36,4 +39,36 @@ TEST("client: a pen read back with a 24-bit colour in it is a truecolor terminal
     CHECK(client::truecolor_by_name("iTerm2 3.5.0"));
     CHECK(!client::truecolor_by_name("XTerm(390)"));
     CHECK(!client::truecolor_by_name(""));
+}
+
+TEST("links: a file is opened by what it is called here; nothing a click could start is") {
+    using paths::link_file;
+    for (const bool w : {false, true}) {
+        CHECK(link_file("/tmp/a%20note.txt?x#y", w) == "/tmp/a note.txt");
+        CHECK(link_file("/home/me/.config/", w) == "/home/me/.config/");
+        for (const char* p : {"/tmp/x.desktop", "/tmp/X.EXE", "/tmp/Foo.app/", "/tmp/x%2Ecommand", "/tmp/x.desktop%00.txt", "/tmp/a%1b.txt"})
+            CHECK(link_file(p, w).empty());
+    }
+    CHECK(link_file("/tmp/x.py", false) == "/tmp/x.py");  // (an editor's there; its execute bit is asked elsewhere)
+    CHECK(link_file("/C:/Users/me/a.txt", true) == "C:/Users/me/a.txt");
+    CHECK(link_file("/C:/Users/me/", true) == "C:/Users/me/");
+    for (const char* p : {"/C:/x.py", "/C:/x.exe.", "/C:/x.exe%20", "/C:/x.exe::$DATA", "/C:/x.txt:y.exe", "//server/share/a.txt", "/%5Cserver/share/a.txt", "/C:/x.exe%5C"})
+        CHECK(link_file(p, true).empty());
+}
+
+TEST("sys: files are read, renamed and removed by names in any language") {
+    namespace fs = std::filesystem;
+    const std::string dir = fs::temp_directory_path().string() + "/zero-sys-" + std::to_string(sys::current_pid());
+    const std::string a = dir + "/Jos\u00e9 \u6f22\u5b57", b = a + ".old";
+    CHECK(!sys::read_file(a));
+    CHECK(sys::write_private(a, "one\r\ntwo\n"));
+    CHECK(sys::read_file(a) == "one\r\ntwo\n");
+    CHECK(sys::write_private(b, "older"));
+    CHECK(sys::rename_file(a, b));  // (over what's there)
+    CHECK(!sys::read_file(a));
+    CHECK(sys::read_file(b) == "one\r\ntwo\n");
+    CHECK(sys::remove_file(b));
+    CHECK(!sys::read_file(b));
+    std::error_code ec;
+    fs::remove_all(fs::path(dir), ec);
 }

@@ -1,4 +1,5 @@
 #include "zero/client/settings.hpp"
+#include "zero/core/paths.hpp"  // (MAYA_OS_WINDOWS)
 #include "zero/core/shells.hpp"
 #include "zt.hpp"
 

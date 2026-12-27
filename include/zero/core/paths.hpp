@@ -52,4 +52,11 @@ namespace zero::paths {
 /// The local time of `t` (thread-safe, on every OS).
 [[nodiscard]] std::tm local_time(std::time_t t);
 
+/// The path part of a file:// link (from its first slash: %20 -> a space, no
+/// query, no fragment, C:/... on Windows) as a file the desktop would SHOW
+/// (a folder, a text, a picture) -- "" when it goes by a name that is run
+/// instead (a program, a script, a launcher), or isn't plainly a file here.
+/// A link is something a program printed: clicking one never starts anything.
+[[nodiscard]] std::string link_file(std::string_view link, bool windows = MAYA_OS_WINDOWS != 0);
+
 }  // namespace zero::paths

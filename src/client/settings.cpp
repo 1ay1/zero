@@ -36,14 +36,20 @@ std::vector<Shell> installed_shells() {
     add("pwsh", {mp::find_program("pwsh.exe"), "-NoLogo"});
     add("powershell", {mp::find_program("powershell.exe"), "-NoLogo"});
     add("cmd", {mp::find_program("cmd.exe")});
-    for (const char* root : {"ProgramFiles", "ProgramW6432", "LOCALAPPDATA"}) {
-        const char* r = std::getenv(root);
-        if (!r || !*r) continue;
+    const auto var = [](const char* k) {
+        const char* v = std::getenv(k);
+        return std::string(v ? v : "");
+    };
+    for (const std::string& root : {var("ProgramFiles"), var("ProgramW6432"), mp::state_dir()}) {  // (%LOCALAPPDATA%, whatever your name is written in)
+        if (root.empty()) continue;
         for (const char* sub : {"Git\\bin\\bash.exe", "Programs\\Git\\bin\\bash.exe"})
-            if (const std::string p = sys::join(r, sub); mp::path_exists(p)) add("bash", {p, "--login", "-i"});
+            if (const std::string p = sys::join(root, sub); mp::path_exists(p)) add("bash", {p, "--login", "-i"});
     }
-    if (const std::string b = mp::find_program("bash.exe"); !b.empty() && b.find("System32") == std::string::npos)
-        add("bash", {b, "--login", "-i"});
+    if (const std::string b = mp::find_program("bash.exe"); !b.empty()) {
+        std::string low = b;  // (Windows writes it System32 and system32: that one, and the Store's, are WSL's)
+        for (char& c : low) c = static_cast<char>(c >= 'A' && c <= 'Z' ? c + 32 : c);
+        if (!low.contains("\\system32\\") && !low.contains("\\windowsapps\\")) add("bash", {b, "--login", "-i"});
+    }
     add("nu", {mp::find_program("nu.exe")});
     add("wsl", {mp::find_program("wsl.exe")});
 #else
@@ -144,14 +150,6 @@ std::string choices_text(const Option& o) {
 
 std::string config_dir() { return sys::config_dir(); }
 
-std::string read_file(const std::string& p, bool& ok) {
-    std::ifstream in(p, std::ios::binary);
-    ok = static_cast<bool>(in);
-    std::ostringstream s;
-    s << in.rdbuf();
-    return s.str();
-}
-
 /// The value as the file would hold it (a word: VIBE's unquoted strings
 /// can't hold `{}[]#"` or spaces; zero's values never do).
 std::string word_of(const VibeValue* v) {
@@ -211,9 +209,9 @@ std::string Settings::path() {
 std::uint64_t config_stamp() {
     // (mtime can stand still within a tick, and a rewrite can keep the size:
     // the bytes say -- all of them, so the hash alone is the stamp)
-    bool ok = false;
-    const std::string text = read_file(Settings::path(), ok);
-    if (!ok) return 0;
+    const auto file = sys::read_file(Settings::path());
+    if (!file) return 0;
+    const std::string& text = *file;
     std::uint64_t h = 1469598103934665603ull;
     for (const unsigned char ch : text) h = (h ^ ch) * 1099511628211ull;
     return h ^ (text.size() << 1) ^ 1;  // (never 0: 0 is "no file")
@@ -281,15 +279,13 @@ Settings Settings::load(Report* report) {
     r = {};
     const std::string p = path();
     if (p.empty()) return {};
-    bool ok = false;
-    const std::string text = read_file(p, ok);
-    if (ok) return parse(text, Settings{}, &r);
+    if (const auto text = sys::read_file(p)) return parse(*text, Settings{}, &r);
     // the first time: the old file, carried over (and kept, renamed)
     const std::string old = sys::join(config_dir(), "settings");
-    const std::string legacy = read_file(old, ok);
-    if (!ok) return {};
-    Settings s = parse_legacy(legacy);
-    if (s.save()) std::rename(old.c_str(), (old + ".old").c_str());
+    const auto legacy = sys::read_file(old);
+    if (!legacy) return {};
+    Settings s = parse_legacy(*legacy);
+    if (s.save()) sys::rename_file(old, old + ".old");
     return s;
 }
 
@@ -326,11 +322,10 @@ bool Settings::save() const {
     if (const auto real = std::filesystem::canonical(p, ec); !ec) p = real.string();
 #endif
     // a file of yours that doesn't parse isn't lost to a click: it's kept beside
-    bool there = false;
-    if (const std::string was = read_file(p, there); there) {
+    if (const auto was = sys::read_file(p)) {
         Report r;
-        (void)parse(was, Settings{}, &r);
-        if (!r.ok && !sys::write_private(p + ".broken", was)) return false;
+        (void)parse(*was, Settings{}, &r);
+        if (!r.ok && !sys::write_private(p + ".broken", *was)) return false;
     }
     return sys::write_private(p, render());  // atomic: never a half-written file
 }

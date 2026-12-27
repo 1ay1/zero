@@ -7,7 +7,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <optional>
+#include <sstream>
 #include <system_error>
 #include <thread>
 
@@ -51,6 +53,26 @@ std::string current_dir() { return mp::current_dir(); }
 Pid current_pid() noexcept { return static_cast<Pid>(mp::current_pid()); }
 std::string state_dir() { return join(mp::state_dir(), "zero"); }
 std::string config_dir() { return join(mp::config_dir(), "zero"); }
+
+// (std::filesystem::path takes a string as UTF-8 on Windows, in libstdc++)
+std::optional<std::string> read_file(const std::string& path) {
+    std::ifstream in(std::filesystem::path(path), std::ios::binary);
+    if (!in) return std::nullopt;
+    std::ostringstream s;
+    s << in.rdbuf();
+    return std::move(s).str();
+}
+
+bool rename_file(const std::string& from, const std::string& to) noexcept {
+    std::error_code ec;
+    std::filesystem::rename(std::filesystem::path(from), std::filesystem::path(to), ec);
+    return !ec;
+}
+
+bool remove_file(const std::string& path) noexcept {
+    std::error_code ec;
+    return std::filesystem::remove(std::filesystem::path(path), ec);
+}
 
 bool write_private(const std::string& path, const std::string& bytes) noexcept {
 #if MAYA_OS_WINDOWS
@@ -263,7 +285,7 @@ Result<void> hand_over(const std::string& path) {
     // the new binary starts, sends what it owes, execs, and the new one
     // takes every window over -- seconds, on a busy machine; and while the
     // old one still answers, each try is over at once.
-    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(25);
     while (!past(until)) {
         if (auto s = connect_at(path)) {
             if (auto ok = greet(*s)) return {};

@@ -8,11 +8,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
-#include <fstream>
 #include <map>
 #include <memory>
 #include <set>
-#include <sstream>
 #include <system_error>
 #include <thread>
 
@@ -70,7 +68,8 @@ bool runnable(const std::string& exe) {
 /// back: after exec there is none, and a binary that dies at once (another
 /// architecture, cut short, a library missing) takes every shell with it.
 /// It's run once as `exe version` (every zero has it: it prints and ends),
-/// its output thrown away, for 2 s at most.
+/// its output thrown away, for 8 s at most: a machine under load, a cold
+/// disk (the terminal that asked waits 25: sys::hand_over).
 bool starts(const std::string& exe) {
     if (!runnable(exe)) return false;
 #if MAYA_OS_WINDOWS
@@ -90,7 +89,7 @@ bool starts(const std::string& exe) {
         ::execv(argv[0], argv);
         ::_exit(127);
     }
-    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(8);
     for (;;) {
         int st = 0;
         const pid_t r = ::waitpid(pid, &st, WNOHANG);
@@ -131,13 +130,6 @@ std::string state_path() {
 std::string handoff_path() {
     if (const char* s = std::getenv("ZERO_SOCKET"); s && *s) return std::string(s) + ".handoff";
     return sys::join(sys::state_dir(), "handoff");
-}
-
-std::string read_file(const std::string& path) {
-    std::ifstream f(path, std::ios::binary);
-    std::ostringstream ss;
-    ss << f.rdbuf();
-    return ss.str();
 }
 
 std::string handshake_bytes() { return proto::greeting(); }
@@ -454,7 +446,7 @@ public:
         auto pid = mp::spawn_detached({h.exe, "server", "--handoff", "0"}, sys::log_path());
         if (!pid) {
             std::fprintf(stderr, "zero: couldn't start %s: %s\n", h.exe.c_str(), sys::describe("spawn", pid.error()).c_str());
-            std::remove(handoff_path().c_str());
+            sys::remove_file(handoff_path());
             return Server::Msg{HandoffFailed{}};
         }
         std::fprintf(stderr, "zero: handed over to %s (pid %llu)\n", h.exe.c_str(), static_cast<unsigned long long>(*pid));
@@ -833,8 +825,8 @@ int run_server(bool foreground, int handoff_fd) {
         if (bytes) taken = handoff::decode(*bytes);
     } else if (handoff_fd == 0) {
         const std::string hp = handoff_path();
-        taken = handoff::decode(read_file(hp));
-        std::remove(hp.c_str());
+        taken = handoff::decode(sys::read_file(hp).value_or(""));
+        sys::remove_file(hp);
     }
     if (handoff_fd >= 0 && !taken) {
         // What came with the exec -- the socket, its lock, the shells'
@@ -887,7 +879,7 @@ int run_server(bool foreground, int handoff_fd) {
     // or, handed over, the ones that came with the hand-off (the file isn't
     // needed then: it's only read when it's what we restore from).
     std::string saved;
-    if (const std::string sp = state_path(); !sp.empty() && !taken) saved = read_file(sp);
+    if (const std::string sp = state_path(); !sp.empty() && !taken) saved = sys::read_file(sp).value_or("");
     bool unread = false;
     auto [model, start] = taken ? Server::adopt(std::move(*taken), now_ms()) : Server::restore(saved, now_ms(), &unread);
     if (unread) {
@@ -895,7 +887,7 @@ int run_server(bool foreground, int handoff_fd) {
         // first save of this run would write over the only copy of those
         // windows. Kept beside it, and said.
         const std::string sp = state_path(), aside = sp + ".unread";
-        const bool kept = std::rename(sp.c_str(), aside.c_str()) == 0;
+        const bool kept = sys::rename_file(sp, aside);
         std::fprintf(stderr, "zero: the saved windows in %s couldn't be read (damaged, or another zero's)%s%s\n", sp.c_str(),
                      kept ? "; kept as " : "", kept ? aside.c_str() : "");
     }
