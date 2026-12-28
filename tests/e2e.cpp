@@ -4146,6 +4146,9 @@ int main() {
             EXPECT(t.until([&] { return t.exited() || t.bar().find("arrive") != std::string::npos; }, 20000) && !t.exited(),
                    "terminal %d didn't get in:\n%s", k, t.screen_text().c_str());
             if (t.exited()) break;
+            std::string got;
+            run_zero({"ls"}, &got);
+            EXPECT(got.find("arrive") != std::string::npos, "zero ls %d wasn't answered:\n%s", k, got.c_str());
         }
         ::kill(again, SIGKILL);
         ::waitpid(again, nullptr, 0);

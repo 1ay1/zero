@@ -64,13 +64,14 @@ public:
     /// Send, then wait for the Windows reply to a List sent after it: the
     /// server handles one connection's messages in order, so when the list
     /// arrives the command is done. Notices on the way are printed.
-    std::expected<proto::Windows, std::string> sync(int* errors = nullptr) {
+    std::expected<proto::Windows, std::string> sync(int* errors = nullptr, bool* told = nullptr) {
         send(proto::List{});
         for (;;) {
             auto m = next();
             if (!m) return std::unexpected(m.error());
             if (auto* s = std::get_if<proto::Windows>(&*m)) return std::move(*s);
             if (auto* n = std::get_if<proto::Notice>(&*m)) {
+                if (told) *told = true;
                 const bool bad = n->level == proto::Level::error;
                 if (bad && errors) ++*errors;
                 std::fprintf(bad ? stderr : stdout, "%s%s\x1b[0m\n", bad ? "\x1b[31mzero: " : "\x1b[32m✓ ",
@@ -94,6 +95,20 @@ private:
     wire::FrameReader<proto::ServerMsg> frames_;
 };
 
+/// Ask the server one thing, and wait until it's done. A server that restarts
+/// (an upgrade) says all it owes before it goes, so a connection that ends
+/// without a word is one it never got to: asked again, of the next one.
+std::expected<proto::Windows, std::string> ask(const proto::ClientMsg& what, bool spawn = false, int* errors = nullptr) {
+    for (int tries = 5;;) {
+        auto c = Conn::open(spawn);
+        if (!c) return std::unexpected(c.error());
+        c->send(what);
+        bool told = false;
+        auto s = c->sync(errors, &told);
+        if (s || told || s.error() != kClosed || --tries == 0) return s;
+    }
+}
+
 int fail(const std::string& e) {
     std::fprintf(stderr, "zero: %s\n", e.c_str());
     return 1;
@@ -106,14 +121,12 @@ std::string clean(const std::string& s) { return text::plain(s); }  // (a name o
 }  // namespace
 
 int list(bool tsv) {
-    auto c = Conn::open(false);
+    // (tsv: the listing then carries each tab's screen)
+    auto s = tsv ? ask(proto::Watch{true, proto::kWatchAll}) : ask(proto::List{});
     if (tsv) {
         // W  name  tabs  terminals-showing-it  last-active-ms
         // T  label program cwd  last-lines (its screen's last few lines, \n as "\n"; older readers ignore it)
-        if (!c) return c.error() == sys::kNotRunning ? 0 : fail(c.error());
-        c->send(proto::Watch{true, proto::kWatchAll});  // (the listing then carries each tab's screen)
-        auto s = c->sync();
-        if (!s) return fail(s.error());
+        if (!s) return s.error() == sys::kNotRunning ? 0 : fail(s.error());
         const auto tail = [](const proto::ScreenShot& sh) {
             int last = static_cast<int>(sh.rows.size()) - 1;
             const auto text = [&](int r) {
@@ -149,15 +162,13 @@ int list(bool tsv) {
         }
         return 0;
     }
-    if (!c) {
-        if (c.error() == sys::kNotRunning) {
+    if (!s) {
+        if (s.error() == sys::kNotRunning) {
             std::printf("\x1b[2mno windows\x1b[0m\n");
             return 0;
         }
-        return fail(c.error());
+        return fail(s.error());
     }
-    auto s = c->sync();
-    if (!s) return fail(s.error());
     const auto w = sys::tty_size(1).cols;
     std::fputs(ui::table(*s, sys::is_terminal(1) ? w : 100, now_ms()).c_str(), stdout);
     return 0;
@@ -165,11 +176,8 @@ int list(bool tsv) {
 
 int kill(const std::string& name) {
     if (name.empty()) return fail("which window? (zero close <name>)");
-    auto c = Conn::open(false);
-    if (!c) return fail(c.error());
     int errors = 0;
-    c->send(proto::Close{0, name});
-    auto s = c->sync(&errors);
+    auto s = ask(proto::Close{0, name}, false, &errors);
     if (!s) return fail(s.error());
     if (!errors) std::printf("\x1b[32m✓\x1b[0m closed window %s\n", name.c_str());
     return errors ? 1 : 0;
@@ -196,23 +204,17 @@ int env(const std::string& shell) {
 
 int rename(const std::string& from, const std::string& to) {
     if (from.empty() || to.empty()) return fail("usage: zero rename <from> <to>");
-    auto c = Conn::open(false);
-    if (!c) return fail(c.error());
     int errors = 0;
-    c->send(proto::Rename{0, from, to});
-    auto s = c->sync(&errors);
+    auto s = ask(proto::Rename{0, from, to}, false, &errors);
     if (!s) return fail(s.error());
     if (!errors) std::printf("\x1b[32m✓\x1b[0m %s → %s\n", from.c_str(), to.c_str());
     return errors ? 1 : 0;
 }
 
 int create_detached(const std::string& name, const std::vector<std::string>& command, const std::string& cwd) {
-    auto c = Conn::open(true);
-    if (!c) return fail(c.error());
     int errors = 0;
     // (no command: the shell picked in Settings, as `zero new` without -d)
-    c->send(proto::NewWindow{name, cwd, command.empty() ? client::Settings::load().shell_command() : command});
-    auto s = c->sync(&errors);
+    auto s = ask(proto::NewWindow{name, cwd, command.empty() ? client::Settings::load().shell_command() : command}, true, &errors);
     if (!s) return fail(s.error());
     return errors ? 1 : 0;
 }
