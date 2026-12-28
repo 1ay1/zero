@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <deque>
 #include <map>
+#include <set>
 #include <memory>
 #include <optional>
 #include <string>
@@ -82,6 +83,7 @@ struct Persist    { std::string bytes; bool closing = false; bool write = true; 
 // stop reading the shells' output (a restart is under way), or go on: `tabs`'
 // shells (a window whose terminal is coming back), or every one when empty
 struct HoldPtys   { bool on = true; std::vector<TabId> tabs = {}; };
+struct WriteFile  { std::string path, bytes; };  // a small private file (the session's: sys::session_file)
 struct SampleFg   {};  // the host: each terminal's foreground job, emitting Foreground where it changed
 
 using adopt_pty   = maya::pure_fx<Adopt, "adopt_pty">;
@@ -96,6 +98,7 @@ using hangup      = maya::pure_fx<Hangup, "hangup">;
 using persist     = maya::pure_fx<Persist, "persist">;
 using hold_ptys   = maya::pure_fx<HoldPtys, "hold_ptys">;
 using sample_fg   = maya::pure_fx<SampleFg, "sample_fg">;
+using write_file  = maya::pure_fx<WriteFile, "write_file">;
 
 /// Windows hold tabs; a tab holds frames; a frame shows a buffer.
 ///
@@ -290,6 +293,7 @@ struct Client {
     std::int64_t follow_at = 0;
     proto::Sizing told_sizing{}; // what it was last told about the tab's size
     std::string term, colorterm;
+    std::shared_ptr<const std::vector<std::string>> env;  // its environment (Hello::env): its new tabs start with it
     std::shared_ptr<term::PassFilter> filter = std::make_shared<term::PassFilter>();
     term::Pictures pics;         // what pictures its terminal shows in a split tab's frames (Pixels says it can)
 };
@@ -303,6 +307,25 @@ struct Server {
         std::uint64_t clock = 0;
         bool mirrors_made = false;    // a resize just left terminals of another size mirroring: painted with the message that did it
         int umask = -1;               // the file mode mask of the terminal that said hello last: a new shell's (-1: the one the server was started from)
+        // The environment of the terminal attached last: a new shell's, when
+        // no terminal asked for it (a restore). And what running shells were
+        // told of where you sit (sys::session_script): from which terminal,
+        // the names, the text.
+        std::shared_ptr<const std::vector<std::string>> env;
+        std::string session_path;  // "": don't tell
+        ClientId session_from{};
+        std::set<std::string> session_names;
+        std::string session_told;
+        // Clipboard questions out to a terminal: who asked, and how the
+        // answer goes back (ClipReply).
+        struct ClipAsked {
+            TabId tab{};
+            ClientId client{};
+            bool kitty = false, read = true, bel = false;
+            std::string id, targets;
+        };
+        std::map<std::uint32_t, ClipAsked> clip_asked;
+        std::uint32_t next_clip = 1;
         bool cell_known = false;      // a terminal said its cell (Pixels): the shells' terminals get pixel sizes
         int cell_w = 8, cell_h = 16;  // a terminal's cell in px, as last told (Pixels): what an image's size in cells comes from
         bool shutting_down = false;
@@ -350,7 +373,7 @@ struct Server {
     using Msg = std::variant<Accepted, FromClient, ClientGone, ClientLag, PtyData, PtyClosed, Spawned, SpawnFailed,
                              Foreground, Tick, Push, SaveTick, FgTick, HandoffAsked, HandoffFailed, SaveSlice, SaveDone, FeedSlice, SpawnSlice>;
     // jaal wants the effect row sorted by name (one canonical type per set).
-    using Cmd = maya::Cmd<Msg, adopt_pty, drop_client, give_input, hand_off, hangup, hold_ptys, persist, sample_fg, size_pty, spawn, to_client, to_pty>;
+    using Cmd = maya::Cmd<Msg, adopt_pty, drop_client, give_input, hand_off, hangup, hold_ptys, persist, sample_fg, size_pty, spawn, to_client, to_pty, write_file>;
     using Sub = maya::Sub<Msg>;
 
     static Cmd update(Model&, Accepted);

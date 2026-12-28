@@ -40,6 +40,8 @@ struct FocusStayed {};  // this terminal came into focus a moment ago and kept i
 struct ClickEnd   { std::uint64_t gen = 0; };  // a lone click on the history, not the start of a double one: back to live
 struct ConfigCheck {};  // look at the config file: saved since?
 struct ProbeEnd {};     // the terminal didn't answer every attach question in time: go with what it said
+struct ClipRead   { std::uint32_t id = 0; std::vector<std::pair<std::string, std::string>> items; };  // what the desktop's tool read: type, bytes
+struct ClipLate   { std::uint32_t id = 0; };  // the terminal didn't answer a question about its clipboard
 struct ReplyFlush { std::uint64_t gen = 0; };  // what looked like the start of a terminal reply never finished: it was typing
 
 // ── program → host ────────────────────────────────────────────────────────
@@ -52,7 +54,7 @@ struct Send     { proto::ClientMsg msg; };
 struct Farewell { std::string text; std::string restore = {}; std::vector<std::string> exec = {}; bool keep = false; };
 struct Remember { std::string path; std::string text; };          // write a small file (the resume token's window)
 struct OpenUrl  { std::string url; };                             // open a link with the desktop's handler, detached
-struct Clipboard { std::string text; };                           // put text on this machine's clipboard (pbcopy), detached
+struct Clipboard { std::string text; std::vector<std::string> argv = {}; };  // put it on this machine's clipboard, detached: with `argv`, else the usual (pbcopy)
 
 using clipboard = maya::pure_fx<Clipboard, "clipboard">;
 using write_tty = maya::relay;
@@ -174,6 +176,14 @@ struct Client {
         int frame_lx = -1, frame_ly = -1;  // where the pointer is now
         int frame_top = 0, frame_bottom = 0;  // the selecting pane's rows
         std::string clip;                // the last text zero copied: a middle click pastes it
+        bool clip_here = false;          // ...and you haven't left this terminal since (nothing was selected elsewhere)
+        // Programs' clipboard questions (program_clip.cpp), by the server's id
+        struct ClipWait { bool kitty = false, write = false; std::vector<std::string> mimes = {}; std::string stored = {}, text = {}; };
+        std::map<std::uint32_t, ClipWait> clip_waits;
+        std::vector<std::uint32_t> clip52;  // asked of the terminal by OSC 52: it answers in order
+        bool term_clip = false;             // the terminal speaks OSC 5522
+        bool osc52_silent = false;          // it doesn't answer OSC 52 questions
+        std::int64_t paste_key_ms = 0;      // when you last pressed a paste key
         std::optional<Outer::Link> link; // the link under the pointer, underlined
         // the same over the history view (fullscreen scrolling). Its rows are
         // kept as "row - offset": the same text wherever the view scrolls.
@@ -231,7 +241,7 @@ struct Client {
         std::string version;             // this zero's
     };
 
-    using Msg = std::variant<Stdin, FromServer, Winch, ServerLost, EscTimeout, Tick, Recapture, Pulse, ClickEnd, ConfigCheck, ProbeEnd, ReplyFlush, FocusStayed, ResizeAnswer>;
+    using Msg = std::variant<Stdin, FromServer, Winch, ServerLost, EscTimeout, Tick, Recapture, Pulse, ClickEnd, ConfigCheck, ProbeEnd, ReplyFlush, FocusStayed, ResizeAnswer, ClipRead, ClipLate>;
     // jaal wants the effect row sorted by name.
     using Cmd = maya::Cmd<Msg, clipboard, farewell, open_url, write_tty /* maya::relay */, remember, to_server>;
 
@@ -249,6 +259,8 @@ struct Client {
     static Cmd update(Model&, ProbeEnd);
     static Cmd update(Model&, ResizeAnswer);
     static Cmd update(Model&, ReplyFlush);
+    static Cmd update(Model&, ClipRead);
+    static Cmd update(Model&, ClipLate);
 
     template <class E>
         requires std::constructible_from<Msg, E>

@@ -654,6 +654,12 @@ bool PassFilter::emit_sequence(std::string_view seq, std::string& out) {
     // the server's emulator answers questions; N terminals answering too would
     // put N replies in the program's input
     if (toe::vt::is_query(seq)) return true;
+    // the clipboard (OSC 52, OSC 5522): asked and answered through the server,
+    // with the terminal in use -- not every terminal on the tab at once
+    if (seq.size() > 1 && seq[1] == ']') {
+        const int osc = toe::vt::param(seq.substr(2, seq.find_first_of(";\a\x1b", 2) - 2), 0, -1);
+        if (osc == 52 || osc == 5522) return true;
+    }
     if (seq.size() > 1 && seq[1] == ']' && !prefix_.empty()) {
         // a window title gets the window's name in front: the window says where you are
         std::string_view body = seq.substr(2);

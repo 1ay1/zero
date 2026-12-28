@@ -69,6 +69,7 @@ Cmd Client::update(Model& m, Stdin s) {
     }
     if (!m.in_paste && s.bytes.find("\x1b[200~") == std::string::npos) strip_replies(m, s.bytes, fx);
     if (s.bytes.empty()) return fx.done(m);
+    note_paste_key(m, s.bytes);
     if (m.open) {
         panel_input(m, s.bytes, fx);
     } else if (m.history) {
@@ -380,6 +381,10 @@ Cmd Client::update(Model& m, FromServer f) {
                 if (msg.level != proto::Level::info && m.settings.notify())
                     fx.out += osc_notify(m, msg.where.empty() ? "zero" : "zero · " + msg.where, msg.text);
                 toast(m, msg.text, fx);
+            } else if constexpr (std::is_same_v<T, proto::ClipAsk>) {
+                clip_ask(m, std::move(msg), fx);
+            } else if constexpr (std::is_same_v<T, proto::ClipPut>) {
+                clip_put(m, msg, fx);
             } else if constexpr (std::is_same_v<T, proto::Wheel>) {
                 if (m.outer.fullscreen() && !m.open) scroll_by(m, msg.delta, fx);
             } else if constexpr (std::is_same_v<T, proto::FrameSelect>) {

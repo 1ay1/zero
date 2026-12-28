@@ -17,6 +17,7 @@ add_library(zero_client STATIC
     src/client/program_panel.cpp
     src/client/program_mouse.cpp
     src/client/program_input.cpp
+    src/client/program_clip.cpp
     src/client/client.cpp
     src/client/oneshot.cpp
     src/client/reference.cpp

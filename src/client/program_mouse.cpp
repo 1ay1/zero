@@ -372,10 +372,10 @@ void open_link(Model& m, const std::string& url, Fx& fx) {
     toast(m, "opening " + url, fx);
 }
 
-/// Middle click: paste what zero last copied, as the terminal would paste it.
-void paste_clip(const Model& m, std::string& out) {
-    if (m.clip.empty()) return;
-    std::string t = m.clip;
+/// Paste `t`, as the terminal would.
+void paste_text(const Model& m, std::string t, Fx& fx) {
+    if (t.empty()) return;
+    std::string out;
     for (std::size_t p; (p = t.find("\x1b[201~")) != std::string::npos;) t.erase(p, 6);  // (it can't end the paste early)
     if (m.outer.screen().bracketed_paste()) {
         out += "\x1b[200~" + t + "\x1b[201~";
@@ -383,6 +383,7 @@ void paste_clip(const Model& m, std::string& out) {
         std::ranges::replace(t, '\n', '\r');  // as a terminal pastes: Enter, not line feed
         out += t;
     }
+    fx.send(proto::Input{std::move(out)});
 }
 
 // ── fullscreen scrolling ──────────────────────────────────────────────────
@@ -657,11 +658,8 @@ void hist_mouse(Model& m, const Mouse& ev, Fx& fx) {
     if (ev.release) return;
     if (ev.button() == 2) return open_panel(m, fx);  // right click: the menu
     if (ev.button() == 1) {  // middle click: paste -- live again, as typing would be
-        std::string out;
-        paste_clip(m, out);
-        if (out.empty()) return;
         end_scroll(m, fx);
-        return fx.send(proto::Input{std::move(out)});
+        return middle_paste(m, fx);
     }
     if (ev.button() != 0) return;
     if (ev.ctrl())

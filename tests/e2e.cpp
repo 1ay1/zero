@@ -638,7 +638,9 @@ int main() {
                           "WEZTERM_PANE", "WEZTERM_UNIX_SOCKET", "WEZTERM_EXECUTABLE", "WT_SESSION", "ITERM_SESSION_ID",
                           "TERM_SESSION_ID", "ALACRITTY_WINDOW_ID", "TERM_PROGRAM", "TERM_PROGRAM_VERSION", "VTE_VERSION", "TMUX",
                           "TMUX_PANE", "ZELLIJ", "SSH_CONNECTION", "ZERO_WINDOW", "ZERO_NESTED", "ZERO_RESUME", "ZERO_TTY",
-                          "ZERO_RECONNECTS", "TERMINFO", "COLORTERM"})
+                          "ZERO_RECONNECTS", "TERMINFO", "COLORTERM", "KONSOLE_VERSION", "SSH_TTY", "SSH_CLIENT",
+                          // (nor is the desktop it runs on: no test reads its clipboard or opens a window on it)
+                          "WAYLAND_DISPLAY", "DISPLAY", "WAYLAND_SOCKET"})
         ::unsetenv(v);
     char tmpl[] = "/tmp/zero-e2e-XXXXXX";
     const std::string real_dir = ::mkdtemp(tmpl);
@@ -999,6 +1001,49 @@ int main() {
         }
         std::remove((sock_dir + "/.bash_profile").c_str());
         std::remove((sock_dir + "/.zshrc").c_str());
+    }
+
+    if (want("a tab has the environment of the terminal it's in: opened over ssh and come back to at the desk, its shell gets the desk's display")) {
+        section("a tab has the environment of the terminal it's in: opened over ssh and come back to at the desk, its shell gets the desk's display");
+        for (const char* sh : {"/bin/bash", "/usr/bin/fish"}) {
+            if (::access(sh, X_OK) != 0) continue;
+#if defined(__APPLE__)
+            if (std::string_view(sh) == "/bin/bash") continue;  // (3.2: no hooks)
+#endif
+            const std::string name = std::string("sit-") + (std::string_view(sh).ends_with("fish") ? "fish" : "bash");
+            const auto says = [&](Term& t, const std::string& what, const std::string& answer) {
+                t.type("clear; echo \"[" + what + "]\"\r");
+                EXPECT(t.until([&] { return t.screen_has(answer); }), "%s: %s isn't %s:\n%s", sh, what.c_str(), answer.c_str(), t.screen_text().c_str());
+            };
+            const auto leave = [](Term& t) {
+                t.type(kPrefix);
+                t.type("d");
+                EXPECT(t.until([&] { return t.exited(); }), "detach should end it");
+            };
+            setenv_for_terms = {std::string("SHELL=") + sh, "SSH_TTY=/dev/pts/99", "ZERO_TEST_VALUE=a 'b' c"};
+            {
+                Term t({zero_bin(), "open", name}, 100, 24);
+                EXPECT(t.until([&] { return t.bar().find(name) != std::string::npos; }), "no window");
+                t.drain(800);
+                says(t, "$SSH_TTY$WAYLAND_DISPLAY", "[/dev/pts/99]");
+                says(t, "$ZERO_TEST_VALUE", "[a 'b' c]");
+                leave(t);
+            }
+            setenv_for_terms = {std::string("SHELL=") + sh, "WAYLAND_DISPLAY=wayland-99", "QT_QPA_PLATFORM=wayland;xcb"};
+            {
+                Term t({zero_bin(), "open", name}, 100, 24);
+                EXPECT(t.until([&] { return t.bar().find(name) != std::string::npos; }), "no window");
+                t.drain(400);
+                says(t, "$SSH_TTY$WAYLAND_DISPLAY+$QT_QPA_PLATFORM", "[wayland-99+wayland;xcb]");
+                t.type(kPrefix);
+                t.type("c");
+                t.drain(800);
+                says(t, "$WAYLAND_DISPLAY$ZERO_TEST_VALUE", "[wayland-99]");
+                leave(t);
+            }
+            setenv_for_terms = {};
+            close_window(name);
+        }
     }
 
     if (want("every mouse gesture has a key: ⌃A > and ⌃A < move the tab as dragging it does")) {

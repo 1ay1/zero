@@ -98,6 +98,35 @@ TEST("server: a terminal that only looks on and lags gets no pictures until it c
     w.tick();
 }
 
+TEST("server: a program's clipboard is the terminal's in use; the answer goes back to the program, once, under its own id") {
+    World w{{80, 24}};
+    const ClientId other{2};
+    (void)Server::update(w.m, server::Accepted{other, kNow});
+    proto::Hello h;
+    h.size = {80, 24};
+    h.window = "w";
+    (void)Server::update(w.m, server::FromClient{other, h, kNow + 1});
+    (void)Server::update(w.m, server::FromClient{w.me, proto::Input{"x"}, kNow + 2});
+    const TabId tab = w.m.clients.at(w.me).tab;
+    (void)Server::update(w.m, server::PtyData{tab, "\x1b]5522;type=read:id=mine;aW1hZ2UvcG5n\x1b\\", kNow});
+    CHECK(w.m.clip_asked.size() == 1 && w.m.clip_asked.begin()->second.client == w.me && w.m.clip_asked.begin()->second.id == "mine");
+    const std::uint32_t id = w.m.clip_asked.begin()->first;
+    (void)Server::update(w.m, server::FromClient{other, proto::ClipReply{id, "\x1b]5522;type=read:status=DONE\x1b\\"}, kNow});
+    CHECK(w.m.clip_asked.size() == 1);  // (not the one that was asked: nobody's answer)
+    w.from(proto::ClipReply{id, "\x1b]5522;type=read:status=OK:id=z1\x1b\\"});
+    CHECK(w.m.clip_asked.size() == 1);  // (more follows)
+    w.from(proto::ClipReply{id, "\x1b]5522;type=read:status=DONE:id=z1\x1b\\"});
+    CHECK(w.m.clip_asked.empty());
+    // the terminal goes before it answers: no question is left open
+    (void)Server::update(w.m, server::PtyData{tab, "\x1b]52;c;?\x07", kNow});
+    CHECK(w.m.clip_asked.size() == 1);
+    (void)Server::update(w.m, server::ClientGone{w.me});
+    CHECK(w.m.clip_asked.empty());
+    // a program that never stops asking: a few at a time
+    for (int k = 0; k < 100; ++k) (void)Server::update(w.m, server::PtyData{tab, "\x1b]52;c;?\x07", kNow});
+    CHECK(w.m.clip_asked.size() <= 16);
+}
+
 TEST("server: a hello can't ask for a screen no terminal has") {
     World w({65535, 65535});
     CHECK(w.m.clients.at(w.me).size.cols <= 2000);

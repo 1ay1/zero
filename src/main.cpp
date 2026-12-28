@@ -54,6 +54,7 @@ struct Run {
     int operator()(const cmd::list& l) const { return oneshot::list(l.tsv); }
     int operator()(const cmd::close& k) const { return oneshot::kill(k.name); }
     int operator()(const cmd::rename& r) const { return oneshot::rename(r.from, r.to); }
+    int operator()(const cmd::env& e) const { return oneshot::env(e.shell); }
     int operator()(const cmd::kill_server&) const { return oneshot::kill_server(); }
     int operator()(const cmd::server& s) const { return server::run_server(s.foreground, s.handoff); }
     int operator()(const cmd::restart_server&) const { return oneshot::restart_server(); }

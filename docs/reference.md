@@ -62,6 +62,14 @@ rename a window.
 | `from` | current name |
 | `to` | new name |
 
+### `zero env [shell]`
+
+print where you sit now (the display, the session), for a shell to take: eval "$(zero env)", in fish zero env | source.
+
+| argument | |
+|---|---|
+| `shell` | the shell it's for (default: yours) |
+
 ### `zero kill-server`
 
 close every window and stop the server.
@@ -182,9 +190,10 @@ hearing from tabs you're not looking at.
 | `ZERO_STATE` | where windows are saved (default `~/.local/state/zero/state`; empty: not saved) |
 | `ZERO_OPENER` | what opens a clicked link (default `xdg-open`, `open` on macOS) |
 | `ZERO_COPIER` | a command that gets each copy on its stdin, besides OSC 52 (default on macOS: `pbcopy`, not over ssh) |
+| `ZERO_NO_CLIPBOARD_TOOLS` | `1`: never use `wl-paste`, `wl-copy`, `xclip` or `pbpaste`: the clipboard only as the terminal gives it |
 | `ZERO_WINDOW` | set inside zero's tabs: the window's name |
 | `ZERO_NESTED` | set it to run zero inside zero on the same machine on purpose |
 | `ZERO_NO_TOUR` | `1`: don't open the help screen the first time zero runs |
-| `ZERO_NO_SHELL_INTEGRATION` | `1`: start bash and zsh as they are, without the hooks that let a tab say how a command went |
+| `ZERO_NO_SHELL_INTEGRATION` | `1`: start bash, zsh and fish as they are, without the hooks that let a tab say how a command went and a shell know the display you came back at |
 | `ZERO_TRACE_START` | set: the server logs how it started, each step of a hand-off and any update over 5 ms (in the server log, next to the socket) |
 | `ZERO_SLOW_LOG` | a file: the client notes there every update that held its loop up |

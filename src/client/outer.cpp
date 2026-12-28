@@ -87,6 +87,7 @@ std::string Outer::attach(proto::Size full, int cursor_row, bool fullscreen, boo
     // go up again (push_up) -- so the scrollback stays exactly as it was.
     cfg.pull_history_on_resize = false;
     cfg.allow_resize_requests = false;
+    cfg.clipboard_host = true;  // (it keeps the paste mode the program set; what it asks goes by the server)
     m_ = std::make_unique<toe::term::Model>(cfg, toe::Extent{full.cols, full.rows});
     // (So little stays as it is, in the rows it scrolled up in: packing each
     // line to save memory cost a third of what the mirror costs.)

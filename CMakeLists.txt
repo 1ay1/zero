@@ -68,6 +68,7 @@ add_library(zero_core STATIC
     src/sys/paths.cpp
     src/sys/paths_view.cpp
     src/sys/shell_hooks.cpp
+    src/sys/session_env.cpp
     src/term/snapshot.cpp
     src/term/pictures.cpp
     src/term/png.cpp

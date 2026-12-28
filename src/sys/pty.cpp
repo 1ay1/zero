@@ -1,6 +1,7 @@
 // The tab's terminal (maya's pty: forkpty / ConPTY), what runs in it, and
 // the terminal zero itself runs in.
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -48,10 +49,15 @@ Result<Pty> spawn_pty(const SpawnSpec& spec) {
     ps.cwd = spec.cwd;
     ps.cols = spec.size.cols > 0 ? spec.size.cols : 80;
     ps.rows = spec.size.rows > 0 ? spec.size.rows : 24;
-    for (const auto& kv : spec.env) {
-        const auto eq = kv.find('=');
-        if (eq != std::string::npos) ps.env.emplace_back(kv.substr(0, eq), kv.substr(eq + 1));
-    }
+    ps.env_is_complete = !spec.base.empty();
+    for (const auto* from : {&spec.env, &spec.base})
+        for (const auto& kv : *from) {
+            const auto eq = kv.find('=');
+            if (eq == std::string::npos) continue;
+            std::string name = kv.substr(0, eq);
+            if (from == &spec.base && std::ranges::any_of(spec.env, [&](const std::string& o) { return o.starts_with(name) && o.size() > eq && o[eq] == '='; })) continue;
+            ps.env.emplace_back(std::move(name), kv.substr(eq + 1));
+        }
 #if !MAYA_OS_WINDOWS
     // The server's own mask is a daemon's (077: what it writes is nobody
     // else's). A shell gets its user's -- the terminal's that asked for the

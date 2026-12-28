@@ -21,9 +21,9 @@ std::string clear_selection(Model& m) {
 
 /// OSC 52: put text on the system clipboard (kitty, foot, WezTerm,
 /// Ghostty, Alacritty, xterm with allowWindowOps all honour it).
-std::string osc52(std::string_view text) {
+std::string osc52(std::string_view text, bool primary) {
     static constexpr char tbl[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    std::string out = "\x1b]52;c;";
+    std::string out = primary ? "\x1b]52;p;" : "\x1b]52;c;";
     std::size_t i = 0;
     for (; i + 2 < text.size(); i += 3) {
         const unsigned v = (static_cast<unsigned char>(text[i]) << 16) | (static_cast<unsigned char>(text[i + 1]) << 8) |
@@ -58,7 +58,8 @@ bool copy(Model& m, std::string text, Fx& fx) {
     }
     fx.out += osc52(text);
     m.clip = text;
-    fx.cmds.emplace_back(Clipboard{std::move(text)});
+    m.clip_here = true;
+    fx.cmds.emplace_back(Clipboard{std::move(text), copy_argv(false)});
     return true;
 }
 
@@ -91,6 +92,7 @@ void open_panel(Model& m, Fx& fx, PanelMode mode) {
         fx.out += clear_selection(m);
         fx.out += m.outer.ui_begin() + m.outer.place_bar() + m.outer.ui_end();  // settle the bar first
         fx.out += m.outer.set_capture(true);
+        if (m.outer.screen().paste_events()) fx.out += "\x1b[?5522l";  // (a paste into the menu is text, not a program's news of one)
         hide_pictures(m, fx);
         end_scroll(m, fx);             // one thing over the program's rows at a time
         fx.send(proto::Watch{true});  // live screen previews while the panel is open
@@ -120,6 +122,7 @@ void close_panel(Model& m, Fx& fx) {
     fx.out += m.outer.ui_begin();
     if (m.panel_h > 0) fx.out += m.outer.restore_rows(m.panel_top, m.panel_top + m.panel_h - 1);
     fx.out += m.outer.ui_end();
+    if (m.outer.screen().paste_events()) fx.out += "\x1b[?5522h";
     m.panel_h = 0;
     m.panel_cv = {};
     m.panel_pinned = false;  // (the bar back where it floats)

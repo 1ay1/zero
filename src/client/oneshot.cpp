@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
+#include <sstream>
 
 #include "zero/client/settings.hpp"
 #include "zero/core/text.hpp"
@@ -36,6 +38,7 @@ public:
         h.mode = proto::HelloMode::query;
         h.size = sys::tty_size(1);
         if (const int um = sys::current_umask(); um >= 0) h.umask = static_cast<std::uint16_t>(um);  // (`zero new -d`: its shell is this one's kind)
+        h.env = sys::terminal_env();
         c.send(h);
         return c;
     }
@@ -170,6 +173,25 @@ int kill(const std::string& name) {
     if (!s) return fail(s.error());
     if (!errors) std::printf("\x1b[32m✓\x1b[0m closed window %s\n", name.c_str());
     return errors ? 1 : 0;
+}
+
+int env(const std::string& shell) {
+    const std::string path = sys::session_path();
+    const char* own = std::getenv("SHELL");
+    const std::string sh = shell.empty() && own ? own : shell;
+    const bool fish = sh == "fish" || sh.ends_with("/fish");
+    std::istringstream in(path.empty() ? std::string{} : sys::read_file(path).value_or(""));
+    for (std::string line; std::getline(in, line);) {
+        constexpr std::string_view kLine = "__zero_env ";
+        if (!line.starts_with(kLine)) continue;
+        const std::string_view kv = std::string_view(line).substr(kLine.size());
+        const std::string name(kv.substr(0, kv.find(' ')));
+        const std::string value(name.size() < kv.size() ? kv.substr(name.size() + 1) : std::string_view{});
+        if (value.empty()) std::printf(fish ? "set -e %s;\n" : "unset %s;\n", name.c_str());
+        else if (fish) std::printf("set -gx %s %s;\n", name.c_str(), value.c_str());
+        else std::printf("export %s=%s;\n", name.c_str(), value.c_str());
+    }
+    return 0;
 }
 
 int rename(const std::string& from, const std::string& to) {

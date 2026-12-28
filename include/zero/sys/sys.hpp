@@ -8,6 +8,7 @@
 #include <expected>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -47,6 +48,9 @@ struct SpawnSpec {
     std::string cwd;
     proto::Size size{};
     std::vector<std::string> env;   // extra KEY=VALUE pairs
+    // The environment of the terminal it's for (terminal_env), `env` over it;
+    // empty: the server's own.
+    std::vector<std::string> base = {};
     // The file mode mask its shell starts with (POSIX umask). -1: the one the
     // server was started from ($ZERO_UMASK), else the server's own.
     int umask = -1;
@@ -84,12 +88,26 @@ void use_bundled_conpty();
 /// Where zero keeps its state: $XDG_STATE_HOME/zero (~/.local/state/zero),
 /// %LOCALAPPDATA%\zero on Windows.
 [[nodiscard]] std::string state_dir();
-/// Shell integration (src/sys/shell_hooks.cpp): the files bash's and zsh's
+/// Shell integration (src/sys/shell_hooks.cpp): the files bash's, zsh's and fish's
 /// hooks live in, written once at start; and how a tab's shell is started to
-/// get them (`argv`, empty for your login shell, and its environment) --
-/// nothing changes for anything but a plain bash or zsh.
+/// get them (its `argv`, empty for your login shell, and its environment) --
+/// nothing changes for anything but a plain bash, zsh or fish.
 void write_shell_hooks();
-void add_shell_hooks(std::vector<std::string>& argv, std::vector<std::string>& env);
+void add_shell_hooks(SpawnSpec& spec);
+/// The environment (src/sys/session_env.cpp). This process's, as a tab's shell
+/// should have it: KEY=VALUE, less a shell's own and zero's (empty on Windows).
+[[nodiscard]] std::vector<std::string> terminal_env();
+/// Does it name where you sit -- the display, the login session, the
+/// terminal? Those a running shell is told again when you move.
+[[nodiscard]] bool is_session_var(std::string_view name);
+/// `env`'s session variables as the shells' hooks read them: a line
+/// `__zero_env NAME 'value'` each, no value for one that isn't there. `told`:
+/// every name ever told, kept from call to call.
+[[nodiscard]] std::string session_script(const std::vector<std::string>& env, std::set<std::string>& told);
+/// ...as a file: its first line changes when it does. And where: by the
+/// socket ("" on Windows).
+[[nodiscard]] std::string session_file(std::string_view script);
+[[nodiscard]] std::string session_path();
 /// zero's config directory: $XDG_CONFIG_HOME/zero, %APPDATA%\zero.
 [[nodiscard]] std::string config_dir();
 [[nodiscard]] std::string home_dir();

@@ -271,7 +271,7 @@ void live_mouse(Model& m, const Mouse& ev, std::string& out, Fx& fx) {
     }
     if (ev.release) return;
     if (ev.button() == 2) return open_panel(m, fx);  // right click: the menu
-    if (ev.button() == 1) return paste_clip(m, out);  // middle click: paste what zero copied
+    if (ev.button() == 1) return middle_paste(m, fx);
     if (ev.button() != 0) return;
 
     // left press over a program that doesn't use the mouse
@@ -562,6 +562,7 @@ void live_input(Model& m, std::string_view input, Fx& fx) {
         // alt-tab) is the moment to take the mouse back. The program gets
         // them only if it asked for them itself.
         if (!m.in_paste && (rest.starts_with("\x1b[I") || rest.starts_with("\x1b[O"))) {
+            if (rest[2] == 'O') m.clip_here = false;
             if (rest[2] == 'I' && m.lent && !m.open) {
                 take_mouse(m, fx);
                 m.lend_back_ms = steady_ms();
@@ -693,6 +694,9 @@ void tell_colors(Model& m, Fx& fx) {
     fx.send(std::move(c));
 }
 
+/// DECRQM's answer: the terminal knows the mode, and it can be on.
+static bool says_yes(int value) { return value == 1 || value == 2 || value == 3; }
+
 /// Take every complete reply out of `in`; an incomplete one at the end is
 /// held (and let through by ReplyFlush if it never finishes).
 void strip_replies(Model& m, std::string& in, Fx& fx) {
@@ -706,7 +710,7 @@ void strip_replies(Model& m, std::string& in, Fx& fx) {
         }
         out.append(in, i, e - i);
         const std::string_view rest = std::string_view(in).substr(e);
-        const std::size_t n = maya::replies::reply_length(rest);
+        const std::size_t n = clip_reply_open(m, rest) ? 0 : maya::replies::reply_length(rest);
         if (n == 0) {  // a reply's start, the rest on its way
             m.reply_hold.assign(rest);
             fx.cmds.push_back(Cmd::after("reply", kReplyWait, ReplyFlush{++m.reply_gen}));
@@ -725,6 +729,11 @@ void strip_replies(Model& m, std::string& in, Fx& fx) {
             i = e + n;
             continue;
         }
+        if (said.kind == maya::replies::Reply::Kind::other && clip_reply(m, rest.substr(0, n), fx)) {
+            i = e + n;
+            continue;
+        }
+        if (said.kind == maya::replies::Reply::Kind::mode && said.mode == 5522) m.term_clip = says_yes(said.mode_value);
         if (said.kind == maya::replies::Reply::Kind::graphics && !zero_graphics_id(said.mode)) {
             out.append(rest.substr(0, n));  // (a program's own question, answered by the terminal that shows its pictures: the program's)
             i = e + n;
@@ -789,6 +798,7 @@ void attach_settle(Model& m, Fx& fx) {
         }
         if (said.kind == K::version) version = said.version;
         if (said.kind == K::mode && said.mode == 2029) passive = said.mode_value == 1 || said.mode_value == 2 ? said.mode_value : 0;
+        if (said.kind == K::mode && said.mode == 5522) m.term_clip = says_yes(said.mode_value);
         if (said.kind == K::mode && said.mode == 1006) sgr = said.mode_value;
         if (said.kind == K::mode && said.mode == 2027) clusters = said.mode_value == 1 || said.mode_value == 3;  // (already on, or always: it draws clusters whole)
         if (said.kind == K::graphics && said.mode == maya::replies::kGraphicsProbeId) kitty = said.mode_value == 1;

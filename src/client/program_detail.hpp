@@ -121,7 +121,17 @@ void draw_panel(Model& m, Fx& fx);
 void draw(Model& m, Fx& fx);
 void toast(Model& m, std::string text, Fx& fx);
 std::string clear_selection(Model& m);
-std::string osc52(std::string_view text);
+std::string osc52(std::string_view text, bool primary = false);
+// program_clip.cpp: a tab's program and the clipboard
+inline constexpr std::uint32_t kOwnClip = 0xFFFFFFFFu;  // (zero's own question: a middle click)
+void note_paste_key(Model& m, std::string_view bytes);
+void clip_ask(Model& m, proto::ClipAsk a, Fx& fx);
+void clip_put(Model& m, const proto::ClipPut& p, Fx& fx);
+bool clip_reply(Model& m, std::string_view r, Fx& fx);
+bool clip_reply_open(const Model& m, std::string_view s);
+void middle_paste(Model& m, Fx& fx);
+std::vector<std::string> copy_argv(bool primary);
+void paste_text(const Model& m, std::string text, Fx& fx);
 inline constexpr std::size_t kCopyMax = 64u << 20;  // the most one copy holds (client.cpp's copier stops there too)
 bool copy(Model& m, std::string text, Fx& fx);
 void open_panel(Model& m, Fx& fx, PanelMode mode = PanelMode::list);
@@ -179,7 +189,6 @@ void paint_sel(Model& m, Outer::Span next, Fx& fx);
 Outer::Span unit_at(const Model& m, int r, int c);
 void finish_selection(Model& m, Fx& fx);
 void open_link(Model& m, const std::string& url, Fx& fx);
-void paste_clip(const Model& m, std::string& out);
 void end_scroll(Model& m, Fx& fx);
 std::uint16_t view_rows(const Model& m);
 void refresh_history(Model& m, Fx& fx);

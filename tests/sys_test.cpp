@@ -72,3 +72,19 @@ TEST("sys: files are read, renamed and removed by names in any language") {
     std::error_code ec;
     fs::remove_all(fs::path(dir), ec);
 }
+
+TEST("sys: what a running shell is told of where you sit: the session's variables, quoted for any shell; gone ones too") {
+    std::set<std::string> told;
+    const std::string ssh = zero::sys::session_script({"SSH_TTY=/dev/pts/1", "PATH=/bin", "SDL_VIDEODRIVER=x"}, told);
+    CHECK(ssh.find("__zero_env SSH_TTY '/dev/pts/1'\n") != std::string::npos);
+    CHECK(ssh.find("__zero_env WAYLAND_DISPLAY\n") != std::string::npos);  // (not there: said, so a stale one goes)
+    CHECK(ssh.find("PATH") == std::string::npos);
+    const std::string desk = zero::sys::session_script({"WAYLAND_DISPLAY=wayland-1", "QT_QPA_PLATFORM=wayland;xcb", "DISPLAY=:0'; echo x '", "GDK_X=a\nb"}, told);
+    CHECK(desk.find("__zero_env WAYLAND_DISPLAY 'wayland-1'\n") != std::string::npos);
+    CHECK(desk.find("__zero_env QT_QPA_PLATFORM 'wayland;xcb'\n") != std::string::npos);
+    CHECK(desk.find("__zero_env SSH_TTY\n") != std::string::npos);
+    CHECK(desk.find("__zero_env SDL_VIDEODRIVER\n") != std::string::npos);  // (told once: its going is told too)
+    CHECK(desk.find("echo x") == std::string::npos && desk.find("GDK_X") == std::string::npos);  // (can't be quoted alike everywhere: left out)
+    CHECK(zero::sys::session_file(ssh) != zero::sys::session_file(desk) && zero::sys::session_file(ssh).starts_with("# "));
+    CHECK(zero::sys::is_session_var("KITTY_WINDOW_ID") && !zero::sys::is_session_var("QT_PLUGIN_PATH") && !zero::sys::is_session_var("EDITOR"));
+}

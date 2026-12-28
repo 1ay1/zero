@@ -14,6 +14,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <toe/input/mouse.hpp>  // a click into a pane, as its program asked for it
+#include <toe/term/clipboard.hpp>
 #include <toe/term/paint.hpp>
 #include <toe/term/update.hpp>
 #include <toe/term/width.hpp>
@@ -1346,6 +1347,96 @@ void recap_some(Model& m) {
     }
 }
 
+// ── the clipboard ─────────────────────────────────────────────────────────
+
+/// Bytes from a terminal (or refusing for one), to the program in tab `t`.
+void answer(TabId t, std::string bytes, Fx& fx) {
+    if (!bytes.empty()) fx.cmds.emplace_back(ToPty{t, std::move(bytes)});
+}
+
+/// No terminal can say: the program is told, not left waiting.
+void refuse_clip(const Model::ClipAsked& a, std::string_view stored, Fx& fx) {
+    if (a.kitty) answer(a.tab, toe::term::osc5522_status(a.read ? "read" : "write", "EPERM", a.id), fx);
+    else answer(a.tab, toe::term::osc52_reply(a.targets, stored, a.bel), fx);
+}
+
+/// A program in `t` reads the clipboard: the terminal in use on its window is asked.
+void ask_clip(Model& m, const Tab& t, toe::ClipboardRead r, Fx& fx) {
+    const auto& own = t.term_->selections;
+    std::string stored;
+    for (const char k : r.targets)
+        if (const auto it = own.find(k); it != own.end()) {
+            stored = it->second;
+            break;
+        }
+    Model::ClipAsked a{t.id, {}, r.kitty, true, r.bel, std::move(r.id), r.targets};
+    const Client* c = in_use(m, t.window);
+    // (a program that asks and asks: the terminal hears a few of it at a time)
+    const auto waiting = std::ranges::count_if(m.clip_asked, [&](const auto& kv) { return kv.second.tab == t.id; });
+    if (!c || waiting >= 16) return refuse_clip(a, stored, fx);
+    a.client = c->id;
+    const std::uint32_t id = m.next_clip++;
+    m.clip_asked.emplace(id, std::move(a));
+    fx.send(*c, proto::ClipAsk{id, r.kitty, r.primary, std::move(r.targets), std::move(r.mimes), std::move(r.pw), std::move(r.name), std::move(stored)});
+}
+
+/// ...or puts something there, every type at once.
+void put_clip(Model& m, const Tab& t, toe::ClipboardWrite w, Fx& fx) {
+    Model::ClipAsked a{t.id, {}, true, false, false, std::move(w.id), {}};
+    std::size_t bytes = 0;
+    for (const auto& [mime, data] : w.items) bytes += mime.size() + data.size();
+    const Client* c = in_use(m, t.window);
+    if (!c) return refuse_clip(a, {}, fx);
+    if (bytes > (60u << 20)) return answer(t.id, toe::term::osc5522_status("write", "EFBIG", a.id), fx);  // (more than a frame carries)
+    a.client = c->id;
+    proto::ClipPut put;
+    put.id = m.next_clip++;
+    put.primary = w.primary;
+    for (auto& [mime, data] : w.items) put.items.push_back({std::move(mime), std::move(data)});
+    for (auto& [alias, mime] : w.aliases) put.aliases.push_back({std::move(alias), std::move(mime)});
+    put.pw = std::move(w.pw);
+    put.name = std::move(w.name);
+    m.clip_asked.emplace(put.id, std::move(a));
+    fx.send(*c, put);
+}
+
+/// An OSC 5522 packet with the program's own id in place of ours ("": none).
+std::string with_clip_id(std::string_view packet, std::string_view id) {
+    const auto head = packet.substr(0, packet.find_first_of(";\a\x1b", 7));  // (ESC ] 5522 ; metadata)
+    std::string out(head);
+    if (const auto k = head.find(":id="); k != head.npos) {
+        out.resize(k);
+        if (const auto end = head.find(':', k + 1); end != head.npos) out += head.substr(end);
+    }
+    if (!id.empty()) out += ":id=" + std::string(id);
+    out += packet.substr(head.size());
+    return out;
+}
+
+// ── where you sit ─────────────────────────────────────────────────────────
+
+/// A new shell's environment: `env`, the terminal's it is for, and what its
+/// hook needs to be told later that you moved to another (sit_at).
+void dress(const Model& m, sys::SpawnSpec& spec, const std::shared_ptr<const std::vector<std::string>>& env) {
+    if (!env || env->empty() || !spec.base.empty()) return;
+    spec.base = *env;
+    if (m.session_path.empty()) return;
+    auto names = m.session_names;
+    spec.env.push_back("ZERO_SESSION=" + m.session_path);
+    spec.env.push_back("ZERO_SESSION_BASE=" + sys::session_script(*env, names));
+}
+
+/// Terminal `c` is the one you sit at now: running shells are told what
+/// changed with it (its display, its login session), by a file they look at.
+void sit_at(Model& m, const Client& c, Fx& fx) {
+    if (m.session_path.empty() || !c.env || c.env->empty() || m.session_from == c.id) return;
+    m.session_from = c.id;
+    std::string script = sys::session_script(*c.env, m.session_names);
+    if (script == m.session_told) return;
+    m.session_told = std::move(script);
+    fx.cmds.emplace_back(WriteFile{m.session_path, sys::session_file(m.session_told)});
+}
+
 Tab& create_tab(Model& m, Window& w, proto::Size size, std::string cwd, std::vector<std::string> command,
                 const Client& who, std::int64_t now, Fx& fx, bool listed, const Server::Adopted* live) {
     const TabId id{m.next_tab++};
@@ -1356,6 +1447,7 @@ Tab& create_tab(Model& m, Window& w, proto::Size size, std::string cwd, std::vec
     // The tab's size is the attached terminal's; a program can't resize the
     // user's window from inside a multiplexer.
     cfg.allow_resize_requests = false;
+    cfg.clipboard_host = true;  // (its clipboard is the terminal's in use: ask_clip)
     Tab t;
     t.id = id;
     t.window = w.id;
@@ -1380,9 +1472,10 @@ Tab& create_tab(Model& m, Window& w, proto::Size size, std::string cwd, std::vec
     // THAT terminal: its TERM, not an emulator's lowest common denominator.
     spec.env.push_back("TERM=" + (who.term.empty() ? std::string("xterm-256color") : who.term));
     if (!who.colorterm.empty()) spec.env.push_back("COLORTERM=" + who.colorterm);
+    dress(m, spec, who.env ? who.env : m.env);
     // bash and zsh say how each command went (OSC 133), as fish does itself:
     // the bar's ✓ ✗ ◌ need nothing set up (your dotfiles untouched)
-    sys::add_shell_hooks(spec.argv, spec.env);
+    sys::add_shell_hooks(spec);
     if (live) {  // handed over: its shell is running already, on this terminal
         t.pid = live->pid;
         fx.cmds.emplace_back(Adopt{id, live->fd, live->pid, live->pending});
@@ -2004,12 +2097,14 @@ struct OnClient {
         c.size = sane(h.size);
         c.term = h.term;
         c.colorterm = h.colorterm;
+        if (!h.env.empty()) c.env = std::make_shared<const std::vector<std::string>>(h.env);
         c.history = h.history;
         c.mode_fullscreen = h.fullscreen;
         c.place = h.place;
         if (h.umask <= 0777) m.umask = h.umask;
         if (h.mode != proto::HelloMode::attach) return;
         c.attach_mode = true;
+        if (c.env) m.env = c.env;
         c.input_ms = now;  // (just opened: the terminal in use)
         if (h.resume && !h.window.empty()) {
             // Back after an upgrade, in the same terminal: no welcome, no menu,
@@ -2127,6 +2222,24 @@ struct OnClient {
 
     void operator()(const proto::Typed&) {
         if (Tab* t = current()) make_active(m, c, *t, fx);
+    }
+
+    void operator()(const proto::ClipReply& r) {
+        if (r.id == 0) {  // a paste, for a program that asked to be told of one
+            if (Tab* t = current()) {
+                make_active(m, c, *t, fx);
+                if (const Tab* f = focused(m, *t); f && f->term_->screen.paste_events()) answer(f->id, r.bytes, fx);
+            }
+            return;
+        }
+        const auto it = m.clip_asked.find(r.id);
+        if (it == m.clip_asked.end() || it->second.client != c.id) return;
+        const Model::ClipAsked a = it->second;
+        const auto status = r.bytes.find("status=");
+        const bool more = a.kitty && status != r.bytes.npos &&
+                          (r.bytes.compare(status + 7, 2, "OK") == 0 || r.bytes.compare(status + 7, 4, "DATA") == 0);
+        if (!more) m.clip_asked.erase(it);
+        if (find_tab(m, a.tab)) answer(a.tab, a.kitty ? with_clip_id(r.bytes, a.id) : toe::term::osc52_reply(a.targets, r.bytes, a.bel), fx);
     }
 
     void operator()(const proto::Input& in) {
@@ -2774,6 +2887,7 @@ Cmd Server::update(Model& m, FromClient f) {
         Client& c = it->second;
         if (c.follow) settle_follow(m, c, fx);  // (it's used: it catches up with the window first)
         c.input_ms = std::max(f.now_ms, c.input_ms + 1);  // (strictly the latest, even within a millisecond)
+        sit_at(m, c, fx);
         used_here(m, c);
         if (Window* w = c.window ? find_window(m, c.window) : nullptr; w && w->used != m.clock) {
             w->used = ++m.clock;  // you work here now: the window a bare `zero` brings back
@@ -2790,7 +2904,7 @@ Cmd Server::update(Model& m, FromClient f) {
         !std::holds_alternative<proto::ResizeFrame>(f.msg) && !std::holds_alternative<proto::WantDirect>(f.msg) &&
         !std::holds_alternative<proto::Typed>(f.msg) && !std::holds_alternative<proto::Look>(f.msg) &&
         !std::holds_alternative<proto::Pixels>(f.msg) && !std::holds_alternative<proto::PictureLost>(f.msg) &&
-        !std::holds_alternative<proto::Colors>(f.msg))
+        !std::holds_alternative<proto::Colors>(f.msg) && !std::holds_alternative<proto::ClipReply>(f.msg))
         m.dirty = m.layout_dirty = true;
     // (a terminal this one just made a mirror -- it took the size -- shows so
     // with the news of it, in one frame: not its bar first and its rows a tick
@@ -2798,6 +2912,7 @@ Cmd Server::update(Model& m, FromClient f) {
     if (std::exchange(m.mirrors_made, false)) paint_mirrors(m, fx);
     // (it came while the server was waiting to restart: it's told as the others
     // were, and comes back in place with them)
+    if (std::holds_alternative<proto::Hello>(f.msg) && it->second.attach_mode && it->second.input_ms > 0) sit_at(m, it->second, fx);
     if (std::holds_alternative<proto::Hello>(f.msg) && it->second.attach_mode && !m.restarting.empty() && !m.handed) {
         it->second.restart_ready = false;
         const Client* u = it->second.window ? in_use(m, it->second.window) : nullptr;
@@ -2836,11 +2951,16 @@ Cmd Server::update(Model& m, ClientGone g) {
     WindowId wid{};
     if (const auto it = m.clients.find(g.id); it != m.clients.end() && it->second.attach_mode) wid = it->second.window;
     m.clients.erase(g.id);
+    Fx fx;
+    std::erase_if(m.clip_asked, [&](const auto& kv) {  // (asked, and gone without a word)
+        if (kv.second.client != g.id) return false;
+        refuse_clip(kv.second, {}, fx);
+        return true;
+    });
     for (auto& [_, t] : m.tabs)  // (what it had of each tab: no one to send the rest to)
         if (t.term_) toe::term::drop_mark(*t.term_, g.id.v);
     if (Window* w = find_window(m, wid); w && clients_of(m, wid) == 0) w->left_ms = wall_ms();
     m.dirty = m.layout_dirty = true;
-    Fx fx;
     tell_sizing(m, fx);  // (its tabs keep the size they had there; the others still mirror)
     return fx.done();
 }
@@ -2900,6 +3020,18 @@ Cmd Server::update(Model& m, PtyData d) {
             // (and no answer of any kind carries an Enter: none has a use for one)
             if (w->bytes.find_first_of("\r\n") != std::string::npos) continue;
             fx.cmds.emplace_back(ToPty{t->id, std::move(w->bytes)});
+        } else if (auto* clip = std::get_if<toe::SetClipboard>(&cmd)) {
+            if (const Client* c = in_use(m, t->window); c && clip->text.size() <= (60u << 20))
+                fx.send(*c, proto::ClipPut{0, clip->primary, {{"text/plain", std::move(clip->text)}}, {}, {}, {}});
+        } else if (auto* read = std::get_if<toe::ClipboardRead>(&cmd)) {
+            ask_clip(m, *t, std::move(*read), fx);
+        } else if (auto* write = std::get_if<toe::ClipboardWrite>(&cmd)) {
+            put_clip(m, *t, std::move(*write), fx);
+        } else if (const auto* note = std::get_if<toe::Notify>(&cmd); note && !note->close && (!watched || is_split(*root))) {
+            // (a tab of one frame: your terminal has it from the program itself)
+            const std::string text = note->body.empty() || note->title.empty() ? note->title + note->body : note->title + ": " + note->body;
+            for (auto& [_, c] : m.clients)
+                if (c.attach_mode && !text.empty()) fx.notice(c, proto::Level::success, where(m, *t), text);
         } else if (std::holds_alternative<toe::RingBell>(cmd) && !watched && !root->bell) {
             root->bell = true;
             touched(m, *root);
@@ -3908,6 +4040,7 @@ Cmd Server::update(Model& m, SpawnSlice) {
         if (const Tab* t = find_tab(m, id)) {
             spec.size = t->size;
             spec.umask = m.umask;  // (a terminal has said hello since: its shell's, not the daemon's)
+            dress(m, spec, m.env);
             fx.cmds.emplace_back(Spawn{id, std::move(spec)});
         }
     }

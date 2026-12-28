@@ -44,6 +44,10 @@ struct [[= doc("rename a window")]] rename {
     [[= doc("new name"), = positional{}]] std::string to;
 };
 
+struct [[= doc("print where you sit now (the display, the session), for a shell to take: eval \"$(zero env)\", in fish zero env | source")]] env {
+    [[= doc("the shell it's for (default: yours)"), = positional{}]] std::string shell;
+};
+
 struct [[= doc("close every window and stop the server")]] kill_server {};
 
 struct [[= doc("run the server (normally started for you)")]] server {
@@ -58,6 +62,6 @@ struct [[= doc("print every command, key and setting as Markdown (the manual's r
 struct [[= doc("show the version"), = alias("--version")]] version {};
 struct [[= doc("show this help"), = alias("-h"), = alias("--help")]] help {};
 
-using Command = std::variant<open, new_, list, close, rename, kill_server, restart_server, server, reference, version, help>;
+using Command = std::variant<open, new_, list, close, rename, env, kill_server, restart_server, server, reference, version, help>;
 
 }  // namespace zero::commands

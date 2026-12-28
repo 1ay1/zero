@@ -300,6 +300,10 @@ public:
     /// its stdin as it reads. ZERO_COPIER names another command (tests: a
     /// stand-in).
     void handle(Clipboard c) {
+        if (!c.argv.empty() && !std::getenv("ZERO_COPIER")) {  // (wl-copy, xclip: they stay, to serve it)
+            if (!c.text.empty()) helper(std::move(c.argv), std::move(c.text), true);
+            return;
+        }
         const char* env = std::getenv("ZERO_COPIER");
         std::string copier = env ? env : "";
         if (!env && !std::getenv("SSH_CONNECTION")) {
@@ -401,6 +405,7 @@ public:
         const proto::Size sz = sys::tty_size(1);
         std::string out = !restore_.empty() ? restore_
                                             : "\x1b[?2026l\x1b[r\x1b[" + std::to_string(sz.rows) + ";1H\x1b[0m\x1b[2K";
+        out += "\x1b[?5522l";  // (paste events, if a program had them on)
         out += "\x1b]7777;zero;off\x1b\\";  // a zero outside (we were nested in its tab): we're gone
         return out;
     }
@@ -581,7 +586,7 @@ int attach(const AttachOptions& opt) {
         const std::string probe = apc_safe ? "\0337" + std::string(kAskTruecolor) + std::string(q::ask_cursor) + "\xf0\x9f\x91\xa8\xe2\x80\x8d\xf0\x9f\x91\xa9\xe2\x80\x8d\xf0\x9f\x91\xa7" +
                                                   std::string(q::ask_cursor) + "\0338\033[6X"
                                             : std::string(q::ask_cursor);
-        tty.write(std::string(q::ask_version) + q::ask_mode(2029) + q::ask_mode(1006) + q::ask_mode(2027) + (apc_safe ? std::string(q::ask_graphics) : std::string{}) +
+        tty.write(std::string(q::ask_version) + q::ask_mode(2029) + q::ask_mode(1006) + q::ask_mode(2027) + q::ask_mode(5522) + (apc_safe ? std::string(q::ask_graphics) : std::string{}) +
                   // its own colours (OSC 10/11/4): what a program in a tab is told when it asks (proto::Colors)
                   (apc_safe ? maya::theme::terminal_colors_query() : std::string{}) +
                   probe);
@@ -598,6 +603,7 @@ int attach(const AttachOptions& opt) {
     hello.place = terminal_place();
     if (const int um = sys::current_umask(); um >= 0) hello.umask = static_cast<std::uint16_t>(um);
     if (const char* t = std::getenv("TERM")) hello.term = t;
+    hello.env = sys::terminal_env();
     // Windows has no TERM: what's on the other side is a VT terminal
     // (Windows Terminal, conhost with VT on, mintty, WezTerm...). Say what
     // every one of them is: an xterm with 256 colours and true colour.

@@ -320,6 +320,8 @@ public:
     // (Answered through the sink, a turn later, not with an event: this runs
     // inside the fold, and an event handed in from here starts another fold
     // over the batch this one is still going through -- the rest of it is lost.)
+    void handle(WriteFile f) { (void)sys::write_private(f.path, f.bytes); }
+
     void handle(SampleFg, maya::Sink<Server::Msg> to) {
         struct Later {
             maya::Sink<Server::Msg>& to;
@@ -912,6 +914,7 @@ int run_server(bool foreground, int handoff_fd) {
     if (std::getenv("ZERO_TRACE_START"))
         std::fprintf(stderr, "zero: %s %zu window(s) in %.1f ms (%zu bytes)\n", taken ? "took over" : "restored", model.windows.size(),
                      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_load).count(), saved.size());
+    model.session_path = sys::session_path();
     model.state_path = state_path();  // (saving is the model's, in the background)
     const auto ended = [](int rc) {
         std::fprintf(stderr, "zero: server %lld ended (%d)\n", static_cast<long long>(sys::current_pid()), rc);

@@ -38,6 +38,24 @@ Or pick another prefix: `a`, `b`, `g`, `t` or `]`. Set `general.prefix` in Setti
 zero --prefix b
 ```
 
+## A GUI program doesn't start, or an image doesn't paste
+
+They need the display of the desktop you sit at (`WAYLAND_DISPLAY`, `DISPLAY` and friends). A new tab has the whole environment of the terminal you open it from. A shell that already runs is told when you come back from somewhere else, over ssh one time and at the desk the next: bash, zsh and fish take the new display, session and ssh agent before their next command. A variable you set yourself stays as you set it.
+
+A shell started by an older zero, or one that isn't one of those three, takes them by hand:
+
+```sh
+eval "$(zero env)"       # fish: zero env | source
+```
+
+A program already running keeps what it started with: start it again.
+
+## The clipboard
+
+Copying and pasting work as they do outside zero, in any tab or frame, text and images. A program that asks for the clipboard itself (OSC 52, or OSC 5522 for images and files) gets an answer from the terminal you are using, and your terminal's own rules decide. If the terminal can't do that, zero reads the desktop's clipboard with `wl-paste` or `xclip`, but only just after you press a paste key: no program, near or over ssh, can read it on its own.
+
+Middle click pastes what you selected last, in zero or anywhere else on the desktop.
+
 ## zero inside zero
 
 Over ssh, the prefix goes to the inner zero; press it twice for the outer. zero refuses to start inside one of its own tabs on the same machine, since two bars would fight over the same keys. If you really want that, run `ZERO_NESTED=1 zero`.

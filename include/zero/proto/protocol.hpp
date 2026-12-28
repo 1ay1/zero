@@ -60,6 +60,10 @@ struct Hello {
     // The file mode mask this terminal's shell has (POSIX umask): what a new
     // tab's shell starts with. 0xFFFF: not known.
     std::uint16_t umask = 0xFFFF;
+    // This terminal's environment (sys::terminal_env: KEY=VALUE): what a new
+    // tab's shell starts with, and what running ones are told of where you
+    // sit. Empty: not known (Windows).
+    std::vector<std::string> env = {};
 };
 struct Input   { std::string bytes; };
 /// This terminal's look, for what the server draws into it (the divider a
@@ -138,10 +142,17 @@ struct PictureLost { std::uint32_t id = 0; };
 inline constexpr std::uint32_t kNoRgb = 0xFFFFFFFFu;
 struct Colors { std::uint32_t fg = kNoRgb, bg = kNoRgb; std::vector<std::uint32_t> palette; };  // palette: slots 0-15
 
+/// What this terminal says about its clipboard, for a program in a tab, as
+/// terminal bytes. `id`: the answer to that ClipAsk or ClipPut (an OSC 5522
+/// answer comes in packets, each its own message; the server puts the
+/// program's id back. An OSC 52 one: the text itself). 0: a paste, to a program with paste events on (mode 5522) -- the
+/// types on the clipboard, not its text.
+struct ClipReply { std::uint32_t id = 0; std::string bytes; };
+
 using ClientMsg = std::variant<Hello, Input, Resize, SelectTab, NewTab, NewWindow, Open, Rename, Close, Cycle,
                                Detach, List, Redraw, Shutdown, Watch, MoveTab, SetMode, Scroll, Split, FocusFrame,
                                CloseFrame, ZoomFrame, FrameMouse, ResizeFrame, WantDirect, Typed, Look, RestartReady,
-                               ShowNumbers, FrameWheel, Use, Pixels, PictureLost, Colors>;
+                               ShowNumbers, FrameWheel, Use, Pixels, PictureLost, Colors, ClipReply>;
 
 // ── server → client ───────────────────────────────────────────────────────
 
@@ -271,7 +282,29 @@ struct Restarting { std::string exe; bool in_use = true; };  // in_use: this ter
 /// tab except its place, name and label. Costs what changed, not what exists.
 struct TabsChanged { std::vector<TabInfo> tabs; };
 
-using ServerMsg = std::variant<Attached, Output, Windows, Notice, Bye, HistoryView, Wheel, FrameSelect, TabShape, DirectInput, Sizing, Restarting, TabsChanged>;
+/// A program in a tab reads the clipboard (OSC 52 ?, OSC 5522 read) or puts
+/// something on it. The clipboard is the terminal's in use: it is asked or
+/// told there -- whichever tab or frame the program is in, shown or not --
+/// and answers with ClipReply. `kitty`: OSC 5522 (any MIME type), else OSC 52
+/// (text; a put is answered by nothing).
+struct ClipAsk {
+    std::uint32_t id = 0;
+    bool kitty = false, primary = false;
+    std::string targets;             // OSC 52: as asked
+    std::vector<std::string> mimes;  // OSC 5522: the types wanted ("." asks which there are)
+    std::string pw, name;            // OSC 5522: the password of a paste just made, or of a program allowed before
+    std::string stored;              // OSC 52: what the program put there itself, for a terminal that won't say
+};
+struct ClipItem { std::string mime, bytes; };
+struct ClipPut {
+    std::uint32_t id = 0;  // 0: OSC 52
+    bool primary = false;
+    std::vector<ClipItem> items;
+    std::vector<ClipItem> aliases;  // mime: the alias, bytes: the type it names
+    std::string pw, name;
+};
+
+using ServerMsg = std::variant<Attached, Output, Windows, Notice, Bye, HistoryView, Wheel, FrameSelect, TabShape, DirectInput, Sizing, Restarting, TabsChanged, ClipAsk, ClipPut>;
 
 // ── saved state ───────────────────────────────────────────────────────────
 // What survives the server: written as it changes, read when it starts, so

@@ -189,6 +189,8 @@ struct Selection {
 ///     queries, DECRQSS, XTGETTCAP, window reports) are dropped: the server's
 ///     emulator answers them, and N attached terminals answering too would
 ///     put N replies in the program's input;
+///   - the clipboard (OSC 52, OSC 5522) is dropped: the server passes it on
+///     to the terminal in use (proto::ClipAsk, ClipPut);
 ///   - OSC 0/2 titles get the window prefix, so the window says where you are.
 /// Escape sequences split across reads are held until complete.
 class PassFilter {
