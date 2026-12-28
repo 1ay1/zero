@@ -847,6 +847,7 @@ void attach_settle(Model& m, Fx& fx) {
         a.hello.resume = true;
         a.hello.keep_rows = m.resume_keep;
         a.hello.in_use = m.resume_in_use;
+        a.hello.tab_at = m.resume_tab;
     }
     // COLORTERM doesn't cross ssh; what the terminal just showed it can do
     // does. A tab's programs are told, as they would be sitting at it.

@@ -529,7 +529,7 @@ int attach(const AttachOptions& opt) {
     Client::Model model;
     model.version = opt.version;
     if (const char* r = std::getenv("ZERO_RESUME"); r && *r && !opt.window.empty()) {
-        // "<keep rows> <in use> <version before> <typed, hex>"
+        // "<keep rows> <in use> <version before> <typed, hex> <tab>" (an older zero says no tab)
         std::string_view s = r;
         const auto field = [&] {
             const auto sp = s.find(' ');
@@ -537,9 +537,10 @@ int attach(const AttachOptions& opt) {
             s = sp == std::string_view::npos ? std::string_view{} : s.substr(sp + 1);
             return f;
         };
-        const auto keep = field(), in_use = field(), before = field(), typed = field();
+        const auto keep = field(), in_use = field(), before = field(), typed = field(), tab = field();
         model.resume = true;
         std::from_chars(keep.data(), keep.data() + keep.size(), model.resume_keep);
+        std::from_chars(tab.data(), tab.data() + tab.size(), model.resume_tab);
         model.resume_in_use = in_use != "0";
         model.resumed_from = before == "-" ? std::string{} : std::string(before);
         for (std::size_t i = 0; i + 1 < typed.size(); i += 2) {

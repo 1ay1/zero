@@ -198,13 +198,21 @@ public:
         for (;;) {
             std::vector<pollfd> ps;
             std::vector<Term*> who;
+            bool waits = false;  // (one on a slow link has more to read than it may yet)
             for (Term* t : live())
                 if (t == this || !t->exited_) {
+                    if (steady_clock::now() < t->next_read_) {
+                        waits = true;
+                        continue;
+                    }
                     ps.push_back({t->fd_.get(), POLLIN, 0});
                     who.push_back(t);
                 }
             const auto left = std::max<long long>(0, duration_cast<milliseconds>(until_t - steady_clock::now()).count());
-            if (::poll(ps.data(), ps.size(), static_cast<int>(left)) <= 0) return false;
+            if (::poll(ps.data(), ps.size(), static_cast<int>(waits ? std::min<long long>(left, 2) : left)) <= 0) {
+                if (waits && left > 0) continue;
+                return false;
+            }
             bool mine = false;
             for (std::size_t k = 0; k < ps.size(); ++k) {
                 if (!(ps[k].revents & (POLLIN | POLLHUP | POLLERR))) continue;
@@ -216,11 +224,12 @@ public:
     }
     bool read_once() {
         char buf[65536];
-        const ssize_t n = ::read(fd_.get(), buf, sizeof buf);
+        const ssize_t n = ::read(fd_.get(), buf, link_ > 0 ? 512 : sizeof buf);
         if (n <= 0) {
             exited_ = true;
             return false;
         }
+        if (link_ > 0) next_read_ = steady_clock::now() + microseconds(static_cast<long long>(n) * 1000000 / link_);
         raw_.append(buf, static_cast<std::size_t>(n));
         for (auto& c : toe::term::feed_output(model_, std::string_view(buf, static_cast<std::size_t>(n))))
             if (auto* w = std::get_if<toe::WriteChild>(&c)) {  // answer queries like a terminal
@@ -240,7 +249,7 @@ public:
     static void pump_others_of(const Term* self) {
         for (Term* t : live())
             if (t != self && !t->exited_ && !t->deaf_)
-                for (int i = 0; i < 64; ++i) {
+                for (int i = 0; i < 64 && steady_clock::now() >= t->next_read_; ++i) {
                     pollfd p{t->fd_.get(), POLLIN, 0};
                     if (::poll(&p, 1, 0) <= 0 || !t->read_once()) break;
                 }
@@ -398,12 +407,16 @@ private:
     std::string raw_;
     bool exited_ = false;
     bool deaf_ = false;
+    int link_ = 0;
+    steady_clock::time_point next_read_{};
     steady_clock::time_point mute_until_{};
     std::string held_;
 
 public:
     /// A terminal that stops reading (a link that hangs), and reads again.
     void deaf(bool on) { deaf_ = on; }
+    /// On a slow link: it reads this many bytes a second (0: as they come).
+    void link(int bytes_per_s) { link_ = bytes_per_s, next_read_ = {}; }
     /// A slow terminal: replies to queries are held for `ms`, then sent with send_held().
     void mute_replies(int ms) { mute_until_ = steady_clock::now() + milliseconds(ms); }
     void send_held() { type(std::exchange(held_, {})); }
@@ -1187,7 +1200,8 @@ int main() {
         // the menu: clicks work in it
         o.type(kPrefix);
         o.type("s");
-        EXPECT(o.until([&] { return o.screen_has("windows") && o.mouse_on(); }), "the menu should hold the mouse (on=%d): %s", o.mouse_on(), o.screen_text().c_str());
+        // ("New window": the map's own. "windows" is on the bar of keys too, before it opens)
+        EXPECT(o.until([&] { return o.screen_has("New window") && o.mouse_on(); }), "the menu should hold the mouse (on=%d): %s", o.mouse_on(), o.screen_text().c_str());
         int row = -1;
         for (int r = 0; r < o.rows(); ++r) {
             const std::string line = o.row(r);
@@ -1233,7 +1247,7 @@ int main() {
         // the menu: zero needs the wheel there
         o.type(kPrefix);
         o.type("s");
-        EXPECT(o.until([&] { return o.screen_has("windows") && o.mouse_on() && !o.mouse_passive(); }), "the menu should hold the mouse fully");
+        EXPECT(o.until([&] { return o.screen_has("New window") && o.mouse_on() && !o.mouse_passive(); }), "the menu should hold the mouse fully");
         o.type("\x1b");
         EXPECT(o.until([&] { return !o.screen_has("windows") && o.mouse_passive(); }), "after the menu, passive again");
         o.type(kPrefix);
@@ -3100,7 +3114,7 @@ int main() {
         EXPECT(d.until([&] { return d.bar().find("3 ") != std::string::npos; }), "three tabs");
         d.type(kPrefix);
         d.type("s");
-        EXPECT(d.until([&] { return d.screen_has("windows"); }), "menu didn't open");
+        EXPECT(d.until([&] { return d.screen_has("New window"); }), "menu didn't open");
         // up to the window's own row (the tab you're on is selected; its window is above its tabs)
         for (int k = 0; k < 3; ++k) d.type("\x1b[A");
         EXPECT(d.until([&] { return d.screen_has("3 tabs"); }),
@@ -3116,7 +3130,7 @@ int main() {
         // the menu again, then esc: the screen comes back as it was
         d.type(kPrefix);
         d.type("s");
-        EXPECT(d.until([&] { return d.screen_has("windows"); }), "menu didn't open again");
+        EXPECT(d.until([&] { return d.screen_has("New window"); }), "menu didn't open again");
         d.type("\x1b");
         EXPECT(d.until([&] { return !d.screen_has("windows") && d.screen_has("CARD-ONE"); }), "menu didn't close, or the screen didn't come back");
         d.type(kPrefix);
@@ -3556,7 +3570,7 @@ int main() {
         EXPECT(d.wait_text("boom"), "command didn't run");
         d.type(kPrefix);
         d.type("s");
-        EXPECT(d.until([&] { return d.screen_has("windows"); }), "menu didn't open");
+        EXPECT(d.until([&] { return d.screen_has("New window"); }), "menu didn't open");
         EXPECT(d.until([&] { return d.screen_has("✗ make deploy"); }), "the failed command isn't on its row");
         if (std::getenv("ZERO_E2E_DEBUG")) d.dump();
         d.type("\x1b");
@@ -4113,9 +4127,17 @@ int main() {
         }
         used.type("echo in-use\r");
         for (Term* t : {&used, &same, &small}) EXPECT(t->until([&] { return t->count_rows("in-use") >= 2; }), "not on every terminal");
+        const auto flood = [&](const char* end) {
+            const auto t0 = steady_clock::now();
+            used.type(std::string("seq -f 'line %g of a long log, printed while two terminals do not read a byte of it' 1 60000; echo ") + end + "\r");
+            EXPECT(used.until([&] { return used.row(used.bar_row() - 2).starts_with(end); }, 30000), "terminals that stopped reading held up the one in use");
+            return static_cast<long long>(duration_cast<milliseconds>(steady_clock::now() - t0).count());
+        };
+        const auto all_read = flood("ALL-READ");
+        for (Term* t : {&same, &small}) EXPECT(t->until([&] { return t->row(t->bar_row() - 2).starts_with("ALL-READ"); }, 15000), "it doesn't show the end");
         same.deaf(true), small.deaf(true);
-        used.type("seq -f 'line %g of a long log, printed while two terminals do not read a byte of it' 1 60000; echo THE-END\r");
-        EXPECT(used.until([&] { return used.row(used.bar_row() - 2).starts_with("THE-END"); }, 30000), "terminals that stopped reading held up the one in use");
+        const auto two_deaf = flood("THE-END");
+        std::printf("    60000 lines: %lld ms with every terminal reading, %lld ms with two that don't\n", all_read, two_deaf);
         same.deaf(false), small.deaf(false);
         used.type("echo caught-up\r");
         for (Term* t : {&used, &same, &small})
@@ -4126,6 +4148,117 @@ int main() {
             EXPECT(t->until([&] { return t->exited(); }), "didn't detach");
         }
         close_window("deaf");
+    }
+
+    if (want("ten terminals on one window, one on a slow link: a key shows on all, a flood holds up none, nobody's keys are lost")) {
+        section("ten terminals on one window, one on a slow link: a key shows on all, a flood holds up none, nobody's keys are lost");
+        std::vector<std::unique_ptr<Term>> ts;
+        const auto sit = [&](int cols, int rows) -> Term& {
+            Term& t = *ts.emplace_back(std::make_unique<Term>(std::vector<std::string>{zero_bin(), "open", "crowd"}, cols, rows));
+            EXPECT(t.wait_text("$"), "no prompt");
+            t.drain(100);
+            return t;
+        };
+        Term& used = sit(100, 30);
+        Term& same = sit(100, 30);
+        Term& small = sit(70, 16);
+        for (int k = 0; k < 3; ++k) sit(100, 30), sit(80 + k, 20 + k);
+        Term& phone = sit(60, 16);
+        const auto on_all = [&](const std::string& text, int ms) {
+            for (auto& t : ts)
+                EXPECT(t->until([&] { return t->row(t->bar_row() - 2).starts_with(text); }, ms), "a terminal of %d rows doesn't show %s:\n%s", t->rows(),
+                       text.c_str(), t->screen_text().c_str());
+        };
+        used.type("echo READY\r");
+        on_all("READY", 8000);
+        // a key, at a person's pace: when it is on the terminal it was typed in,
+        // on another of its size, on a smaller one
+        std::array<std::vector<double>, 3> took;
+        const std::array<Term*, 3> seen{&used, &same, &small};
+        std::string line = "$ ";
+        for (int k = 0; k < 40; ++k) {
+            used.drain(45);
+            line += static_cast<char>('a' + k % 26);
+            std::array<bool, 3> has{};
+            const auto t0 = steady_clock::now();
+            used.type(line.substr(line.size() - 1));
+            const auto all = [&] {
+                for (std::size_t i = 0; i < seen.size(); ++i)
+                    if (!has[i] && seen[i]->row(seen[i]->model_cursor_row()) == line) {
+                        has[i] = true;
+                        took[i].push_back(duration<double, std::milli>(steady_clock::now() - t0).count());
+                    }
+                return has[0] && has[1] && has[2];
+            };
+            const auto deadline = t0 + milliseconds(2000);
+            while (!all() && steady_clock::now() < deadline) used.pump(1);
+            EXPECT(all(), "key %d isn't on every terminal", k);
+        }
+        for (auto& v : took) std::sort(v.begin(), v.end());
+        if (!took[0].empty() && !took[1].empty() && !took[2].empty())
+            std::printf("    a key, ten terminals: p50 %.2f ms where it's typed, %.2f ms on another of its size, %.2f ms on a smaller one (p95 %.2f, %.2f, %.2f)\n",
+                        took[0][took[0].size() / 2], took[1][took[1].size() / 2], took[2][took[2].size() / 2], took[0][took[0].size() * 95 / 100],
+                        took[1][took[1].size() * 95 / 100], took[2][took[2].size() * 95 / 100]);
+        used.type("\x15");
+        // a flood, one of them reading 8 kB a second
+        phone.link(8000);
+        const auto t0 = steady_clock::now();
+        used.type("seq -f 'line %g of a long log that ten terminals look at' 1 30000; echo THE-END\r");
+        EXPECT(used.until([&] { return used.row(used.bar_row() - 2).starts_with("THE-END"); }, 20000), "the flood never ended where it was started");
+        const auto here = duration_cast<milliseconds>(steady_clock::now() - t0).count();
+        EXPECT(phone.until([&] { return phone.row(phone.bar_row() - 2).starts_with("THE-END"); }, 20000), "the one on a slow link doesn't show the end:\n%s",
+               phone.screen_text().c_str());
+        std::printf("    30000 lines, ten terminals: %lld ms where it's run, %lld ms on the slow link\n", static_cast<long long>(here),
+                    static_cast<long long>(duration_cast<milliseconds>(steady_clock::now() - t0).count()));
+        phone.link(0);
+        on_all("THE-END", 10000);
+        // three type at once, in terminals of two sizes: every key gets there
+        for (int k = 0; k < 15; ++k) {  // (45 keys: they fit on the narrowest)
+            used.type("x"), small.type("y"), same.type("z");
+            used.drain(15);
+        }
+        const auto typed = [&](Term& t) {
+            const std::string r = t.row(t.model_cursor_row());
+            return std::ranges::count(r, 'x') == 15 && std::ranges::count(r, 'y') == 15 && std::ranges::count(r, 'z') == 15;
+        };
+        for (auto& t : ts) EXPECT(t->until([&] { return typed(*t); }), "keys were lost: '%s'", t->row(t->model_cursor_row()).c_str());
+        used.type("\x15");
+        ts.clear();
+        close_window("crowd");
+    }
+
+    if (want("zero restart-server with two terminals on two tabs of a window: each is back on its own, at its size")) {
+        section("zero restart-server with two terminals on two tabs of a window: each is back on its own, at its size");
+        Term a({zero_bin(), "open", "apart"}, 100, 30);
+        EXPECT(a.wait_text("$"), "no prompt");
+        Term b({zero_bin(), "open", "apart"}, 90, 24);
+        EXPECT(b.wait_text("$"), "no prompt in the second terminal");
+        b.drain(300);
+        b.type(kPrefix);
+        b.type("c");
+        EXPECT(b.until([&] { return b.bar().find("2 ") != std::string::npos; }), "no second tab");
+        a.type("echo ON-ONE\r");  // (typed in at once: it stays on the first tab)
+        EXPECT(a.until([&] { return a.count_rows("ON-ONE") >= 2; }), "what was typed in the first terminal isn't there:\n%s", a.screen_text().c_str());
+        b.type("echo ON-TWO\r");
+        EXPECT(b.until([&] { return b.count_rows("ON-TWO") >= 2; }), "what was typed in the second terminal isn't there");
+        a.drain(700);
+        EXPECT(a.screen_has("ON-ONE") && !a.screen_has("ON-TWO") && !b.screen_has("ON-ONE"), "the two terminals aren't on two tabs");
+        std::string out;
+        run_zero({"restart-server"}, &out);
+        EXPECT(out.find("zero restarted") != std::string::npos, "restart-server said: %s", out.c_str());
+        for (Term* t : {&a, &b}) EXPECT(t->until([&] { return t->bar().find("nothing lost") != std::string::npos; }, 8000), "it didn't come back: '%s'", t->bar().c_str());
+        a.drain(500);
+        EXPECT(a.screen_has("ON-ONE") && !a.screen_has("ON-TWO"), "the first terminal isn't back on its tab:\n%s", a.screen_text().c_str());
+        EXPECT(b.screen_has("ON-TWO") && !b.screen_has("ON-ONE"), "the second terminal isn't back on its tab:\n%s", b.screen_text().c_str());
+        a.type("stty size\r"), b.type("stty size\r");
+        EXPECT(a.until([&] { return a.screen_has("29 100"); }), "the first tab isn't its terminal's size:\n%s", a.screen_text().c_str());
+        EXPECT(b.until([&] { return b.screen_has("23 90"); }), "the second tab isn't its terminal's size:\n%s", b.screen_text().c_str());
+        for (Term* t : {&a, &b}) {
+            t->type(kPrefix);
+            t->type("d");
+            EXPECT(t->until([&] { return t->exited(); }), "didn't detach");
+        }
+        close_window("apart");
     }
 
     if (want("a terminal that comes while the server restarts, or can't answer yet, gets in")) {

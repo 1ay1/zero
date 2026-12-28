@@ -29,7 +29,7 @@ set_tests_properties(zero_tests PROPERTIES TIMEOUT 60)
 
 # the server's program, headless (Server::update): what a client can send that
 # a terminal never would, and frames a terminal has no rows for
-add_executable(zero_server_tests test_main.cpp server_test.cpp)
+add_executable(zero_server_tests test_main.cpp server_test.cpp shared_test.cpp)
 target_link_libraries(zero_server_tests PRIVATE zero_server zero_ui)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_link_options(zero_server_tests PRIVATE -fuse-ld=bfd)

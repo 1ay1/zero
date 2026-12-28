@@ -261,6 +261,7 @@ Cmd Client::update(Model& m, FromServer f) {
                 // left, and hold the keys -- the zero that comes up here takes them.
                 m.restarting = msg.exe;
                 m.restart_in_use = msg.in_use;
+                m.restart_tab = msg.tab_at;
                 if (m.open) close_panel(m, fx);
                 end_scroll(m, fx);
                 settle_input(m, fx);
@@ -587,7 +588,7 @@ Cmd Client::update(Model& m, ServerLost l) {
         for (const unsigned char ch : m.typed_hold) typed += {hex[ch >> 4], hex[ch & 15]};
         maya::platform::set_env("ZERO_RESUME", std::to_string(m.outer.fullscreen() ? 0 : m.outer.foreign()) + " " +
                                                    (m.restart_in_use ? "1" : "0") + " " + (m.version.empty() ? "-" : m.version) + " " +
-                                                   (typed.empty() ? "-" : typed));
+                                                   (typed.empty() ? "-" : typed) + " " + std::to_string(m.restart_tab));
         maya::platform::set_env("ZERO_RECONNECTS", "");
         fx.cmds.emplace_back(Farewell{{}, {}, std::move(argv), true});
         fx.cmds.push_back(Cmd::quit(0));

@@ -5,8 +5,9 @@
 // `zero` opens the most recently used window, even if another terminal shows
 // it already; when there is no window yet, it creates one. Detaching leaves
 // the window and all its tabs running. Two terminals can show the same window
-// (`zero <name>` on both):
-// they follow each other's tab, like a mirrored screen.
+// (`zero <name>` on both): one that switches tabs takes along those that were
+// on the same tab with it, like a mirrored screen -- not one that is being
+// typed in, or went to a tab of its own.
 
 #include <algorithm>
 #include <array>
@@ -149,6 +150,22 @@ Client* in_use(Model& m, WindowId wid) {
         if (c.attach_mode && c.window == wid && (!best || c.input_ms > best->input_ms)) best = &c;
     const Window* w = find_window(m, wid);
     return best && (!w || best->input_ms >= w->input_ms) ? best : nullptr;
+}
+
+/// ...on tab `t`: the one that has its size (each terminal can be on its own tab).
+Client* in_use(Model& m, const Tab& t) {
+    Client* best = nullptr;
+    for (auto& [_, c] : m.clients)
+        if (c.attach_mode && c.tab == t.id && (!best || c.input_ms > best->input_ms)) best = &c;
+    return best && best->input_ms >= t.input_ms ? best : nullptr;
+}
+
+/// The terminal whose clipboard shell `t`'s programs have: the one in use on
+/// its tab, else on its window.
+Client* clip_of(Model& m, const Tab& t) {
+    const Tab* root = t.split_of ? find_tab(m, t.split_of) : &t;
+    Client* c = root ? in_use(m, *root) : nullptr;
+    return c ? c : in_use(m, t.window);
 }
 
 /// Terminal `c` was used on the window it shows: that window remembers it.
@@ -569,10 +586,13 @@ void buffer_resized(Model& m, Tab& b, proto::Size size, Fx& fx) {
     const bool split = is_split(*h);
     if (!split && shown_of(m, *h) != &b) return;
     each_viewer(m, h->id, [&](Client& c) {
+        c.mirror = {};
         if (split || c.size != size) {
             c.synced = false;
             c.dirty = true;
             m.mirrors_made = true;
+        } else if (!c.synced) {
+            c.rejoin = true;  // (the tab came to its size)
         }
     });
 }
@@ -867,7 +887,7 @@ constexpr std::size_t kPictureBytes = 48u << 20;
 /// The pictures one frame shows on this terminal, as they are now (what
 /// changed since the last time: term/pictures.hpp).
 std::string frame_pictures(Client& c, Tab& buffer, const FrameRect& r) {
-    if (!c.pics.kitty) return {};
+    if (!c.pics.kitty || c.mirror.canvas) return {};  // (a mirror's: mirror_pictures)
     const term::PictureBox box{r.frame, buffer.id.v, r.x, r.y, r.w, r.h, crop_top(buffer, r.h)};
     return term::sync_pictures(c.pics, *buffer.term(), box) + term::prune_pictures(c.pics, *buffer.term(), buffer.id.v);
 }
@@ -1068,6 +1088,8 @@ std::string divider(const Model& m, const Client& c, const Tab& t) {
 }
 
 void resync(Model& m, Client& c, Tab& t, bool clear, Fx& fx, bool switched = false) {
+    c.mirror = {};  // (in step from here)
+    c.rejoin = false;
     // what the terminal shows of the tab: its one frame's shell, else --
     // several frames -- the server composes them
     Tab& b = *shown_of(m, t);
@@ -1158,6 +1180,65 @@ void resync(Model& m, Client& c, Tab& t, bool clear, Fx& fx, bool switched = fal
     if (c.primary_valid) forget_shown(c, b);  // (in step with it: nothing to remember until it stops)
 }
 
+/// The pictures of a split tab's frames, on a terminal that shows it from row
+/// `top` down: each frame's, cut to the part of it that is on the terminal.
+std::string mirror_pictures(Model& m, Client& c, Tab& root, int top) {
+    std::string out;
+    if (!c.pics.kitty) return out;
+    const Laid l = lay(root);
+    // (twice: a picture sent anew drops its placements in the frames before it)
+    for (int pass = 0; pass < 2; ++pass)
+        for (const auto& r : l.frames) {
+            Tab* p = find_tab(m, r.buffer);
+            if (!p) continue;
+            const int above = std::max(0, top - r.y);  // (its rows over the terminal's first)
+            const int y = std::max(0, r.y - top);
+            const term::PictureBox box{r.frame, p->id.v, r.x, y, std::min(r.w, c.size.cols - r.x), std::min(r.h - above, c.size.rows - y),
+                                       crop_top(*p, r.h) + above};
+            out += term::sync_pictures(c.pics, *p->term(), box) + term::prune_pictures(c.pics, *p->term(), p->id.v);
+        }
+    return out;
+}
+
+/// The most often a mirror is sent a picture while output keeps coming.
+constexpr std::int64_t kMirrorMs = 33;
+
+/// Terminal `c` only looks on: the tab as it is now, on its screen -- the rows
+/// that changed since the last one it was sent.
+void paint_mirror(Model& m, Client& c, Tab& t, std::int64_t now, Fx& fx) {
+    const bool split = is_split(t);
+    if (split && c.size == t.area) return resync(m, c, t, true, fx);  // (composed at its size: in step, as the one in use)
+    c.dirty = false;
+    if (c.mirror.of != t.id || split != (c.mirror.canvas != nullptr)) c.mirror = {};
+    c.mirror.of = t.id;
+    c.mirror.at_ms = now;
+    std::string out;
+    if (split) {
+        // Its frames, laid out for a terminal of another size: composed on a
+        // screen of that size, and shown from there as any tab is.
+        auto& canvas = c.mirror.canvas;
+        const auto feed = [&](const std::string& bytes) { (void)toe::term::feed_output(*canvas, bytes); };
+        if (!canvas || canvas->screen.size() != toe::Extent{t.area.cols, t.area.rows}) {
+            toe::term::Config cfg;
+            cfg.scrollback_lines = 0;
+            canvas = std::make_shared<toe::term::Model>(cfg, toe::Extent{t.area.cols, t.area.rows});
+            c.mirror.rows.clear();
+            out += pictures_off(c);
+            feed(composed(m, t, c));
+        } else {
+            for (const TabId b : frames_of(t))
+                if (Tab* p = find_tab(m, b)) feed(frame_update(m, t, *p, c));
+        }
+        // (the pictures first: the cursor ends where the text leaves it)
+        out = "\x1b[?2026h" + out + mirror_pictures(m, c, t, term::viewport_top(*canvas, c.size));
+        out += term::render_viewport(*canvas, c.size, &c.mirror.rows);
+    } else {
+        out += pictures_off(c);
+        out += term::render_viewport(*shown_of(m, t)->term(), c.size, &c.mirror.rows);
+    }
+    fx.output(c, std::move(out));
+}
+
 /// Show `t` in terminal `c`.
 
 /// Tell terminal `c` which tab it shows now, and its shape.
@@ -1221,6 +1302,7 @@ void show(Model& m, Client& c, Tab& t, bool clear, Fx& fx) {
         }
     c.window = t.window;
     c.tab = t.id;
+    c.wants_size = false;
     t.unseen_ms = 0;
     t.used = ++m.clock;
     t.bell = false;
@@ -1230,8 +1312,8 @@ void show(Model& m, Client& c, Tab& t, bool clear, Fx& fx) {
     // The terminal in use is in charge of the size; another one looking
     // along mirrors the tab as it is (and takes it the moment it's used).
     // With none in use (it left), the tab keeps the size it was used at.
-    const Client* u = in_use(m, t.window);
-    const bool sizes = u == &c || (u && c.input_ms >= u->input_ms) || (is_split(t) && t.area.cols < 2);
+    const Client* u = in_use(m, t);
+    const bool sizes = u == &c || (is_split(t) && t.area.cols < 2);
     if (sizes) resize_tab(m, t, c.size, fx);
     attached(c, t, w ? w->name : std::string{}, fx);
     if (sizes || c.size == tab_size(m, t)) {
@@ -1250,11 +1332,13 @@ std::int64_t wall_ms() {
     return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
 }
 
-/// Window `w` now shows tab `t`: every terminal showing the window follows.
-/// `by`: the terminal that asked -- the others are following along: inline,
-/// they wait for the switches to settle (kFollowMs) and show only where
+/// Window `w` now shows tab `t`: the terminals that were on its tab follow (one
+/// that went to another by itself stays there).
+/// `by`: the terminal that asked -- the others are following along: inline, or
+/// being typed in, they wait for the switches to settle (kFollowMs) and show only where
 /// they ended, under one divider. `why`: the reason (empty: where each came from).
 void select_tab(Model& m, Window& w, Tab& t, Fx& fx, const Client* by = nullptr, std::string_view why = {}) {
+    const TabId was = w.active;
     if (w.active != t.id) {
         w.previous = w.active;
         w.active = t.id;
@@ -1266,7 +1350,8 @@ void select_tab(Model& m, Window& w, Tab& t, Fx& fx, const Client* by = nullptr,
     std::ranges::stable_sort(order, [](const Client* a, const Client* b) { return a->input_ms > b->input_ms; });
     for (Client* cp : order) {
         Client& c = *cp;
-        if (by && by != &c && !c.mode_fullscreen) {
+        if (by != &c && c.tab != was && !c.follow && find_tab(m, c.tab)) continue;
+        if (by && by != &c && (!c.mode_fullscreen || by->input_ms - c.input_ms < kFollowMs)) {
             if (c.tab == t.id) {  // back where it is: nothing happened, here
                 c.follow = {};
                 c.follow_n = 0;
@@ -1370,7 +1455,7 @@ void ask_clip(Model& m, const Tab& t, toe::ClipboardRead r, Fx& fx) {
             break;
         }
     Model::ClipAsked a{t.id, {}, r.kitty, true, r.bel, std::move(r.id), r.targets};
-    const Client* c = in_use(m, t.window);
+    const Client* c = clip_of(m, t);
     // (a program that asks and asks: the terminal hears a few of it at a time)
     const auto waiting = std::ranges::count_if(m.clip_asked, [&](const auto& kv) { return kv.second.tab == t.id; });
     if (!c || waiting >= 16) return refuse_clip(a, stored, fx);
@@ -1385,7 +1470,7 @@ void put_clip(Model& m, const Tab& t, toe::ClipboardWrite w, Fx& fx) {
     Model::ClipAsked a{t.id, {}, true, false, false, std::move(w.id), {}};
     std::size_t bytes = 0;
     for (const auto& [mime, data] : w.items) bytes += mime.size() + data.size();
-    const Client* c = in_use(m, t.window);
+    const Client* c = clip_of(m, t);
     if (!c) return refuse_clip(a, {}, fx);
     if (bytes > (60u << 20)) return answer(t.id, toe::term::osc5522_status("write", "EFBIG", a.id), fx);  // (more than a frame carries)
     a.client = c->id;
@@ -1720,8 +1805,9 @@ void repaint(Model& m, Tab& root, Fx& fx) {
             o.told_buffer = buf;
             fx.send(o, proto::TabShape{root.id.v, o.told_split});
         }
-        if (o.synced) resync(m, o, root, true, fx);
-        else o.dirty = true;
+        if (o.synced) return resync(m, o, root, true, fx);
+        o.mirror = {};
+        o.dirty = true;
     });
 }
 
@@ -1934,6 +2020,14 @@ void left_window(Model& m, WindowId wid, TabId tid, const std::string& ref, std:
             TabId next = w->previous && find_tab(m, w->previous) ? w->previous : w->tabs[std::min(idx, w->tabs.size() - 1)];
             w->active = {};
             if (Tab* t = find_tab(m, next)) select_tab(m, *w, *t, fx, nullptr, ref + " " + std::string(why));
+        } else if (Tab* t = find_tab(m, w->active)) {  // (a terminal was on it by itself: back with the window)
+            each_client_of(m, wid, [&](Client& c) {
+                if (c.tab != tid) return;
+                c.follow = {};
+                c.follow_n = 0;
+                c.why = ref + " " + std::string(why);
+                show(m, c, *t, true, fx);
+            });
         }
     }
     if (m.tabs.empty() && !m.shutting_down) {
@@ -1985,8 +2079,31 @@ void tell_colors(Model& m, WindowId wid, const Client& c, Fx& fx) {
         if (t.window == wid) tell_colors(t, c.colors, fx);
 }
 
+/// Two terminals of two sizes typed in at once -- a key in one within kAtOnceMs
+/// of the other's: the tab changes size this often in a row, no more -- then it
+/// keeps the size it has until the terminal that has it pauses for kPauseMs. (One
+/// typed straight into says so every half second.) Going from one to the other
+/// isn't that: it takes the size with the first key, every time.
+constexpr int kTurns = 3;
+constexpr std::int64_t kAtOnceMs = 250, kPauseMs = 750;
+
+/// Tab `t` has the size of another terminal than `c`, used in the last `ms`.
+bool taken(const Model& m, const Client& c, const Tab& t, std::int64_t now, std::int64_t ms) {
+    const proto::Size size = tab_size(m, t);
+    return c.size != size && std::ranges::any_of(m.clients, [&](const auto& kv) {
+        const Client& o = kv.second;
+        return o.id != c.id && o.attach_mode && o.tab == t.id && o.size == size && now - o.input_ms < ms;
+    });
+}
+
 /// The terminal used last (a key, focus, click or scroll), or attached with a size, is now in charge.
 void make_active(Model& m, Client& c, Tab& t, Fx& fx) {
+    if (c.input_ms - t.turn_ms > 2 * kPauseMs) t.turns = 0;
+    c.wants_size = t.turns >= kTurns && taken(m, c, t, c.input_ms, kPauseMs);
+    const bool at_once = taken(m, c, t, c.input_ms, kAtOnceMs);
+    if (c.wants_size || at_once) t.turn_ms = c.input_ms;
+    if (c.wants_size) return;  // (its keys go in; it mirrors until then: Tick)
+    t.turns += at_once;
     tell_colors(t, c.colors, fx);  // (its colours too: two terminals with two schemes on one window)
     if (c.synced && c.size == tab_size(m, t)) return;
     resize_tab(m, t, c.size, fx);
@@ -2116,8 +2233,13 @@ struct OnClient {
                 if (!h.in_use) {  // (a mirror before: it doesn't take the size by coming back first)
                     c.input_ms = 0;
                     w->input_ms = std::max<std::int64_t>(w->input_ms, 1);
+                    for (const TabId id : w->tabs)
+                        if (Tab* t = find_tab(m, id)) t->input_ms = std::max<std::int64_t>(t->input_ms, 1);
                 }
-                open_window(*w);
+                // (on the tab it was on: the window's may be another terminal's)
+                Tab* own = h.tab_at > 0 && h.tab_at <= w->tabs.size() ? find_tab(m, w->tabs[h.tab_at - 1u]) : nullptr;
+                if (own && own->id != w->active) show(m, c, *own, true, fx);
+                else open_window(*w);
                 // its terminal's back: this window's shells go on (another's
                 // still wait for theirs); everyone back, nothing's held
                 if (w->awaited > 0 && --w->awaited == 0) fx.cmds.emplace_back(HoldPtys{false, tabs_of(m, w->id)});
@@ -2168,7 +2290,7 @@ struct OnClient {
             fx.cmds.emplace_back(ToClient{c.id, c.tab, std::move(f), {}});  // refused
             return;
         }
-        if (in_use(m, t->window) == &c) make_active(m, c, *t, fx);  // (asking isn't using: a mirror stays a mirror until typed in)
+        if (in_use(m, *t) == &c) make_active(m, c, *t, fx);  // (asking isn't using: a mirror stays a mirror until typed in)
         fx.cmds.emplace_back(GiveInput{c.id, focused(m, *t)->id, std::move(f)});  // (the buffer its one frame shows)
     }
 
@@ -2203,12 +2325,12 @@ struct OnClient {
         c.pics.cell_w = kitty ? px.cell_w : 0;
         c.pics.cell_h = kitty ? px.cell_h : 0;
         if (!kitty) c.pics.placed.clear();
-        if (Tab* t = current(); t && is_split(*t) && c.synced) c.dirty = true;  // (its pictures are shown, or not, in the next paint)
+        if (Tab* t = current(); t && is_split(*t)) c.dirty = true;  // (its pictures are shown, or not, in the next paint)
     }
 
     /// The terminal refused a picture sent to it: sent again with the next paint.
     void operator()(const proto::PictureLost& lost) {
-        if (term::refuse_picture(c.pics, lost.id) && c.synced) c.dirty = true;
+        if (term::refuse_picture(c.pics, lost.id)) c.dirty = true;
     }
 
     // ready: the last one hands over now (not on the next tick)
@@ -2253,7 +2375,7 @@ struct OnClient {
         c.size = sane(r.size);
         Tab* t = current();
         if (!t) return;
-        if (c.synced && in_use(m, t->window) == &c) {  // it has the size: the tab follows it
+        if (c.synced && in_use(m, *t) == &c) {  // it has the size: the tab follows it
             Tab& b = *shown_of(m, *t);
             const std::int64_t top = term::screen_top(*b.term());
             resize_tab(m, *t, c.size, fx);
@@ -2281,6 +2403,7 @@ struct OnClient {
             // rewrapped; its scrollback has the tab up to about here)
             if (Tab& b = *shown_of(m, *t); c.synced && c.primary_valid && !is_split(*t) && !c.mode_fullscreen && c.inline_buffer == b.id) note_shown(c, b);
             c.synced = false;
+            c.mirror = {};
             c.dirty = true;
         }
     }
@@ -2370,10 +2493,11 @@ struct OnClient {
         Window* w = window();
         if (!w || w->tabs.empty()) return;
         TabId target{};
+        // (from the tab this terminal is on: the window's may be another's)
         if (cy.dir == 0) {
-            target = w->previous;
+            target = c.tab == w->active ? w->previous : w->active;
         } else {
-            auto it = std::ranges::find(w->tabs, w->active);
+            auto it = std::ranges::find(w->tabs, c.tab);
             std::size_t i = it == w->tabs.end() ? 0 : static_cast<std::size_t>(it - w->tabs.begin());
             const std::size_t n = w->tabs.size();
             i = cy.dir > 0 ? (i + 1) % n : (i + n - 1) % n;
@@ -2412,7 +2536,12 @@ struct OnClient {
         const bool was = t && fullscreen_now(c, *t);
         if (t && sm.fullscreen) leaving_inline(m, c, *t);
         c.mode_fullscreen = sm.fullscreen;
-        if (t && fullscreen_now(c, *t) != was) resync(m, c, *t, true, fx);  // the terminal switched: the tab, in its new mode
+        if (!t || fullscreen_now(c, *t) == was) return;
+        // the terminal switched: the tab, in its new mode
+        if (c.size == tab_size(m, *t)) return resync(m, c, *t, true, fx);
+        c.synced = false;
+        c.mirror = {};
+        c.dirty = true;
     }
 
     void operator()(const proto::Use&) {
@@ -2536,8 +2665,14 @@ struct OnClient {
         if (!root || !is_split(*root)) return;
         c.numbers_on = sn.on;
         if (!sn.on) {  // let go: the frames as they are (now, or -- mid-update -- on the next tick)
-            if (c.synced) resync(m, c, *root, true, fx);
-            else c.dirty = true;
+            if (c.synced) return resync(m, c, *root, true, fx);
+            c.mirror = {};
+            c.dirty = true;
+            return;
+        }
+        if (c.mirror.canvas) {  // (it looks on, at another size)
+            (void)toe::term::feed_output(*c.mirror.canvas, numbers_overlay(*root, c));
+            c.dirty = true;
             return;
         }
         fx.output(c, "\x1b[?2026h\x1b[?25l" + numbers_overlay(*root, c) + "\x1b[?2026l");
@@ -2783,8 +2918,12 @@ struct OnClient {
 
     void operator()(const proto::Redraw&) {
         if (Tab* t = current()) {
-            if (is_split(*t)) fx.output(c, composed(m, *t, c));
-            else {
+            if (is_split(*t)) {
+                c.mirror = {};
+                if (c.synced) fx.output(c, composed(m, *t, c));
+                else paint_mirror(m, c, *t, now, fx);
+            } else {
+                c.mirror = {};  // (its next picture is whole too)
                 std::string lead = pictures_off(c);
                 if (const int k = std::exchange(c.lead_scroll, 0); k > 0)  // (at the region's foot: it scrolls, up into the scrollback)
                     lead = "\x1b[" + std::to_string(c.size.rows) + ";1H" + std::string(static_cast<std::size_t>(k), '\n');
@@ -2844,7 +2983,7 @@ void paint_mirrors(Model& m, Fx& fx) {
         if (c.behind) {
             // Stuck, in step, and only looking on (another is in use): it
             // mirrors from here, and the shell no longer waits for it.
-            if (Tab* t = c.stuck && c.synced && c.attach_mode ? find_tab(m, c.tab) : nullptr; t && in_use(m, t->window) != &c) {
+            if (Tab* t = c.stuck && c.synced && c.attach_mode ? find_tab(m, c.tab) : nullptr; t && in_use(m, *t) != &c) {
                 if (Tab& b = *shown_of(m, *t); !is_split(*t) && c.primary_valid && !c.mode_fullscreen && c.inline_buffer == b.id) note_shown(c, b);
                 c.synced = false;
                 c.dirty = true;
@@ -2856,16 +2995,36 @@ void paint_mirrors(Model& m, Fx& fx) {
         if (!c.dirty) continue;
         c.dirty = false;
         if (Tab* t = find_tab(m, c.tab)) {
-            if (is_split(*t)) {
-                // (only the terminal in use lays the panes out: two sizes
-                // taking turns would resize them back and forth forever)
-                if (in_use(m, t->window) == &c) resize_tab(m, *t, c.size, fx);
-                fx.output(c, composed(m, *t, c));
-            } else {
-                fx.output(c, pictures_off(c) + term::render_viewport(*shown_of(m, *t)->term(), c.size));
-            }
+            // (only the terminal in use lays the panes out: two sizes
+            // taking turns would resize them back and forth forever)
+            if (is_split(*t) && !c.wants_size && in_use(m, *t) == &c) resize_tab(m, *t, c.size, fx);
+            if (!c.synced) paint_mirror(m, c, *t, wall_ms(), fx);
+            else if (is_split(*t)) fx.output(c, composed(m, *t, c));  // (a picture to send again)
+            else fx.output(c, pictures_off(c) + term::render_viewport(*shown_of(m, *t)->term(), c.size));
         }
     }
+}
+
+/// Terminal `c` mirrors a tab of its own size: in step with it again -- once
+/// its output pauses. (In the middle of a flood it would be sent all it
+/// missed, fall behind over that, and be sent it again.)
+void rejoin(Model& m, Client& c, Tab& t, Fx& fx) {
+    c.rejoin = false;
+    if (c.synced || c.size != tab_size(m, t)) return;
+    const std::int64_t quiet = wall_ms() - t.active_ms;
+    if (quiet >= 0 && quiet < 100) c.rejoin = true;
+    else resync(m, c, t, true, fx);
+}
+
+/// What terminal `c` is told as the server restarts: how it comes back.
+proto::Restarting restarting(Model& m, const Client& c) {
+    proto::Restarting r{m.restarting, false, 0};
+    const Tab* t = find_tab(m, c.tab);
+    const Window* w = find_window(m, c.window);
+    if (!t || !w) return r;
+    r.in_use = in_use(m, *t) == &c;
+    if (const auto at = std::ranges::find(w->tabs, t->id); at != w->tabs.end()) r.tab_at = static_cast<std::uint16_t>(at - w->tabs.begin() + 1);
+    return r;
 }
 
 Cmd Server::update(Model& m, FromClient f) {
@@ -2885,7 +3044,10 @@ Cmd Server::update(Model& m, FromClient f) {
         std::holds_alternative<proto::FocusFrame>(f.msg) || std::holds_alternative<proto::CloseFrame>(f.msg) ||
         std::holds_alternative<proto::ZoomFrame>(f.msg) || std::holds_alternative<proto::ResizeFrame>(f.msg)) {
         Client& c = it->second;
-        if (c.follow) settle_follow(m, c, fx);  // (it's used: it catches up with the window first)
+        if (c.follow) {  // (it's used: it stays on the tab it shows -- what's typed goes where it was typed)
+            c.follow = {};
+            c.follow_n = 0;
+        }
         c.input_ms = std::max(f.now_ms, c.input_ms + 1);  // (strictly the latest, even within a millisecond)
         sit_at(m, c, fx);
         used_here(m, c);
@@ -2895,7 +3057,10 @@ Cmd Server::update(Model& m, FromClient f) {
         }
     }
     std::visit(OnClient{m, it->second, fx, f.now_ms}, f.msg);
-    if (it->second.attach_mode && it->second.input_ms > 0) used_here(m, it->second);  // (used, or just opened: maybe on another window now)
+    if (it->second.attach_mode && it->second.input_ms > 0) {  // (used, or just opened: maybe on another window now)
+        used_here(m, it->second);
+        if (Tab* t = find_tab(m, it->second.tab)) t->input_ms = std::max(t->input_ms, it->second.input_ms);
+    }
     // Anything but typing, resizing and queries can change what the tab bar shows.
     if (!std::holds_alternative<proto::Input>(f.msg) && !std::holds_alternative<proto::Resize>(f.msg) &&
         !std::holds_alternative<proto::List>(f.msg) && !std::holds_alternative<proto::Redraw>(f.msg) &&
@@ -2915,8 +3080,7 @@ Cmd Server::update(Model& m, FromClient f) {
     if (std::holds_alternative<proto::Hello>(f.msg) && it->second.attach_mode && it->second.input_ms > 0) sit_at(m, it->second, fx);
     if (std::holds_alternative<proto::Hello>(f.msg) && it->second.attach_mode && !m.restarting.empty() && !m.handed) {
         it->second.restart_ready = false;
-        const Client* u = it->second.window ? in_use(m, it->second.window) : nullptr;
-        fx.send(it->second, proto::Restarting{m.restarting, u == &it->second});
+        fx.send(it->second, restarting(m, it->second));
     }
     tell_sizing(m, fx);
     return fx.done();
@@ -2941,8 +3105,8 @@ Cmd Server::update(Model& m, ClientLag l) {
     if (l.behind) {
         if (l.stuck) paint_mirrors(m, fx);  // (now, not a tick later: a shell may be waiting for it)
     } else if (!c.synced) {
-        if (c.size == tab_size(m, *t)) resync(m, c, *t, true, fx);
-        else c.dirty = true;
+        c.dirty = true;
+        rejoin(m, c, *t, fx);
     }
     return fx.done();
 }
@@ -3021,7 +3185,7 @@ Cmd Server::update(Model& m, PtyData d) {
             if (w->bytes.find_first_of("\r\n") != std::string::npos) continue;
             fx.cmds.emplace_back(ToPty{t->id, std::move(w->bytes)});
         } else if (auto* clip = std::get_if<toe::SetClipboard>(&cmd)) {
-            if (const Client* c = in_use(m, t->window); c && clip->text.size() <= (60u << 20))
+            if (const Client* c = clip_of(m, *t); c && clip->text.size() <= (60u << 20))
                 fx.send(*c, proto::ClipPut{0, clip->primary, {{"text/plain", std::move(clip->text)}}, {}, {}, {}});
         } else if (auto* read = std::get_if<toe::ClipboardRead>(&cmd)) {
             ask_clip(m, *t, std::move(*read), fx);
@@ -3075,10 +3239,16 @@ Cmd Server::update(Model& m, PtyData d) {
     // through.
     if (!home) return fx.done();
     Tab& h = *home;
+    // One that only looks on sees it now -- a key's echo as soon as the one it
+    // was typed in -- and while more comes, a picture a tick: as it is then.
+    const auto looks_on = [&](Client& c) {
+        c.dirty = true;
+        if (!c.behind && !c.stuck && !tm.screen.sync_active() && d.now_ms - c.mirror.at_ms >= kMirrorMs) paint_mirror(m, c, h, d.now_ms, fx);
+    };
     if (is_split(h)) {
         if (shows_buffer(h, t->id))
             each_viewer(m, h.id, [&](Client& c) {
-                if (!c.synced) c.dirty = true;
+                if (!c.synced) looks_on(c);
                 else fx.output(c, frame_update(m, h, *t, c));
             });
         return fx.done();
@@ -3086,7 +3256,7 @@ Cmd Server::update(Model& m, PtyData d) {
     if (shown_of(m, h) == t)
         each_viewer(m, h.id, [&](Client& c) {
             if (!c.synced) {
-                c.dirty = true;
+                looks_on(c);
             } else if (!c.primary_valid && !alt) {
                 // Attached while a full-screen program ran, so this terminal never
                 // got the primary screen. The program just left: send it now.
@@ -3149,8 +3319,21 @@ Cmd Server::update(Model& m, Tick) {
         m.resuming = 0;
         fx.cmds.emplace_back(HoldPtys{false});
     }
-    for (auto& [_, c] : m.clients)
+    for (auto& [_, c] : m.clients) {
         if (c.follow && now - c.follow_at >= kFollowMs) settle_follow(m, c, fx);
+        Tab* t = c.attach_mode && (c.rejoin || c.wants_size) ? find_tab(m, c.tab) : nullptr;
+        if (!t) {
+            c.rejoin = c.wants_size = false;
+            continue;
+        }
+        if (c.rejoin && !c.behind) rejoin(m, c, *t, fx);
+        // it was typed in while another terminal was: that one paused (or it was used since)
+        if (c.wants_size && in_use(m, *t) != &c) c.wants_size = false;
+        if (c.wants_size && !taken(m, c, *t, now, kPauseMs)) {
+            t->turns = 0;
+            make_active(m, c, *t, fx);
+        }
+    }
     paint_mirrors(m, fx);
     tell_sizing(m, fx);
     return fx.done();
@@ -3905,8 +4088,7 @@ Cmd Server::update(Model& m, HandoffAsked h) {
         c.restart_ready = !(c.attach_mode && c.hello);
         if (c.restart_ready) continue;
         any = true;
-        const Client* u = c.window ? in_use(m, c.window) : nullptr;
-        fx.send(c, proto::Restarting{m.restarting, u == &c});
+        fx.send(c, restarting(m, c));
     }
     if (!any) return finish_restart(m, fx);
     return fx.done();

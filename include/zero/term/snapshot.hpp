@@ -75,11 +75,14 @@ struct SnapshotOptions {
 /// output so it lands as one frame.
 [[nodiscard]] std::string render_full(const toe::term::Model& m, const SnapshotOptions& opt);
 
+/// The tab's first row shown on a terminal of `size` that mirrors it.
+[[nodiscard]] int viewport_top(const toe::term::Model& m, proto::Size size);
+
 /// Repaint just the visible grid in place (absolute positioning, no
 /// scrolling), cropped/padded to `size`. Never touches scrollback: safe for a
 /// mirror client of another size, or after an overlay was drawn over a
-/// full-screen program.
-[[nodiscard]] std::string render_viewport(const toe::term::Model& m, proto::Size size);
+/// full-screen program. `seen`: as paint_region's -- only the rows that changed.
+[[nodiscard]] std::string render_viewport(const toe::term::Model& m, proto::Size size, std::vector<std::uint64_t>* seen = nullptr);
 
 /// Bytes that rebuild the tab in a fresh model of its size: its history and
 /// screen, the alternate screen a full-screen program shows, its modes,

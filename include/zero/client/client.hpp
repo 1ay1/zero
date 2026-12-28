@@ -230,6 +230,7 @@ struct Client {
         // this terminal becomes `restarting` (the new zero) when it goes.
         std::string restarting;
         bool restart_in_use = true;
+        std::uint16_t restart_tab = 0;
         std::string typed_hold;
         // Became the new zero in place: the screen is as it was (the server
         // repaints the tab's rows over it); these many top rows are the
@@ -237,6 +238,7 @@ struct Client {
         bool resume = false;
         int resume_keep = 0;
         bool resume_in_use = true;
+        std::uint16_t resume_tab = 0;
         std::string resumed_from;        // the version before ("": the same)
         std::string version;             // this zero's
     };

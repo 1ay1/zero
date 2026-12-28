@@ -57,6 +57,7 @@ struct Hello {
     bool resume = false;
     std::int32_t keep_rows = 0;  // resume: the top rows that are the terminal's own (from before zero)
     bool in_use = true;          // resume: this terminal was the one in use (it sized the tab)
+    std::uint16_t tab_at = 0;    // resume: the tab it showed, by its place in the window (from 1; 0: the window's)
     // The file mode mask this terminal's shell has (POSIX umask): what a new
     // tab's shell starts with. 0xFFFF: not known.
     std::uint16_t umask = 0xFFFF;
@@ -274,7 +275,8 @@ struct FrameSelect { std::int32_t x = 0, y = 0, w = 0, h = 0; std::uint32_t seq 
 /// say RestartReady, then hold the keys -- when the connection closes,
 /// become `exe` in this same terminal and come back with Hello::resume.
 /// An empty `exe`: never mind (it couldn't), carry on.
-struct Restarting { std::string exe; bool in_use = true; };  // in_use: this terminal sizes its tab (it comes back so)
+/// in_use: this terminal sizes its tab; tab_at: that tab's place in the window (from 1). It comes back so.
+struct Restarting { std::string exe; bool in_use = true; std::uint16_t tab_at = 0; };
 
 /// Some tabs printed, rang, finished a command or changed their title --
 /// nothing else changed: just those tabs (Windows comes when the list

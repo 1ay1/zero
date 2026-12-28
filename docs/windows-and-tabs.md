@@ -111,11 +111,13 @@ In the menu:
 
 ## One window, several terminals
 
-Run `zero work` in two terminals and both show the window called `work`. Each can be on its own tab.
+Run `zero work` in two terminals and both show the window called `work`. Switch tabs in one and the other comes along, unless it is being typed in: then it stays on its tab, and what you type goes where you typed it. From there each is on its own tab, with its own size, until they're on the same one again.
 
 ![A big terminal and a small one both show the window work. The terminal you typed in last sizes the tab, so its program fits exactly; the other shows the same tab, following the cursor, with a "fit here" chip that gives the tab its size instead.](diagrams/two-terminals.svg)
 
 Scrolling in a terminal makes it the active terminal for sizing too, even when the wheel scrolls that terminal's own inline history.
+
+Two people typing in one tab at once, in terminals of two sizes: every key goes in as it's typed, and the tab doesn't change size at each. It keeps the size it has until the terminal it fits pauses for a moment.
 
 Going back and forth loses nothing: what was printed while a terminal only looked on goes into its scrollback when you use it again, once. And a terminal that only looks on never holds up the one you work in: on a slow link (a phone over ssh) it skips to the newest screen instead of working through every one before it.
 

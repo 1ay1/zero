@@ -212,6 +212,12 @@ public:
             const TabId src = t.from ? t.from : t.tab;
             set_paused(src, true);
             c.slows.insert(src);
+            // (and the program hears it now: one that only looks on is let go
+            // of, and the shell runs on -- not half a second later)
+            if (!c.stuck) {
+                c.late = c.stuck = true;
+                return Server::Msg{ClientLag{t.id, true, true}};
+            }
         }
         // Late or stuck, or neither any more: the program hears it, as the
         // answer. (A late one is asked after with empty frames, every tick.)

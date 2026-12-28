@@ -303,15 +303,19 @@ std::string rebuild(const toe::term::Model& m) {
     return out;
 }
 
-std::string render_viewport(const toe::term::Model& m, proto::Size size) {
-    std::string out;
-    out.reserve(static_cast<std::size_t>(size.cols) * size.rows * 2 + 256);
-    out += "\x1b[?2026h\x1b[?25l\x1b[0m";
+int viewport_top(const toe::term::Model& m, proto::Size size) {
     // A terminal shorter than the tab shows the part with the cursor in it
     // (the prompt, what's being typed), not the top: the rest is a scroll away.
-    const int tab_rows = m.screen.size().rows;
-    const int off = std::clamp(m.screen.cursor().row.v - (size.rows - 1), 0, std::max(0, tab_rows - size.rows));
-    toe::term::paint_rows(out, m.screen, off, off + size.rows - 1, -off, 0, size.cols);
+    return std::clamp(m.screen.cursor().row.v - (size.rows - 1), 0, std::max(0, m.screen.size().rows - size.rows));
+}
+
+std::string render_viewport(const toe::term::Model& m, proto::Size size, std::vector<std::uint64_t>* seen) {
+    std::string out;
+    if (!seen) out.reserve(static_cast<std::size_t>(size.cols) * size.rows * 2 + 256);
+    out += "\x1b[?2026h\x1b[?25l\x1b[0m";
+    const int off = viewport_top(m, size);
+    if (seen) out += paint_region(m, 0, 0, size.cols, size.rows, seen, off);
+    else toe::term::paint_rows(out, m.screen, off, off + size.rows - 1, -off, 0, size.cols);
     toe::term::place_cursor(out, m.screen, -off);
     if (m.screen.cursor_shown()) out += "\x1b[?25h";
     out += "\x1b[?2026l";
@@ -332,11 +336,9 @@ std::string paint_region(const toe::term::Model& m, int x, int y, int w, int h, 
     seen->back() = static_cast<std::uint64_t>(top);
     for (int i = 0; i < h; ++i) {
         const int r = top + i;
-        if (r < s.size().rows) {
-            const std::uint64_t v = s.row_version(r);
-            if (v != 0 && (*seen)[static_cast<std::size_t>(i)] == v) continue;  // already there
-            (*seen)[static_cast<std::size_t>(i)] = v;
-        }
+        const std::uint64_t v = r < s.size().rows ? s.row_version(r) : ~0ull;  // (past its last: blank, once)
+        if (v != 0 && (*seen)[static_cast<std::size_t>(i)] == v) continue;  // already there
+        (*seen)[static_cast<std::size_t>(i)] = v;
         toe::term::paint_rows(out, s, r, r, y - top, x, w);
     }
     return out;

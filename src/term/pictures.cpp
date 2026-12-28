@@ -153,10 +153,10 @@ void install_image_decoders() {
 }
 
 std::string sync_pictures(Pictures& p, const toe::term::Model& m, const PictureBox& box) {
-    if (!p.kitty || p.cell_w <= 0 || p.cell_h <= 0 || box.w <= 0 || box.h <= 0) return {};
+    if (!p.kitty || p.cell_w <= 0 || p.cell_h <= 0) return {};
     const auto& g = m.screen.graphics();
     std::vector<toe::term::PictureDraw> draws;
-    if (!g.empty()) draws = m.screen.picture_draws();
+    if (!g.empty() && box.w > 0 && box.h > 0) draws = m.screen.picture_draws();  // (out of view: none)
     auto& old = p.placed[box.frame];
     if (draws.empty() && old.empty()) {
         p.placed.erase(box.frame);

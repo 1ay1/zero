@@ -183,6 +183,10 @@ struct Tab {
     std::int64_t unseen_ms = 0;  // last output while no terminal showed it
     std::int64_t left_ms = 0;    // when a terminal last switched away from it
     std::uint64_t used = 0;          // MRU clock (within its window)
+    // The last use of it (Client::input_ms), and two terminals of two sizes
+    // both typing in it: how often its size changed hands just now, since when.
+    std::int64_t input_ms = 0, turn_ms = 0;
+    int turns = 0;
     bool bell = false;
     std::uint8_t done = 0;           // a command finished unwatched: 1 ok, 2 failed (until looked at)
     bool nested = false;             // a zero runs in it (it said so: OSC 7777;zero;on)
@@ -245,6 +249,15 @@ struct Client {
     bool dirty = false;          // a mirror client owes a repaint
     bool behind = false;         // it hasn't read what it was sent (ClientLag): a mirror's next picture waits until it has
     bool stuck = false;          // ...and hardly reads at all: only looking on, it's let go of (paint_mirrors)
+    bool rejoin = false;         // a mirror of the tab's own size: in step again once the tab is quiet
+    bool wants_size = false;     // used, but another terminal is typing in the tab: it takes the size when that one pauses
+    // What it shows as a mirror: the next picture is only the rows that changed.
+    struct Mirror {
+        TabId of{};                                // the tab `rows` are of
+        std::vector<std::uint64_t> rows;           // toe's token of each of its rows, as last sent
+        std::shared_ptr<toe::term::Model> canvas;  // a split tab: composed here at its own size, shown from here
+        std::int64_t at_ms = 0;                    // when it was last sent one
+    } mirror;
     bool watching = false;       // its panel is open: listings carry live screen previews...
     std::uint32_t watch_window = 0;  // ...of this window's tabs (0: its own)
     std::map<std::uint32_t, std::vector<std::uint64_t>> frame_rows;  // split tab: each frame's rows already on its terminal (by frame id)
@@ -421,7 +434,7 @@ struct Server {
     static Sub subscribe(const Model&);
     static auto subs_key(const Model& m) {
         bool any = false;
-        for (const auto& [_, c] : m.clients) any = any || c.dirty || c.behind || c.follow;
+        for (const auto& [_, c] : m.clients) any = any || c.dirty || c.behind || c.follow || c.rejoin || c.wants_size;
         any = any || !m.restarting.empty() || m.resuming > 0;
         // (tabs whose history cap lags the budget: re-capped a few a tick)
         return std::tuple{any || m.recap_pending > 0 || m.history_for != m.tabs.size(), m.dirty || !m.changed.empty(),
