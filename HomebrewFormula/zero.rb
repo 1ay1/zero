@@ -8,27 +8,27 @@
 class Zero < Formula
   desc "Terminal tabs that survive, with your terminal's own scrollback"
   homepage "https://zero.xibe.ai/"
-  version "0.8.0"
+  version "0.8.1"
   license "MIT"
 
   on_macos do
     on_arm do
       url "https://github.com/1ay1/zero/releases/download/v#{version}/zero-macos-aarch64"
-      sha256 "8d3116f1977064be5ceb66404b6a817cbc19e398ba287e3f83dd85740e501d2f"
+      sha256 "5c330d5e7a8298a81c0d1265762ceedf3559716f2667a7e3afe05801d58e8d33"
     end
     on_intel do
       url "https://github.com/1ay1/zero/releases/download/v#{version}/zero-macos-x86_64"
-      sha256 "1f09cfb96fc02f8110bcee2b5171c6e9610f09d88a102fe003020fff3a7b1246"
+      sha256 "2835cf051e628955967e70379575893ad3ad9d4a9e478e4d7254649071b130e8"
     end
   end
   on_linux do
     on_arm do
       url "https://github.com/1ay1/zero/releases/download/v#{version}/zero-linux-aarch64"
-      sha256 "9a397a20d883b0249c641f2a9a0dd761cf9396c8d8cadbaf4237e6f82c55835d"
+      sha256 "5587e2b62f06f1cf909b4884c95be8c4e77e5b67fcc5f113926a26e155230ef7"
     end
     on_intel do
       url "https://github.com/1ay1/zero/releases/download/v#{version}/zero-linux-x86_64"
-      sha256 "e5f76524e19bd39fc5d5201973d1031878818b4c092afe9ae448b5b7a86dc73d"
+      sha256 "27ac2d6d891ea9923eaa1133ddd1c300af95dd0e4c97278a5e7bcd8e1a10206a"
     end
   end
 
