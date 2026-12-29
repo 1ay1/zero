@@ -69,6 +69,8 @@ python3 tools/bench.py 64 --runs=5       # plain shell, zero, tmux, and zellij i
 python3 tools/latency.py build/release/zero
 python3 tools/startup.py build/release/zero
 python3 tools/restore_bench.py build/release/zero 20 3000   # windows, lines each
+python3 tools/fullscreen_bench.py --runs=5   # fullscreen beside tmux: the wheel, floods, frames
+python3 tools/shared_bench.py                # one tab on two terminals of different sizes, beside tmux
 ```
 
 Every tool runs in a temporary directory with its own socket and settings, never your own zero, tmux or zellij. `ZELLIJ_BIN` points it at a zellij that isn't on your `PATH`. Run it on an idle machine: a busy one moves every number by tens of percent.

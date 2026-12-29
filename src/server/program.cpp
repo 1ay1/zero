@@ -562,6 +562,87 @@ std::int64_t shown_from(Client& c, Tab& b) {
     return std::max<std::int64_t>(0, top - static_cast<std::int64_t>(std::min<std::uint64_t>(since, 1u << 30)));
 }
 
+/// Terminal `c`'s other mark in a buffer: the text it reads, scrolled back.
+std::uint64_t reading_mark(ClientId c) { return 1ull << 32 | c.v; }
+
+/// Terminal `c` reads `b` from `up` rows above `base`: that text is marked,
+/// by the row that starts its line and how far into the line it is. `rows`: the
+/// view's, whose text is kept too (0: the same text as before, found again).
+void note_reading(Client& c, Tab& b, std::int64_t base, std::int64_t up, std::uint64_t told, int rows) {
+    auto& tm = *b.term();
+    auto& rd = c.readings[b.id.v];
+    auto said = std::move(rd.said);
+    rd = {.up = up, .told = told, .pushed = tm.screen.pushed_rows(), .wipes = b.wipes, .base = base, .said = std::move(said)};
+    if (tm.screen.on_alt_screen()) return;
+    const std::int64_t top = base - up;
+    if (rows > 0) rd.said = term::said_text(tm, top, rows);
+    std::int64_t start = top;
+    while (start > 0 && top - start < 4096 && tm.screen.wrapped_abs(start - 1)) --start;
+    rd.marked = toe::term::set_mark(tm, reading_mark(c.id), start);
+    rd.off = static_cast<int>(top - start);
+    rd.cols = tm.screen.size().cols;
+}
+
+/// A program clears its history and prints it anew in well under this.
+constexpr std::int64_t kReprintMs = 1000;
+/// ...and is through when it says so (a synchronized update), or is quiet this long.
+constexpr std::int64_t kReprintQuietMs = 40;
+
+/// `b` has a new size and its program is about to print its history anew for
+/// it, as it did last time: what is there now is the old size's, about to go.
+bool reprint_due(Tab& b, std::int64_t now) {
+    if (b.reprint_ms <= 0 || b.resized_ms <= b.wiped_ms || b.term()->screen.on_alt_screen()) return false;
+    const std::int64_t since = now - b.resized_ms;
+    if (since >= 0 && since < std::clamp<std::int64_t>(3 * b.reprint_ms, 100, kReprintMs)) return true;
+    b.reprint_ms = 0;  // (not this time: another program, perhaps)
+    return false;
+}
+/// ...it is at it now.
+bool reprinting(const Tab& b, std::int64_t now) {
+    const std::int64_t since = now - b.wiped_ms;
+    return since >= 0 && since < kReprintMs && (b.wiped_in_sync ? b.term()->screen.sync_active() : now - b.active_ms < kReprintQuietMs);
+}
+
+/// The program of `b` cleared its history since `c` was placed in it: the same
+/// text again, where it is now. False: not there yet, but it may be coming.
+bool settle_reading(Client& c, Tab& b, std::int64_t base, std::int64_t now) {
+    auto& tm = *b.term();
+    const auto it = c.readings.find(b.id.v);
+    if (it == c.readings.end() || it->second.wipes == b.wipes || tm.screen.on_alt_screen()) return true;
+    auto& rd = it->second;
+    const std::int64_t since = now - b.wiped_ms;
+    // (half of it printed, the text found could be another that is like it)
+    if (reprinting(b, now)) return false;
+    // (one that doesn't say when it is through may only have paused)
+    const bool coming = since >= 0 && since < kReprintMs && !b.wiped_in_sync;
+    if (coming && rd.looked_ms == b.active_ms) return false;  // (nothing new to look in)
+    // as far up, of what there is now, as it was of what there was
+    const std::int64_t about = rd.base > 0 ? base - rd.up * base / rd.base : 0;
+    std::int64_t top = term::find_said(tm, rd.said, about);
+    if (coming && top < 0) {
+        rd.looked_ms = b.active_ms;
+        return false;
+    }
+    if (top < 0) top = about;
+    const std::int64_t up = std::max<std::int64_t>(rd.up > 0 && base > 0 ? 1 : 0, base - top);  // (all of it on the last screen at this size: still reading)
+    note_reading(c, b, base, up, rd.told + static_cast<std::uint64_t>(up - rd.up), 0);
+    return true;
+}
+
+/// How many rows above `base` that text is now.
+std::int64_t reading_up(const Client& c, const Client::Reading& rd, Tab& b, std::int64_t base) {
+    auto& tm = *b.term();
+    if (rd.marked && !tm.screen.on_alt_screen())
+        if (const auto at = toe::term::mark(tm, reading_mark(c.id)); at && *at >= 0) {
+            const int cols = tm.screen.size().cols;
+            std::int64_t more = rd.cols == cols || cols <= 0 ? rd.off : static_cast<std::int64_t>(rd.off) * rd.cols / cols;
+            std::int64_t row = *at;
+            for (; more > 0 && row < base && tm.screen.wrapped_abs(row); --more) ++row;
+            return base - row;
+        }
+    return rd.up + static_cast<std::int64_t>(tm.screen.pushed_rows() - rd.pushed);  // (it fell out of the history: as far as what came since)
+}
+
 /// ...and it is in step with it again: nothing to remember.
 void forget_shown(Client& c, Tab& b) {
     if (c.shown.erase(b.id.v)) toe::term::drop_mark(*b.term(), c.id.v);
@@ -611,7 +692,8 @@ void apply_layout(Model& m, Tab& root, Fx& fx) {
 void at(std::string& out, int row, int col) { out += "\x1b[" + std::to_string(row + 1) + ";" + std::to_string(col + 1) + "H"; }
 
 /// The borders, with proper joints; those around the focused pane lit.
-std::string borders(const Tab& root, const Laid& l) {
+/// `only`: just what a title is written over, the line on top of that frame.
+std::string borders(const Tab& root, const Laid& l, const FrameRect* only = nullptr) {
     const int W = root.area.cols, H = root.area.rows;
     if (l.borders.empty() || W <= 0 || H <= 0) return {};
     std::vector<std::uint8_t> g(static_cast<std::size_t>(W * H), 0);  // 1: vertical, 2: horizontal
@@ -624,8 +706,11 @@ std::string borders(const Tab& root, const Laid& l) {
     const FrameRect* f = rect_of(l, root.focus_frame);
     std::string out;
     int pen = -1;
-    for (int y = 0; y < H; ++y)
-        for (int x = 0; x < W; ++x) {
+    int next_x = -1, next_y = -1;  // where the cursor is left
+    const int y0 = only ? std::max(only->y - 1, 0) : 0, y1 = only ? std::min(only->y, H) : H;
+    const int x0 = only ? only->x : 0, x1 = only ? std::min(only->x + only->w, W) : W;
+    for (int y = y0; y < y1; ++y)
+        for (int x = x0; x < x1; ++x) {
             if (!cell(x, y)) continue;
             const bool u = y > 0 && (cell(x, y - 1) & 1), d = y + 1 < H && (cell(x, y + 1) & 1);
             const bool lt = x > 0 && (cell(x - 1, y) & 2), rt = x + 1 < W && (cell(x + 1, y) & 2);
@@ -645,8 +730,9 @@ std::string borders(const Tab& root, const Laid& l) {
                 out += lit ? "\x1b[0;39m" : "\x1b[0;90m";
                 pen = lit;
             }
-            at(out, y, x);
+            if (x != next_x || y != next_y) at(out, y, x);
             out += ch;
+            next_x = x + 1, next_y = y;
         }
     out += "\x1b[0m";
     return out;
@@ -713,9 +799,10 @@ std::string cut_to(std::string_view s, int n) {
     return o + "…";
 }
 
-/// Every frame's title, on the line above it -- the focused frame's lit,
-/// with its number: ⌃A w and a digit (or a click on the title) go there.
-std::string titles(const Model& m, const Tab& root, const Laid& l, const Client& c) {
+/// Every frame's title, on the line above it (those that changed since this
+/// terminal was sent them) -- the focused frame's lit, with its number: ⌃A w
+/// and a digit (or a click on the title) go there.
+std::string titles(const Model& m, const Tab& root, const Laid& l, Client& c) {
     if (!l.titled) return {};
     const auto rgb = [](std::uint32_t v) {
         return "\x1b[38;2;" + std::to_string(v >> 16) + ";" + std::to_string((v >> 8) & 255) + ";" + std::to_string(v & 255) + "m";
@@ -745,13 +832,25 @@ std::string titles(const Model& m, const Tab& root, const Laid& l, const Client&
         if (width(head) + dot + width(name) + width(note) > room) note.clear();
         if (width(head) + dot + width(name) > room) head.clear();
         name = cut(name, room - width(head) - dot);
-        at(out, r.y - 1, r.x + 1);
-        out += "\x1b[0m";
+        std::string line;
+        at(line, r.y - 1, r.x + 1);
+        line += "\x1b[0m";
         if (lit) {
-            out += acc + "\x1b[1m " + head + (t.busy ? "● " : "") + name + "\x1b[22m" + dim + note + " \x1b[0m";
+            line += acc + "\x1b[1m " + head + (t.busy ? "● " : "") + name + "\x1b[22m" + dim + note + " \x1b[0m";
         } else {
-            out += dim + " " + head + (t.busy ? "● " : "") + name + note + " \x1b[0m";
+            line += dim + " " + head + (t.busy ? "● " : "") + name + note + " \x1b[0m";
         }
+        auto& shown = c.frame_rows[r.frame];
+        if (shown.title == line) continue;
+        if (!shown.title.empty()) {  // (the last one off the line)
+            FrameRect under = r;
+            under.x += 1;
+            under.w = std::min(shown.title_w, r.w - 1);
+            out += borders(root, l, &under);
+        }
+        out += line;
+        shown.title = std::move(line);
+        shown.title_w = width(head) + dot + width(name) + width(note) + 2;
     }
     return out;
 }
@@ -902,15 +1001,21 @@ std::string composed(Model& m, Tab& root, Client& c) {
     std::string out = "\x1b[?2026h\x1b[?25l\x1b[0m\x1b[H\x1b[2J" + pictures_off(c);
     c.frame_rows.clear();
     out += borders(root, l);
-    c.titles_painted = titles(m, root, l, c);
-    out += c.titles_painted;
+    out += titles(m, root, l, c);
     for (const auto& r : l.frames)
-        if (Tab* p = find_tab(m, r.buffer))
-            out += term::paint_region(*p->term(), r.x, r.y, r.w, r.h, &c.frame_rows[r.frame], crop_top(*p, r.h));
+        if (Tab* p = find_tab(m, r.buffer)) {
+            auto& had = c.frame_rows[r.frame];
+            out += term::paint_region(*p->term(), r.x, r.y, r.w, r.h, &had.rows, crop_top(*p, r.h), false, &had.cells);
+        }
     for (const auto& r : l.frames)
         if (Tab* p = find_tab(m, r.buffer)) out += frame_pictures(c, *p, r);
     Tab* f = focused(m, root);
-    if (const FrameRect* fr = rect_of(l, root.focus_frame)) out += term::frame_focus(*f->term(), fr->x, fr->y - crop_top(*f, fr->h), title_prefix(m, root));
+    c.frame_modes.clear();
+    if (const FrameRect* fr = rect_of(l, root.focus_frame)) {
+        c.frame_modes = term::frame_modes(*f->term(), title_prefix(m, root));
+        c.frame_cursor = term::frame_cursor(*f->term(), fr->x, fr->y - crop_top(*f, fr->h));
+        out += c.frame_modes + c.frame_cursor;
+    }
     out += "\x1b[?2026l";
     return out;
 }
@@ -924,7 +1029,10 @@ std::string frame_update(Model& m, Tab& root, Tab& pane, Client& c) {
     for (const auto& r : l.frames)
         if (r.buffer == pane.id) {
             any = true;
-            body += term::paint_region(*pane.term(), r.x, r.y, r.w, r.h, &c.frame_rows[r.frame], crop_top(pane, r.h));
+            // (as wide as the tab, with no picture nor key label on it: what scrolled is shifted there)
+            const bool shift = r.x == 0 && r.w == root.area.cols && !c.numbers_on && !c.pics.placed.contains(r.frame);
+            auto& had = c.frame_rows[r.frame];
+            body += term::paint_region(*pane.term(), r.x, r.y, r.w, r.h, &had.rows, crop_top(pane, r.h), shift, &had.cells);
             body += frame_pictures(c, pane, r);
         }
     // (a picture sent anew drops the terminal's placements of it in every frame showing this buffer: those that went before get theirs back)
@@ -932,19 +1040,22 @@ std::string frame_update(Model& m, Tab& root, Tab& pane, Client& c) {
         if (r.buffer == pane.id) body += frame_pictures(c, pane, r);
     if (!any) return {};  // hidden (another pane is zoomed)
     // a title changes with what runs in it (a command starts, ends): only then
-    if (l.titled) {
-        const std::string t = titles(m, root, l, c);
-        if (t != c.titles_painted) {
-            c.titles_painted = t;
-            body += borders(root, l) + t;
-        }
-    }
+    body += titles(m, root, l, c);
     Tab* f = focused(m, root);
     const FrameRect* fr = rect_of(l, root.focus_frame);
     if (body.empty() && f != &pane) return {};
+    std::string modes, cursor;
+    if (fr) {
+        modes = term::frame_modes(*f->term(), title_prefix(m, root));
+        cursor = term::frame_cursor(*f->term(), fr->x, fr->y - crop_top(*f, fr->h));
+    }
+    if (body.empty() && modes == c.frame_modes && cursor == c.frame_cursor) return {};
     if (c.numbers_on && !body.empty()) body += numbers_overlay(root, c);  // (picking a frame: its key label stays over the output)
     std::string out = "\x1b[?2026h\x1b[?25l" + body;
-    if (fr) out += term::frame_focus(*f->term(), fr->x, fr->y - crop_top(*f, fr->h), title_prefix(m, root));
+    if (modes != c.frame_modes) out += modes;
+    out += cursor;
+    c.frame_modes = std::move(modes);
+    c.frame_cursor = std::move(cursor);
     out += "\x1b[?2026l";
     return out;
 }
@@ -1180,9 +1291,9 @@ void resync(Model& m, Client& c, Tab& t, bool clear, Fx& fx, bool switched = fal
     if (c.primary_valid) forget_shown(c, b);  // (in step with it: nothing to remember until it stops)
 }
 
-/// The pictures of a split tab's frames, on a terminal that shows it from row
-/// `top` down: each frame's, cut to the part of it that is on the terminal.
-std::string mirror_pictures(Model& m, Client& c, Tab& root, int top) {
+/// The pictures of a split tab's frames, on a terminal that shows a part of
+/// it: each frame's, cut to what of it is on the terminal.
+std::string mirror_pictures(Model& m, Client& c, Tab& root, term::View at) {
     std::string out;
     if (!c.pics.kitty) return out;
     const Laid l = lay(root);
@@ -1191,10 +1302,10 @@ std::string mirror_pictures(Model& m, Client& c, Tab& root, int top) {
         for (const auto& r : l.frames) {
             Tab* p = find_tab(m, r.buffer);
             if (!p) continue;
-            const int above = std::max(0, top - r.y);  // (its rows over the terminal's first)
-            const int y = std::max(0, r.y - top);
-            const term::PictureBox box{r.frame, p->id.v, r.x, y, std::min(r.w, c.size.cols - r.x), std::min(r.h - above, c.size.rows - y),
-                                       crop_top(*p, r.h) + above};
+            const int above = std::max(0, at.top - r.y), before = std::max(0, at.left - r.x);  // (its rows over the terminal's first, its columns left of it)
+            const int x = std::max(0, r.x - at.left), y = std::max(0, r.y - at.top);
+            const term::PictureBox box{r.frame, p->id.v, x, y, std::min(r.w - before, c.size.cols - x), std::min(r.h - above, c.size.rows - y),
+                                       crop_top(*p, r.h) + above, before};
             out += term::sync_pictures(c.pics, *p->term(), box) + term::prune_pictures(c.pics, *p->term(), p->id.v);
         }
     return out;
@@ -1202,6 +1313,37 @@ std::string mirror_pictures(Model& m, Client& c, Tab& root, int top) {
 
 /// The most often a mirror is sent a picture while output keeps coming.
 constexpr std::int64_t kMirrorMs = 33;
+
+/// How long the cursor is outside what a smaller terminal shows before that
+/// goes after it: a program that draws all over the screen comes back sooner.
+constexpr std::int64_t kAwayMs = 100;
+/// The longest a mirror waits for a program to end a frame it began (DEC 2026).
+constexpr std::int64_t kHalfDrawnMs = 150;
+
+/// The part of tab `t` mirror `c` shows, after the cursor. At once where output
+/// and typing go -- down, and on past the edge, on the primary screen --; else
+/// when it stays there.
+void follow_cursor(Model& m, Client& c, Tab& t, std::int64_t now) {
+    const Tab& b = is_split(t) ? *focused(m, t) : *shown_of(m, t);
+    const auto& s = b.term()->screen;
+    int row = s.cursor().row.v, col = s.cursor().col.v;
+    if (is_split(t)) {
+        const Laid l = lay(t);
+        if (const FrameRect* r = rect_of(l, t.focus_frame)) row += r->y - crop_top(b, r->h), col += r->x;
+    }
+    auto& mi = c.mirror;
+    const term::View want = term::view_with(mi.view, c.size, tab_size(m, t), row, col);
+    const bool onward = !s.on_alt_screen() && (row >= mi.view.top + c.size.rows || (row >= mi.view.top && col >= mi.view.left + c.size.cols));
+    if (want == mi.view) {
+        mi.away_ms = 0;
+    } else if (!mi.placed || onward || (mi.away_ms && now - mi.away_ms >= kAwayMs)) {
+        mi.view = want;
+        mi.away_ms = 0;
+    } else if (mi.away_ms == 0 || now < mi.away_ms) {
+        mi.away_ms = now;
+    }
+    mi.placed = true;
+}
 
 /// Terminal `c` only looks on: the tab as it is now, on its screen -- the rows
 /// that changed since the last one it was sent.
@@ -1212,6 +1354,9 @@ void paint_mirror(Model& m, Client& c, Tab& t, std::int64_t now, Fx& fx) {
     if (c.mirror.of != t.id || split != (c.mirror.canvas != nullptr)) c.mirror = {};
     c.mirror.of = t.id;
     c.mirror.at_ms = now;
+    c.mirror.held_ms = 0;
+    follow_cursor(m, c, t, now);
+    c.dirty = c.mirror.away_ms != 0;  // (looked at again: does it stay there?)
     std::string out;
     if (split) {
         // Its frames, laid out for a terminal of another size: composed on a
@@ -1230,11 +1375,11 @@ void paint_mirror(Model& m, Client& c, Tab& t, std::int64_t now, Fx& fx) {
                 if (Tab* p = find_tab(m, b)) feed(frame_update(m, t, *p, c));
         }
         // (the pictures first: the cursor ends where the text leaves it)
-        out = "\x1b[?2026h" + out + mirror_pictures(m, c, t, term::viewport_top(*canvas, c.size));
-        out += term::render_viewport(*canvas, c.size, &c.mirror.rows);
+        out = "\x1b[?2026h" + out + mirror_pictures(m, c, t, c.mirror.view);
+        out += term::render_viewport(*canvas, c.size, c.mirror.view, &c.mirror.rows, c.pics.placed.empty(), &c.mirror.cells);
     } else {
         out += pictures_off(c);
-        out += term::render_viewport(*shown_of(m, t)->term(), c.size, &c.mirror.rows);
+        out += term::render_viewport(*shown_of(m, t)->term(), c.size, c.mirror.view, &c.mirror.rows, c.mode_fullscreen, &c.mirror.cells);
     }
     fx.output(c, std::move(out));
 }
@@ -1246,6 +1391,67 @@ void attached(Client& c, const Tab& t, std::string window_name, Fx& fx) {
     c.told_split = is_split(t);
     c.told_buffer = c.told_split ? TabId{} : t.layout.size() == 1 && t.layout.front().buffer ? t.layout.front().buffer : t.id;
     fx.send(c, proto::Attached{t.window.v, std::move(window_name), t.id.v, c.told_split, std::exchange(c.own, false)});
+    c.live_ask = true;
+}
+
+/// Does terminal `c` scroll tab `t` together with the others (the Live view setting)?
+bool scrolls_along(const Client& c, const Tab& t) { return c.live_view && c.attach_mode && c.tab == t.id && fullscreen_now(c, t); }
+
+/// Frame `r` of tab `t` as terminal `c` has it: one of another size than the
+/// tab shows a part of it (its mirror's view). None of it there: no rows.
+FrameRect frame_on(Model& m, const Client& c, Tab& t, FrameRect r) {
+    if (c.tab != t.id || c.size == tab_size(m, t)) return r;
+    const term::View at = c.mirror.view;
+    const int x0 = std::max(r.x - at.left, 0), y0 = std::max(r.y - at.top, 0);
+    const int x1 = std::min<int>(r.x + r.w - at.left, c.size.cols), y1 = std::min<int>(r.y + r.h - at.top, c.size.rows);
+    r.x = x0, r.y = y0, r.w = std::max(x1 - x0, 0), r.h = r.w > 0 ? std::max(y1 - y0, 0) : 0;
+    return r;
+}
+
+/// The rows terminal `c` reads buffer `b` in, in tab `t`: its frame's, or all it has (0: it doesn't show it).
+int reading_rows(Model& m, const Client& c, Tab& t, const Tab& b) {
+    if (!is_split(t)) return std::max<int>(c.size.rows, 1);
+    for (const auto& r : lay(t).frames)
+        if (r.buffer == b.id) return frame_on(m, c, t, r).h;
+    return 0;
+}
+
+/// Terminal `c` reads `b` from `up` rows up now, because another one does.
+void follow_to(Model& m, Client& c, Tab& t, Tab& b, std::int64_t up, Fx& fx) {
+    const int rows = reading_rows(m, c, t, b);
+    if (rows <= 0) return;
+    const std::int64_t base = term::history_base(*b.term(), rows);
+    up = std::min(up, base);
+    if (up <= 0) return;
+    std::uint64_t told = 1ull << 40;
+    if (const auto rd = c.readings.find(b.id.v); rd != c.readings.end())  // (its count goes on: a selection stays on its text)
+        told = rd->second.told + static_cast<std::uint64_t>(reading_up(c, rd->second, b, base) - rd->second.up);
+    note_reading(c, b, base, up, told, rows);
+    fx.send(c, proto::Follow{t.id.v, b.id.v, static_cast<std::int32_t>(up), told});
+}
+
+/// Terminals that came to a tab others read (or that this one did, before): there too.
+void tell_places(Model& m, std::int64_t now, Fx& fx) {
+    for (auto& [_, c] : m.clients) {
+        if (!c.live_ask || c.dirty) continue;  // (the tab's screen first)
+        c.live_ask = false;
+        Tab* t = find_tab(m, c.tab);
+        if (!t || !scrolls_along(c, *t)) continue;
+        const auto tell = [&](Tab* b) {
+            const auto by = b ? m.clients.find(b->live_by) : m.clients.end();
+            if (by == m.clients.end() || !by->second.live_view) return;
+            const std::int64_t base = term::history_base(*b->term(), reading_rows(m, by->second, *t, *b));
+            if (!settle_reading(by->second, *b, base, now)) {
+                c.live_ask = true;  // (being printed anew: the next tick)
+                return;
+            }
+            if (const auto rd = by->second.readings.find(b->id.v); rd != by->second.readings.end())
+                follow_to(m, c, *t, *b, reading_up(by->second, rd->second, *b, base), fx);
+        };
+        if (!is_split(*t)) tell(shown_of(m, *t));
+        else
+            for (const auto& r : lay(*t).frames) tell(find_tab(m, r.buffer));
+    }
 }
 
 /// Tell each terminal whether the tab it shows has its size (Sizing), when
@@ -1903,6 +2109,7 @@ void close_tab(Model& m, Tab& r, std::string_view why, Fx& fx) {
         m.tabs.erase(p);
         for (auto& [_, c] : m.clients) {
             c.shown.erase(p.v);
+            c.readings.erase(p.v);
             if (c.pics.kitty) fx.output(c, term::drop_pictures(c.pics, p.v));
         }
     }
@@ -1928,6 +2135,7 @@ void end_tab(Model& m, TabId tid, std::string_view why, Fx& fx) {
         m.dirty = m.layout_dirty = true;
         for (auto& [_, c] : m.clients) {
             c.shown.erase(tid.v);
+            c.readings.erase(tid.v);
             if (c.pics.kitty) fx.output(c, term::drop_pictures(c.pics, tid.v));
         }
         return;
@@ -1997,6 +2205,7 @@ void end_tab(Model& m, TabId tid, std::string_view why, Fx& fx) {
 void left_window(Model& m, WindowId wid, TabId tid, const std::string& ref, std::string_view why, Fx& fx) {
     for (auto& [_, c] : m.clients) {
             c.shown.erase(tid.v);
+            c.readings.erase(tid.v);
             if (c.pics.kitty) fx.output(c, term::drop_pictures(c.pics, tid.v));
         }  // (what each terminal remembered of it: gone with it)
     m.dirty = m.layout_dirty = true;
@@ -2106,7 +2315,14 @@ void make_active(Model& m, Client& c, Tab& t, Fx& fx) {
     t.turns += at_once;
     tell_colors(t, c.colors, fx);  // (its colours too: two terminals with two schemes on one window)
     if (c.synced && c.size == tab_size(m, t)) return;
+    std::vector<std::pair<Tab*, proto::Size>> had;
+    if (!is_split(t)) had.emplace_back(shown_of(m, t), shown_of(m, t)->size);
+    else
+        for (const TabId id : frames_of(t))
+            if (Tab* b = find_tab(m, id)) had.emplace_back(b, b->size);
     resize_tab(m, t, c.size, fx);
+    for (const auto& [b, size] : had)
+        if (b->size != size) b->resized_ms = c.input_ms;
     resync(m, c, t, true, fx);
 }
 
@@ -2168,6 +2384,7 @@ void drop_frames(Model& m, Tab& root, Fx& fx) {
             m.tabs.erase(p);
             for (auto& [_, c] : m.clients) {
             c.shown.erase(p.v);
+            c.readings.erase(p.v);
             if (c.pics.kitty) fx.output(c, term::drop_pictures(c.pics, p.v));
         }
         }
@@ -2217,6 +2434,7 @@ struct OnClient {
         if (!h.env.empty()) c.env = std::make_shared<const std::vector<std::string>>(h.env);
         c.history = h.history;
         c.mode_fullscreen = h.fullscreen;
+        c.live_view = h.live_view;
         c.place = h.place;
         if (h.umask <= 0777) m.umask = h.umask;
         if (h.mode != proto::HelloMode::attach) return;
@@ -2532,6 +2750,8 @@ struct OnClient {
     }
 
     void operator()(const proto::SetMode& sm) {
+        c.live_view = sm.live_view;
+        if (c.mode_fullscreen == sm.fullscreen) return;
         Tab* t = current();
         const bool was = t && fullscreen_now(c, *t);
         if (t && sm.fullscreen) leaving_inline(m, c, *t);
@@ -2550,27 +2770,55 @@ struct OnClient {
 
     void operator()(const proto::Scroll& sc) {
         Tab* t = current();
-        if (!t) return;
-        make_active(m, c, *t, fx);
+        if (!t || (sc.tab && sc.tab != t->id.v)) return;  // (another tab by now: Attached is on its way)
+        if (!sc.again) make_active(m, c, *t, fx);  // (output came while it reads: that is no use of it)
+        show_history(sc);
+    }
+
+    /// (`proto::Scroll`, and one that waited.)
+    void show_history(const proto::Scroll& sc) {
+        c.scroll_waits.erase(sc.of);
+        Tab* t = current();
+        if (!t || (sc.tab && sc.tab != t->id.v)) return;
         Tab* active = focused(m, *t);
         if (!active) return;
-        const auto& tm = *active->term();
         std::optional<FrameRect> frame;
         int cols = c.size.cols;
         int rows = std::clamp<int>(sc.rows, 1, 500);
         if (is_split(*t)) {
             const Laid l = lay(*t);
-            if (const FrameRect* r = rect_of(l, t->focus_frame)) {
-                frame = *r;
-                cols = r->w;
-                rows = std::clamp<int>(sc.rows, 1, std::max(r->h, 1));
+            const FrameRect* r = rect_of(l, t->focus_frame);
+            if (sc.of)  // (the frame it reads, whichever has the keys)
+                for (const auto& fr : l.frames)
+                    if (Tab* b = fr.buffer.v == sc.of ? find_tab(m, fr.buffer) : nullptr) r = &fr, active = b;
+            if (r) {
+                frame = frame_on(m, c, *t, *r);
+                if (frame->h <= 0) {
+                    proto::HistoryView none;
+                    none.of = active->id.v;
+                    none.hidden = true;
+                    return fx.send(c, std::move(none));
+                }
+                cols = frame->w;
+                rows = frame->h;
             }
         }
+        const auto& tm = *active->term();
         proto::HistoryView hv;
-        hv.pushed = tm.screen.pushed_rows();
+        hv.of = sc.of && sc.of != active->id.v ? 0 : active->id.v;
+        if (frame) hv.x = frame->x, hv.y = frame->y, hv.w = frame->w, hv.h = frame->h;
+        const std::int64_t base = term::history_base(tm, rows);
+        if (reprint_due(*active, now) || (sc.pushed > 0 ? !settle_reading(c, *active, base, now) : active->reprint_ms > 0 && reprinting(*active, now))) {
+            c.scroll_waits[sc.of] = sc;
+            return;
+        }
+        hv.pushed = sc.pushed ? sc.pushed : 1ull << 40;  // (a count of its own, from anywhere: it goes down as well)
         hv.offset = sc.offset;
-        if (sc.pushed > 0 && hv.pushed > sc.pushed)  // output since: the same text is that much further up
-            hv.offset = static_cast<std::int32_t>(std::min<std::uint64_t>(static_cast<std::uint64_t>(std::max(sc.offset, 0)) + (hv.pushed - sc.pushed), 1u << 30));
+        const auto rd = c.readings.find(active->id.v);
+        if (sc.pushed > 0 && rd != c.readings.end()) {  // output or another width since: the same text is elsewhere
+            hv.pushed = rd->second.told + static_cast<std::uint64_t>(reading_up(c, rd->second, *active, base) - rd->second.up);
+            hv.offset = static_cast<std::int32_t>(std::clamp<std::int64_t>(sc.offset + static_cast<std::int64_t>(hv.pushed - sc.pushed), 0, 1 << 30));
+        }
         hv.find = sc.find;
         if (!sc.find.empty() && sc.dir != 0) {
             // jump: the next match, put a third of the way down the view
@@ -2578,21 +2826,41 @@ struct OnClient {
             const std::int64_t at = term::find_row(tm, sc.find, sc.from, sc.dir, sc.from < 0, col);
             if (at >= 0) {
                 hv.match = at;
-                hv.offset = static_cast<std::int32_t>(term::live_top(tm) - (at - rows / 3));
+                hv.offset = static_cast<std::int32_t>(base - (at - rows / 3));
             } else {
                 hv.missed = true;
                 hv.match = sc.from;
             }
         }
         hv.shot = term::history_shot(tm, hv.offset, rows, cols, hv.total);
+        if (!sc.again || rd == c.readings.end()) note_reading(c, *active, base, hv.offset, hv.pushed, rows);
+        if (!sc.again && scrolls_along(c, *t)) {
+            active->live_by = c.id;
+            each_viewer(m, t->id, [&](Client& o) {
+                if (&o != &c && scrolls_along(o, *t)) follow_to(m, o, *t, *active, hv.offset, fx);
+            });
+        }
         if (!sc.find.empty()) {
-            const std::int64_t first = term::live_top(tm) - hv.offset;
+            const std::int64_t first = base - hv.offset;
             hv.marks = term::find_marks(tm, sc.find, first, rows);
             const std::int64_t cur = hv.match >= 0 ? hv.match : sc.from;
             for (auto& mk : hv.marks) mk.current = first + mk.row == cur;
         }
-        if (frame) fx.send(c, proto::FrameSelect{frame->x, frame->y, frame->w, frame->h, 0});
         fx.send(c, std::move(hv));
+    }
+
+    void operator()(const proto::ScrollEnd& e) {
+        Tab* t = find_tab(m, TabId{e.tab});
+        if (!t || !c.live_view) return;
+        const auto end = [&](Tab* b) {
+            if (b && (!e.of || b->id.v == e.of)) b->live_by = {};
+        };
+        end(shown_of(m, *t));
+        for (const auto& n : t->layout)
+            if (n.buffer) end(find_tab(m, n.buffer));
+        each_viewer(m, t->id, [&](Client& o) {
+            if (&o != &c && scrolls_along(o, *t)) fx.send(o, proto::Follow{t->id.v, e.of, 0, 0});
+        });
     }
 
     // ── frames and buffers ──
@@ -2879,7 +3147,7 @@ struct OnClient {
                 apply_layout(m, *root, fx);
                 repaint(m, *root, fx);
             }
-            fx.send(c, proto::Wheel{(pm.b & 1) ? -3 : 3});
+            fx.send(c, proto::Wheel{(pm.b & 1) ? -3 : 3, r->buffer.v});
         }
     }
 
@@ -2901,7 +3169,8 @@ struct OnClient {
             repaint(m, *root, fx);
             m.dirty = true;
         }
-        fx.send(c, proto::Wheel{pm.delta});
+        const Tab* at = focused(m, *root);
+        fx.send(c, proto::Wheel{pm.delta, at ? at->id.v : 0});
     }
 
     void operator()(const proto::MoveTab& mv) {
@@ -2927,7 +3196,11 @@ struct OnClient {
                 std::string lead = pictures_off(c);
                 if (const int k = std::exchange(c.lead_scroll, 0); k > 0)  // (at the region's foot: it scrolls, up into the scrollback)
                     lead = "\x1b[" + std::to_string(c.size.rows) + ";1H" + std::string(static_cast<std::size_t>(k), '\n');
-                fx.output(c, lead + term::render_viewport(*shown_of(m, *t)->term(), c.size));
+                if (c.synced) fx.output(c, lead + term::render_viewport(*shown_of(m, *t)->term(), c.size));
+                else {
+                    if (!lead.empty()) fx.output(c, std::move(lead));
+                    paint_mirror(m, c, *t, now, fx);
+                }
             }
         }
     }
@@ -2993,6 +3266,11 @@ void paint_mirrors(Model& m, Fx& fx) {
             continue;
         }
         if (!c.dirty) continue;
+        if (Tab* t = c.synced ? nullptr : find_tab(m, c.tab); t && focused(m, *t) && focused(m, *t)->term()->screen.sync_active()) {
+            const std::int64_t now = wall_ms();  // (a frame half drawn: its end paints it)
+            if (c.mirror.held_ms == 0 || now < c.mirror.held_ms) c.mirror.held_ms = now;
+            if (now - c.mirror.held_ms < kHalfDrawnMs) continue;
+        }
         c.dirty = false;
         if (Tab* t = find_tab(m, c.tab)) {
             // (only the terminal in use lays the panes out: two sizes
@@ -3069,7 +3347,8 @@ Cmd Server::update(Model& m, FromClient f) {
         !std::holds_alternative<proto::ResizeFrame>(f.msg) && !std::holds_alternative<proto::WantDirect>(f.msg) &&
         !std::holds_alternative<proto::Typed>(f.msg) && !std::holds_alternative<proto::Look>(f.msg) &&
         !std::holds_alternative<proto::Pixels>(f.msg) && !std::holds_alternative<proto::PictureLost>(f.msg) &&
-        !std::holds_alternative<proto::Colors>(f.msg) && !std::holds_alternative<proto::ClipReply>(f.msg))
+        !std::holds_alternative<proto::Colors>(f.msg) && !std::holds_alternative<proto::ClipReply>(f.msg) &&
+        !std::holds_alternative<proto::ScrollEnd>(f.msg))
         m.dirty = m.layout_dirty = true;
     // (a terminal this one just made a mirror -- it took the size -- shows so
     // with the news of it, in one frame: not its bar first and its rows a tick
@@ -3082,6 +3361,7 @@ Cmd Server::update(Model& m, FromClient f) {
         it->second.restart_ready = false;
         fx.send(it->second, restarting(m, it->second));
     }
+    tell_places(m, f.now_ms, fx);
     tell_sizing(m, fx);
     return fx.done();
 }
@@ -3121,8 +3401,18 @@ Cmd Server::update(Model& m, ClientGone g) {
         refuse_clip(kv.second, {}, fx);
         return true;
     });
-    for (auto& [_, t] : m.tabs)  // (what it had of each tab: no one to send the rest to)
-        if (t.term_) toe::term::drop_mark(*t.term_, g.id.v);
+    for (auto& [_, t] : m.tabs) {
+        if (t.live_by == g.id) {  // (Live view: those that followed it stay there -- one of them says where that is)
+            t.live_by = {};
+            for (const auto& [_, o] : m.clients)
+                if (o.live_view && o.readings.contains(t.id.v) && root_of(m, t) && o.tab == root_of(m, t)->id) t.live_by = o.id;
+        }
+        // (what it had of each tab: no one to send the rest to)
+        if (t.term_) {
+            toe::term::drop_mark(*t.term_, g.id.v);
+            toe::term::drop_mark(*t.term_, reading_mark(g.id));
+        }
+    }
     if (Window* w = find_window(m, wid); w && clients_of(m, wid) == 0) w->left_ms = wall_ms();
     m.dirty = m.layout_dirty = true;
     tell_sizing(m, fx);  // (its tabs keep the size they had there; the others still mirror)
@@ -3166,6 +3456,8 @@ Cmd Server::update(Model& m, PtyData d) {
     }
     tm.screen.set_cell_size(m.cell_w, m.cell_h);
     tm.screen.set_graphics_quota(kPictureBytes);
+    const auto history_before = tm.screen.history_rows();
+    const bool in_sync_before = tm.screen.sync_active();
     for (auto& cmd : toe::term::feed_output(tm, d.bytes, d.now_ms)) {
         if (auto* w = std::get_if<toe::WriteChild>(&cmd)) {
             // (an image's answer is the terminal's -- it's the one showing it,
@@ -3204,6 +3496,13 @@ Cmd Server::update(Model& m, PtyData d) {
                 if (c.attach_mode) fx.notice(c, proto::Level::warning, where(m, *t), "! bell in " + where(m, *t));
         }
     }
+    // Its history cleared (the sequence cut in two by a read: it is less than it was)
+    if (d.bytes.find("\x1b[3J") != std::string::npos || (!tm.screen.on_alt_screen() && tm.screen.history_rows() * 2 < history_before)) {
+        ++t->wipes;
+        t->wiped_ms = d.now_ms;
+        t->wiped_in_sync = tm.screen.sync_active() || d.bytes.find("\x1b[?2026l") != std::string::npos;
+        if (const std::int64_t took = d.now_ms - t->resized_ms; took >= 0 && took < kReprintMs) t->reprint_ms = std::max<std::int64_t>(took, 1);
+    }
     // A shell started again after a restart: once its prompt is up (it ends
     // a write without a newline, the cursor past column 0), what ran before
     // is typed there -- not run. ↵ is yours.
@@ -3239,10 +3538,16 @@ Cmd Server::update(Model& m, PtyData d) {
     // through.
     if (!home) return fx.done();
     Tab& h = *home;
+    // (a view that waited for its history to be printed anew: it is there)
+    if (t->wiped_in_sync && !tm.screen.sync_active() && (in_sync_before || t->wiped_ms == d.now_ms))
+        for (auto& [_, c] : m.clients)
+            if (c.tab == h.id && !c.scroll_waits.empty())
+                for (const auto& [_, sc] : std::exchange(c.scroll_waits, {})) OnClient{m, c, fx, d.now_ms}.show_history(sc);
     // One that only looks on sees it now -- a key's echo as soon as the one it
     // was typed in -- and while more comes, a picture a tick: as it is then.
     const auto looks_on = [&](Client& c) {
         c.dirty = true;
+        if (!tm.screen.sync_active() && c.mirror.of == h.id) follow_cursor(m, c, h, d.now_ms);  // (where it was between two pictures counts)
         if (!c.behind && !c.stuck && !tm.screen.sync_active() && d.now_ms - c.mirror.at_ms >= kMirrorMs) paint_mirror(m, c, h, d.now_ms, fx);
     };
     if (is_split(h)) {
@@ -3321,6 +3626,7 @@ Cmd Server::update(Model& m, Tick) {
     }
     for (auto& [_, c] : m.clients) {
         if (c.follow && now - c.follow_at >= kFollowMs) settle_follow(m, c, fx);
+        for (const auto& [_, sc] : std::exchange(c.scroll_waits, {})) OnClient{m, c, fx, now}.show_history(sc);
         Tab* t = c.attach_mode && (c.rejoin || c.wants_size) ? find_tab(m, c.tab) : nullptr;
         if (!t) {
             c.rejoin = c.wants_size = false;
@@ -3335,6 +3641,7 @@ Cmd Server::update(Model& m, Tick) {
         }
     }
     paint_mirrors(m, fx);
+    tell_places(m, now, fx);
     tell_sizing(m, fx);
     return fx.done();
 }

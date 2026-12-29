@@ -38,7 +38,7 @@ struct Option {
 };
 
 // In the page's order: grouped by section.
-enum class Opt : int { mode, prefix, accent, bar, mouse, wheel, new_tab, tab_pill, shell, confirm, notify, count };
+enum class Opt : int { mode, prefix, accent, bar, mouse, wheel, live_view, new_tab, tab_pill, shell, confirm, notify, count };
 
 /// Every option, in the order the page shows them.
 [[nodiscard]] const std::vector<Option>& options();
@@ -76,6 +76,8 @@ struct Settings {
     /// Inline, the wheel shows zero's own history view instead of the
     /// terminal's native scrollback.
     [[nodiscard]] bool wheel_zero() const { return value(Opt::wheel) == "zero"; }
+    /// Fullscreen terminals on one tab scroll its history together, as tmux's do.
+    [[nodiscard]] bool live_view() const { return value(Opt::live_view) == "on"; }
     /// The shell new tabs run; empty: your login shell.
     [[nodiscard]] std::vector<std::string> shell_command() const;
 

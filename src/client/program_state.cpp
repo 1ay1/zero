@@ -192,7 +192,7 @@ void ensure_mode(Model& m, Fx& fx) {
     const bool want = proto::shows_fullscreen(m.settings.fullscreen(), m.split);
     m.outer.set_pinned(want || m.settings.pinned());
     if (m.outer.fullscreen() == want) return;
-    end_scroll(m, fx);
+    close_scroll(m, fx);
     fx.out += m.outer.set_fullscreen(want);
     draw_bar(m, fx);
 }
@@ -256,7 +256,7 @@ void apply_setting(Model& m, Opt o, Fx& fx) {
             const int selected = m.selected, scroll = m.scroll;  // (reopening picks the window's row: keep the setting's)
             close_panel(m, fx);
             ensure_mode(m, fx);
-            fx.send(proto::SetMode{m.settings.fullscreen()});  // (the server repaints the tab for it)
+            fx.send(proto::SetMode{m.settings.fullscreen(), m.settings.live_view()});  // (the server repaints the tab for it)
             // ...but that repaint waits behind the panel, and the screen just
             // switched (fullscreen: a blank one). The tab as the mirror has it,
             // now -- one tab, one shape in both modes, so it's the same picture
@@ -273,6 +273,7 @@ void apply_setting(Model& m, Opt o, Fx& fx) {
             break;
         }
         case Opt::accent: fx.send(look(m)); break;
+        case Opt::live_view: fx.send(proto::SetMode{m.settings.fullscreen(), m.settings.live_view()}); break;
         case Opt::mouse:
         case Opt::wheel:
             m.lent = false;
@@ -332,7 +333,7 @@ void change_setting(Model& m, Opt o, int i, Fx& fx) {
 /// Focus takes a shared tab's size only once it stays this long (alt-tabbing
 /// past a terminal doesn't reflow the tab in every one); a key takes it at once.
 
-void draw_bar(Model& m, Fx& fx, bool relayout) {
+void draw_bar(Model& m, Fx& fx, bool relayout, bool redraw) {
     if (m.resize_wait.queries > 0) return;  // (a resize is being measured: after the answer)
     repin(m);  // wherever it belongs now (history shown, ...)
     sync_mouse(m, fx);
@@ -380,9 +381,16 @@ void draw_bar(Model& m, Fx& fx, bool relayout) {
     // of sight turn with the listings that say they're busy.)
     const bool same = !relayout && m.bar_cv.width() == m.outer.full().cols && m.bar_cv.height() == 1 && !v.armed &&
                       !v.confirm && !m.open && v.toast == m.bar_toast;
+    std::optional<ui::Canvas> shown;
+    if (!redraw && !m.open && !m.outer.bar_damaged() && m.bar_cv.width() == m.outer.full().cols && m.bar_cv.height() == 1) shown = m.bar_cv;
     if (!same) {
         m.bar_cv = ui::bar(v, m.outer.full().cols);
         m.bar_toast = std::string(v.toast);
+    }
+    if (shown) {
+        if (const std::string changed = m.bar_cv.render_diff(*shown, m.outer.bar_row()); !changed.empty())
+            fx.out += m.outer.ui_begin() + changed + m.outer.ui_end();
+        return;
     }
     fx.out += m.outer.ui_begin();
     if (!m.open) fx.out += m.outer.place_bar();  // (the panel hangs off it: it stays put while open)

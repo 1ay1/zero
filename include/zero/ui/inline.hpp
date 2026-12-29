@@ -111,9 +111,13 @@ public:
     /// (0-based), column 0 -- maya's (maya::placed). Assumes origin mode
     /// off and a plain state.
     [[nodiscard]] std::string render(int row0) const;
-    /// Only the rows that differ from `prev` (drawn at the same place):
-    /// what changes when the selection moves, not the whole window again.
+    /// Only the cells that differ from `prev` (drawn at the same place): each
+    /// row from its first to its last -- what changes when the selection
+    /// moves, not the whole window again.
     [[nodiscard]] std::string render_diff(const Canvas& prev, int row0) const;
+    /// Rows [top, top + rows) as a terminal shifts them: down by `by` (up when
+    /// negative), blank where they came from.
+    void shift(int top, int rows, int by);
 
     /// One cell, as maya reads it.
     struct Cell {

@@ -115,7 +115,9 @@ Run `zero work` in two terminals and both show the window called `work`. Switch 
 
 ![A big terminal and a small one both show the window work. The terminal you typed in last sizes the tab, so its program fits exactly; the other shows the same tab, following the cursor, with a "fit here" chip that gives the tab its size instead.](diagrams/two-terminals.svg)
 
-Scrolling in a terminal makes it the active terminal for sizing too, even when the wheel scrolls that terminal's own inline history.
+Scrolling in a terminal makes it the active terminal for sizing too, even when the wheel scrolls that terminal's own inline history. Once zero's history is open there, it only reads: output, and typing in another terminal, neither move the text you're on nor lose the other terminal its size. And when the other terminal takes the size, what you're reading stays exactly as it is, at your width, until you scroll here again (with [Live view](scrollback.md) on, the two scroll together instead).
+
+A terminal smaller than the tab shows the part with the cursor in it, across as well as down: a line typed past its edge takes it along. It stays where it is while a program only draws elsewhere for a moment.
 
 Two people typing in one tab at once, in terminals of two sizes: every key goes in as it's typed, and the tab doesn't change size at each. It keeps the size it has until the terminal it fits pauses for a moment.
 

@@ -186,6 +186,14 @@ Cmd Client::update(Model& m, ClickEnd c) {
     return fx.done(m);
 }
 
+/// The last view asked for because of output was a moment ago: more came since?
+Cmd Client::update(Model& m, HistoryAgain) {
+    Fx fx;
+    m.hist_paced = false;
+    if (m.history && m.hist_stale) refresh_history(m, fx, true);
+    return fx.done(m);
+}
+
 /// While the menu shows a command running, every second, so its timer
 /// counts; and the bar when output stops (its spinners stop with it).
 Cmd Client::update(Model& m, Pulse p) {
@@ -248,8 +256,9 @@ Cmd Client::update(Model& m, FromServer f) {
                     toast(m, std::string(kElsewhere), fx);
                 } else {
                     if (msg.here && m.toast == kElsewhere) m.toast.clear();  // (it has this terminal's size again: no longer so)
-                    if (!m.open) draw_bar(m, fx);
+                    if (!m.open) draw_bar(m, fx, true, false);
                 }
+                if (msg.here && m.history && !m.open && m.hist_stale) refresh_history(m, fx, true);
             } else if constexpr (std::is_same_v<T, proto::Restarting>) {
                 if (msg.exe.empty()) {  // it couldn't: carry on, and what was typed meanwhile goes on
                     m.restarting.clear();
@@ -263,7 +272,7 @@ Cmd Client::update(Model& m, FromServer f) {
                 m.restart_in_use = msg.in_use;
                 m.restart_tab = msg.tab_at;
                 if (m.open) close_panel(m, fx);
-                end_scroll(m, fx);
+                close_scroll(m, fx);
                 settle_input(m, fx);
                 fx.out += clear_selection(m);
                 if (!m.key_rest.empty()) m.typed_hold += std::exchange(m.key_rest, {});
@@ -275,6 +284,7 @@ Cmd Client::update(Model& m, FromServer f) {
                 if (msg.tab != m.tab || msg.split == m.split) return;
                 if (m.open) close_panel(m, fx);
                 m.split = msg.split;
+                m.hist_others.clear();
                 ensure_mode(m, fx);
             } else if constexpr (std::is_same_v<T, proto::Attached>) {
                 const bool other_window = m.window && m.window != msg.window;
@@ -282,11 +292,7 @@ Cmd Client::update(Model& m, FromServer f) {
                     // Another tab: the old one's history view, held output and
                     // selection are about a screen that's going away (the
                     // resync that follows repaints everything).
-                    m.history = false;
-                    m.scroll_off = 0;
-                    m.find.clear();
-                    m.find_typing = false;
-                    m.find_at = -1;
+                    switch_places(m, m.tab);
                     m.selected_any = m.selecting = false;
                     m.link.reset();  // (the new tab's repaint covers both)
                     settle_input(m, fx);
@@ -300,6 +306,7 @@ Cmd Client::update(Model& m, FromServer f) {
                 maya::platform::set_env("ZERO_RECONNECTS", "");  // connected: a later loss gets fresh tries
                 if (!m.key_rest.empty() && !m.open) live_input(m, "", fx);  // keys typed while we connected
                 m.outer.reset_tab();
+                return_to_place(m, fx);
                 if (!m.clock_started) {
                     m.clock_started = true;
                     fx.cmds.push_back(Cmd::after("config", std::chrono::milliseconds(1000), ConfigCheck{}));  // zero.vibe, watched
@@ -342,6 +349,7 @@ Cmd Client::update(Model& m, FromServer f) {
                         for (const auto& t : w.tabs) alive.push_back(t.id);
                     std::ranges::sort(alive);
                     std::erase_if(m.seen, [&](const auto& kv) { return !std::ranges::binary_search(alive, kv.first); });
+                    std::erase_if(m.hist_left, [&](const auto& kv) { return !std::ranges::binary_search(alive, kv.first); });
                 }
                 if (const auto* w = my_window(m))
                     for (const auto& t : w->tabs)
@@ -349,7 +357,8 @@ Cmd Client::update(Model& m, FromServer f) {
                 if (m.open && m.windows.list.empty()) close_panel(m, fx);
                 schedule_menu_tick(m, fx);  // (keyed: one timer, however often the list comes)
                 if (m.welcome && m.window && m.painted) offer_waiting(m, fx);
-                draw(m, fx);
+                if (m.open) draw(m, fx);
+                else draw_bar(m, fx, true, false);
             } else if constexpr (std::is_same_v<T, proto::TabsChanged>) {
                 // A few tabs' activity: just them, in place (O(what changed)).
                 // Their place, name and label stay as the last full list said.
@@ -377,7 +386,7 @@ Cmd Client::update(Model& m, FromServer f) {
                 }
                 if (live) fx.cmds.push_back(Cmd::after("bar-live", std::chrono::milliseconds(ui::kLiveMs + 60), Pulse{0, false, true}));
                 if (m.open) draw(m, fx);
-                else if (mine) draw_bar(m, fx);
+                else if (mine) draw_bar(m, fx, true, false);
             } else if constexpr (std::is_same_v<T, proto::Notice>) {
                 if (msg.level != proto::Level::info && m.settings.notify())
                     fx.out += osc_notify(m, msg.where.empty() ? "zero" : "zero · " + msg.where, msg.text);
@@ -387,18 +396,8 @@ Cmd Client::update(Model& m, FromServer f) {
             } else if constexpr (std::is_same_v<T, proto::ClipPut>) {
                 clip_put(m, msg, fx);
             } else if constexpr (std::is_same_v<T, proto::Wheel>) {
-                if (m.outer.fullscreen() && !m.open) scroll_by(m, msg.delta, fx);
+                if (m.outer.fullscreen() && !m.open) wheel_frame(m, msg.of, msg.delta, fx);
             } else if constexpr (std::is_same_v<T, proto::FrameSelect>) {
-                if (msg.seq == 0) {  // the frame whose history was requested
-                    if (msg.w > 0 && msg.h > 0) {
-                        m.history_in_frame = true;
-                        m.history_x = msg.x;
-                        m.history_y = msg.y;
-                        m.history_w = msg.w;
-                        m.history_h = msg.h;
-                    }
-                    return;
-                }
                 // the press in that frame selects: from where it was, to where the pointer is now
                 if (!m.split || m.open || m.history || msg.seq != m.frame_seq || !(m.frame_down || m.frame_up) || msg.w <= 0 || msg.h <= 0) return;
                 const bool released = m.frame_up;
@@ -432,26 +431,66 @@ Cmd Client::update(Model& m, FromServer f) {
                 if (released) finish_selection(m, fx);  // it was let go already: copy what it took
             } else if constexpr (std::is_same_v<T, proto::HistoryView>) {
                 if (!m.history || m.open) return;  // back to live meanwhile
-                m.hist_inflight = false;
-                // output came since the place was counted: the same text is further up -- the
-                // view (and its selection) follow it, as native scrollback stays on what you read
-                if (m.hist_pushed > 0 && msg.pushed > m.hist_pushed) {
-                    const int shift = static_cast<int>(std::min<std::uint64_t>(msg.pushed - m.hist_pushed, 1u << 30));
-                    m.scroll_off += shift;
-                    for (Outer::Span* s : {&m.hsel, &m.hanchor}) s->r0 -= shift, s->r1 -= shift;
-                    m.hlink.reset();
+                if (!msg.of) return close_scroll(m, fx);  // the frame read is gone
+                if (m.hist_of && msg.of != m.hist_of) {  // asked for before the wheel went to another frame; or that one's, where it is now
+                    const auto o = std::ranges::find(m.hist_others, msg.of, &Model::Reading::of);
+                    if (o == m.hist_others.end() || o->view || !m.hview || msg.hidden) return;
+                    o->off = std::max(0, o->off + static_cast<int>(static_cast<std::int64_t>(msg.pushed - o->pushed)));
+                    o->pushed = msg.pushed;
+                    o->total = msg.total;
+                    o->view = std::move(msg);
+                    return draw_history(m, fx, false);
                 }
-                m.hist_pushed = msg.pushed;
+                if (msg.hidden) return close_scroll(m, fx);
+                m.hist_inflight = false;
+                if (m.hist_unseen) return;  // (the tab's screen first: it asks again)
+                if (m.hist_asked_again && reads_apart(m)) {  // (asked for before the tab went to another terminal's size)
+                    if (m.hist_moved) refresh_history(m, fx);
+                    else m.hist_stale = true;
+                    return;
+                }
+                m.hist_of = msg.of;
+                {  // where its frame is (a split tab's); the frames moved: the others' views are of the old layout
+                    const bool framed = msg.w > 0 && msg.h > 0;
+                    if (m.hview && m.history_in_frame && (msg.x != m.history_x || msg.y != m.history_y || msg.w != m.history_w || msg.h != m.history_h))
+                        for (auto& o : m.hist_others) o.view.reset();
+                    m.history_in_frame = framed;
+                    m.history_x = msg.x;
+                    m.history_y = msg.y;
+                    m.history_w = msg.w;
+                    m.history_h = msg.h;
+                }
+                // output came since the place was counted, or the tab has another width: the same text
+                // is further up, or down -- the view (and its selection) follow it, as native scrollback
+                // stays on what you read
+                count_from(m, msg.pushed);
+                if (m.hview && m.hview->shot.cols != msg.shot.cols) m.hselecting = m.hselected = m.hkeys = false;  // (its lines are cut elsewhere now)
                 m.scroll_total = msg.total;
                 // the server decides the place only for a search jump, or at the top; otherwise
                 // this reply may be older than wheel turns since (their views are on the way)
                 if (msg.match >= 0 || msg.missed) m.scroll_off = msg.offset;
                 else m.scroll_off = std::min(m.scroll_off, msg.total);
                 if (msg.match >= 0 && !msg.missed) m.find_at = msg.match;
-                if (m.scroll_off == 0 && m.find.empty() && !m.find_typing) return end_scroll(m, fx);
+                if (m.scroll_off == 0 && m.find.empty() && !m.find_typing) return end_view(m, fx, false);
+                // (a split tab this terminal shows a part of: which part changes with what's held, and the frame's place with it)
+                if ((std::exchange(m.hist_settle, false) || (m.split && !m.sizing.here)) && held_any(m)) {
+                    release_held(m, fx);  // (what's beside the view, or under it, is up to date)
+                    m.hist_cv = {};
+                    m.pics_hidden = false;  // (it painted them)
+                    hide_pictures(m, fx);
+                    draw_bar(m, fx);
+                    if (m.split && !m.sizing.here)
+                        for (auto& o : m.hist_others) {
+                            o.view.reset();
+                            fx.send(proto::Scroll{o.off, view_rows(m), o.find, 0, o.find_at, o.pushed, true, m.tab, o.of});
+                        }
+                }
                 m.hview = std::move(msg);
                 draw_history(m, fx, false);  // (only rows that changed: nothing else paints there while it shows)
-                if (m.hist_stale) refresh_history(m, fx);  // more output came meanwhile
+                if (m.hist_moved) refresh_history(m, fx);              // scrolled meanwhile
+                else if (m.hist_stale) refresh_history(m, fx, true);  // more output came meanwhile
+            } else if constexpr (std::is_same_v<T, proto::Follow>) {
+                follow_view(m, msg, fx);
             } else if constexpr (std::is_same_v<T, proto::Bye>) {
                 settle_input(m, fx);
                 if (m.open) close_panel(m, fx);
@@ -474,13 +513,11 @@ Cmd Client::update(Model& m, Winch w) {
     Fx fx;
     const bool was_open = m.open;
     if (was_open) m.panel_h = 0;  // the terminal reflowed: the rows it covered are gone, nothing to restore
-    // the history view was laid out for the old size: back to live (the
-    // repaint that follows covers its rows)
-    m.history = false;
-    m.scroll_off = 0;
-    m.find.clear();
-    m.find_typing = false;
-    m.find_at = -1;
+    // Reading back: fullscreen, the view is laid out again for the new size,
+    // on the text it was on. Inline the terminal reflowed what was under it:
+    // back to live (the repaint that follows covers its rows).
+    const bool reading = m.history && m.outer.fullscreen() && m.hview && m.scroll_off > 0;
+    if (!reading) forget_history(m);
     settle_input(m, fx);
     m.selected_any = false;
     m.link.reset();  // (the terminal reflowed: the repaint covers it)
@@ -509,10 +546,18 @@ Cmd Client::update(Model& m, Winch w) {
         return fx.done(m);
     } else {
         fx.out += m.outer.adopt();  // (before the repaint covers them: up into the scrollback, kept)
-        if (held_any(m) && !was_open) release_held(m, fx);
+        if (held_any(m) && !was_open && !reading) release_held(m, fx);
         fx.send(proto::Resize{m.outer.program_size(), 0});
         send_pixels(m, fx);  // (a font size changes the cell)
         fx.send(proto::Redraw{});
+        if (reading) {
+            m.hselecting = false;
+            m.hist_cv = {};      // (every row, at the new size)
+            for (auto& o : m.hist_others) o.view.reset();
+            m.history_h = 0;     // (a frame's: the server says its new one)
+            m.hist_inflight = m.hist_paced = false;  // (the view on its way is of the old size)
+            refresh_history(m, fx, true);
+        }
     }
     if (was_open) {
         // The menu stays: settle the bar for the new size, then lay the

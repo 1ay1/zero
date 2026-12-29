@@ -161,6 +161,7 @@ who holds the mouse, and what the wheel scrolls.
 |---|---|---|
 | `owner` | `auto` · `terminal` | auto: the bar answers the mouse any time; the wheel hands it to your terminal's own scrollback (natively, on any terminal) until you type, click back in or stop scrolling; shift+drag is your terminal's selection · terminal: your terminal keeps the mouse while zero is idle; zero takes it only while you use it (⌃A, the menu) |
 | `wheel` | `terminal` · `zero` | terminal: your terminal's own scrollback scrolls, and a click or a key brings you back -- natively on every terminal · zero: zero draws the history over the screen, where selection, links and search work |
+| `live_view` | `off` · `on` | off: each terminal scrolls a tab's history on its own · on: terminals showing the same tab scroll together, like tmux -- scroll in one, or go back to live, and the others do too |
 
 ### Tabs <small>`tabs { … }`</small>
 

@@ -88,6 +88,10 @@ public:
     [[nodiscard]] std::string frame(std::string body) const;
     [[nodiscard]] std::string ui_begin() const;
     [[nodiscard]] std::string ui_end() const;
+    /// Fullscreen, between the two above: the terminal shifts what it shows in
+    /// rows [top, top + rows) down by `by` (up when negative), instead of being
+    /// sent it again. Empty when it can't be done.
+    [[nodiscard]] std::string shift_rows(int top, int rows, int by) const;
     /// Repaint program rows [top, bottom] (0-based) from the mirror.
     [[nodiscard]] std::string restore_rows(int top, int bottom) const;
     /// The mouse. zero owns the terminal's mouse reporting (any-motion, SGR)

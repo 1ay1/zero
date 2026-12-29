@@ -3,6 +3,7 @@
 // B's screen and history equal A's, cell for cell.
 
 #include <chrono>
+#include <random>
 
 #include <toe/term/pack.hpp>
 #include <toe/term/paint.hpp>
@@ -163,6 +164,89 @@ TEST("snapshot: viewport repaint never scrolls") {
     feed(b, term::render_viewport(a, {20, 4}));
     CHECK(b.screen.history_rows() == hist0);
     CHECK(row_text(b, b.screen.viewport_to_abs(3)) == "four");
+}
+
+TEST("frames: rows that scrolled are shifted on the terminal: the same picture, for less, the rest of it untouched") {
+    constexpr int W = 60, H = 14, Y = 5;  // a frame as wide as the terminal, rows over and under it
+    Model a = make(W, H), b = make(W, H + 2 * Y);
+    feed(b, "\x1b[?1049h");
+    for (int r = 0; r < H + 2 * Y; ++r) feed(b, "\x1b[" + std::to_string(r + 1) + ";1Hkeep" + std::to_string(r));
+    std::mt19937 rng(11);
+    const auto pick = [&](int n) { return static_cast<int>(rng() % static_cast<unsigned>(n)); };
+    std::vector<std::uint64_t> seen;
+    feed(b, term::paint_region(a, 0, Y, W, H, &seen, 0, true));
+    std::size_t line = 0, lines = 0;
+    const auto same = [&] {
+        bool ok = true;
+        for (int r = 0; r < H; ++r) ok = ok && same_cells(a, a.screen.viewport_to_abs(r), b, b.screen.viewport_to_abs(Y + r));
+        for (int r = 0; r < H + 2 * Y; ++r)
+            if (r < Y || r >= Y + H) ok = ok && row_text(b, b.screen.viewport_to_abs(r)) == "keep" + std::to_string(r);
+        return ok;
+    };
+    bool ok = true;
+    for (int k = 0; k < 600; ++k) {
+        const int what = pick(8);
+        if (what < 4) {
+            for (int n = 1 + pick(3); n > 0; --n) feed(a, "\r\n\x1b[3" + std::to_string(pick(8)) + "mline " + std::to_string(k) + " of a log, some words on it 漢");
+        } else if (what == 4) {
+            feed(a, "\x1b[" + std::to_string(1 + pick(H)) + ';' + std::to_string(1 + pick(W)) + "H\x1b[4" + std::to_string(pick(8)) + "mx\x1b[K\x1b[m");
+        } else if (what == 5) {
+            feed(a, "\x1b[3;9r\x1b[3;1H" + std::string(pick(2) ? "\x1b[2M" : "\x1b[2L") + "\x1b[r\x1b[" + std::to_string(H) + ";1H");
+        } else if (what == 6) {
+            feed(a, "\x1b[2J");
+        } else {
+            feed(a, "\x1b[H\x1bM\x1bMtop\x1b[" + std::to_string(H) + ";1H");
+        }
+        const std::string out = term::paint_region(a, 0, Y, W, H, &seen, 0, true);
+        feed(b, out);
+        ok = ok && same();
+        if (what < 4) line += out.size(), ++lines;
+    }
+    CHECK(ok);
+    std::printf("    a few lines of output in a frame of %d rows: %zu bytes\n", H, line / std::max<std::size_t>(lines, 1));
+    CHECK(line / std::max<std::size_t>(lines, 1) < 500);
+}
+
+TEST("frames: only the cells that changed are sent, and the picture is the same as if all were") {
+    for (const bool beside : {true, false}) {  // a frame with others on every side; one as wide as the terminal, that shifts
+        constexpr int W = 50, H = 12, Y = 3;
+        const int X = beside ? 9 : 0, BW = beside ? W + 2 * X : W, BH = H + 2 * Y;
+        Model a = make(W, H), b = make(BW, BH);
+        feed(b, "\x1b[?1049h");
+        for (int r = 0; r < BH; ++r) feed(b, "\x1b[" + std::to_string(r + 1) + ";1H" + std::string(static_cast<std::size_t>(BW), '#'));
+        std::mt19937 rng(23);
+        const auto pick = [&](int n) { return static_cast<int>(rng() % static_cast<unsigned>(n)); };
+        static const char* const kText[] = {"line of a log", "漢字かな", "a漢b字c", "e\u0301a\u0308", "\x1b]8;;http://x.y/\x1b\\link\x1b]8;;\x1b\\", "\x1b[7m rev \x1b[m", "\x1b[44m   \x1b[m", "👨‍👩‍👧 z", "      ", "\x1b[4mul\x1b[m"};
+        std::vector<std::uint64_t> seen;
+        std::vector<toe::term::Cell> cells;
+        std::size_t sent = 0, whole = 0;
+        bool ok = true;
+        int size_h = H;
+        for (int k = 0; k < 1500 && ok; ++k) {
+            const int what = pick(10);
+            if (what < 3) feed(a, "\r\nline " + std::to_string(k) + " " + kText[pick(10)] + " end");
+            else if (what < 7) feed(a, "\x1b[" + std::to_string(1 + pick(H)) + ';' + std::to_string(1 + pick(W)) + "H" + kText[pick(10)]);
+            else if (what == 7) feed(a, "\x1b[" + std::to_string(1 + pick(H)) + ';' + std::to_string(1 + pick(W)) + "H\x1b[4" + std::to_string(pick(8)) + "m\x1b[" + std::to_string(pick(3)) + "K\x1b[m");
+            else if (what == 8) feed(a, pick(2) ? "\x1b[H\x1bM" : "\x1b[2;8r\x1b[2;1H\x1b[M\x1b[r");
+            else if (pick(4) == 0) feed(a, pick(2) ? "\x1b[2J" : "\x1b" "c");
+            if (k % 100 == 99) size_h = size_h == H ? H - 4 : H;  // (the frame is shorter than its screen for a while: another part of it)
+            const std::string out = term::paint_region(a, X, Y, W, size_h, &seen, H - size_h, !beside, &cells);
+            sent += out.size();
+            whole += term::paint_region(a, X, Y, W, size_h, nullptr, H - size_h).size();
+            feed(b, out);
+            for (int r = 0; r < size_h; ++r)
+                for (int c = 0; c < W; ++c)
+                    ok = ok && toe::term::draws_same(a.screen, a.screen.row(toe::Row{H - size_h + r})[static_cast<std::size_t>(c)], b.screen,
+                                                     b.screen.row(toe::Row{Y + r})[static_cast<std::size_t>(X + c)]);
+            for (int r = 0; r < BH; ++r)
+                for (int c = 0; c < BW; ++c)
+                    if (r < Y || r >= Y + H || c < X || c >= X + W) ok = ok && b.screen.row(toe::Row{r})[static_cast<std::size_t>(c)].cp == U'#';
+            if (!ok) std::printf("    differs after step %d (%d)\n", k, what);
+        }
+        CHECK(ok);
+        std::printf("    %s: %zu bytes a change, %zu whole\n", beside ? "beside others" : "full width", sent / 1500, whole / 1500);
+        CHECK(sent * 4 < whole);
+    }
 }
 
 TEST("filter: queries dropped, titles prefixed, splits held") {

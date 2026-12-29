@@ -599,6 +599,7 @@ int attach(const AttachOptions& opt) {
     hello.create = opt.create;
     hello.history = opt.history;  // (0: all of it, inline)
     hello.fullscreen = model.settings.fullscreen();
+    hello.live_view = model.settings.live_view();
     hello.command = opt.command.empty() ? model.settings.shell_command() : opt.command;
     hello.cwd = sys::current_dir();
     hello.place = terminal_place();

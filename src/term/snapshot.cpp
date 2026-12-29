@@ -303,26 +303,132 @@ std::string rebuild(const toe::term::Model& m) {
     return out;
 }
 
-int viewport_top(const toe::term::Model& m, proto::Size size) {
-    // A terminal shorter than the tab shows the part with the cursor in it
-    // (the prompt, what's being typed), not the top: the rest is a scroll away.
-    return std::clamp(m.screen.cursor().row.v - (size.rows - 1), 0, std::max(0, m.screen.size().rows - size.rows));
+View view_with(View at, proto::Size size, proto::Size tab, int row, int col) {
+    const int h = size.rows, w = size.cols;
+    // up or down: no further than it has to (from above: what's over the cursor is what it's about)
+    if (row < at.top || row >= at.top + h) at.top = row - (h - 1);
+    // across: a quarter of the width past it, not a column a key; and home when it fits there again
+    if (col >= at.left + w) at.left = col - w + 1 + w / 4;
+    else if (col < w - w / 4) at.left = 0;
+    else if (col < at.left) at.left = col - w / 4;
+    return {std::clamp(at.top, 0, std::max(0, tab.rows - h)), std::clamp(at.left, 0, std::max(0, tab.cols - w))};
 }
 
-std::string render_viewport(const toe::term::Model& m, proto::Size size, std::vector<std::uint64_t>* seen) {
+namespace {
+
+/// Row `r` of the screen at the terminal's row `y`, from the screen's column `left` on: `w` columns.
+void paint_row_from(std::string& out, const Screen& s, int r, int y, int left, int w) {
+    out += "\x1b[" + std::to_string(y + 1) + ";1H\x1b[" + std::to_string(w) + 'X';
+    if (r >= s.size().rows) return;
+    auto cells = s.row(toe::Row{r});
+    if (static_cast<std::size_t>(left) >= cells.size()) return;
+    cells = cells.subspan(static_cast<std::size_t>(left));
+    if (cells.front().spacer()) {  // (a wide glyph cut in two by the edge: a blank)
+        out += "\x1b[C";
+        cells = cells.subspan(1);
+        --w;
+    }
+    Painter p{out, s};
+    p.row(cells, w);
+    p.plain();
+}
+
+}  // namespace
+
+std::string render_viewport(const toe::term::Model& m, proto::Size size, View at, std::vector<std::uint64_t>* seen, bool shift, std::vector<Cell>* cells) {
     std::string out;
     if (!seen) out.reserve(static_cast<std::size_t>(size.cols) * size.rows * 2 + 256);
     out += "\x1b[?2026h\x1b[?25l\x1b[0m";
-    const int off = viewport_top(m, size);
-    if (seen) out += paint_region(m, 0, 0, size.cols, size.rows, seen, off);
-    else toe::term::paint_rows(out, m.screen, off, off + size.rows - 1, -off, 0, size.cols);
-    toe::term::place_cursor(out, m.screen, -off);
-    if (m.screen.cursor_shown()) out += "\x1b[?25h";
+    if (at.left == 0) {
+        out += paint_region(m, 0, 0, size.cols, size.rows, seen, at.top, shift, cells);
+    } else {
+        if (cells) cells->clear();
+        std::vector<std::uint64_t> none;
+        const std::uint64_t place = static_cast<std::uint64_t>(at.left) << 32 | static_cast<std::uint64_t>(at.top);  // (as paint_region's: another place, every row)
+        auto& had = seen ? *seen : none;
+        if (had.size() != static_cast<std::size_t>(size.rows) + 1 || had.back() != place) had.assign(static_cast<std::size_t>(size.rows) + 1, 0);
+        had.back() = place;
+        for (int y = 0; y < size.rows; ++y) {
+            const std::uint64_t v = at.top + y < m.screen.size().rows ? m.screen.row_version(at.top + y) : ~0ull;
+            if (v != 0 && std::exchange(had[static_cast<std::size_t>(y)], v) == v) continue;
+            paint_row_from(out, m.screen, at.top + y, y, at.left, size.cols);
+        }
+    }
+    const auto cur = m.screen.cursor();
+    const int row = cur.row.v - at.top, col = cur.col.v - at.left;
+    if (row >= 0 && row < size.rows && col >= 0 && col < size.cols) {
+        toe::term::place_cursor(out, m.screen, -at.top, -at.left);
+        if (m.screen.cursor_shown()) out += "\x1b[?25h";
+    }
     out += "\x1b[?2026l";
     return out;
 }
 
-std::string paint_region(const toe::term::Model& m, int x, int y, int w, int h, std::vector<std::uint64_t>* seen, int top) {
+namespace {
+
+/// How far up the rows a terminal has (`had`) went to be `now` (down:
+/// negative), when shifting them saves drawing most of them again; else 0.
+/// (toe's tokens name content: a row that scrolled keeps its own.)
+int scrolled(const std::vector<std::uint64_t>& had, const std::vector<std::uint64_t>& now) {
+    const int h = static_cast<int>(now.size());
+    const auto same = [&](int by) {
+        int n = 0;
+        for (int i = std::max(0, -by); i < h && i + by < h; ++i) n += now[static_cast<std::size_t>(i)] != 0 && had[static_cast<std::size_t>(i + by)] == now[static_cast<std::size_t>(i)];
+        return n;
+    };
+    const int in_place = same(0);
+    if (h - in_place < 3) return 0;
+    // where a few of its rows were before says how far they all went
+    for (const int i : {0, h / 4, h / 2, 3 * h / 4, h - 1}) {
+        const auto v = now[static_cast<std::size_t>(i)];
+        if (v == 0 || had[static_cast<std::size_t>(i)] == v) continue;
+        const auto at = std::find(had.begin(), had.begin() + h, v);
+        if (at == had.begin() + h) continue;
+        const int by = static_cast<int>(at - had.begin()) - i;
+        if (same(by) >= in_place + 2) return by;
+    }
+    return 0;
+}
+
+/// The row at (x, y) shows `had`, and is to show `now`: only what differs, a
+/// run at a time (a gap shorter than the bytes a move takes is written too).
+void paint_changed(std::string& out, const Screen& s, std::span<const Cell> had, std::span<const Cell> now, int x, int y) {
+    static constexpr Cell kBlank{};
+    constexpr int kGap = 8;
+    const int w = static_cast<int>(had.size());
+    now = now.first(std::min(now.size(), had.size()));
+    const auto old_at = [&](int i) -> const Cell& { return had[static_cast<std::size_t>(i)]; };
+    const auto new_at = [&](int i) -> const Cell& { return i < static_cast<int>(now.size()) ? now[static_cast<std::size_t>(i)] : kBlank; };
+    const auto same = [&](int i) {
+        const Cell &a = old_at(i), &b = new_at(i);
+        return a == b || (toe::term::trimmable(a) && toe::term::trimmable(b));
+    };
+    Painter p{out, s};
+    for (int i = 0; i < w; ++i) {
+        if (same(i)) continue;
+        int a = i, b = i;
+        for (int j = i + 1; j < w && j - b <= kGap; ++j)
+            if (!same(j)) b = j;
+        // (whole glyphs: half of a wide one is no cell of its own)
+        while (a > 0 && (old_at(a).spacer() || new_at(a).spacer())) --a;
+        while (b + 1 < w && (old_at(b + 1).spacer() || new_at(b + 1).spacer())) ++b;
+        const int n = b - a + 1;
+        toe::term::move_to(out, y, x + a);
+        const int printed = a < static_cast<int>(now.size()) ? p.row(now.subspan(static_cast<std::size_t>(a), std::min(now.size() - static_cast<std::size_t>(a), static_cast<std::size_t>(n))), n) : 0;
+        p.plain();
+        if (printed < n) out += "\x1b[" + std::to_string(n - printed) + 'X';
+        i = b;
+    }
+}
+
+/// Clusters and links are numbers into a screen's own tables: not to be told apart by cell.
+bool plain_cells(std::span<const Cell> row) {
+    return std::ranges::all_of(row, [](const Cell& c) { return c.marks == 0 && c.link == 0; });
+}
+
+}  // namespace
+
+std::string paint_region(const toe::term::Model& m, int x, int y, int w, int h, std::vector<std::uint64_t>* seen, int top, bool shift, std::vector<Cell>* cells) {
     const Screen& s = m.screen;
     std::string out;
     if (w <= 0 || h <= 0) return out;
@@ -334,19 +440,60 @@ std::string paint_region(const toe::term::Model& m, int x, int y, int w, int h, 
     // only the rows the terminal doesn't have yet (a new offset: all of them)
     if (seen->size() != static_cast<std::size_t>(h) + 1 || seen->back() != static_cast<std::uint64_t>(top)) seen->assign(static_cast<std::size_t>(h) + 1, 0);
     seen->back() = static_cast<std::uint64_t>(top);
+    const auto W = static_cast<std::size_t>(w);
+    if (cells && cells->size() != W * static_cast<std::size_t>(h)) {
+        cells->assign(W * static_cast<std::size_t>(h), Cell{});
+        std::fill(seen->begin(), seen->end() - 1, 0);
+    }
+    if (shift && x == 0 && h > 2) {
+        std::vector<std::uint64_t> now(static_cast<std::size_t>(h));
+        for (int i = 0; i < h && top + i < s.size().rows; ++i) now[static_cast<std::size_t>(i)] = s.row_version(top + i);
+        if (const int by = scrolled(*seen, now); by != 0) {
+            const int n = std::abs(by);
+            out += "\x1b[0m\x1b[" + std::to_string(y + 1) + ';' + std::to_string(y + h) + "r\x1b[" + std::to_string(y + 1) + ";1H\x1b[" + std::to_string(n) +
+                   (by > 0 ? 'M' : 'L') + "\x1b[r";
+            const auto b = seen->begin(), e = b + h;
+            // (the rows that came are blank: ~0, as one past the screen's last)
+            if (by > 0) std::fill(std::move(b + n, e, b), e, ~0ull);
+            else std::fill(b, std::move_backward(b, e - n, e), ~0ull);
+            if (cells) {
+                const auto cb = cells->begin(), ce = cells->end();
+                const auto by_cells = static_cast<std::ptrdiff_t>(W) * n;
+                if (by > 0) std::fill(std::move(cb + by_cells, ce, cb), ce, Cell{});
+                else std::fill(cb, std::move_backward(cb, ce - by_cells, ce), Cell{});
+            }
+        }
+    }
     for (int i = 0; i < h; ++i) {
         const int r = top + i;
         const std::uint64_t v = r < s.size().rows ? s.row_version(r) : ~0ull;  // (past its last: blank, once)
         if (v != 0 && (*seen)[static_cast<std::size_t>(i)] == v) continue;  // already there
-        (*seen)[static_cast<std::size_t>(i)] = v;
-        toe::term::paint_rows(out, s, r, r, y - top, x, w);
+        const bool known = std::exchange((*seen)[static_cast<std::size_t>(i)], v) != 0;
+        if (!cells) {
+            toe::term::paint_rows(out, s, r, r, y - top, x, w);
+            continue;
+        }
+        const std::span<Cell> had(cells->data() + W * static_cast<std::size_t>(i), W);
+        std::span<const Cell> now;
+        if (r < s.size().rows) now = s.row(toe::Row{r});
+        now = now.first(std::min(now.size(), W));
+        if (known && plain_cells(had) && plain_cells(now)) paint_changed(out, s, had, now, x, y + i);
+        else toe::term::paint_rows(out, s, r, r, y - top, x, w);
+        std::fill(std::ranges::copy(now, had.begin()).out, had.end(), Cell{});
     }
     return out;
 }
 
-std::string frame_focus(const toe::term::Model& m, int x, int y, std::string_view title_prefix) {
+std::string frame_modes(const toe::term::Model& m, std::string_view title_prefix) {
     std::string out;
-    settle(out, m, title_prefix, y, x);
+    toe::term::paint_modes(out, m.screen);
+    title(out, m, title_prefix);
+    return out;
+}
+
+std::string frame_cursor(const toe::term::Model& m, int x, int y) {
+    std::string out = m.screen.cursor_shown() ? "\x1b[?25h" : "";
+    toe::term::place_cursor(out, m.screen, y, x);
     return out;
 }
 
@@ -633,19 +780,81 @@ std::vector<proto::Mark> find_marks(const toe::term::Model& m, std::string_view 
     return out;
 }
 
+std::int64_t history_base(const toe::term::Model& m, int rows) {
+    return m.screen.on_alt_screen() ? 0 : live_top(m) + std::max(0, m.screen.size().rows - rows);
+}
+
 proto::ScreenShot history_shot(const toe::term::Model& m, int& offset, int rows, int max_cols, int& total) {
     const Screen& s = m.screen;
     proto::ScreenShot out;
     out.cols = static_cast<std::uint16_t>(s.size().cols);
-    const std::int64_t live_top = s.on_alt_screen() ? 0 : s.viewport_to_abs(0);
-    total = static_cast<int>(live_top);
+    const std::int64_t base = history_base(m, rows);
+    total = static_cast<int>(base);
     offset = std::clamp(offset, 0, total);
-    const std::int64_t first = live_top - offset, end = live_top + s.size().rows;
+    const std::int64_t first = base - offset, end = live_top(m) + s.size().rows;
     for (std::int64_t a = first; a < std::min<std::int64_t>(first + rows, end); ++a) {
         out.rows.push_back(runs_of(s, s.on_alt_screen() ? s.row(toe::Row{static_cast<int>(a)}) : s.abs_row_cells(a), max_cols));
         out.wrapped.push_back(!s.on_alt_screen() && s.wrapped_abs(a) ? 1 : 0);
     }
     return out;
+}
+
+SaidText said_text(const toe::term::Model& m, std::int64_t first, int rows) {
+    const Screen& s = m.screen;
+    const std::int64_t end = live_top(m) + s.size().rows;
+    SaidText out;
+    for (std::int64_t a = std::max<std::int64_t>(first, 0); a < std::min(first + rows, end); ++a) {
+        out.rows.push_back(static_cast<std::uint32_t>(out.text.size()));
+        const auto row = abs_row(s, a);
+        // (room for the row as ASCII, filled in place: a whole history goes through here)
+        std::size_t n = out.text.size();
+        out.text.resize(n + row.size());
+        for (const Cell& c : row) {
+            const char32_t p = c.cp;
+            if (p < 0x80) {
+                out.text[n] = static_cast<char>(p);
+                n += (p >= '0' && p <= '9') || ((p | 0x20) >= 'a' && (p | 0x20) <= 'z');
+            } else if (!c.spacer() && p >= 0xc0 && !(p >= 0x2000 && p < 0x2c00) && !(p >= 0xe000 && p < 0xf900) && p < 0x1f000) {  // (no borders, spinners, icons)
+                const std::size_t left = out.text.size() - n;
+                std::string wide;
+                append_utf8(wide, p);
+                out.text.replace(n, 1, wide);
+                n += wide.size();
+                out.text.resize(n + left - 1);
+            }
+        }
+        out.text.resize(n);
+    }
+    return out;
+}
+
+std::int64_t find_said(const toe::term::Model& m, const SaidText& said, std::int64_t about) {
+    constexpr std::size_t kKey = 64, kLeast = 12;
+    constexpr std::int64_t kNear = 400;
+    const std::int64_t end = live_top(m) + m.screen.size().rows;
+    const auto look = [&](std::int64_t first, std::int64_t last, std::initializer_list<std::size_t> lens) -> std::int64_t {
+        first = std::max<std::int64_t>(first, 0);
+        const SaidText all = said_text(m, first, static_cast<int>(std::min(last, end) - first));
+        // its first row's text -- or, that one gone (a line that counts, a
+        // spinner), the next's: long pieces first, a short one may be anywhere
+        for (const std::size_t len : lens)
+            for (std::size_t k = 0; k < said.rows.size(); ++k) {
+                if (k > 0 && said.rows[k] == said.rows[k - 1]) continue;  // (nothing on the row before)
+                const std::string_view key = std::string_view(said.text).substr(said.rows[k], len);
+                if (key.size() < len) break;
+                std::int64_t best = -1;
+                for (std::size_t at = all.text.find(key); at != std::string::npos; at = all.text.find(key, at + 1)) {
+                    const std::int64_t row = first + (std::ranges::upper_bound(all.rows, static_cast<std::uint32_t>(at)) - all.rows.begin()) - 1;
+                    const std::int64_t top = std::max<std::int64_t>(0, row - static_cast<std::int64_t>(k));
+                    if (best < 0 || std::abs(top - about) < std::abs(best - about)) best = top;
+                }
+                if (best >= 0) return best;
+            }
+        return -1;
+    };
+    // (about where it was, most often: a tenth of the work)
+    if (const std::int64_t at = look(about - kNear, about + kNear, {kKey}); at >= 0) return at;
+    return look(0, end, {kKey, kKey / 2, kLeast});
 }
 
 // ── PassFilter ────────────────────────────────────────────────────────────

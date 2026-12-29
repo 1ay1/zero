@@ -41,6 +41,7 @@ bar {
 mouse {
   owner auto
   wheel terminal
+  live_view off
 }
 
 tabs {

@@ -44,8 +44,16 @@ constexpr std::size_t kMaxHeld = 8u << 20;
 struct Fx {
     std::vector<Cmd> cmds;
     std::string out;  // terminal bytes, flushed as one frame
-    void send(proto::ClientMsg m) { cmds.emplace_back(Send{std::move(m)}); }
+    bool typed = false;  // something goes to the program
+    void send(proto::ClientMsg m) {
+        typed = typed || std::holds_alternative<proto::Input>(m);
+        cmds.emplace_back(Send{std::move(m)});
+    }
     Cmd done(Model& m) {
+        if (typed && !m.hist_leaving.empty()) {
+            m.hist_leaving.clear();
+            if (m.settings.live_view()) send(proto::ScrollEnd{m.tab});  // (typed into: live, for all that scroll along)
+        }
         if (!out.empty()) cmds.emplace_back(WriteTty{m.outer.frame(std::move(out))});
         if (cmds.empty()) return Cmd::none();
         if (cmds.size() == 1) return std::move(cmds.front());
@@ -114,7 +122,8 @@ void release_held(Model& m, Fx& fx);
 void read_config(Model& m, Fx& fx);
 void apply_setting(Model& m, Opt o, Fx& fx);
 void change_setting(Model& m, Opt o, int i, Fx& fx);
-void draw_bar(Model& m, Fx& fx, bool relayout = true);
+/// `redraw` false: what it says may have changed, nothing touched it on the terminal -- only the cells that differ.
+void draw_bar(Model& m, Fx& fx, bool relayout = true, bool redraw = true);
 int list_rows(const Model& m, int nitems);
 void clamp_selection(Model& m);
 void draw_panel(Model& m, Fx& fx);
@@ -189,9 +198,18 @@ void paint_sel(Model& m, Outer::Span next, Fx& fx);
 Outer::Span unit_at(const Model& m, int r, int c);
 void finish_selection(Model& m, Fx& fx);
 void open_link(Model& m, const std::string& url, Fx& fx);
-void end_scroll(Model& m, Fx& fx);
+void end_scroll(Model& m, Fx& fx, bool leaving = false);
+void close_scroll(Model& m, Fx& fx);
+void end_view(Model& m, Fx& fx, bool tell = true);
+void follow_view(Model& m, const proto::Follow& f, Fx& fx);
+void count_from(Model& m, std::uint64_t pushed);
+void wheel_frame(Model& m, std::uint32_t of, int delta, Fx& fx);
+void switch_places(Model& m, std::uint32_t from);
+void return_to_place(Model& m, Fx& fx);
+void forget_history(Model& m);
 std::uint16_t view_rows(const Model& m);
-void refresh_history(Model& m, Fx& fx);
+void refresh_history(Model& m, Fx& fx, bool again = false);
+bool reads_apart(const Model& m);
 std::vector<std::string> hv_cells(const Model& m, int y);
 bool hv_wrapped(const Model& m, int y);
 std::string hv_text(const Model& m, Outer::Span s);

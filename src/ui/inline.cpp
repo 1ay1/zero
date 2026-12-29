@@ -547,9 +547,39 @@ std::string Canvas::render(int row0) const {
 
 std::string Canvas::render_diff(const Canvas& prev, int row0) const {
     if (prev.w_ != w_ || prev.h_ != h_) return render(row0);
-    std::string out;
-    maya::placed::emit_changed(out, std::span<const Cell>(cells_), std::span<const Cell>(prev.cells_), w_, h_, row0, View{});
+    std::string out, row;
+    const auto at = [&](const Canvas& c, int x, int y) -> const Cell& { return c.cells_[static_cast<std::size_t>(y * w_ + x)]; };
+    for (int y = 0; y < h_; ++y) {
+        int a = 0, b = w_;  // the cells [a, b) that differ
+        while (a < w_ && at(*this, a, y) == at(prev, a, y)) ++a;
+        if (a == w_) continue;
+        while (b > a && at(*this, b - 1, y) == at(prev, b - 1, y)) --b;
+        // (never half of a wide glyph: of the new one, or of the one it takes the place of)
+        while (a > 0 && (at(*this, a, y).width == 0 || at(prev, a, y).width == 0)) --a;
+        while (b < w_ && (at(*this, b, y).width == 0 || at(prev, b, y).width == 0)) ++b;
+        row.clear();
+        maya::placed::emit_row(row, std::span<const Cell>(cells_).subspan(static_cast<std::size_t>(y * w_ + a), static_cast<std::size_t>(b - a)), b - a, 0, 0, View{});
+        out += "\x1b[" + std::to_string(row0 + y + 1) + ';' + std::to_string(a + 1);
+        out.append(row, row.find('H'));  // (maya's row begins with its place, at the left edge)
+    }
+    if (!out.empty()) out += "\x1b[0m";
     return out;
+}
+
+void Canvas::shift(int top, int rows, int by) {
+    top = std::max(top, 0);
+    rows = std::min(rows, h_ - top);
+    const auto line = [&](int y) { return cells_.begin() + static_cast<std::ptrdiff_t>(y) * w_; };
+    const Cell blank{U' ', 1, Style{proto::kDefaultColor, proto::kDefaultColor}};
+    const int n = std::min(std::abs(by), std::max(rows, 0));
+    if (n == 0) return;
+    if (by > 0) {
+        std::move_backward(line(top), line(top + rows - n), line(top + rows));
+        std::fill(line(top), line(top + n), blank);
+    } else {
+        std::move(line(top + n), line(top + rows), line(top));
+        std::fill(line(top + rows - n), line(top + rows), blank);
+    }
 }
 
 }  // namespace zero::ui

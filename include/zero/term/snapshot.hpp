@@ -75,14 +75,23 @@ struct SnapshotOptions {
 /// output so it lands as one frame.
 [[nodiscard]] std::string render_full(const toe::term::Model& m, const SnapshotOptions& opt);
 
-/// The tab's first row shown on a terminal of `size` that mirrors it.
-[[nodiscard]] int viewport_top(const toe::term::Model& m, proto::Size size);
+/// The part of a tab a smaller terminal shows: its first row and column there.
+struct View {
+    int top = 0, left = 0;
+    bool operator==(const View&) const = default;
+};
+
+/// Where a terminal of `size` that shows `at` of a tab of size `tab` has to go
+/// for (row, col), the cursor, to be on it: `at` itself when it is already.
+[[nodiscard]] View view_with(View at, proto::Size size, proto::Size tab, int row, int col);
 
 /// Repaint just the visible grid in place (absolute positioning, no
 /// scrolling), cropped/padded to `size`. Never touches scrollback: safe for a
 /// mirror client of another size, or after an overlay was drawn over a
 /// full-screen program. `seen`: as paint_region's -- only the rows that changed.
-[[nodiscard]] std::string render_viewport(const toe::term::Model& m, proto::Size size, std::vector<std::uint64_t>* seen = nullptr);
+/// `at`: the part to show (a cursor outside it isn't drawn). `shift`: as paint_region's.
+[[nodiscard]] std::string render_viewport(const toe::term::Model& m, proto::Size size, View at = {}, std::vector<std::uint64_t>* seen = nullptr, bool shift = false,
+                                          std::vector<toe::term::Cell>* cells = nullptr);
 
 /// Bytes that rebuild the tab in a fresh model of its size: its history and
 /// screen, the alternate screen a full-screen program shows, its modes,
@@ -99,10 +108,26 @@ struct SnapshotOptions {
 /// (Catppuccin Mocha for 0-15, the xterm cube and greys above).
 [[nodiscard]] proto::ScreenShot screen_shot(const toe::term::Model& m, int max_rows, int max_cols);
 
-/// `rows` rows of history and screen, starting `offset` rows above the top
-/// of the live screen (clamped), as styled runs. `total` gets how many rows
-/// of history there are (the most `offset` can be).
+/// The row a view `rows` tall starts at when it isn't scrolled back: the live
+/// screen's first, or -- a view shorter than that -- the one that has its last in it.
+[[nodiscard]] std::int64_t history_base(const toe::term::Model& m, int rows);
+
+/// `rows` rows of history and screen, starting `offset` rows above
+/// history_base (clamped), as styled runs. `total` gets how many rows
+/// there are above it (the most `offset` can be).
 [[nodiscard]] proto::ScreenShot history_shot(const toe::term::Model& m, int& offset, int rows, int max_cols, int& total);
+
+/// What some rows say, to find them again when the program has printed all of
+/// it anew at another width (a TUI that keeps its history in the scrollback
+/// clears that and writes it again): letters and digits only, so where the
+/// lines break and what is drawn around them makes no difference.
+struct SaidText {
+    std::string text;
+    std::vector<std::uint32_t> rows;  // where each row starts in it
+};
+[[nodiscard]] SaidText said_text(const toe::term::Model& m, std::int64_t first, int rows);
+/// The row where that text starts now, of several the one nearest `about`; -1: not there.
+[[nodiscard]] std::int64_t find_said(const toe::term::Model& m, const SaidText& said, std::int64_t about);
 
 /// Search the tab's history and screen for `needle` (case-insensitive
 /// unless it has a capital), from absolute row `from` (-1: the last row)
@@ -152,11 +177,20 @@ void below_output(toe::term::Model& m);
 /// `seen`: per-row versions already on the terminal; rows that haven't
 /// changed are skipped, and it's updated (null: paint every row). `top`:
 /// the first screen row shown (a frame shorter than the screen: cropped).
+/// `shift`: the rectangle is as wide as the terminal and nothing else is drawn
+/// on it, so rows that scrolled are moved there by the terminal, not sent
+/// again (it leaves the scroll region reset; never on a primary screen, whose
+/// scrollback a terminal could put them in).
+/// `cells`: kept beside `seen`, what those rows hold on the terminal: a row
+/// that changed is sent as the cells that differ, not whole.
 [[nodiscard]] std::string paint_region(const toe::term::Model& m, int x, int y, int w, int h,
-                                       std::vector<std::uint64_t>* seen = nullptr, int top = 0);
-/// The model's modes (keys, paste, mouse, cursor shape, title) and its
-/// cursor, placed at (x, y) + its position: what the focused pane needs.
-[[nodiscard]] std::string frame_focus(const toe::term::Model& m, int x, int y, std::string_view title_prefix);
+                                       std::vector<std::uint64_t>* seen = nullptr, int top = 0, bool shift = false,
+                                       std::vector<toe::term::Cell>* cells = nullptr);
+/// What the focused pane needs: the model's modes (keys, paste, mouse, cursor
+/// shape, title) -- sent again only when they change -- and its cursor,
+/// placed at (x, y) + its position.
+[[nodiscard]] std::string frame_modes(const toe::term::Model& m, std::string_view title_prefix);
+[[nodiscard]] std::string frame_cursor(const toe::term::Model& m, int x, int y);
 /// The wheel over a full-screen program that doesn't take the mouse (less,
 /// man): three arrow presses, as most terminals do -- spelled the way the
 /// program's cursor-key mode wants (toe::encode_key).

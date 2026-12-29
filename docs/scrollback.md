@@ -28,13 +28,19 @@ Shift+drag is always your terminal's own selection.
 
 ## Resizing, and `clear`
 
+In fullscreen, resizing the window while you read back keeps you on the text you were reading, at any width.
+
 Resize the window as often as you like, even while output streams: every line stays in your scrollback exactly once, in order. Narrower, your terminal rewraps lines (and zero's bar, as wide as the window); zero follows what it did, row for row, and asks your terminal where its cursor went to be sure. Wider or taller, the extra room goes under your prompt: lines your terminal pulled down from its scrollback go back up, so nothing is painted over.
 
 A program's `clear` clears its screen. It doesn't empty your terminal's scrollback: with zero, that scrollback holds every tab's history, not only this one's.
 
 ## zero's own view
 
-Set `mouse.wheel` to `zero`, or use fullscreen mode. The wheel (or Shift+PgUp) scrolls back in place, drawn by zero. In a split tab, the wheel scrolls the shell in the frame under the pointer; the other frames stay visible. There is no copy mode.
+Set `mouse.wheel` to `zero`, or use fullscreen mode. The wheel (or Shift+PgUp) scrolls back in place, drawn by zero. In a split tab, the wheel scrolls the shell in the frame under the pointer; the other frames stay where they are, scrolled back or live. There is no copy mode.
+
+In fullscreen, each tab keeps its own place: go to another tab and back, and you're on the text you left, whatever was printed meanwhile. (Typing in a tab takes it back to live, as ever.)
+
+Two terminals on the same tab each scroll it on their own. To have them scroll together, as tmux does, set `mouse.live_view` to `on`: scroll in one and every fullscreen terminal showing that tab goes there; type, or press <kbd>esc</kbd>, and they are all live again.
 
 - A slim scrollbar and `↑ 18 of 240 lines up · type or click to return` (how far up, of all the history there is) say where you are.
 - Output keeps coming while you read, however much. The lines you're looking at stay put (with a selection on them) and `● new output ↓` says there's more. Only typing, a click, <kbd>esc</kbd> or scrolling to the bottom takes you back, and the screen is then the program's as it is.

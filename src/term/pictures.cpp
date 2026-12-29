@@ -78,7 +78,7 @@ bool shows(const toe::term::Image* img) {
 bool place_of(const Pictures& p, const PictureBox& box, const toe::term::PictureDraw& d, const toe::term::Image& img, Pictures::Placed& out) {
     if (d.width <= 0 || d.height <= 0 || d.src_w <= 0 || d.src_h <= 0) return false;
     const double cw = p.cell_w, ch = p.cell_h;
-    const double dx = d.col * cw + d.x, dy = (d.row - box.top) * ch + d.y;
+    const double dx = (d.col - box.left) * cw + d.x, dy = (d.row - box.top) * ch + d.y;
     const double x0 = std::max(dx, 0.), y0 = std::max(dy, 0.);
     const double x1 = std::min(dx + d.width, box.w * cw), y1 = std::min(dy + d.height, box.h * ch);
     if (x1 - x0 < 1 || y1 - y0 < 1) return false;

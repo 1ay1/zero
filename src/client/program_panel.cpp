@@ -94,7 +94,7 @@ void open_panel(Model& m, Fx& fx, PanelMode mode) {
         fx.out += m.outer.set_capture(true);
         if (m.outer.screen().paste_events()) fx.out += "\x1b[?5522l";  // (a paste into the menu is text, not a program's news of one)
         hide_pictures(m, fx);
-        end_scroll(m, fx);             // one thing over the program's rows at a time
+        end_scroll(m, fx, true);       // one thing over the program's rows at a time
         fx.send(proto::Watch{true});  // live screen previews while the panel is open
         m.watch_sent = 0;  // (draw_panel names the window it looks at)
         fx.send(proto::List{});

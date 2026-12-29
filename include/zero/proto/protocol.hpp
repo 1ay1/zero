@@ -65,6 +65,7 @@ struct Hello {
     // tab's shell starts with, and what running ones are told of where you
     // sit. Empty: not known (Windows).
     std::vector<std::string> env = {};
+    bool live_view = false;     // the Live view setting (see Follow)
 };
 struct Input   { std::string bytes; };
 /// This terminal's look, for what the server draws into it (the divider a
@@ -100,7 +101,7 @@ struct Shutdown {};
 struct Watch   { bool on = false; std::uint32_t window = 0; };  // the panel is open: live previews of that window's tabs (0: mine; kWatchAll: every window's)
 inline constexpr std::uint32_t kWatchAll = 0xffffffffu;
 struct MoveTab { std::uint32_t tab = 0; std::uint32_t to = 0; };  // reorder: tab to position `to` in its window
-struct SetMode  { bool fullscreen = false; };          // the Mode setting changed (see shows_fullscreen)
+struct SetMode  { bool fullscreen = false, live_view = false; };  // the Mode setting changed (see shows_fullscreen), or Live view (see Follow)
 // Frames (fullscreen while a tab has more than one): in my tab, the focused frame.
 struct Split { bool down = false; std::vector<std::string> command; };  // new frame, a new shell in the focused frame's folder (`command`: that instead)
 struct FocusFrame { std::int8_t dir = 0; std::uint8_t number = 0; };  // 0 left, 1 right, 2 up, 3 down; number: 1-based layout position instead
@@ -119,8 +120,15 @@ struct ShowNumbers { bool on = false; };
 // view, and with dir +1 (older) / -1 (newer) jump to the next match from
 // row `from` (-1: from the bottom of the view, inclusive -- search as you type).
 // `pushed`: the HistoryView::pushed `offset` was counted against (0 = now) --
-// output since then moved the text up, and the server moves `offset` with it.
-struct Scroll  { std::int32_t offset = 0; std::uint16_t rows = 0; std::string find; std::int8_t dir = 0; std::int64_t from = -1; std::uint64_t pushed = 0; };
+// output or a rewrap since then moved the text, and the server moves `offset` with it.
+// `again`: nobody scrolled -- the view asks for itself anew (output came): not a use of this terminal.
+// `tab`: the tab it's about (0: the one shown) -- this terminal has left it meanwhile: nothing. `of`: the
+// frame's buffer read (HistoryView::of; 0: the focused one's).
+struct Scroll  { std::int32_t offset = 0; std::uint16_t rows = 0; std::string find; std::int8_t dir = 0; std::int64_t from = -1; std::uint64_t pushed = 0; bool again = false; std::uint32_t tab = 0, of = 0; };
+
+/// Live view: this terminal took `tab` back to live (`of`: only that frame's
+/// buffer; 0: all of it) -- so do the others that show it (Follow).
+struct ScrollEnd { std::uint32_t tab = 0, of = 0; };
 
 /// What this terminal can show beyond text: its cell in pixels, and whether it
 /// draws kitty graphics (it answered the query). Sent after Hello and again
@@ -153,7 +161,7 @@ struct ClipReply { std::uint32_t id = 0; std::string bytes; };
 using ClientMsg = std::variant<Hello, Input, Resize, SelectTab, NewTab, NewWindow, Open, Rename, Close, Cycle,
                                Detach, List, Redraw, Shutdown, Watch, MoveTab, SetMode, Scroll, Split, FocusFrame,
                                CloseFrame, ZoomFrame, FrameMouse, ResizeFrame, WantDirect, Typed, Look, RestartReady,
-                               ShowNumbers, FrameWheel, Use, Pixels, PictureLost, Colors, ClipReply>;
+                               ShowNumbers, FrameWheel, Use, Pixels, PictureLost, Colors, ClipReply, ScrollEnd>;
 
 // ── server → client ───────────────────────────────────────────────────────
 
@@ -259,15 +267,22 @@ struct HistoryView {
     std::vector<Mark> marks;       // its matches in view
     std::int64_t match = -1;       // the row of the match jumped to (send it back as `from`)
     bool missed = false;           // a jump was asked for and found nothing
-    std::uint64_t pushed = 0;      // rows the tab's output has pushed into its history so far (an anchor: see Scroll)
+    std::uint64_t pushed = 0;      // where this terminal's place is counted from: the text it reads is (this - an earlier one's) rows further up now, less when negative (an anchor: see Scroll)
+    std::uint32_t of = 0;          // the buffer it is the history of (0: the one asked for isn't shown any more)
+    std::int32_t x = 0, y = 0, w = 0, h = 0;  // a split tab's: its frame's rectangle (0-based, in the tab's area); w 0: the whole tab
+    bool hidden = false;           // that frame is on no row of this terminal (it shows a part of a larger tab): nothing to draw
 };
 
+/// Live view (the setting): another terminal scrolled what this one shows --
+/// go there too. Buffer `of` of `tab` is read `offset` rows up, counted
+/// against `pushed` as in Scroll; 0: it is live again (`of` 0: all of the tab).
+struct Follow { std::uint32_t tab = 0, of = 0; std::int32_t offset = 0; std::uint64_t pushed = 0; };
+
 /// The wheel over a frame whose program doesn't use the mouse: scroll its
-/// history (that frame is focused already).
-struct Wheel { std::int32_t delta = 0; };
+/// history (that frame is focused already; `of`: the buffer it shows).
+struct Wheel { std::int32_t delta = 0; std::uint32_t of = 0; };
 /// A left press in a frame whose program doesn't use the mouse (or with
 /// shift): select there, within the frame's rectangle (0-based, in the tab's area).
-/// seq 0: the focused frame's rectangle for fullscreen history scrolling.
 struct FrameSelect { std::int32_t x = 0, y = 0, w = 0, h = 0; std::uint32_t seq = 0; };
 
 /// The server is about to restart as `exe` (an upgrade) and keep everything:
@@ -306,7 +321,7 @@ struct ClipPut {
     std::string pw, name;
 };
 
-using ServerMsg = std::variant<Attached, Output, Windows, Notice, Bye, HistoryView, Wheel, FrameSelect, TabShape, DirectInput, Sizing, Restarting, TabsChanged, ClipAsk, ClipPut>;
+using ServerMsg = std::variant<Attached, Output, Windows, Notice, Bye, HistoryView, Wheel, FrameSelect, TabShape, DirectInput, Sizing, Restarting, TabsChanged, ClipAsk, ClipPut, Follow>;
 
 // ── saved state ───────────────────────────────────────────────────────────
 // What survives the server: written as it changes, read when it starts, so

@@ -180,6 +180,12 @@ struct Tab {
     proto::Size size{};
     std::int64_t created_ms = 0;
     std::int64_t active_ms = 0;
+    std::uint32_t wipes = 0;     // times its program cleared its history (ED 3), the last at...
+    std::int64_t wiped_ms = 0;
+    bool wiped_in_sync = false;  // ...within a synchronized update
+    std::int64_t resized_ms = 0;  // when going from one terminal to another last gave it another size
+    std::int64_t reprint_ms = 0;  // its program clears and prints its history anew at a new size: how long after (0: it doesn't)
+    ClientId live_by{};          // Live view: the terminal that scrolled it last, which the others follow (none: it is live)
     std::int64_t unseen_ms = 0;  // last output while no terminal showed it
     std::int64_t left_ms = 0;    // when a terminal last switched away from it
     std::uint64_t used = 0;          // MRU clock (within its window)
@@ -255,13 +261,42 @@ struct Client {
     struct Mirror {
         TabId of{};                                // the tab `rows` are of
         std::vector<std::uint64_t> rows;           // toe's token of each of its rows, as last sent
+        std::vector<toe::term::Cell> cells;        // ...and what is in them
         std::shared_ptr<toe::term::Model> canvas;  // a split tab: composed here at its own size, shown from here
         std::int64_t at_ms = 0;                    // when it was last sent one
+        term::View view = {};                      // the part of the tab it shows
+        bool placed = false;                       // ...chosen (else the cursor's, at once)
+        std::int64_t away_ms = 0;                  // since when the cursor is outside it (0: it isn't)
+        std::int64_t held_ms = 0;                  // since when a program's half-drawn frame keeps it waiting
     } mirror;
+    // Scrolled back (proto::Scroll): the row its view starts at, marked in the
+    // buffer's terminal as `shown`'s are, so it is the same text at any width
+    // and after any output. `up` rows above history_base when `told` was the
+    // count its place was said against (HistoryView::pushed).
+    struct Reading {
+        bool marked = false;
+        int off = 0, cols = 0;
+        std::int64_t up = 0;
+        std::uint64_t told = 0, pushed = 0;
+        // The program cleared its history since (Tab::wipes) and prints it anew:
+        // the mark is worth nothing, the text it was on is looked for.
+        std::uint32_t wipes = 0;
+        std::int64_t base = 0;     // history_base when it was placed
+        std::int64_t looked_ms = 0;  // looked for in vain, in what was there at this time (Tab::active_ms)
+        term::SaidText said = {};  // the view's rows, as it was last scrolled
+    };
+    std::map<std::uint32_t, Reading> readings;  // by buffer: each keeps its place while another is read
+    std::map<std::uint32_t, proto::Scroll> scroll_waits;  // views asked for while the text they are on is being printed anew: answered when it's there (by Scroll::of)
     bool watching = false;       // its panel is open: listings carry live screen previews...
     std::uint32_t watch_window = 0;  // ...of this window's tabs (0: its own)
-    std::map<std::uint32_t, std::vector<std::uint64_t>> frame_rows;  // split tab: each frame's rows already on its terminal (by frame id)
-    std::string titles_painted;  // ...and its frames' titles, as last sent (repainted only when they change)
+    struct FrameShown {
+        std::vector<std::uint64_t> rows;     // as Mirror's
+        std::vector<toe::term::Cell> cells;
+        std::string title;                   // as last sent (repainted only when it changes)
+        int title_w = 0;                     // the cells it takes
+    };
+    std::map<std::uint32_t, FrameShown> frame_rows;  // split tab: each frame's rows already on its terminal (by frame id)
+    std::string frame_modes, frame_cursor;           // ...the modes and the cursor it was last given
     bool numbers_on = false;     // ⌃A w: one-key labels show over the frames' output
     int drag_node = -1;          // dragging a pane border (a layout node)
     std::int64_t press_ms = 0;   // the last press on a split tab: when and where (double clicks)
@@ -269,6 +304,8 @@ struct Client {
     std::uint32_t history = 0;
     TabId fresh_tab{};           // a tab started at this terminal's cursor: it already shows it
     bool mode_fullscreen = false;  // its Mode setting; with the tab's shape: proto::shows_fullscreen
+    bool live_view = false;        // its Live view setting (proto::Follow)
+    bool live_ask = false;         // ...it shows another tab now: to be told where that one is read
     proto::Look look{};          // its zero theme's colours (0: none told: the terminal's own)
     proto::Colors colors{};      // its terminal's own colours (OSC 10/11/4): what its tabs answer a program that asks
     bool told_split = false;     // the shape this terminal was last told its tab has (Attached / TabShape)
@@ -434,7 +471,7 @@ struct Server {
     static Sub subscribe(const Model&);
     static auto subs_key(const Model& m) {
         bool any = false;
-        for (const auto& [_, c] : m.clients) any = any || c.dirty || c.behind || c.follow || c.rejoin || c.wants_size;
+        for (const auto& [_, c] : m.clients) any = any || c.dirty || c.behind || c.follow || c.rejoin || c.wants_size || !c.scroll_waits.empty() || c.live_ask;
         any = any || !m.restarting.empty() || m.resuming > 0;
         // (tabs whose history cap lags the budget: re-capped a few a tick)
         return std::tuple{any || m.recap_pending > 0 || m.history_for != m.tabs.size(), m.dirty || !m.changed.empty(),

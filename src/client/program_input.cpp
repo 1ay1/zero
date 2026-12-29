@@ -871,6 +871,7 @@ void program_output(Model& m, std::string_view bytes, Fx& fx) {
         m.held_output.append(bytes);
         return;
     }
+    const bool screen_came = std::exchange(m.hist_unseen, false);
     // Mid-frame (the program began a synchronized update and hasn't ended
     // it): let it finish, or the terminal would sit frozen behind the menu.
     if ((m.open || m.history) && m.outer.screen().sync_active() && !m.outer.covered()) {
@@ -878,6 +879,7 @@ void program_output(Model& m, std::string_view bytes, Fx& fx) {
         if (!m.outer.screen().sync_active()) {  // done: the menu goes back on top
             if (m.open) draw(m, fx);
         }
+        if (screen_came && m.history) refresh_history(m, fx, true);
         return;
     }
     if (m.open || m.history) {  // the program's rows are covered: keep it for later
@@ -885,8 +887,7 @@ void program_output(Model& m, std::string_view bytes, Fx& fx) {
         if (!m.held_lost) m.held_output.append(bytes);
         if (m.history && !m.open) {  // the view stays on what you read; what's new flows in below it
             if (first) draw_history(m, fx, false);  // "● new output ↓"
-            if (m.hist_inflight) m.hist_stale = true;
-            else refresh_history(m, fx);
+            refresh_history(m, fx, true);
         }
         if (m.held_output.size() > kMaxHeld) {  // don't sit on megabytes: drop them, and draw the screen again from the server when it shows
             m.held_output.clear();

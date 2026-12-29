@@ -37,6 +37,7 @@ struct Tick       { std::int64_t now_ms = 0; };
 struct Recapture  { std::uint64_t gen = 0; };  // lend-the-mouse timer ran out
 struct Pulse      { std::int64_t now_ms = 0; bool menu = false; bool bar = false; }; // menu: the menu's second; bar: a spinner to stop
 struct FocusStayed {};  // this terminal came into focus a moment ago and kept it: it's the one in use
+struct HistoryAgain {};  // output came while the history shows: its view again, not more often than that
 struct ClickEnd   { std::uint64_t gen = 0; };  // a lone click on the history, not the start of a double one: back to live
 struct ConfigCheck {};  // look at the config file: saved since?
 struct ProbeEnd {};     // the terminal didn't answer every attach question in time: go with what it said
@@ -197,6 +198,27 @@ struct Client {
         int hkey_r = 0, hkey_c = 0;               // its moving end (row: as hsel's)
         std::uint64_t hist_pushed = 0;            // the anchor scroll_off is counted against (HistoryView::pushed)
         bool hist_inflight = false, hist_stale = false;  // a view asked for; output came since (ask again)
+        bool hist_moved = false;                  // ...scrolled since: ask for where it is now
+        bool hist_asked_again = false;            // the view on its way was asked for because of output
+        bool hist_paced = false;                  // asked again for output just now: HistoryAgain is on its way
+        std::int64_t hist_at = 0;                 // hist_cv's first row, counted as the text is (up from `hist_pushed`'s 0)
+        std::uint32_t hist_of = 0;                // the buffer the view is of (0: not said yet)
+        bool hist_led = false;                    // Live view: another terminal scrolled it here (asking for it is no use of this one)
+        /// A place in a buffer's history, kept while another is read.
+        struct Reading {
+            std::uint32_t of = 0;
+            int off = 0, total = 0;
+            std::uint64_t pushed = 0;
+            std::string find = {};
+            std::int64_t find_at = -1;
+            proto::Size screen{};                     // the terminal's size `view` was drawn at
+            std::optional<proto::HistoryView> view = {};  // as last shown (a frame's stays on screen beside the one read)
+        };
+        std::vector<Reading> hist_others;         // the tab's other frames that are scrolled back
+        std::vector<Reading> hist_leaving;        // where you read when ⌃A or the bar took you live: if that leaves the tab, its place
+        std::map<std::uint32_t, std::vector<Reading>> hist_left;  // tab -> its places when you left it (the one being read last)
+        bool hist_unseen = false;                 // back on such a tab: its screen hasn't come yet
+        bool hist_settle = false;                 // the next view drawn is another buffer's: what was held goes under it first
         std::string pointer;             // the pointer shape zero asked for (OSC 22), "" = the terminal's
         std::int64_t last_click_ms = 0;  // double / triple click
         int last_click_x = -1, last_click_y = -1, clicks = 0;
@@ -243,7 +265,7 @@ struct Client {
         std::string version;             // this zero's
     };
 
-    using Msg = std::variant<Stdin, FromServer, Winch, ServerLost, EscTimeout, Tick, Recapture, Pulse, ClickEnd, ConfigCheck, ProbeEnd, ReplyFlush, FocusStayed, ResizeAnswer, ClipRead, ClipLate>;
+    using Msg = std::variant<Stdin, FromServer, Winch, ServerLost, EscTimeout, Tick, Recapture, Pulse, ClickEnd, HistoryAgain, ConfigCheck, ProbeEnd, ReplyFlush, FocusStayed, ResizeAnswer, ClipRead, ClipLate>;
     // jaal wants the effect row sorted by name.
     using Cmd = maya::Cmd<Msg, clipboard, farewell, open_url, write_tty /* maya::relay */, remember, to_server>;
 
@@ -257,6 +279,7 @@ struct Client {
     static Cmd update(Model&, Pulse);
     static Cmd update(Model&, FocusStayed);
     static Cmd update(Model&, ClickEnd);
+    static Cmd update(Model&, HistoryAgain);
     static Cmd update(Model&, ConfigCheck);
     static Cmd update(Model&, ProbeEnd);
     static Cmd update(Model&, ResizeAnswer);

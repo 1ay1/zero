@@ -395,8 +395,16 @@ void paste_text(const Model& m, std::string t, Fx& fx) {
 // meanwhile. Wheel down to the bottom, esc, or simply typing: back to live.
 // Shift+drag selects it, as the terminal always does.
 
-void end_scroll(Model& m, Fx& fx) {
-    if (!m.history) return;
+/// Another terminal is in use, at its own size, and the tab is laid out for
+/// that one: what you read here stays as it is, at your width -- until you
+/// scroll, or the tab has this size again (Sizing).
+bool reads_apart(const Model& m) {
+    return m.history && m.hview && m.hist_cv.width() > 0 && !m.hist_unseen && !m.split && m.sizing.tab == m.tab && !m.sizing.here &&
+           !m.settings.live_view();
+}
+
+/// The history view and all that is about it, gone (nothing painted: see end_scroll).
+void forget_history(Model& m) {
     m.history = false;
     m.history_in_frame = false;
     m.history_x = m.history_y = m.history_w = m.history_h = 0;
@@ -406,11 +414,165 @@ void end_scroll(Model& m, Fx& fx) {
     m.hlink.reset();
     m.hkeys = false;
     m.hist_pushed = 0;
-    m.hist_inflight = m.hist_stale = false;
-    m.scroll_off = 0;
+    m.hist_inflight = m.hist_stale = m.hist_moved = false;
+    m.hist_unseen = m.hist_settle = m.hist_led = false;
+    m.hist_of = 0;
+    m.hist_others.clear();
+    m.scroll_off = m.scroll_total = 0;
     m.find.clear();
     m.find_typing = false;
     m.find_at = -1;
+}
+
+/// Every place read in this tab, the one the view is on last (empty: none).
+std::vector<Model::Reading> places(const Model& m) {
+    if (!m.history || !m.outer.fullscreen()) return {};
+    auto all = m.hist_others;
+    if (m.scroll_off > 0 && m.hist_pushed > 0)
+        all.push_back({m.hist_of, m.scroll_off, m.scroll_total, m.hist_pushed, m.find, m.find_at, m.outer.full(), m.hview});
+    return all;
+}
+
+/// The view, on that place (nothing asked for or drawn yet).
+void read_at(Model& m, Model::Reading r) {
+    m.history = true;
+    m.hist_of = r.of;
+    m.scroll_off = r.off;
+    m.scroll_total = r.total;
+    m.hist_pushed = r.pushed;
+    m.find = std::move(r.find);
+    m.find_at = r.find_at;
+}
+
+/// Another tab is shown: the place in the one left is kept, and the one this
+/// tab was left at comes back (under its screen, when that comes).
+void switch_places(Model& m, std::uint32_t from) {
+    auto left = m.history ? places(m) : std::move(m.hist_leaving);
+    m.hist_leaving.clear();
+    forget_history(m);
+    if (m.settings.live_view()) left.clear();  // (the server knows where the tab is read, and says so: Follow)
+    if (left.empty()) m.hist_left.erase(from);
+    else m.hist_left[from] = std::move(left);
+}
+
+void return_to_place(Model& m, Fx& fx) {
+    if (m.open || !m.outer.fullscreen()) return;
+    auto at = m.hist_left.extract(m.tab);
+    if (at.empty()) return;
+    auto all = std::move(at.mapped());
+    read_at(m, std::move(all.back()));
+    all.pop_back();
+    for (auto& o : all)
+        if (o.screen != m.outer.full()) o.view.reset();
+    m.hist_others = std::move(all);
+    m.hist_unseen = m.hist_settle = true;
+    m.hist_paced = false;
+    refresh_history(m, fx, true);
+}
+
+/// The view goes to another frame, at its own place (nothing asked for yet);
+/// the frame read until now stays where it is.
+void read_frame(Model& m, std::uint32_t of) {
+    auto all = places(m);
+    const auto kept = std::ranges::find(all, of, &Model::Reading::of);
+    Model::Reading next{.of = of};
+    if (kept != all.end()) {
+        next = std::move(*kept);
+        all.erase(kept);
+    }
+    auto cv = std::move(m.hist_cv);
+    forget_history(m);
+    read_at(m, std::move(next));
+    m.hist_others = std::move(all);
+    m.hist_cv = std::move(cv);  // (still what's on screen)
+    m.hist_settle = true;
+}
+
+/// The wheel over a frame: its own history moves, from its own place.
+void wheel_frame(Model& m, std::uint32_t of, int delta, Fx& fx) {
+    if (!m.history || !of || !m.hist_of || m.hist_of == of) {
+        if (of) m.hist_of = of;
+        return scroll_by(m, delta, fx);
+    }
+    if (delta < 0 && std::ranges::find(m.hist_others, of, &Model::Reading::of) == m.hist_others.end()) return;  // (it is at its bottom)
+    read_frame(m, of);
+    scroll_by(m, delta, fx);
+}
+
+/// The view is at its bottom: live again -- or, another frame still scrolled
+/// back, on that one. `tell`: you took it there (Live view: the others go too).
+void end_view(Model& m, Fx& fx, bool tell) {
+    if (m.hist_others.empty()) return tell ? end_scroll(m, fx) : close_scroll(m, fx);
+    if (tell && m.settings.live_view()) fx.send(proto::ScrollEnd{m.tab, m.hist_of});
+    auto all = std::move(m.hist_others);
+    auto cv = std::move(m.hist_cv);
+    forget_history(m);
+    read_at(m, std::move(all.back()));
+    all.pop_back();
+    m.hist_others = std::move(all);
+    m.hist_cv = std::move(cv);
+    m.hist_settle = true;
+    m.hist_led = !tell;
+    refresh_history(m, fx);
+}
+
+/// Places are counted against `pushed` from now on: the view, and what is
+/// selected in it, keep the text they are on.
+void count_from(Model& m, std::uint64_t pushed) {
+    if (m.hist_pushed > 0 && pushed != m.hist_pushed) {
+        const int shift = static_cast<int>(std::clamp<std::int64_t>(static_cast<std::int64_t>(pushed - m.hist_pushed), -(1 << 29), 1 << 29));
+        m.scroll_off = std::max(0, m.scroll_off + shift);
+        for (Outer::Span* s : {&m.hsel, &m.hanchor}) s->r0 -= shift, s->r1 -= shift;
+        m.hkey_r -= shift;
+        m.hlink.reset();
+    }
+    m.hist_pushed = pushed;
+}
+
+/// Live view: another terminal scrolled this tab, or took it back to live.
+void follow_view(Model& m, const proto::Follow& f, Fx& fx) {
+    if (f.tab != m.tab || !m.settings.live_view() || !m.outer.fullscreen()) return;
+    m.hist_leaving.clear();
+    if (m.open || m.find_typing) return;  // (busy here: the next turn of the wheel there)
+    if (f.offset <= 0) {
+        if (!m.history) return;
+        if (!f.of) return close_scroll(m, fx);
+        if (!m.hist_of || m.hist_of == f.of) return end_view(m, fx, false);
+        if (std::erase_if(m.hist_others, [&](const auto& o) { return o.of == f.of; })) {
+            m.hist_settle = true;  // (that frame is live again: what it wrote meanwhile shows)
+            m.hist_paced = false;
+            refresh_history(m, fx, true);
+        }
+        return;
+    }
+    if (m.history && m.hist_of && m.hist_of != f.of) read_frame(m, f.of);
+    hide_pictures(m, fx);
+    const bool opened = !std::exchange(m.history, true);
+    m.hist_of = f.of;
+    count_from(m, f.pushed);
+    m.scroll_off = f.offset;
+    m.find.clear();
+    m.find_at = -1;
+    m.hist_led = true;
+    refresh_history(m, fx);
+    if (opened) draw_bar(m, fx);
+}
+
+/// `leaving`: by ⌃A, the bar or the menu, which may go to another tab: the
+/// place is kept until something is typed here.
+void end_scroll(Model& m, Fx& fx, bool leaving) {
+    if (!m.history) return;
+    auto left = leaving ? places(m) : std::vector<Model::Reading>{};
+    if (!leaving && m.settings.live_view()) fx.send(proto::ScrollEnd{m.tab});
+    close_scroll(m, fx);
+    m.hist_leaving = std::move(left);
+}
+
+/// ...without a word to the terminals that scroll along.
+void close_scroll(Model& m, Fx& fx) {
+    if (!m.history) return;
+    m.hist_leaving.clear();
+    forget_history(m);
     fx.out += m.outer.ui_begin() + m.outer.restore_rows(0, m.outer.program_size().rows - 1) + m.outer.ui_end();
     if (held_any(m) && !m.open) release_held(m, fx);
     show_pictures(m, fx);
@@ -423,10 +585,26 @@ std::uint16_t view_rows(const Model& m) {
 }
 
 /// Ask for the view again (at the current place, with the search lit).
-void refresh_history(Model& m, Fx& fx) {
+/// `again`: because output came, not because of anything done here. One at a
+/// time: a trackpad's hundred turns are where they end, not a hundred views;
+/// and for output, no more often than an eye can follow.
+void refresh_history(Model& m, Fx& fx, bool again) {
+    if (again && reads_apart(m)) {
+        m.hist_stale = true;
+        return;
+    }
+    if (m.hist_inflight || (again && m.hist_paced)) {
+        (again ? m.hist_stale : m.hist_moved) = true;
+        return;
+    }
+    if (again) {
+        m.hist_paced = true;
+        fx.cmds.push_back(Cmd::after("history-again", std::chrono::milliseconds(50), HistoryAgain{}));
+    }
     m.hist_inflight = true;
-    m.hist_stale = false;
-    fx.send(proto::Scroll{m.scroll_off, view_rows(m), m.find, 0, m.find_at, m.hist_pushed});
+    m.hist_asked_again = again;
+    m.hist_stale = m.hist_moved = false;
+    fx.send(proto::Scroll{m.scroll_off, view_rows(m), m.find, 0, m.find_at, m.hist_pushed, again || m.hist_led, m.tab, m.hist_of});
 }
 
 // ── the mouse over the history view ───────────────────────────────────────────────
@@ -579,13 +757,24 @@ void draw_history(Model& m, Fx& fx, bool whole) {
             const proto::ScreenShot background = term::screen_shot(*base, H, W);
             cv = ui::history_frame(*m.hview, background, W, H, m.history_x, m.history_y, view_w, view_h,
                                    m.settings.accent(), m.find, m.find_typing, mark, held_any(m));
+            for (const auto& o : m.hist_others)  // (the other frames scrolled back: as they were left)
+                if (o.view && o.view->w > 0) cv.blit(ui::history(*o.view, o.view->w, o.view->h, m.settings.accent(), o.find), o.view->x, o.view->y);
         } else {
             cv = ui::history(*m.hview, W, H, m.settings.accent(), m.find, m.find_typing, mark, held_any(m));
         }
     } else {
         cv = ui::history(*m.hview, W, H, m.settings.accent(), m.find, m.find_typing, mark, held_any(m));
     }
-    fx.out += m.outer.ui_begin() + (whole ? cv.render(0) : cv.render_diff(m.hist_cv, 0)) + m.outer.ui_end() + "\x1b[?25l";
+    const std::int64_t at = m.hview->offset - static_cast<std::int64_t>(m.hview->pushed);
+    const int top = in_frame ? m.history_y : 0;
+    std::string shift;
+    if (const std::int64_t by = at - m.hist_at; !whole && view_w == W && std::abs(by) < view_h && m.hist_cv.width() == cv.width() && m.hist_cv.height() == cv.height()) {
+        shift = m.outer.shift_rows(top, view_h, static_cast<int>(by));  // (it scrolled: only what's new is sent)
+        if (!shift.empty()) m.hist_cv.shift(top, view_h, static_cast<int>(by));
+    }
+    m.hist_at = at;
+    if (const std::string drawn = whole ? cv.render(0) : cv.render_diff(m.hist_cv, 0); !shift.empty() || !drawn.empty())
+        fx.out += m.outer.ui_begin() + shift + drawn + m.outer.ui_end() + "\x1b[?25l";
     m.hist_cv = std::move(cv);
 }
 
@@ -684,15 +873,17 @@ void hist_mouse(Model& m, const Mouse& ev, Fx& fx) {
 }
 
 void scroll_by(Model& m, int delta, Fx& fx) {
+    m.hist_led = false;
     const int want = std::clamp(m.scroll_off + std::clamp(delta, -(1 << 29), 1 << 29), 0, 1 << 29);  // ("g" again before the history said how long it is)
     if (!m.history) fx.out += m.outer.adopt();  // (zero's view takes every row: the terminal's go up, kept)
     if (m.history && m.scroll_total > 0 && want > m.scroll_total && m.scroll_off == m.scroll_total) return;
-    if (want == 0 && m.find.empty() && !m.find_typing) return end_scroll(m, fx);  // the bottom: live again
+    if (want == 0 && m.find.empty() && !m.find_typing) return end_view(m, fx);  // the bottom: live again
     hide_pictures(m, fx);
-    m.history = true;
+    const bool opened = !std::exchange(m.history, true);
+    if (opened) m.hist_leaving.clear();
     m.scroll_off = m.scroll_total > 0 ? std::min(want, m.scroll_total) : want;
     refresh_history(m, fx);
-    draw_bar(m, fx);  // (inline: it goes to the last row while the history covers the rest)
+    if (opened) draw_bar(m, fx);  // (inline: it goes to the last row while the history covers the rest)
 }
 
 /// Jump to the next match: older (+1) or newer (-1) than the one we're on;
@@ -701,7 +892,9 @@ void find_next(Model& m, int dir, Fx& fx) {
     if (m.find.empty()) return;
     m.hist_inflight = true;
     m.hist_stale = false;
-    fx.send(proto::Scroll{m.scroll_off, view_rows(m), m.find, static_cast<std::int8_t>(dir), m.find_typing ? -1 : m.find_at, m.hist_pushed});
+    m.hist_asked_again = false;
+    m.hist_led = false;
+    fx.send(proto::Scroll{m.scroll_off, view_rows(m), m.find, static_cast<std::int8_t>(dir), m.find_typing ? -1 : m.find_at, m.hist_pushed, false, m.tab, m.hist_of});
 }
 
 /// ⌃A h (or / while scrolled): search the tab's history.
@@ -709,7 +902,9 @@ void begin_find(Model& m, Fx& fx) {
     if (!m.history) fx.out += m.outer.adopt();
     hide_pictures(m, fx);
     m.history = true;
+    m.hist_leaving.clear();
     m.find_typing = true;
+    m.hist_led = false;
     m.find.clear();
     m.find_at = -1;
     refresh_history(m, fx);
@@ -802,7 +997,7 @@ void scroll_input(Model& m, std::string_view input, Fx& fx, std::string& rest) {
             }
             if (auto ev = parse_sgr_mouse(r.substr(0, len))) {
                 if (ev->y - 1 == m.outer.bar_row() && ev->press()) {
-                    end_scroll(m, fx);  // the bar: back to live, then it's a click like any other
+                    end_scroll(m, fx, true);  // the bar: back to live, then it's a click like any other
                     rest.assign(r);
                     return;
                 }
@@ -877,7 +1072,7 @@ void scroll_input(Model& m, std::string_view input, Fx& fx, std::string& rest) {
             end_scroll(m, fx);
             return;
         }
-        end_scroll(m, fx);  // typing: live again, and the key goes on
+        end_scroll(m, fx, true);  // typing: live again, and the key goes on (⌃A too, maybe to another tab)
         rest.assign(r);
         return;
     }

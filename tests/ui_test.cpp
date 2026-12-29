@@ -1,3 +1,7 @@
+#include <random>
+
+#include <toe/term/update.hpp>
+
 #include "zero/core/frame_key.hpp"
 #include "zero/ui/inline.hpp"
 #include "zero/ui/overlay.hpp"
@@ -23,6 +27,46 @@ TEST("canvas: curly underline, its colour, strike and overline reach the termina
     Canvas plain(4, 1, Style{});
     plain.text(0, 0, "ab", Style{});
     CHECK(plain.render(0).find(";58;") == std::string::npos);
+}
+
+TEST("canvas: a diff, with rows shifted first, leaves a terminal as a whole drawing does -- wide glyphs and colours too") {
+    using zero::ui::Canvas;
+    using zero::ui::Style;
+    constexpr int W = 24, H = 9;
+    std::mt19937 rng(7);
+    const auto pick = [&](int n) { return static_cast<int>(rng() % static_cast<unsigned>(n)); };
+    toe::term::Model a{toe::term::Config{}, toe::Extent{W, H}}, b{toe::term::Config{}, toe::Extent{W, H}};
+    const Style plain{zero::proto::kDefaultColor, zero::proto::kDefaultColor};
+    Canvas prev(W, H, plain);
+    (void)toe::term::feed_output(a, prev.render(0));
+    bool same = true;
+    for (int k = 0; k < 400; ++k) {
+        Canvas next = prev;
+        std::string out;
+        if (pick(2)) {
+            const int top = pick(4), rows = 3 + pick(H - top - 2), by = (pick(2) ? 1 : -1) * (1 + pick(rows - 1));
+            next.shift(top, rows, by);
+            prev.shift(top, rows, by);
+            out = "\x1b[0m\x1b[" + std::to_string(top + 1) + ';' + std::to_string(top + rows) + "r\x1b[" + std::to_string(top + 1) + ";1H\x1b[" +
+                  std::to_string(std::abs(by)) + (by > 0 ? 'L' : 'M') + "\x1b[r";
+        }
+        for (int n = pick(4); n > 0; --n) {
+            Style st = plain;
+            if (pick(2)) st.bg = 0x203040;
+            static constexpr std::string_view words[] = {"word", "漢字", " ", "é漢x", "    "};
+            next.text(pick(W), pick(H), words[pick(5)], st);
+        }
+        (void)toe::term::feed_output(a, out + next.render_diff(prev, 0));
+        (void)toe::term::feed_output(b, next.render(0));
+        for (int r = 0; r < H; ++r)
+            for (int c = 0; c < W; ++c) {
+                const auto& x = a.screen.row(toe::Row{r})[static_cast<std::size_t>(c)];
+                const auto& y = b.screen.row(toe::Row{r})[static_cast<std::size_t>(c)];
+                same = same && (x.cp ? x.cp : U' ') == (y.cp ? y.cp : U' ') && x.width == y.width && x.pen == y.pen;
+            }
+        prev = std::move(next);
+    }
+    CHECK(same);
 }
 
 TEST("canvas: an accent stays on its letter (a decomposed name, a CJK name, a mark after a wide glyph)") {

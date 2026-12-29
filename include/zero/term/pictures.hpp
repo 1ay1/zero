@@ -61,10 +61,10 @@ struct Pictures {
 
 /// Where a frame is: its rectangle on the terminal (cells, 0-based), which of
 /// its buffer's screen rows is the first shown (a frame shorter than the
-/// screen shows the part with the cursor).
+/// screen shows the part with the cursor), and which of its columns.
 struct PictureBox {
     std::uint32_t frame = 0, buffer = 0;
-    int x = 0, y = 0, w = 0, h = 0, top = 0;
+    int x = 0, y = 0, w = 0, h = 0, top = 0, left = 0;
 };
 
 /// Teach toe (once, at start) to decode what programs send: PNG, and zlib for

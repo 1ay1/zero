@@ -116,6 +116,10 @@ const std::vector<Option>& options() {
          "terminal: your terminal's own scrollback scrolls, and a click or a key brings you back -- natively on "
          "every terminal · zero: zero draws the history over the screen, where selection, links and search work",
          {{"terminal", "terminal"}, {"zero", "zero"}}},
+        {"mouse", "live_view", "live_view", "Live view (fullscreen)",
+         "off: each terminal scrolls a tab's history on its own · on: terminals showing the same tab scroll "
+         "together, like tmux -- scroll in one, or go back to live, and the others do too",
+         {{"off", "off"}, {"on", "on"}}},
         {"tabs", "start_in", "new_tab", "New tabs open in", "the directory a new tab starts in",
          {{"this tab's folder", "here"}, {"home", "home"}}},
         {"tabs", "tab_pill", "tab_pill", "Tab names", "what a tab is called on the bar, in the map and in find: its folder (default), its program, or its terminal title · a name you set always wins",

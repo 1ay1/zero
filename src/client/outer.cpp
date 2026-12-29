@@ -568,6 +568,13 @@ std::string Outer::ui_end() const {
     return out;
 }
 
+std::string Outer::shift_rows(int top, int rows, int by) const {
+    if (!fullscreen_ || !m_ || by == 0 || rows <= std::abs(by)) return {};
+    // (IL / DL in a region: every terminal has them)
+    const auto st = m_->screen.cursor_state();
+    return R::region(top, top + rows - 1) + cup(top + 1, 1) + "\x1b[" + std::to_string(std::abs(by)) + (by > 0 ? 'L' : 'M') + R::region(st.top, st.bottom);
+}
+
 std::string Outer::frame(std::string body) const {
     if (body.empty()) return body;
     // Only a frame zero drew into (the bar, the menu) needs the terminal to

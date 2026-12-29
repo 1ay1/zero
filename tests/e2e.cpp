@@ -2029,6 +2029,23 @@ int main() {
         EXPECT(!f.screen_has("hist100"), "hist100 shouldn't be on screen yet");
         for (int k = 0; k < 12; ++k) f.type("\x1b[<64;10;5M");  // wheel up, 36 rows
         EXPECT(f.until([&] { return f.screen_has("lines up") && f.screen_has("hist1"); }), "the wheel didn't show the history");
+        {  // the terminal changes size: still reading, on the same text
+            f.drain(200);
+            const std::string was = f.row(5);
+            EXPECT(was.starts_with("hist"), "no line of the history on row 5: '%s'", was.c_str());
+            const auto on_it = [&] {
+                for (int r = 0; r < f.rows() - 1; ++r)
+                    if (f.row(r) == was) return true;
+                return false;
+            };
+            f.resize(80, 30);
+            EXPECT(f.until([&] { return f.screen_has("lines up") && on_it() && f.bar().find("⚡") != std::string::npos; }), "narrower, the view left its text (%s):\n%s", was.c_str(), f.screen_text().c_str());
+            f.drain(200);
+            f.resize(100, 30);
+            EXPECT(f.until([&] { return f.screen_has("lines up") && on_it() && f.bar_row() == f.rows() - 1; }), "back at its size, the view left its text (%s):\n%s", was.c_str(), f.screen_text().c_str());
+            f.drain(200);
+            EXPECT(f.screen_has("lines up") && on_it(), "it went back to the live screen by itself:\n%s", f.screen_text().c_str());
+        }
         if (std::getenv("ZERO_E2E_DEBUG")) f.dump();
         {  // the history selects like live output: double click a word, it copies, it rides the wheel
             f.drain(100);
@@ -2663,6 +2680,127 @@ int main() {
         p.type("d");
         EXPECT(p.until([&] { return p.exited(); }), "detach should end it");
         close_window("frame-history");
+    }
+
+    if (want("fullscreen: each tab, and each frame, keeps its own place in its history")) {
+        section("fullscreen: each tab, and each frame, keeps its own place in its history");
+        set_config("general { mode fullscreen }\n");
+        Term p({zero_bin(), "open", "places"}, 100, 30);
+        EXPECT(p.wait_text("$"), "no prompt");
+        const auto fill = [&](const std::string& name) {
+            p.type("for i in $(seq 1 200); do echo " + name + "-$i; done\r");
+            EXPECT(p.until([&] { return p.screen_has(name + "-200"); }), "%s didn't print", name.c_str());
+            p.drain(150);
+        };
+        const auto wheel = [&](int x, int y, int turns) {
+            for (int k = 0; k < std::abs(turns); ++k) p.type("\x1b[<" + std::to_string(turns > 0 ? 64 : 65) + ";" + std::to_string(x) + ";" + std::to_string(y) + "M");
+        };
+        const auto go = [&](const char* key) {
+            p.type(kPrefix);
+            p.type(key);
+        };
+        fill("ONE");
+        wheel(10, 5, 12);
+        EXPECT(p.until([&] { return p.screen_has("36 of"); }), "tab 1 didn't scroll:\n%s", p.screen_text().c_str());
+        p.drain(150);
+        const std::string one = p.row(10);
+        EXPECT(one.starts_with("ONE-"), "no history on row 10: '%s'", one.c_str());
+        go("c");
+        EXPECT(p.until([&] { return !p.screen_has("ONE-") && !p.screen_has("lines up"); }), "no new tab");
+        p.drain(150);
+        fill("TWO");
+        wheel(10, 5, 5);
+        EXPECT(p.until([&] { return p.screen_has("15 of"); }), "tab 2 didn't scroll");
+        p.drain(150);
+        const std::string two = p.row(10);
+        for (int k = 0; k < 2; ++k) {
+            go("p");
+            EXPECT(p.until([&] { return p.row(10) == one && p.screen_has("lines up"); }), "back on tab 1, its place was lost ('%s'):\n%s", one.c_str(), p.screen_text().c_str());
+            p.drain(150);
+            EXPECT(p.row(10) == one, "tab 1 didn't stay on its place");
+            go("n");
+            EXPECT(p.until([&] { return p.row(10) == two && p.screen_has("lines up"); }), "back on tab 2, its place was lost ('%s'):\n%s", two.c_str(), p.screen_text().c_str());
+            p.drain(150);
+        }
+        // live again by typing: it stays live
+        p.type("echo LIVE-$((40+2))\r");
+        EXPECT(p.until([&] { return p.screen_has("LIVE-42") && !p.screen_has("lines up"); }), "typing didn't return to live");
+        // output while the other tab is shown: still that text
+        p.type("(sleep 1; seq -f LATE-%g 50) &\r");
+        p.drain(100);
+        wheel(10, 5, 5);
+        EXPECT(p.until([&] { return p.screen_has("lines up"); }), "no history");
+        p.drain(150);
+        const std::string read = p.row(10);
+        go("p");
+        EXPECT(p.until([&] { return p.row(10) == one; }), "tab 1's place was lost");
+        p.drain(1500);
+        go("n");
+        EXPECT(p.until([&] { return p.row(10) == read && p.screen_has("lines up"); }), "output meanwhile moved the place ('%s'):\n%s", read.c_str(), p.screen_text().c_str());
+        p.drain(150);
+        p.type("\x1b");
+        EXPECT(p.until([&] { return p.screen_has("LATE-50") && !p.screen_has("lines up"); }), "esc: not the live screen:\n%s", p.screen_text().c_str());
+        go("p");
+        EXPECT(p.until([&] { return p.row(10) == one; }), "tab 1's place was lost");
+        p.drain(150);
+        go("n");
+        EXPECT(p.until([&] { return p.screen_has("LATE-50"); }), "no tab 2");
+        p.drain(150);
+        EXPECT(!p.screen_has("lines up"), "left live, tab 2 came back scrolled");
+
+        // two frames side by side: scrolling one leaves the other where it is
+        go("|");
+        EXPECT(p.until([&] { return p.bar().find("⊞2") != std::string::npos; }), "no split");
+        p.drain(300);
+        fill("RIGHT");
+        const auto has = [&](const std::string& s) { return p.row(10).find(s) != std::string::npos; };
+        const auto word = [&](int from) {  // row 10's word at that column (ASCII up to the border)
+            std::string w;
+            for (std::size_t c = static_cast<std::size_t>(from); c < p.cells(10).size(); ++c) {
+                const auto cp = p.cells(10)[c].cp;
+                if (cp <= ' ' || cp > 126) break;
+                w += static_cast<char>(cp);
+            }
+            return w;
+        };
+        int split_at = 0;
+        for (int c = 40; c < 60 && !split_at; ++c)
+            if (word(c).starts_with("RIGHT-")) split_at = c;
+        EXPECT(split_at > 0, "no right frame:\n%s", p.screen_text().c_str());
+        wheel(10, 10, 6);
+        EXPECT(p.until([&] { return p.screen_has("lines up") || p.screen_has("18 of"); }), "the left frame didn't scroll");
+        p.drain(200);
+        const std::string left = word(0), right_live = word(split_at);
+        wheel(80, 10, 4);
+        EXPECT(p.until([&] { return p.screen_has("12 of") && word(split_at) != right_live; }), "the right frame didn't scroll from its own bottom:\n%s", p.screen_text().c_str());
+        p.drain(200);
+        EXPECT(word(0) == left, "scrolling the right frame moved the left one from %s to %s", left.c_str(), word(0).c_str());
+        const std::string right = word(split_at);
+        wheel(10, 10, 1);
+        EXPECT(p.until([&] { return p.screen_has("21 of"); }), "the left frame didn't go on from its place:\n%s", p.screen_text().c_str());
+        p.drain(200);
+        EXPECT(word(split_at) == right, "scrolling the left frame moved the right one from %s to %s", right.c_str(), word(split_at).c_str());
+        wheel(80, 10, -4);  // the right one to its bottom: only it is live again
+        EXPECT(p.until([&] { return word(split_at) == right_live && !p.screen_has("12 of"); }), "the right frame isn't at its bottom:\n%s", p.screen_text().c_str());
+        p.drain(200);
+        EXPECT(p.screen_has("21 of"), "the left frame left its place");
+        // to another tab and back: both as they were
+        wheel(80, 10, 4);
+        EXPECT(p.until([&] { return word(split_at) == right; }), "the right frame didn't scroll again");
+        p.drain(200);
+        const std::string left_now = word(0);
+        go("p");
+        EXPECT(p.until([&] { return p.row(10) == one; }), "tab 1's place was lost");
+        p.drain(150);
+        go("n");
+        EXPECT(p.until([&] { return word(split_at) == right && word(0) == left_now; }), "the frames lost their places (%s, %s):\n%s", left_now.c_str(), right.c_str(), p.screen_text().c_str());
+        p.type("\x1b");
+        EXPECT(p.until([&] { return !p.screen_has("1 of") && has("RIGHT-"); }), "esc didn't return to live");
+        p.drain(150);
+        go("d");
+        EXPECT(p.until([&] { return p.exited(); }), "detach should end it");
+        close_window("places");
+        set_config("");
     }
 
     if (want("frames take the window, one frame gives it back: split -> fullscreen, joined -> inline, per tab")) {
@@ -3998,6 +4136,248 @@ int main() {
         setenv_for_terms.clear();
         close_window("left-a");
         close_window("left-b");
+    }
+
+    if (want("two terminals of different sizes: reading back in one while the other is typed in -- neither moves the other")) {
+        section("two terminals of different sizes: reading back in one while the other is typed in -- neither moves the other");
+        set_config("mouse { owner zero wheel zero }\n");
+        Term big({zero_bin(), "open", "reads"}, 110, 30);
+        EXPECT(big.wait_text("$"), "no prompt");
+        // lines that wrap in the small terminal, and don't in the big one
+        big.type("for i in $(seq 100 299); do printf 'rd%d %085d\\n' $i 0; done\r");
+        EXPECT(big.until([&] { return big.screen_has("rd299"); }), "no output");
+        Term small({zero_bin(), "open", "reads"}, 70, 16);
+        EXPECT(small.until([&] { return small.screen_has("rd299"); }), "the second terminal doesn't show the tab");
+        small.drain(200);
+        for (int k = 0; k < 10; ++k) small.type("\x1b[<64;10;5M");  // wheel up
+        EXPECT(small.until([&] { return small.screen_has("↑ 30 of "); }), "the wheel didn't open the history");
+        small.drain(200);
+        const auto first = [&] {  // the first line that begins in its view, below the header's row (that one grows over it)
+            for (int r = 1; r < small.bar_row(); ++r)
+                if (const std::string t = small.row(r); t.starts_with("rd")) return std::atoi(t.c_str() + 2);
+            return -1;
+        };
+        const int was = first();
+        EXPECT(was > 0, "no line in the view:\n%s", small.screen_text().c_str());
+        // the big one is typed in: the tab goes to its size -- and stays there, however much is printed
+        big.type("stty size; for i in $(seq 1 40); do echo more$i; sleep 0.02; done; stty size; echo reads-done\r");
+        EXPECT(big.until([&] { return big.row(big.bar_row() - 2).starts_with("reads-done"); }, 15000), "the command didn't end:\n%s", big.screen_text().c_str());
+        EXPECT(big.screen_has("29 110") && !big.screen_has("15 70"), "the terminal that reads took the size from the one typed in:\n%s", big.screen_text().c_str());
+        small.drain(300);
+        const int now = first();
+        // (its first row may have been the second half of a line that is one row now)
+        EXPECT(now == was || now == was - 1, "the text being read moved: from line %d to line %d\n%s", was, now, small.screen_text().c_str());
+        // back at the bottom: what the big one printed
+        small.type("\x1b");
+        EXPECT(small.until([&] { return small.screen_has("reads-done"); }), "esc didn't go back to the live screen:\n%s", small.screen_text().c_str());
+        // typed past the small one's edge: it comes along
+        big.type("echo " + std::string(80, 'z') + "EDGE");
+        EXPECT(small.until([&] { return small.screen_has("zzzEDGE"); }), "what's typed past the small terminal's edge can't be seen there:\n%s", small.screen_text().c_str());
+        big.type("\x15");
+        big.type(kPrefix);
+        big.type("d");
+        EXPECT(big.until([&] { return big.exited(); }), "detach should end it");
+        small.type(kPrefix);
+        small.type("d");
+        EXPECT(small.until([&] { return small.exited(); }), "detach should end it");
+        close_window("reads");
+        set_config("");
+    }
+
+    if (want("fullscreen, two terminals scrolling one tab whose program reprints its history at each size: neither jumps")) {
+        section("fullscreen, two terminals scrolling one tab whose program reprints its history at each size: neither jumps");
+        set_config("general { mode fullscreen }\n");
+        // as maya's inline apps do: a new width clears the scrollback and prints it all again, wrapped to it
+        const std::string app = sock_dir + "/reprints";
+        {
+            std::ofstream f(app);
+            f << "#!/bin/bash\n"
+                 "draw() {\n"
+                 "  local c; c=$(stty size </dev/tty); c=${c#* }\n"
+                 "  printf '\\033[?2026h\\033[2J\\033[3J\\033[H'\n"
+                 "  awk -v c=$c 'BEGIN { for (k = 100; k < 500; k++) { l = \"P\" k \":\"; for (j = 0; j < 6 + k % 19; j++) { w = \"w\" (k * 31 + j);"
+                 " if (length(l) + length(w) + 4 > c) { print \"| \" l; l = w } else l = l \" \" w } print \"| \" l; print \"\" } }'\n"
+                 "  printf 'APP-READY-%s> \\033[?2026l' $c\n"
+                 "}\n"
+                 "trap draw WINCH\ndraw\nwhile :; do sleep 0.05; done\n";
+        }
+        Term one({zero_bin(), "open", "turns"}, 110, 30);
+        EXPECT(one.wait_text("$"), "no prompt");
+        one.type("exec bash " + app + "\r");
+        EXPECT(one.until([&] { return one.screen_has("APP-READY-110"); }), "the program didn't draw:\n%s", one.screen_text().c_str());
+        Term two({zero_bin(), "open", "turns"}, 70, 22);
+        EXPECT(two.until([&] { return two.screen_has("P499"); }), "the second terminal doesn't show the tab:\n%s", two.screen_text().c_str());
+        two.drain(300);
+        const auto first = [](const Term& t) {  // the first paragraph that starts in its view
+            for (int r = 1; r < t.rows() - 1; ++r)
+                if (const std::string s = t.row(r); s.starts_with("| P")) return std::atoi(s.c_str() + 3);
+            return -1;
+        };
+        const auto wheel = [](Term& t, int turns) {
+            for (int k = 0; k < std::abs(turns); ++k) t.type(turns > 0 ? "\x1b[<64;10;5M" : "\x1b[<65;10;5M");
+        };
+        wheel(one, 40);
+        EXPECT(one.until([&] { return one.screen_has("lines up") && first(one) > 0 && first(one) < 480; }), "the first didn't scroll:\n%s", one.screen_text().c_str());
+        one.drain(500);
+        two.drain(100);
+        const int at_one = first(one);
+        // the other one's first turns: from its bottom, not to the top
+        wheel(two, 2);
+        EXPECT(two.until([&] { return two.screen_has("lines up"); }), "the second didn't scroll:\n%s", two.screen_text().c_str());
+        two.drain(600);
+        one.drain(200);
+        EXPECT(first(two) > 485, "scrolling the second terminal jumped, to P%d:\n%s", first(two), two.screen_text().c_str());
+        EXPECT(std::abs(first(one) - at_one) <= 1, "scrolling the second terminal moved the first from P%d to P%d:\n%s", at_one, first(one), one.screen_text().c_str());
+        wheel(two, 60);
+        two.drain(500);
+        const int at_two = first(two);
+        EXPECT(at_two > 110 && at_two < 485, "the second is at P%d:\n%s", at_two, two.screen_text().c_str());
+        for (int k = 0; k < 4; ++k) {  // turn about
+            Term& t = k % 2 ? two : one;
+            Term& still = k % 2 ? one : two;
+            const auto rows = [](const Term& s) {  // (not the first, whose pill says there is more, nor the bar)
+                std::string all;
+                for (int r = 1; r < s.rows() - 1; ++r) all += s.row(r) + '\n';
+                return all;
+            };
+            const std::string was = rows(still);
+            wheel(t, 1);
+            t.drain(500);
+            wheel(t, -1);
+            t.drain(500);
+            still.drain(200);
+            EXPECT(rows(still) == was, "turn %d: the terminal nobody touched was drawn anew:\n%s\nwas:\n%s", k, rows(still).c_str(), was.c_str());
+            EXPECT(std::abs(first(one) - at_one) <= 1, "turn %d: the first went from P%d to P%d:\n%s", k, at_one, first(one), one.screen_text().c_str());
+            EXPECT(std::abs(first(two) - at_two) <= 1, "turn %d: the second went from P%d to P%d:\n%s", k, at_two, first(two), two.screen_text().c_str());
+        }
+        // Live view: turn about again, now together
+        set_config("general { mode fullscreen }\nmouse { live_view on }\n");
+        one.drain(1200), two.drain(1200);  // (the file is looked at every second)
+        for (int k = 0; k < 4; ++k) {
+            Term& t = k % 2 ? two : one;
+            Term& o = k % 2 ? one : two;
+            const int from = first(t);
+            wheel(t, 4);
+            t.drain(700), o.drain(400);
+            EXPECT(first(t) < from && first(t) > from - 12, "live view, turn %d: from P%d to P%d:\n%s", k, from, first(t), t.screen_text().c_str());
+            EXPECT(std::abs(first(o) - first(t)) <= 3, "live view, turn %d: one is at P%d, the other at P%d:\n%s\n%s", k, first(t), first(o), t.screen_text().c_str(), o.screen_text().c_str());
+        }
+        for (Term* t : {&one, &two}) {
+            t->type(kPrefix);
+            t->type("d");
+            EXPECT(t->until([&] { return t->exited(); }), "detach should end it");
+        }
+        close_window("turns");
+        set_config("");
+    }
+
+    if (want("live view: fullscreen terminals on one tab scroll together when it's on, each on its own when it's off")) {
+        section("live view: fullscreen terminals on one tab scroll together when it's on, each on its own when it's off");
+        set_config("general { mode fullscreen }\nmouse { live_view on }\n");
+        Term one({zero_bin(), "open", "live"}, 100, 30);
+        EXPECT(one.wait_text("$"), "no prompt");
+        one.type("for i in $(seq 100 499); do echo LV-$i; done\r");
+        EXPECT(one.until([&] { return one.screen_has("LV-499"); }), "no output");
+        Term two({zero_bin(), "open", "live"}, 80, 22);
+        EXPECT(two.until([&] { return two.screen_has("LV-499"); }), "the second terminal doesn't show the tab");
+        two.drain(300);
+        const auto wheel = [](Term& t, int turns) {
+            for (int k = 0; k < std::abs(turns); ++k) t.type(turns > 0 ? "\x1b[<64;10;5M" : "\x1b[<65;10;5M");
+        };
+        const auto last = [](const Term& t) { return t.row(t.rows() - 2); };  // (the row over the bar)
+        const auto up = [](const Term& t) { return t.screen_has("lines up"); };
+        const auto both = [&](const std::function<bool()>& f) {  // (each reads its own output)
+            return one.until([&] { two.drain(10); return f(); });
+        };
+        // (the same lines, from the top or the bottom: the taller one shows more of them)
+        const auto together = [&] { return up(one) && up(two) && last(two).starts_with("LV-") && one.screen_has(last(two)) && !one.screen_has("LV-499"); };
+        wheel(one, 20);
+        EXPECT(both(together), "the second didn't follow the first:\n%s\n%s", one.screen_text().c_str(), two.screen_text().c_str());
+        one.drain(200), two.drain(200);
+        EXPECT(together(), "they didn't stay together: '%s' '%s'", last(one).c_str(), last(two).c_str());
+        EXPECT(one.screen_has("60 of"), "the first isn't where it scrolled to:\n%s", one.screen_text().c_str());
+        // the other way, from there
+        const std::string was = last(one);
+        wheel(two, 5);
+        EXPECT(both([&] { return together() && last(one) != was; }), "the first didn't follow the second:\n%s\n%s", one.screen_text().c_str(), two.screen_text().c_str());
+        one.drain(200), two.drain(200);
+        // live again, both: esc in one, the bottom in the other, typing
+        one.type("\x1b");
+        EXPECT(both([&] { return !up(one) && !up(two); }), "esc in one left the other scrolled:\n%s", two.screen_text().c_str());
+        wheel(two, 3);
+        EXPECT(both([&] { return up(one) && up(two); }), "the first didn't follow");
+        one.drain(200), two.drain(200);
+        wheel(two, -3);
+        EXPECT(both([&] { return !up(one) && !up(two); }), "the bottom in one left the other scrolled:\n%s", one.screen_text().c_str());
+        wheel(one, 3);
+        EXPECT(both([&] { return up(one) && up(two); }), "the second didn't follow");
+        one.drain(200), two.drain(200);
+        one.type("echo TYPED-$((40+2))\r");
+        EXPECT(both([&] { return !up(one) && !up(two) && one.screen_has("TYPED-42") && two.screen_has("TYPED-42"); }), "typing in one left the other scrolled:\n%s", two.screen_text().c_str());
+        // away to another tab and back: where the tab is read
+        wheel(two, 10);
+        EXPECT(both(together), "the first didn't follow");
+        one.drain(200), two.drain(200);
+        const std::string there = last(two);
+        one.type(kPrefix);
+        one.type("c");  // (the other goes along, as ever)
+        EXPECT(both([&] { return !one.screen_has("LV-") && !two.screen_has("LV-"); }), "no new tab");
+        one.drain(300), two.drain(900);
+        EXPECT(!up(one) && !up(two), "a new tab came up scrolled");
+        one.type(kPrefix);
+        one.type("p");
+        EXPECT(both([&] { return together() && last(two) == there; }), "back on the tab, not where it is read:\n%s\n%s", one.screen_text().c_str(), two.screen_text().c_str());
+        two.type("\x1b");
+        EXPECT(both([&] { return !up(one) && !up(two); }), "esc left the other scrolled");
+        // two frames, one above the other: each is scrolled on its own, on both terminals
+        one.type(kPrefix);
+        one.type("-");
+        EXPECT(both([&] { return one.bar().find("⊞2") != std::string::npos && two.bar().find("⊞2") != std::string::npos; }), "no split:\n%s", one.screen_text().c_str());
+        one.drain(300), two.drain(300);
+        one.type("for i in $(seq 100 299); do echo DN-$i; done\r");
+        EXPECT(both([&] { return one.screen_has("DN-299") && two.screen_has("DN-299"); }), "no output in the lower frame");
+        one.drain(200), two.drain(200);
+        const auto shows = [](const Term& t, const char* tag) {  // the first line of it on screen
+            for (int r = 0; r < t.rows() - 1; ++r)
+                if (const std::string s = t.row(r); s.starts_with(tag)) return std::atoi(s.c_str() + 3);
+            return -1;
+        };
+        wheel(one, 10);  // (over the upper one)
+        EXPECT(both([&] { return shows(one, "LV-") > 0 && shows(one, "LV-") < 475 && std::abs(shows(one, "LV-") - shows(two, "LV-")) <= 8; }),
+               "the upper frame didn't follow:\n%s\n%s", one.screen_text().c_str(), two.screen_text().c_str());
+        one.drain(200), two.drain(200);
+        EXPECT(one.screen_has("DN-299"), "the lower frame moved with it");
+        const int upper = shows(one, "LV-");
+        for (int k = 0; k < 5; ++k) one.type("\x1b[<64;10;25M");  // (the lower one)
+        EXPECT(both([&] { return !one.screen_has("DN-299") && !two.screen_has("DN-299") && shows(two, "DN-") > 0; }), "the lower frame didn't follow:\n%s\n%s", one.screen_text().c_str(), two.screen_text().c_str());
+        one.drain(200), two.drain(200);
+        EXPECT(shows(one, "LV-") == upper, "the upper frame left its place: LV-%d, now LV-%d", upper, shows(one, "LV-"));
+        // (the shorter terminal has only the end of the upper frame now: those lines)
+        EXPECT(shows(two, "LV-") >= upper && shows(two, "LV-") <= upper + 13, "the upper frame is at LV-%d in one, LV-%d in the other:\n%s", upper, shows(two, "LV-"), two.screen_text().c_str());
+        one.type("\x1b");
+        EXPECT(both([&] { return one.screen_has("DN-299") && two.screen_has("DN-299") && shows(one, "LV-") != upper && shows(two, "LV-") > upper + 13; }), "esc left a frame scrolled:\n%s", two.screen_text().c_str());
+        one.drain(200), two.drain(200);
+        one.type("exit\r");
+        EXPECT(both([&] { return one.bar().find("⊞2") == std::string::npos && two.bar().find("⊞2") == std::string::npos; }), "the frame didn't close");
+        one.drain(300), two.drain(300);
+        // off, while they run: each on its own
+        set_config("general { mode fullscreen }\nmouse { live_view off }\n");
+        one.drain(1200), two.drain(1200);  // (the file is looked at every second)
+        wheel(one, 5);
+        EXPECT(both([&] { return up(one); }), "no history");
+        one.drain(300), two.drain(300);
+        EXPECT(!up(two), "off, and the second followed");
+        wheel(two, 9);
+        EXPECT(both([&] { return up(two); }), "no history");
+        one.drain(300), two.drain(300);
+        EXPECT(up(one) && last(one) != last(two), "off, and the first followed");
+        for (Term* t : {&one, &two}) {
+            t->type(kPrefix);
+            t->type("d");
+            EXPECT(t->until([&] { return t->exited(); }), "detach should end it");
+        }
+        close_window("live");
+        set_config("");
     }
 
     if (want("two terminals of different sizes on one window: the one in use sizes the tab, the other mirrors it and says so")) {
