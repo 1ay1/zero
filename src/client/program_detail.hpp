@@ -54,7 +54,11 @@ struct Fx {
             m.hist_leaving.clear();
             if (m.settings.live_view()) send(proto::ScrollEnd{m.tab});  // (typed into: live, for all that scroll along)
         }
-        if (!out.empty()) cmds.emplace_back(WriteTty{m.outer.frame(std::move(out))});
+        if (!out.empty()) {
+            std::string f = m.outer.frame(std::move(out));
+            if (ui::colors_256()) f = ui::nearest_colors(std::move(f));  // (programs are told 24-bit, whatever this terminal is)
+            cmds.emplace_back(WriteTty{std::move(f)});
+        }
         if (cmds.empty()) return Cmd::none();
         if (cmds.size() == 1) return std::move(cmds.front());
         return Cmd::batch(std::move(cmds));

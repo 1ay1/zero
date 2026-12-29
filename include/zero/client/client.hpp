@@ -300,8 +300,8 @@ struct Client {
 };
 
 /// Does this terminal draw 24-bit colour? COLORTERM says so where it's set,
-/// but it doesn't cross ssh -- and a tab's programs (their themes, their
-/// tints) go by it. So the terminal is asked: a colour only a 24-bit terminal
+/// but it doesn't cross ssh -- and one that doesn't is drawn the nearest of
+/// 256 (ui::nearest_colors). So the terminal is asked: a colour only a 24-bit terminal
 /// keeps is set, and the pen read back (DECRQSS). Sent between a cursor save
 /// and its restore: the pen is as it was after.
 inline constexpr std::string_view kAskTruecolor = "\x1b[48;2;1;2;3m\x1bP$qm\x1b\\\x1b[49m";
@@ -321,7 +321,7 @@ inline constexpr std::string_view kAskTruecolor = "\x1b[48;2;1;2;3m\x1bP$qm\x1b\
 /// ...or its name (XTVERSION) is one that does: the terminals that keep
 /// TERM=xterm-256color and answer no such question.
 [[nodiscard]] inline bool truecolor_by_name(std::string_view version) {
-    for (const std::string_view name : {"kitty", "ghostty", "WezTerm", "foot", "iTerm2", "contour", "Konsole", "VTE", "xterm.js", "mintty"})
+    for (const std::string_view name : {"kitty", "ghostty", "WezTerm", "foot", "iTerm2", "contour", "Konsole", "VTE", "xterm.js", "mintty", "tmux", "Zellij", "toe"})
         if (version.starts_with(name)) return true;
     return false;
 }

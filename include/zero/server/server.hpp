@@ -221,7 +221,7 @@ struct Tab {
     bool queued = false;             // in Model::changed (its activity goes out with the next Push)
     std::size_t history_cap = 0;     // the history it keeps now (lines)
     std::vector<std::string> command;  // what it was started with (to start it again after a restart)
-    std::string term_name, colorterm;  // $TERM / $COLORTERM it was started with
+    std::string term_name;  // $TERM it was started with
 };
 
 struct Window {
@@ -342,7 +342,7 @@ struct Client {
     int follow_n = 0;
     std::int64_t follow_at = 0;
     proto::Sizing told_sizing{}; // what it was last told about the tab's size
-    std::string term, colorterm;
+    std::string term;
     std::shared_ptr<const std::vector<std::string>> env;  // its environment (Hello::env): its new tabs start with it
     std::shared_ptr<term::PassFilter> filter = std::make_shared<term::PassFilter>();
     term::Pictures pics;         // what pictures its terminal shows in a split tab's frames (Pixels says it can)

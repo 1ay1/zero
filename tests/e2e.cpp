@@ -1038,7 +1038,7 @@ int main() {
                 Term t({zero_bin(), "open", name}, 100, 24);
                 EXPECT(t.until([&] { return t.bar().find(name) != std::string::npos; }), "no window");
                 t.drain(800);
-                says(t, "$SSH_TTY$WAYLAND_DISPLAY", "[/dev/pts/99]");
+                says(t, "$SSH_TTY$WAYLAND_DISPLAY+$COLORTERM", "[/dev/pts/99+truecolor]");
                 says(t, "$ZERO_TEST_VALUE", "[a 'b' c]");
                 leave(t);
             }
@@ -1047,7 +1047,7 @@ int main() {
                 Term t({zero_bin(), "open", name}, 100, 24);
                 EXPECT(t.until([&] { return t.bar().find(name) != std::string::npos; }), "no window");
                 t.drain(400);
-                says(t, "$SSH_TTY$WAYLAND_DISPLAY+$QT_QPA_PLATFORM", "[wayland-99+wayland;xcb]");
+                says(t, "$SSH_TTY$WAYLAND_DISPLAY+$QT_QPA_PLATFORM+$COLORTERM", "[wayland-99+wayland;xcb+truecolor]");
                 t.type(kPrefix);
                 t.type("c");
                 t.drain(800);
@@ -3192,10 +3192,10 @@ int main() {
         EXPECT(t.wait_text("STILL-42"), "the shell should be as it was");
         EXPECT(!std::filesystem::exists(sock_dir + "/PWNED"), "what the program printed ran as a command");
 
-        // COLORTERM doesn't cross ssh: this terminal has none in its environment, and
-        // shows it draws 24-bit colour when asked -- the tab's programs are told so
+        // COLORTERM: a tab's programs are told 24-bit colour whatever the terminal says
+        // (this one has none in its environment: it doesn't cross ssh)
         t.type("echo CT=${COLORTERM}.\r");
-        EXPECT(t.wait_text("CT=truecolor."), "a terminal that draws 24-bit colour: its tabs should say COLORTERM=truecolor:\n%s", t.screen_text().c_str());
+        EXPECT(t.wait_text("CT=truecolor."), "every tab should say COLORTERM=truecolor:\n%s", t.screen_text().c_str());
 
         // a command far longer than a greeting, while other tabs print as fast
         // as they can (the server reads it and the greeting in one go)

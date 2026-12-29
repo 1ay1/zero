@@ -63,11 +63,16 @@ struct Style {
 };
 
 /// The terminal shows 256 colours, not 24-bit (macOS Terminal before
-/// macOS 26): every Canvas draws in the nearest palette colours instead.
+/// macOS 26): every Canvas draws in the nearest palette colours instead, and
+/// what programs drew goes through nearest_colors.
 void set_colors_256(bool on) noexcept;
 [[nodiscard]] bool colors_256() noexcept;
-/// Does the terminal (its TERM_PROGRAM and COLORTERM) need it?
-[[nodiscard]] bool wants_256(std::string_view term_program, std::string_view colorterm) noexcept;
+/// Does the terminal (its TERM_PROGRAM, COLORTERM and TERM) need it, as far as
+/// it hasn't shown otherwise (says_truecolor)?
+[[nodiscard]] bool wants_256(std::string_view term_program, std::string_view colorterm, std::string_view term = {}, bool over_ssh = false) noexcept;
+/// Terminal output with every 24-bit colour in it made the nearest of the 256.
+/// (Whole sequences: Outer keeps one cut in two until its end comes.)
+[[nodiscard]] std::string nearest_colors(std::string bytes);
 
 class Canvas {
 public:

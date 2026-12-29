@@ -5,7 +5,10 @@
 #include "zero/ui/theme.hpp"
 
 #include <algorithm>
+#include <charconv>
 #include <span>
+#include <utility>
+#include <vector>
 
 #include <maya/render/placed.hpp>  // the bytes: maya draws zero's cells
 #include <maya/style/quantize.hpp>  // 24-bit to the 256-colour palette, perceptually
@@ -530,13 +533,92 @@ struct View {
 void set_colors_256(bool on) noexcept { g_colors_256 = on; }
 bool colors_256() noexcept { return g_colors_256; }
 
-bool wants_256(std::string_view term_program, std::string_view colorterm) noexcept {
+bool wants_256(std::string_view term_program, std::string_view colorterm, std::string_view term, bool over_ssh) noexcept {
     // A terminal that says it does 24-bit colour does (macOS 26's Terminal
     // sets COLORTERM=truecolor). Apple's Terminal before that doesn't: it
-    // shows 38;2 as the wrong hues. Every other terminal zero meets on a
-    // Mac or Linux does 24-bit, claim or not.
+    // shows 38;2 as the wrong hues, as GNU screen does. Every other terminal
+    // zero meets on a Mac or Linux does 24-bit, claim or not.
     if (colorterm == "truecolor" || colorterm == "24bit") return false;
-    return term_program == "Apple_Terminal";
+    for (const std::string_view name : {"kitty", "ghostty", "wezterm", "alacritty", "foot", "iterm", "konsole", "contour", "direct"})
+        if (term.contains(name)) return false;
+    // (over ssh neither variable comes along: one that showed nothing may be
+    // Apple's, and the nearest colour is right on any)
+    return term_program == "Apple_Terminal" || term.starts_with("screen") || over_ssh;
+}
+
+namespace {
+/// One SGR's parameters with the 24-bit colours in them made palette ones.
+std::string nearest_sgr(std::string_view params) {
+    std::vector<std::string_view> f;
+    for (std::size_t i = 0;;) {
+        const auto e = params.find(';', i);
+        f.push_back(params.substr(i, e == params.npos ? e : e - i));
+        if (e == params.npos) break;
+        i = e + 1;
+    }
+    std::string out;
+    bool any = false;
+    const auto put = [&](std::string_view s) {
+        if (std::exchange(any, true)) out += ';';
+        out += s;
+    };
+    const auto num = [](std::string_view s) {
+        int v = 0;
+        std::from_chars(s.data(), s.data() + s.size(), v);
+        return std::clamp(v, 0, 255);
+    };
+    // (an underline's own colour is left out: a terminal without 24-bit
+    // rarely has them, and would read 58;5 as blinking)
+    const auto colour = [&](std::string_view what, std::string_view r, std::string_view g, std::string_view b) {
+        if (what != "58") put(std::string(what) + ";5;" + std::to_string(maya::color::nearest_256(num(r), num(g), num(b))));
+    };
+    const auto coloured = [](std::string_view s) { return s == "38" || s == "48" || s == "58"; };
+    for (std::size_t i = 0; i < f.size(); ++i) {
+        if (coloured(f[i]) && i + 1 < f.size()) {
+            if (f[i + 1] == "2" && i + 4 < f.size()) {
+                colour(f[i], f[i + 2], f[i + 3], f[i + 4]);
+                i += 4;
+                continue;
+            }
+            if (f[i + 1] == "5" && i + 2 < f.size()) {  // (its index may be a 38 too)
+                put(f[i]), put(f[i + 1]), put(f[i + 2]);
+                i += 2;
+                continue;
+            }
+        }
+        if (f[i].size() > 5 && coloured(f[i].substr(0, 2)) && f[i].substr(2, 3) == ":2:") {
+            std::vector<std::string_view> c;  // r:g:b, or colourspace:r:g:b and what follows
+            for (std::string_view rest = f[i].substr(5);;) {
+                const auto e = rest.find(':');
+                c.push_back(rest.substr(0, e));
+                if (e == rest.npos) break;
+                rest.remove_prefix(e + 1);
+            }
+            if (const std::size_t at = c.size() > 3; c.size() >= 3) {
+                colour(f[i].substr(0, 2), c[at], c[at + 1], c[at + 2]);
+                continue;
+            }
+        }
+        put(f[i]);
+    }
+    return any ? "\x1b[" + out + "m" : std::string{};  // (nothing left isn't a reset)
+}
+}  // namespace
+
+std::string nearest_colors(std::string bytes) {
+    std::string out;
+    std::size_t done = 0;
+    for (std::size_t at = bytes.find("\x1b["); at != bytes.npos; at = bytes.find("\x1b[", at + 2)) {
+        const std::size_t e = bytes.find_first_not_of("0123456789;:", at + 2);
+        if (e == bytes.npos || bytes[e] != 'm') continue;
+        const std::string_view params = std::string_view(bytes).substr(at + 2, e - at - 2);
+        if (!params.contains("8;2;") && !params.contains("8:2:")) continue;
+        out.append(bytes, done, at - done);
+        out += nearest_sgr(params);
+        done = e + 1;
+    }
+    if (done == 0) return bytes;
+    return out.append(bytes, done, bytes.npos);
 }
 
 std::string Canvas::render(int row0) const {

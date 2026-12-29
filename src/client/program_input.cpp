@@ -724,6 +724,12 @@ void strip_replies(Model& m, std::string& in, Fx& fx) {
         }
         // a late "yes" to passive mouse tracking still counts
         const auto said = maya::replies::decode(rest.substr(0, n));
+        if (ui::colors_256() && (says_truecolor(rest.substr(0, n)) || truecolor_by_name(said.version))) {  // (its answer came late, a slow line: it does draw 24-bit)
+            ui::set_colors_256(false);
+            fx.send(look(m));
+            fx.send(proto::Redraw{});
+            draw_bar(m, fx);
+        }
         if (said.kind == maya::replies::Reply::Kind::other && take_color_answer(rest.substr(0, n))) {  // (a late one, or after a change)
             tell_colors(m, fx);
             i = e + n;
@@ -824,6 +830,11 @@ void attach_settle(Model& m, Fx& fx) {
     std::string setup = m.outer.attach(full, cursor, fs, m.resume);
     // The mouse, as this terminal can do it best (docs/inline-mouse.md)
     const char* term_env = std::getenv("TERM");
+    const char* term_program = std::getenv("TERM_PROGRAM");
+    // COLORTERM doesn't cross ssh: what the terminal just showed it can do counts
+    ui::set_colors_256(!truecolor && !kitty && !truecolor_by_name(version) &&
+                       ui::wants_256(term_program ? term_program : "", a.hello.colorterm, term_env ? term_env : "",
+                                     std::getenv("SSH_CONNECTION") || std::getenv("SSH_TTY")));
     const bool console = term_env && (std::string_view(term_env) == "linux" || std::string_view(term_env).starts_with("linux-"));
     m.outer.set_mouse_protocol(passive != 0 && !std::getenv("ZERO_NO_PASSIVE_MOUSE"), console || sgr == 0);
     // inline: the rows above the cursor are the terminal's (your prompt, what
@@ -849,9 +860,6 @@ void attach_settle(Model& m, Fx& fx) {
         a.hello.in_use = m.resume_in_use;
         a.hello.tab_at = m.resume_tab;
     }
-    // COLORTERM doesn't cross ssh; what the terminal just showed it can do
-    // does. A tab's programs are told, as they would be sitting at it.
-    if (a.hello.colorterm.empty() && (truecolor || kitty || truecolor_by_name(version))) a.hello.colorterm = "truecolor";
     fx.send(std::move(a.hello));
     m.kitty = kitty;
     if (probe_cells >= 0) clusters = probe_cells == 2;  // (measured: a family emoji took two cells, or more -- or the cluster wrapped)

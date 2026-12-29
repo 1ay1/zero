@@ -1706,6 +1706,19 @@ std::string with_clip_id(std::string_view packet, std::string_view id) {
 
 // ── where you sit ─────────────────────────────────────────────────────────
 
+/// Every tab's $COLORTERM, whatever terminal it's used from: programs read it
+/// once, as they start, and the terminal changes under them (the desk, ssh, a
+/// phone; two at once). A terminal with fewer colours is drawn the nearest of
+/// its own by its client (ui::nearest_colors).
+constexpr std::string_view kColorterm = "truecolor";
+
+/// What a shell is told of the terminal with `env`. (COLORTERM too: one
+/// started by an older zero may be without it.)
+std::string session_of(std::vector<std::string> env, std::set<std::string>& told) {
+    env.push_back("COLORTERM=" + std::string(kColorterm));
+    return sys::session_script(env, told);
+}
+
 /// A new shell's environment: `env`, the terminal's it is for, and what its
 /// hook needs to be told later that you moved to another (sit_at).
 void dress(const Model& m, sys::SpawnSpec& spec, const std::shared_ptr<const std::vector<std::string>>& env) {
@@ -1714,7 +1727,7 @@ void dress(const Model& m, sys::SpawnSpec& spec, const std::shared_ptr<const std
     if (m.session_path.empty()) return;
     auto names = m.session_names;
     spec.env.push_back("ZERO_SESSION=" + m.session_path);
-    spec.env.push_back("ZERO_SESSION_BASE=" + sys::session_script(*env, names));
+    spec.env.push_back("ZERO_SESSION_BASE=" + session_of(*env, names));
 }
 
 /// Terminal `c` is the one you sit at now: running shells are told what
@@ -1722,7 +1735,7 @@ void dress(const Model& m, sys::SpawnSpec& spec, const std::shared_ptr<const std
 void sit_at(Model& m, const Client& c, Fx& fx) {
     if (m.session_path.empty() || !c.env || c.env->empty() || m.session_from == c.id) return;
     m.session_from = c.id;
-    std::string script = sys::session_script(*c.env, m.session_names);
+    std::string script = session_of(*c.env, m.session_names);
     if (script == m.session_told) return;
     m.session_told = std::move(script);
     fx.cmds.emplace_back(WriteFile{m.session_path, sys::session_file(m.session_told)});
@@ -1753,7 +1766,6 @@ Tab& create_tab(Model& m, Window& w, proto::Size size, std::string cwd, std::vec
     sys::SpawnSpec spec;
     t.command = command;
     t.term_name = who.term;
-    t.colorterm = who.colorterm;
     spec.argv = std::move(command);
     spec.cwd = std::move(cwd);
     spec.size = size;
@@ -1762,7 +1774,7 @@ Tab& create_tab(Model& m, Window& w, proto::Size size, std::string cwd, std::vec
     // Bytes reach the user's real terminal untouched, so programs must target
     // THAT terminal: its TERM, not an emulator's lowest common denominator.
     spec.env.push_back("TERM=" + (who.term.empty() ? std::string("xterm-256color") : who.term));
-    if (!who.colorterm.empty()) spec.env.push_back("COLORTERM=" + who.colorterm);
+    spec.env.push_back("COLORTERM=" + std::string(kColorterm));
     dress(m, spec, who.env ? who.env : m.env);
     // bash and zsh say how each command went (OSC 133), as fish does itself:
     // the bar's ✓ ✗ ◌ need nothing set up (your dotfiles untouched)
@@ -2430,7 +2442,6 @@ struct OnClient {
         c.hello = true;
         c.size = sane(h.size);
         c.term = h.term;
-        c.colorterm = h.colorterm;
         if (!h.env.empty()) c.env = std::make_shared<const std::vector<std::string>>(h.env);
         c.history = h.history;
         c.mode_fullscreen = h.fullscreen;
@@ -3719,7 +3730,7 @@ proto::Saved saved_state(const Server::Model& m, std::int64_t now_ms, std::vecto
             if (it == m.tabs.end()) continue;
             const Tab& t = it->second;
             if (t.id == w.active) sw.active = static_cast<std::uint32_t>(sw.tabs.size());
-            if (sw.term.empty()) sw.term = t.term_name, sw.colorterm = t.colorterm;
+            if (sw.term.empty()) sw.term = t.term_name, sw.colorterm = kColorterm;
             const auto saved = [&](const Tab& x, std::int32_t pane_of) {
                 proto::SavedTab stab;
                 stab.pane_of = pane_of;
@@ -4215,7 +4226,6 @@ std::pair<Server::Model, Server::Cmd> Server::from_saved(const proto::Saved& st,
         if (recent && wk < recent->windows.size()) recency.emplace_back(w.id, &recent->windows[wk]);
         Client who;  // the terminal they were started for
         who.term = sw.term;
-        who.colorterm = sw.colorterm;
         std::vector<TabId> order;
         std::vector<TabId> made;  // by place in the saved list
         std::uint32_t active_at = 0;

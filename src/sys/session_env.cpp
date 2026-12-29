@@ -54,10 +54,11 @@ bool plain_value(std::string_view v) {
 }
 
 /// Told even when it isn't there: left over from the terminal before, it would mislead.
-constexpr std::array<std::string_view, 16> kAlways = {
+/// (COLORTERM isn't in terminal_env: the server says it, the same for every tab.)
+constexpr std::array<std::string_view, 17> kAlways = {
     "DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "XDG_SESSION_TYPE", "XDG_SESSION_ID", "XDG_CURRENT_DESKTOP",
     "DBUS_SESSION_BUS_ADDRESS", "SSH_AUTH_SOCK", "SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY", "HYPRLAND_INSTANCE_SIGNATURE",
-    "SWAYSOCK", "TERM_PROGRAM", "TERM_PROGRAM_VERSION", "KITTY_WINDOW_ID"};
+    "SWAYSOCK", "TERM_PROGRAM", "TERM_PROGRAM_VERSION", "KITTY_WINDOW_ID", "COLORTERM"};
 
 }  // namespace
 

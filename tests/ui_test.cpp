@@ -1,6 +1,7 @@
 #include <random>
 
 #include <toe/term/update.hpp>
+#include <maya/style/quantize.hpp>
 
 #include "zero/core/frame_key.hpp"
 #include "zero/ui/inline.hpp"
@@ -153,6 +154,10 @@ TEST("colour depth: macOS Terminal gets palette colours, every 24-bit terminal i
     CHECK(!wants_256("iTerm.app", ""));
     CHECK(!wants_256("ghostty", "truecolor"));
     CHECK(!wants_256("", ""));
+    CHECK(wants_256("", "", "xterm-256color", true));   // over ssh, and it showed nothing: any terminal has 256
+    CHECK(!wants_256("", "", "xterm-kitty", true));
+    CHECK(!wants_256("", "truecolor", "xterm-256color", true));
+    CHECK(wants_256("", "", "screen.xterm-256color"));   // GNU screen
     zero::ui::Canvas cv(2, 1, {0xcba6f7, 0x1e1e2e});
     const std::string rgb = cv.render(0);
     CHECK(rgb.find("38;2;203;166;247") != std::string::npos && rgb.find("38;5;") == std::string::npos);
@@ -161,6 +166,20 @@ TEST("colour depth: macOS Terminal gets palette colours, every 24-bit terminal i
     zero::ui::set_colors_256(false);
     CHECK(pal.find("38;2;") == std::string::npos && pal.find("48;2;") == std::string::npos);
     CHECK(pal.find(";38;5;") != std::string::npos && pal.find(";48;5;") != std::string::npos);
+}
+
+TEST("colour depth: what a program drew in 24-bit reaches a 256-colour terminal in the nearest of its own, all else as it came") {
+    using zero::ui::nearest_colors;
+    const auto idx = [](int r, int g, int b) { return std::to_string(maya::color::nearest_256(r, g, b)); };
+    const std::string fg = "38;5;" + idx(203, 166, 247), bg = "48;5;" + idx(30, 30, 46);
+    CHECK(nearest_colors("a\x1b[38;2;203;166;247mb") == "a\x1b[" + fg + "mb");
+    CHECK(nearest_colors("\x1b[0;1;38;2;203;166;247;48;2;30;30;46;4mx") == "\x1b[0;1;" + fg + ";" + bg + ";4mx");
+    CHECK(nearest_colors("\x1b[38:2::203:166:247m\x1b[48:2:30:30:46m") == "\x1b[" + fg + "m\x1b[" + bg + "m");
+    CHECK(nearest_colors("\x1b[4;58;2;1;2;3mu\x1b[58:2::1:2:3mv") == "\x1b[4muv");  // (an underline takes its text's; never a stray reset)
+    CHECK(nearest_colors("\x1b[38;5;48;2mx\x1b[48;2;30;30;46m") == "\x1b[38;5;48;2mx\x1b[" + bg + "m");  // (palette colour 48, then faint)
+    for (const std::string same : {"plain", "\x1b[m", "\x1b[1;31;100mx\x1b[0m", "\x1b[38;5;141mx", "\x1b[4:3mx", "\x1b[8;2;3t", "\x1b[38;2;1mx", "\x1b[38;2;1",
+                                   "\x1b]11;?\x1b\\\x1b[?2026h\x1b[2;5H"})
+        CHECK(nearest_colors(same) == same);
 }
 
 TEST("fit_path: a path of thousands of folders (a program's OSC 7) costs nothing") {
